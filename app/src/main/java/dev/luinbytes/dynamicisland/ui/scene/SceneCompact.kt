@@ -16,7 +16,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
@@ -46,6 +45,7 @@ import dev.luinbytes.dynamicisland.core.IslandAccessory
 import dev.luinbytes.dynamicisland.core.IslandContent
 import dev.luinbytes.dynamicisland.core.IslandProgress
 import dev.luinbytes.dynamicisland.core.IslandSnapshot
+import dev.luinbytes.dynamicisland.core.forDisplay
 import dev.luinbytes.dynamicisland.geometry.IslandLayout
 import dev.luinbytes.dynamicisland.geometry.IslandSizing
 import dev.luinbytes.dynamicisland.geometry.RectPx
@@ -110,13 +110,13 @@ internal fun WingContent(stage: Stage, origin: Offset) {
     val layout = stage.layout
     val accent = Color(stage.content.accent)
     Box(Modifier.fillMaxSize()) {
-        FitBox(Modifier.placeAt(layout.leading, origin), hug(layout.leading, layout, leading = true)) {
+        // Not a FitBox: a name that is too long is cut short, never shrunk.
+        Box(Modifier.placeAt(layout.leading, origin), contentAlignment = hug(layout.leading, layout, leading = true)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 IslandIconView(plan.icon, accent, IslandSizing.ICON_DP.dp)
                 if (plan.label.isNotBlank()) {
                     Spacer(Modifier.width(IslandSizing.WING_ICON_GAP_DP.dp))
-                    val widest = IslandSizing.MAX_WING_LABEL_DP * LocalDensity.current.fontScale
-                    FadingText(plan.label, SceneType.Compact, Modifier.widthIn(max = widest.dp))
+                    FadingText(plan.label, SceneType.Compact, Modifier.weight(1f, fill = false))
                 }
             }
         }

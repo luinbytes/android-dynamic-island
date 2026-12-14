@@ -36,6 +36,13 @@ object IslandStateEngine {
     private var selectedSourceId: String? = null
     private var selectionOrigin = IslandSelectionOrigin.AUTOMATIC
     private var expandedSourceId: String? = null
+    /** The pop up the user pulled open. See [openAlert]. */
+    private var openedAlertId: String? = null
+
+    /** True while a finger is down on the Island. See [setHeld]. */
+    private var held = false
+    /** The pop up that was showing when the finger landed, or null when there was none. */
+    private var heldAlertId: String? = null
 
     private val observableSnapshot = mutableStateOf(emptySnapshot(0L))
     private val listeners = LinkedHashSet<(IslandSnapshot) -> Unit>()
@@ -224,6 +231,36 @@ object IslandStateEngine {
         publish()
     }
 
+    /**
+     * Opens the pop up that is showing to its [IslandAlert.detail]. It stays the same pop up, in
+     * the same place in the queue; only what it shows grows.
+     */
+    fun openAlert(id: String): Boolean {
+        threadGuard()
+        val shown = snapshot.alert ?: return false
+        if (shown.id != id || shown.detail == null || openedAlertId == id) return false
+        openedAlertId = id
+        publish()
+        return true
+    }
+
+    /**
+     * A finger is down on the Island ([held] true) or the last one has lifted. While it is down
+     * nothing is swapped under it: the activity in the pill stays the one that was there, even
+     * when a more urgent one starts, and a new pop up waits in the queue instead of taking over.
+     * Updates to what is already showing still arrive, and so does its end. Everything that
+     * waited takes its place the moment the finger lifts.
+     */
+    fun setHeld(held: Boolean): Boolean {
+        threadGuard()
+        if (this.held == held) return false
+        this.held = held
+        heldAlertId = if (held) snapshot.alert?.id else null
+        // Landing changes nothing by itself; lifting lets whatever waited through.
+        if (!held) publish()
+        return true
+    }
+
     /** Ends the alert with this ID, whether it is showing or still queued. */
     fun dismissAlert(id: String): Boolean {
         threadGuard()
@@ -266,6 +303,9 @@ object IslandStateEngine {
         selectedSourceId = null
         selectionOrigin = IslandSelectionOrigin.AUTOMATIC
         expandedSourceId = null
+        openedAlertId = null
+        held = false
+        heldAlertId = null
         publish()
     }
 
@@ -299,7 +339,9 @@ object IslandStateEngine {
     private fun publish() {
         val eligible = orderedEligibleSources()
         val retainedSelection = selectedSourceId?.takeIf { id -> eligible.any { it.id == id } }
-        if (selectionOrigin == IslandSelectionOrigin.AUTOMATIC || retainedSelection == null) {
+        // Under a finger the pill keeps the activity it has, for as long as that one lasts.
+        val follow = selectionOrigin == IslandSelectionOrigin.AUTOMATIC && !held
+        if (follow || retainedSelection == null) {
             selectedSourceId = eligible.firstOrNull()?.id
             selectionOrigin = IslandSelectionOrigin.AUTOMATIC
         }
@@ -312,7 +354,8 @@ object IslandStateEngine {
         }
 
         if (expandedSourceId != selectedId || selectedId == null) expandedSourceId = null
-        val alert = alertQueue.firstOrNull()
+        val alert = if (held) alertQueue.firstOrNull { it.id == heldAlertId } else alertQueue.firstOrNull()
+        if (alert?.id != openedAlertId || alert?.detail == null) openedAlertId = null
 
         val presentation = when {
             alert != null -> IslandPresentation.ALERT
@@ -335,6 +378,7 @@ object IslandStateEngine {
             alert = alert,
             queuedCount = eligible.size - visible.size,
             hiddenIds = Collections.unmodifiableSet(LinkedHashSet(hiddenIds.keys)),
+            alertOpened = alert != null && openedAlertId == alert.id,
         )
         val published = observableSnapshot.value
         listeners.toList().forEach { it(published) }

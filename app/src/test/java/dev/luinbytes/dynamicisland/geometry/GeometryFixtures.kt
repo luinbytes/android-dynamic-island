@@ -39,7 +39,7 @@ internal object GeometryFixtures {
     /** Every presentation with the content sizes the renderer really asks for. */
     val requests: List<LayoutRequest> = buildList {
         add(LayoutRequest(IslandPresentation.IDLE))
-        val widths = listOf(20f, 22f, 26f, 46f, 62f, 72f)
+        val widths = listOf(14f, 20f, 23f, 36f, 46f, 62f, 96f)
         for (leading in listOf(20f, 22f, 46f, 72f)) {
             for (trailing in widths) {
                 add(LayoutRequest(IslandPresentation.COMPACT, leadingDp = leading, trailingDp = trailing))
@@ -52,10 +52,19 @@ internal object GeometryFixtures {
                 add(LayoutRequest(IslandPresentation.MULTIPLE, trailingDp = trailing, bubbleCount = bubbleCount))
             }
         }
-        for (body in listOf(62f, 72f, 76f, 84f, 112f, 122f, 126f, 152f)) {
+        // Cards hug their content: from a single line of text to a message with a bar and buttons.
+        for (body in listOf(18f, 38f, 48f, 84f, 112f, 140f, 176f)) {
             add(LayoutRequest(IslandPresentation.EXPANDED, bodyHeightDp = body))
         }
-        for (body in listOf(48f, 58f)) add(LayoutRequest(IslandPresentation.ALERT, bodyHeightDp = body))
+        add(LayoutRequest(IslandPresentation.EXPANDED, bodyHeightDp = 48f, bottomPadDp = 8f))
+        for (body in listOf(18f, 38f, 94f)) add(LayoutRequest(IslandPresentation.ALERT, bodyHeightDp = body))
+        add(LayoutRequest(IslandPresentation.ALERT, bodyHeightDp = 94f, bottomPadDp = 6f))
+        // Wings: a card or pop up with nothing under the camera row, from an icon to a long name.
+        for (mode in listOf(IslandPresentation.EXPANDED, IslandPresentation.ALERT)) {
+            for (leading in listOf(20f, 74f, 176f)) {
+                for (trailing in listOf(0f, 28f, 96f)) add(LayoutRequest(mode, leadingDp = leading, trailingDp = trailing))
+            }
+        }
     }
 
     val portraitPresets: List<DisplaySpec> get() = DevicePresets.all

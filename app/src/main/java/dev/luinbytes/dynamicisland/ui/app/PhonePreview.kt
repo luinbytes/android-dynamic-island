@@ -123,9 +123,11 @@ fun PhonePreview(
     settings: IslandSettings,
     modifier: Modifier = Modifier,
     interactive: Boolean = false,
+    /** Draws the Island as it looks on a locked phone, with private content left out. */
+    locked: Boolean = false,
 ) {
     val cutout = remember(display) { IslandGeometry.classify(display) }
-    val target = remember(snapshot, display, settings) { IslandLayouts.target(snapshot, display, settings) }
+    val target = remember(snapshot, display, settings, locked) { IslandLayouts.target(snapshot, display, settings, locked) }
     val home = remember(display, settings) { IslandLayouts.home(display, settings) }
     val regionPx = regionHeightPx(display)
     val hostDensity = LocalDensity.current
@@ -189,7 +191,7 @@ fun PhonePreview(
                         home = home,
                         settings = settings,
                         origin = Offset.Zero,
-                        locked = false,
+                        locked = locked,
                         actions = if (interactive) LiveActions else InertActions,
                         modifier = Modifier.fillMaxSize(),
                     )

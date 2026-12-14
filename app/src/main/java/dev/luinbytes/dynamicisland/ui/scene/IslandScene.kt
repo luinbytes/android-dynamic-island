@@ -46,6 +46,8 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.input.pointer.util.addPointerInputChange
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.CustomAccessibilityAction
@@ -66,6 +68,7 @@ import dev.luinbytes.dynamicisland.core.IslandSnapshot
 import dev.luinbytes.dynamicisland.core.IslandSwipe
 import dev.luinbytes.dynamicisland.core.IslandTapAction
 import dev.luinbytes.dynamicisland.geometry.IslandLayout
+import dev.luinbytes.dynamicisland.geometry.IslandSizing
 import kotlin.math.roundToInt
 
 /** Gestures reported by the scene. Called on the main thread. */
@@ -84,9 +87,6 @@ interface IslandSceneActions {
      */
     fun onInteraction(touching: Boolean) {}
 }
-
-/** The largest system text scale the Island follows; beyond it the cards would no longer fit. */
-private const val MAX_FONT_SCALE = 1.15f
 
 // The outer glow: each stroke is centred on the edge, so half of its width falls outside.
 private const val EDGE_BLEED = 4096f
@@ -116,14 +116,26 @@ fun IslandScene(
     val ambient = LocalDensity.current
     // The layout is in display pixels at the display's density. Using that same density inside
     // keeps every dp and sp in step with the pill, even when a preview draws the scene scaled.
-    val density = remember(target.density, ambient.density, ambient.fontScale) {
+    // Text is drawn at the scale the card heights were worked out for, so nothing can clip.
+    val density = remember(target.density, target.fontScale, ambient.density) {
         Density(
             density = if (target.density > 0f) target.density else ambient.density,
-            fontScale = ambient.fontScale.coerceAtMost(MAX_FONT_SCALE),
+            fontScale = IslandSizing.fontScale(target.fontScale),
         )
+    }
+    val context = LocalContext.current
+    val configuration = LocalConfiguration.current
+    // Keyed on the configuration: the palette changes with the wallpaper and with dark theme.
+    val tones = remember(settings.matchPhoneColours, context, configuration) {
+        if (settings.matchPhoneColours && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            SceneTones.ofPhone(context)
+        } else {
+            SceneTones.Neutral
+        }
     }
     CompositionLocalProvider(
         LocalDensity provides density,
+        LocalSceneTones provides tones,
         LocalReduceMotion provides settings.reduceMotion,
         // Leading and trailing are physical sides of the camera, not reading directions.
         LocalLayoutDirection provides LayoutDirection.Ltr,
@@ -329,10 +341,10 @@ private fun StageHost(
             // Buttons act on the activity that is current when they are pressed, not the one
             // that was showing when this card was first composed.
             fun sourceId(): String? = currentStage.value?.takeIf { it.key == shown.key }?.sourceId ?: shown.sourceId
-            when (shown.family) {
-                StageFamily.COMPACT -> CompactContent(shown, origin)
-                StageFamily.ALERT -> AlertContent(shown, origin)
-                StageFamily.EXPANDED -> ExpandedContent(
+            when {
+                shown.family == StageFamily.COMPACT -> CompactContent(shown, origin)
+                shown.isWing -> WingContent(shown, origin)
+                else -> CardContent(
                     stage = shown,
                     origin = origin,
                     onAction = { actionId -> sourceId()?.let { actions.value.onAction(it, actionId) } },

@@ -9,6 +9,8 @@ import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
@@ -71,7 +73,13 @@ class IslandGeometryPropertyTest {
     /** True when the two overlap by more than rounding noise. */
     private fun RectPx.overlaps(other: RectPx): Boolean = inset(EPS, EPS).intersects(other)
 
-    private fun IslandLayout.isCard() = mode == IslandPresentation.EXPANDED || mode == IslandPresentation.ALERT
+    /** A card or pop up that drops a body. A wing is laid out as a pill and is checked as one. */
+    private fun IslandLayout.isCard() = (mode == IslandPresentation.EXPANDED || mode == IslandPresentation.ALERT) && !body.isEmpty
+
+    private fun LayoutRequest.isCard() = (mode == IslandPresentation.EXPANDED || mode == IslandPresentation.ALERT) && !isWing
+
+    /** Everything laid out as one row around the sensor: activities and wings. */
+    private fun LayoutRequest.isRow() = mode == IslandPresentation.COMPACT || mode == IslandPresentation.MULTIPLE || isWing
 
     private fun IslandLayout.isCompact() = mode == IslandPresentation.COMPACT || mode == IslandPresentation.MULTIPLE
 
@@ -105,7 +113,7 @@ class IslandGeometryPropertyTest {
         forEachLayout(
             portrait,
             GeometryFixtures.unshiftedTunings,
-            GeometryFixtures.requests.filter { it.mode == IslandPresentation.EXPANDED || it.mode == IslandPresentation.ALERT },
+            GeometryFixtures.requests.filter { it.isCard() },
         ) { _, _, _, layout, describe ->
             val sensor = layout.sensor ?: return@forEachLayout
             if (layout.cutout.side == CutoutSide.CENTER) {
@@ -159,10 +167,8 @@ class IslandGeometryPropertyTest {
 
     @Test
     fun compactContentFitsBesideTheSensor() {
-        val compactRequests = GeometryFixtures.requests.filter {
-            it.mode == IslandPresentation.COMPACT || it.mode == IslandPresentation.MULTIPLE
-        }
-        forEachLayout(portrait + landscape, GeometryFixtures.allTunings, compactRequests) { display, tuning, _, layout, describe ->
+        val compactRequests = GeometryFixtures.requests.filter { it.isRow() }
+        forEachLayout(portrait + landscape, GeometryFixtures.allTunings, compactRequests) { display, tuning, request, layout, describe ->
             val pill = layout.pill
             val leading = layout.leading
             val trailing = layout.trailing
@@ -174,11 +180,17 @@ class IslandGeometryPropertyTest {
             expect(leading.right <= trailing.left + EPS) { "leading is not left of trailing: ${describe()}" }
             expect(!leading.overlaps(trailing)) { "leading and trailing overlap: ${describe()}" }
             expect(leading.width >= usable - EPS) { "leading narrower than ${usable}px: ${describe()}" }
-            expect(trailing.width >= usable - EPS) { "trailing narrower than ${usable}px: ${describe()}" }
             // An icon needs height as well as width.
             val usableHeight = 16f * display.density
             expect(leading.height >= usableHeight - EPS) { "leading too short: ${describe()}" }
-            expect(trailing.height >= usableHeight - EPS) { "trailing too short: ${describe()}" }
+            if (request.trailingDp > 0f) {
+                expect(trailing.width >= usable - EPS) { "trailing narrower than ${usable}px: ${describe()}" }
+                expect(trailing.height >= usableHeight - EPS) { "trailing too short: ${describe()}" }
+            } else {
+                // Nothing to show there, so no room is kept for it.
+                expect(trailing.width <= EPS) { "room kept for a trailing side that shows nothing: ${describe()}" }
+            }
+            expect(layout.bubbles.isEmpty() || !request.isWing) { "a wing has bubbles: ${describe()}" }
             expect(layout.body.isEmpty) { "compact layout has a card body: ${describe()}" }
 
             val sensor = layout.sensor
@@ -196,22 +208,47 @@ class IslandGeometryPropertyTest {
         val compactRequests = GeometryFixtures.requests.filter { it.mode == IslandPresentation.COMPACT }
         forEachLayout(roomy, listOf(GeometryTuning(), GeometryTuning(widthScale = 1.4f)), compactRequests) { display, tuning, request, layout, describe ->
             val wantLeading = max(request.leadingDp, IslandSizing.MIN_REGION_DP) * display.density * tuning.widthScale
-            val wantTrailing = max(request.trailingDp, IslandSizing.MIN_REGION_DP) * display.density * tuning.widthScale
+            val wantTrailing = if (request.trailingDp > 0f) {
+                max(request.trailingDp, IslandSizing.MIN_REGION_DP) * display.density * tuning.widthScale
+            } else {
+                0f
+            }
             expect(abs(layout.leading.width - wantLeading) <= EPS) { "leading squeezed: ${describe()}" }
             expect(abs(layout.trailing.width - wantTrailing) <= EPS) { "trailing squeezed: ${describe()}" }
         }
     }
 
     @Test
-    fun aCentredSensorSitsInTheMiddleOfItsBody() {
-        // Equal ears, unless they were tightened to make room for other activities.
-        val requests = GeometryFixtures.requests.filter { it.mode == IslandPresentation.COMPACT }
-        forEachLayout(portrait, listOf(GeometryTuning()), requests) { _, _, _, layout, describe ->
-            val sensor = layout.sensor ?: return@forEachLayout
-            if (layout.cutout.side != CutoutSide.CENTER) return@forEachLayout
-            val beside = layout.leading.top < sensor.bottom - EPS
-            if (beside) {
-                expect(abs(layout.pill.centerX - sensor.centerX) <= EPS) { "lopsided body: ${describe()}" }
+    fun thePillIsNeverWiderThanItsContentNeeds() {
+        // Each side of a centred sensor is its content, 4 dp of black to the sensor and 8 dp to the
+        // end of the pill. With nothing to show on a side, the sensor keeps only its own rim.
+        val requests = GeometryFixtures.requests.filter { it.isRow() }
+        forEachLayout(portrait, listOf(GeometryTuning()), requests) { display, _, request, layout, describe ->
+            val d = display.density
+            val sensor = layout.sensor
+            val pill = layout.pill
+            val leading = layout.leading
+            val trailing = layout.trailing
+            val wanted = { dp: Float -> max(dp, IslandSizing.MIN_REGION_DP) * d }
+            expect(leading.width <= wanted(request.leadingDp) + EPS) { "leading wider than asked: ${describe()}" }
+            expect(trailing.width <= (if (request.trailingDp > 0f) wanted(request.trailingDp) else 0f) + EPS) {
+                "trailing wider than asked: ${describe()}"
+            }
+            if (sensor == null) {
+                val between = if (request.trailingDp > 0f) IslandSizing.CONTENT_GAP_DP * d else 0f
+                val needed = 2f * IslandSizing.END_PAD_DP * d + leading.width + between + trailing.width
+                expect(abs(pill.width - needed) <= EPS) { "floating pill is not its content plus padding: ${describe()}" }
+                return@forEachLayout
+            }
+            if (layout.cutout.side != CutoutSide.CENTER || leading.top >= sensor.bottom - EPS) return@forEachLayout
+            expect(abs(sensor.left - leading.right - IslandSizing.SENSOR_GAP_DP * d) <= EPS) { "leading does not hug the sensor: ${describe()}" }
+            expect(abs(leading.left - pill.left - IslandSizing.END_PAD_DP * d) <= EPS) { "slack before the leading content: ${describe()}" }
+            if (request.trailingDp > 0f) {
+                expect(abs(trailing.left - sensor.right - IslandSizing.SENSOR_GAP_DP * d) <= EPS) { "trailing does not hug the sensor: ${describe()}" }
+                expect(abs(pill.right - trailing.right - IslandSizing.END_PAD_DP * d) <= EPS) { "slack after the trailing content: ${describe()}" }
+            } else {
+                val rim = max(IslandSizing.SENSOR_PAD_DP * d, (pill.height - min(sensor.width, sensor.height)) / 2f)
+                expect(abs(pill.right - sensor.right - rim) <= EPS) { "bare side is not just the sensor's rim: ${describe()}" }
             }
         }
     }
@@ -226,14 +263,12 @@ class IslandGeometryPropertyTest {
 
     @Test
     fun bubblesSitBesideTheBodyAndOnTheScreen() {
-        val compactRequests = GeometryFixtures.requests.filter {
-            it.mode == IslandPresentation.COMPACT || it.mode == IslandPresentation.MULTIPLE
-        }
+        val compactRequests = GeometryFixtures.requests.filter { it.isRow() }
         forEachLayout(portrait + landscape, GeometryFixtures.allTunings, compactRequests) { display, tuning, request, layout, describe ->
             val d = display.density
             val margin = IslandSizing.SCREEN_MARGIN_DP * d
             val gap = IslandSizing.BUBBLE_GAP_DP * d
-            val wanted = min(request.bubbleCount, 2)
+            val wanted = if (request.isWing) 0 else min(request.bubbleCount, 2)
             val bubbles = layout.bubbles
             val pill = layout.pill
             val shifted = tuning.offsetXDp != 0 || tuning.offsetYDp != 0
@@ -308,9 +343,7 @@ class IslandGeometryPropertyTest {
 
     @Test
     fun cardsAreCentredWithTheBodyBelowTheSensor() {
-        val cardRequests = GeometryFixtures.requests.filter {
-            it.mode == IslandPresentation.EXPANDED || it.mode == IslandPresentation.ALERT
-        }
+        val cardRequests = GeometryFixtures.requests.filter { it.isCard() }
         forEachLayout(portrait + landscape, GeometryFixtures.allTunings, cardRequests) { display, tuning, request, layout, describe ->
             val d = display.density
             val pill = layout.pill
@@ -322,32 +355,73 @@ class IslandGeometryPropertyTest {
             expect(abs(body.centerX - pill.centerX) <= EPS) { "card body is not centred: ${describe()}" }
             expect(abs(body.height - request.bodyHeightDp * d) <= EPS) { "card body has the wrong height: ${describe()}" }
             expect(body.width >= 240f * d - EPS) { "card body narrower than 240 dp: ${describe()}" }
-            expect(body.left - pill.left >= IslandSizing.CARD_PAD_DP * d - EPS) { "card body has no side padding: ${describe()}" }
-            expect(pill.bottom - body.bottom >= IslandSizing.CARD_PAD_DP * d - EPS) { "card body has no bottom padding: ${describe()}" }
-            expect(body.top - pill.top >= IslandSizing.CARD_PAD_DP * d - EPS) { "card body has no top padding: ${describe()}" }
-            expect(layout.leading.isEmpty && layout.trailing.isEmpty) { "card has compact regions: ${describe()}" }
+            expect(abs(body.left - pill.left - IslandSizing.CARD_PAD_DP * d) <= EPS) { "card side padding is not 14 dp: ${describe()}" }
+            // Height hugs content: exactly the padding the content asked for, and not a pixel more.
+            expect(abs(pill.bottom - body.bottom - request.bottomPadDp * d) <= EPS) { "card bottom padding is off: ${describe()}" }
             expect(layout.bubbles.isEmpty()) { "card has bubbles: ${describe()}" }
 
             val maxWidth = if (request.mode == IslandPresentation.ALERT) IslandSizing.ALERT_MAX_WIDTH_DP else IslandSizing.CARD_MAX_WIDTH_DP
             val sensor = layout.camera(display)
-            if (sensor == null || !pill.inset(EPS, 0f).overlapsHorizontally(sensor)) {
+            val under = sensor != null && pill.inset(EPS, 0f).overlapsHorizontally(sensor)
+            if (!under) {
                 expect(pill.width <= maxWidth * d + EPS) { "card wider than its limit: ${describe()}" }
             } else if (!shifted) {
-                expect(body.top >= sensor.bottom - EPS) { "card body starts over the sensor: ${describe()}" }
+                expect(body.top >= sensor!!.bottom + IslandSizing.BODY_DROP_DP * d - EPS) { "card body starts less than 6 dp under the sensor: ${describe()}" }
             }
 
             expect(layout.bottomRadiusPx > 0f && layout.bottomRadiusPx <= pill.height / 2f + EPS) {
                 "bottom radius ${layout.bottomRadiusPx} is more than half the height: ${describe()}"
             }
             expect(layout.topRadiusPx <= pill.height / 2f + EPS) { "top radius too large: ${describe()}" }
-            expect(layout.bottomRadiusPx <= IslandSizing.CARD_RADIUS_DP * d + EPS) { "card radius above the design value: ${describe()}" }
+            expect(layout.bottomRadiusPx <= IslandSizing.cardRadiusDp(display) * d + EPS) { "card radius above the design value: ${describe()}" }
+        }
+    }
+
+    @Test
+    fun theCameraRowIsTheHeaderOfEveryCard() {
+        val cardRequests = GeometryFixtures.requests.filter { it.isCard() }
+        forEachLayout(portrait + landscape, GeometryFixtures.unshiftedTunings, cardRequests) { display, tuning, _, layout, describe ->
+            val d = display.density
+            val pill = layout.pill
+            val body = layout.body
+            val leading = layout.leading
+            val trailing = layout.trailing
+            val home = IslandGeometry.layout(display, tuning.copy(showIdlePill = true), LayoutRequest(IslandPresentation.IDLE)).pill
+
+            expect(!leading.isEmpty && !trailing.isEmpty) { "card has no header: ${describe()}" }
+            expect(pill.containsRect(leading) && pill.containsRect(trailing)) { "header outside the card: ${describe()}" }
+            expect(leading.right <= trailing.left + EPS) { "header label is not before the value: ${describe()}" }
+            expect(leading.bottom <= body.top + EPS && trailing.bottom <= body.top + EPS) { "header runs into the body: ${describe()}" }
+            expect(abs(leading.top - trailing.top) <= EPS && abs(leading.bottom - trailing.bottom) <= EPS) { "header halves are not level: ${describe()}" }
+            // Room for the app icon and a few letters, and for a clock or a percentage.
+            expect(leading.width >= 36f * d - EPS) { "header label narrower than 36 dp: ${describe()}" }
+            expect(trailing.width >= 36f * d - EPS) { "header value narrower than 36 dp: ${describe()}" }
+            expect(leading.height >= 16f * d - EPS) { "header shorter than its icon: ${describe()}" }
+
+            val sensor = layout.camera(display)
+            if (sensor != null) {
+                expect(!leading.overlaps(sensor)) { "header label over the sensor: ${describe()}" }
+                expect(!trailing.overlaps(sensor)) { "header value over the sensor: ${describe()}" }
+            }
+
+            // No empty band: the header sits in the camera row itself unless the camera fills that
+            // row, and the body starts right under whichever of the row and the sensor ends lower.
+            val under = sensor != null && pill.inset(EPS, 0f).overlapsHorizontally(sensor)
+            val hangs = leading.top >= home.bottom - EPS
+            if (!under) expect(!hangs) { "header left the camera row for no reason: ${describe()}" }
+            val rowEnd = max(home.bottom + d, if (under) sensor!!.bottom + IslandSizing.BODY_DROP_DP * d else 0f)
+            val allowed = if (hangs) max(home.bottom, sensor!!.bottom + 4f * d) + (IslandSizing.HANGING_HEADER_DP + 2f) * d else rowEnd
+            expect(body.top <= allowed + EPS) { "empty band above the card body (allowed $allowed): ${describe()}" }
+            if (!hangs) {
+                expect(leading.top >= home.top - EPS && leading.bottom <= home.bottom + EPS) { "header is not in the camera row: ${describe()}" }
+            }
         }
     }
 
     @Test
     fun alertsAreNeverWiderThanExpandedCards() {
         for (display in portrait) {
-            val alert = IslandGeometry.layout(display, GeometryTuning(), LayoutRequest(IslandPresentation.ALERT, bodyHeightDp = 48f))
+            val alert = IslandGeometry.layout(display, GeometryTuning(), LayoutRequest(IslandPresentation.ALERT, bodyHeightDp = 38f))
             val card = IslandGeometry.layout(display, GeometryTuning(), LayoutRequest(IslandPresentation.EXPANDED, bodyHeightDp = 84f))
             assertTrue(display.name, alert.pill.width <= card.pill.width + EPS)
             assertEquals("cards and alerts hang from the same row: ${display.name}", card.pill.top, alert.pill.top, EPS)
@@ -372,7 +446,7 @@ class IslandGeometryPropertyTest {
                 expect(layout.topRadiusPx == layout.bottomRadiusPx) { "floating body has unequal radii: ${describe()}" }
                 if (!layout.isCard()) {
                     // A full capsule, except when the content row hangs under a sensor.
-                    val hangs = layout.sensor != null && layout.isCompact() && layout.leading.top >= layout.sensor!!.bottom - EPS
+                    val hangs = layout.sensor != null && layout.mode != IslandPresentation.IDLE && layout.leading.top >= layout.sensor!!.bottom - EPS
                     // A corner camera hard against the screen edge may square the end off a little.
                     val corner = layout.cutout.side != CutoutSide.CENTER
                     if (!hangs && !shifted && !corner) {
@@ -424,9 +498,13 @@ class IslandGeometryPropertyTest {
 
     @Test
     fun everyPresetGetsATrueCapsuleWhenFloating() {
-        val requests = GeometryFixtures.requests.filter { it.mode != IslandPresentation.EXPANDED && it.mode != IslandPresentation.ALERT }
+        val requests = GeometryFixtures.requests.filter { !it.isCard() }
         forEachLayout(GeometryFixtures.portraitPresets, GeometryFixtures.unshiftedTunings, requests) { _, _, _, layout, describe ->
-            if (!layout.cutout.attachedToTop) {
+            val hangs = layout.sensor != null && layout.leading.top >= layout.sensor!!.bottom - EPS
+            if (hangs) {
+                // A row hung under a wide sensor keeps flatter corners, so they stay clear of its content.
+                expect(layout.bottomRadiusPx <= layout.pill.height / 2f + EPS) { "hanging row too round: ${describe()}" }
+            } else if (!layout.cutout.attachedToTop) {
                 expect(abs(layout.bottomRadiusPx - layout.pill.height / 2f) <= EPS) { "not a capsule: ${describe()}" }
             } else {
                 expect(layout.bottomRadiusPx <= IslandSizing.ATTACHED_RADIUS_DP * layout.density + EPS) { "notch body too round: ${describe()}" }
@@ -435,14 +513,30 @@ class IslandGeometryPropertyTest {
     }
 
     @Test
-    fun cardsKeepTheDesignRadiusOnCentredCutouts() {
+    fun cardCornersRunParallelToTheDisplayCorners() {
         val request = LayoutRequest(IslandPresentation.EXPANDED, bodyHeightDp = 84f)
+        var concentric = 0
         for (display in GeometryFixtures.portraitPresets) {
             val layout = IslandGeometry.layout(display, GeometryTuning(), request)
+            val d = display.density
+            val corner = display.cornerRadiusPx
+            val expected = if (corner == null) {
+                IslandSizing.CARD_RADIUS_DP
+            } else {
+                // Concentric: the card sits 10 dp inside the display's own corner.
+                concentric++
+                (corner / d - IslandSizing.CARD_MARGIN_DP).coerceIn(IslandSizing.MIN_CARD_RADIUS_DP, IslandSizing.MAX_CARD_RADIUS_DP)
+            }
+            assertEquals(display.name, expected, IslandSizing.cardRadiusDp(display), 0.001f)
             if (layout.cutout.side == CutoutSide.CENTER) {
-                assertEquals(display.name, IslandSizing.CARD_RADIUS_DP * display.density, layout.bottomRadiusPx, EPS)
+                assertEquals(display.name, expected * d, layout.bottomRadiusPx, EPS)
             }
         }
+        assertTrue("no preset reports its corners", concentric > 0)
+        val base = DevicePresets.centerHole
+        assertEquals(24f, IslandSizing.cardRadiusDp(base.copy(cornerRadiusPx = 0f)), 0f)
+        assertEquals(30f, IslandSizing.cardRadiusDp(base.copy(cornerRadiusPx = 40f * base.density)), 0.001f)
+        assertEquals(44f, IslandSizing.cardRadiusDp(base.copy(cornerRadiusPx = 90f * base.density)), 0f)
     }
 
     @Test
@@ -520,7 +614,7 @@ class IslandGeometryPropertyTest {
     @Test
     fun centrePlacementKeepsCardContentOffACornerCamera() {
         val tunings = GeometryFixtures.unshiftedTunings.filter { it.placement == IslandPlacement.CENTER }
-        val cards = GeometryFixtures.requests.filter { it.mode == IslandPresentation.EXPANDED || it.mode == IslandPresentation.ALERT }
+        val cards = GeometryFixtures.requests.filter { it.isCard() }
         var corners = 0
         forEachLayout(portrait, tunings, cards) { display, _, _, layout, describe ->
             val camera = IslandGeometry.classify(display).sensor
@@ -544,7 +638,24 @@ class IslandGeometryPropertyTest {
                 val layout = IslandGeometry.layout(display, centred, request)
                 assertEquals(display.name, CutoutKind.NONE, layout.cutout.kind)
                 assertTrue(display.name, camera.left >= layout.pill.left - EPS && camera.right <= layout.pill.right + EPS)
-                assertTrue(display.name, layout.body.top >= camera.bottom + 8f * display.density - EPS)
+                assertTrue(display.name, layout.body.top >= camera.bottom + IslandSizing.BODY_DROP_DP * display.density - EPS)
+            }
+        }
+    }
+
+    @Test
+    fun centrePlacementKeepsPillsAndWingsClearOfACornerCamera() {
+        // A wide wing in the middle of the screen must not end half way across the lens it ignores.
+        val centred = GeometryTuning(placement = IslandPlacement.CENTER)
+        val rows = GeometryFixtures.requests.filter { it.isRow() }
+        for (display in listOf(DevicePresets.leftHole, DevicePresets.rightHole, DevicePresets.rightPill)) {
+            val camera = IslandGeometry.classify(display).sensor!!
+            for (request in rows) {
+                val layout = IslandGeometry.layout(display, centred, request)
+                assertNull(display.name, layout.sensor)
+                assertFalse("${display.name} $request -> ${layout.pill}", layout.pill.intersects(camera))
+                assertEquals(display.name, display.widthPx / 2f, layout.pill.centerX, EPS)
+                assertTrue(display.name, layout.leading.width >= IslandSizing.MIN_REGION_DP * display.density - EPS)
             }
         }
     }

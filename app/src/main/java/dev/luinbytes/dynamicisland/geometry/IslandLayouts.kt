@@ -15,7 +15,7 @@ object IslandLayouts {
      * device this is the redacted content, which is also what the layout is sized for.
      */
     fun primaryContent(snapshot: IslandSnapshot, locked: Boolean = false): IslandContent? = when (snapshot.presentation) {
-        IslandPresentation.ALERT -> snapshot.alert?.content
+        IslandPresentation.ALERT -> snapshot.alertContent
         IslandPresentation.IDLE -> null
         else -> snapshot.selected?.content
     }?.forDisplay(locked)
@@ -46,11 +46,49 @@ object IslandLayouts {
             fontScale = display.fontScale,
             redacted = locked && content?.sensitive == true,
             nowElapsedRealtime = nowElapsedRealtime,
+            opened = snapshot.alertOpened,
         )
         return IslandGeometry.layout(display, tuning, request)
+    }
+
+    /**
+     * Where a drag can take the Island from this snapshot's [target], worked out with the same
+     * display, settings and lock state so the three layouts belong together.
+     */
+    fun reach(
+        snapshot: IslandSnapshot,
+        display: DisplaySpec,
+        settings: IslandSettings,
+        locked: Boolean = false,
+        nowElapsedRealtime: Long = SystemClock.elapsedRealtime(),
+    ): IslandReach {
+        fun preview(of: IslandSnapshot?): IslandPreview? = of
+            ?.let { IslandPreview(it, target(it, display, settings, locked, nowElapsedRealtime)) }
+            ?.takeIf { it.layout.visible && !it.layout.pill.isEmpty }
+        return IslandReach(
+            opened = preview(snapshot.pulledOpen(locked)),
+            closed = preview(snapshot.pushedClosed())?.layout,
+        )
     }
 
     /** Where the Island rests when nothing is shown; entrances grow out of this rectangle. */
     fun home(display: DisplaySpec, settings: IslandSettings): IslandLayout =
         IslandGeometry.layout(display, GeometryTuning.from(settings), LayoutRequest(IslandPresentation.IDLE))
+}
+
+/** A snapshot the Island is not showing yet, with the layout it would have. */
+data class IslandPreview(val snapshot: IslandSnapshot, val layout: IslandLayout)
+
+/**
+ * Where the finger can take the Island before anything has changed, so the body can follow a
+ * drag and the host can make room for it.
+ *
+ * @property opened what a pull down opens, or null when a pull leads nowhere and only stretches
+ * @property closed the pill an open card shrinks back to on a swipe up, or null when a swipe up
+ * takes what is showing away and the body shrinks towards its resting place instead
+ */
+data class IslandReach(val opened: IslandPreview? = null, val closed: IslandLayout? = null) {
+    companion object {
+        val None = IslandReach()
+    }
 }

@@ -91,6 +91,18 @@ object NotificationCards {
         )
     }
 
+    /**
+     * What [glance], a pop up made by [popUp], shows once it is pulled open: the same card with
+     * the notification's buttons, and room for its text to run on. Null when there is neither
+     * text nor a button to add, and on a locked device that must not show the text.
+     */
+    fun popUpDetail(glance: IslandContent, parts: NotificationParts, lockScreen: LockScreenFacts = LockScreenFacts()): IslandContent? {
+        if (lockScreen.locked && glance.sensitive) return null
+        val actions = parts.buttons.take(MAX_LIVE_ACTIONS).map { IslandAction(actionId(it), it.label) }
+        if (actions.isEmpty() && glance.subtitle.isNullOrBlank() && glance.details?.longText == null) return null
+        return glance.copy(actions = actions)
+    }
+
     private fun call(
         facts: NotificationFacts,
         parts: NotificationParts,

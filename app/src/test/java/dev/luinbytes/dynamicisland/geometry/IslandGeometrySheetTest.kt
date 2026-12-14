@@ -21,8 +21,9 @@ class IslandGeometrySheetTest {
         Mode("Compact, timer", GeometryTuning(), LayoutRequest(IslandPresentation.COMPACT, trailingDp = 46f)),
         Mode("Compact, music", GeometryTuning(), LayoutRequest(IslandPresentation.COMPACT, trailingDp = 26f)),
         Mode("Three activities", GeometryTuning(), LayoutRequest(IslandPresentation.MULTIPLE, trailingDp = 46f, bubbleCount = 2)),
-        Mode("Alert", GeometryTuning(), LayoutRequest(IslandPresentation.ALERT, bodyHeightDp = 58f)),
-        Mode("Expanded, media", GeometryTuning(), LayoutRequest(IslandPresentation.EXPANDED, bodyHeightDp = 152f)),
+        Mode("Pop up, one line", GeometryTuning(), LayoutRequest(IslandPresentation.ALERT, leadingDp = 84f, trailingDp = 28f)),
+        Mode("Pop up, message", GeometryTuning(), LayoutRequest(IslandPresentation.ALERT, bodyHeightDp = 94f, bottomPadDp = 6f)),
+        Mode("Expanded, media", GeometryTuning(), LayoutRequest(IslandPresentation.EXPANDED, bodyHeightDp = 140f, bottomPadDp = 8f)),
     )
 
     private fun n(value: Float) = String.format(Locale.US, "%.1f", value)

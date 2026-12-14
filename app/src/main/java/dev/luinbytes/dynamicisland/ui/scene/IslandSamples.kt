@@ -1,17 +1,22 @@
 package dev.luinbytes.dynamicisland.ui.scene
 
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Paint
 import android.os.SystemClock
 import dev.luinbytes.dynamicisland.core.IslandAccessory
 import dev.luinbytes.dynamicisland.core.IslandAction
 import dev.luinbytes.dynamicisland.core.IslandActionRole
 import dev.luinbytes.dynamicisland.core.IslandAlert
 import dev.luinbytes.dynamicisland.core.IslandContent
+import dev.luinbytes.dynamicisland.core.IslandDetails
 import dev.luinbytes.dynamicisland.core.IslandGlyph
 import dev.luinbytes.dynamicisland.core.IslandIcon
 import dev.luinbytes.dynamicisland.core.IslandLifecycle
 import dev.luinbytes.dynamicisland.core.IslandPalette
 import dev.luinbytes.dynamicisland.core.IslandPresentation
 import dev.luinbytes.dynamicisland.core.IslandProgress
+import dev.luinbytes.dynamicisland.core.IslandSegmentedProgress
 import dev.luinbytes.dynamicisland.core.IslandSelectionOrigin
 import dev.luinbytes.dynamicisland.core.IslandSnapshot
 import dev.luinbytes.dynamicisland.core.IslandSource
@@ -20,15 +25,25 @@ import dev.luinbytes.dynamicisland.core.IslandStateEngine
 import dev.luinbytes.dynamicisland.core.IslandTemplate
 
 /** The states the appearance preview can show. */
-enum class SampleState(val label: String) {
+enum class SampleState(val label: String, /** Shown as on a locked phone, with private content left out. */ val locked: Boolean = false) {
     IDLE("Resting"),
     COMPACT_TIMER("Timer"),
     COMPACT_MEDIA("Music"),
+    COMPACT_LIVE("Live update"),
     MULTIPLE("Several"),
     EXPANDED_MEDIA("Music card"),
     EXPANDED_TIMER("Timer card"),
     EXPANDED_CALL("Call card"),
+    EXPANDED_LIVE("Delivery card"),
+
+    /** One line, so the pill just widens. */
     ALERT("Pop up"),
+
+    /** A notification with buttons, which drops a card. */
+    ALERT_MESSAGE("Message"),
+
+    /** The same notification on a locked phone: who it is from and nothing else. */
+    ALERT_LOCKED("Locked", locked = true),
 }
 
 /**
@@ -99,11 +114,71 @@ object IslandSamples {
         accessory = IslandAccessory.Label("54%"),
     )
 
+    /** A food delivery as Android 16 shows a live update: stages, stops on the way and the courier. */
+    fun delivery() = IslandContent(
+        template = IslandTemplate.PROGRESS,
+        icon = IslandIcon.Glyph(IslandGlyph.NAVIGATION),
+        accent = DELIVERY,
+        title = "On the way",
+        subtitle = "Marco is two stops from you",
+        appLabel = "Dinner",
+        accessory = IslandAccessory.Label("12 min"),
+        progress = IslandProgress.Fraction(0.58f),
+        canOpen = true,
+        details = IslandDetails(
+            segmentedProgress = IslandSegmentedProgress(
+                segments = listOf(
+                    IslandSegmentedProgress.Segment(30, DELIVERY),
+                    IslandSegmentedProgress.Segment(45, DELIVERY),
+                    IslandSegmentedProgress.Segment(25, IslandPalette.CHARGE),
+                ),
+                points = listOf(
+                    IslandSegmentedProgress.Point(30, IslandPalette.WHITE),
+                    IslandSegmentedProgress.Point(75, IslandPalette.WHITE),
+                ),
+                progress = 58,
+                trackerIcon = courier,
+            ),
+        ),
+    )
+
+    /** A message with its two buttons, as it pops up when it arrives. */
+    fun message() = IslandContent(
+        template = IslandTemplate.MESSAGE,
+        icon = IslandIcon.Glyph(IslandGlyph.MESSAGE),
+        accent = IslandPalette.INFO,
+        title = "Priya Raman",
+        subtitle = "Running ten minutes late, save me a seat",
+        appLabel = "Messages",
+        actions = listOf(
+            IslandAction("reply", "Reply", role = IslandActionRole.PRIMARY),
+            IslandAction("read", "Mark as read"),
+        ),
+        sensitive = true,
+        canOpen = true,
+    )
+
+    private const val DELIVERY: Int = 0xFFFF8A3D.toInt()
+
+    /** The courier that rides along the delivery bar: a white disc with a dot in the delivery colour. */
+    private val courier: Bitmap by lazy {
+        val size = 64
+        val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bitmap)
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+        paint.color = IslandPalette.WHITE
+        canvas.drawCircle(size / 2f, size / 2f, size / 2f, paint)
+        paint.color = DELIVERY
+        canvas.drawCircle(size / 2f, size / 2f, size * 0.24f, paint)
+        bitmap
+    }
+
     fun snapshot(state: SampleState, now: Long = SystemClock.elapsedRealtime()): IslandSnapshot {
         val timer = source("sample:timer", IslandSourceKind.TIMER, timer(now))
         val media = source("sample:media", IslandSourceKind.MEDIA, media(now))
         val call = source("sample:call", IslandSourceKind.CALL, call(now))
         val download = source("sample:download", IslandSourceKind.PROGRESS, download())
+        val delivery = source("sample:delivery", IslandSourceKind.LIVE_UPDATE, delivery())
 
         fun build(
             presentation: IslandPresentation,
@@ -127,14 +202,21 @@ object IslandSamples {
             SampleState.IDLE -> build(IslandPresentation.IDLE, emptyList())
             SampleState.COMPACT_TIMER -> build(IslandPresentation.COMPACT, listOf(timer))
             SampleState.COMPACT_MEDIA -> build(IslandPresentation.COMPACT, listOf(media))
+            SampleState.COMPACT_LIVE -> build(IslandPresentation.COMPACT, listOf(delivery))
             SampleState.MULTIPLE -> build(IslandPresentation.MULTIPLE, listOf(media, timer, download))
             SampleState.EXPANDED_MEDIA -> build(IslandPresentation.EXPANDED, listOf(media), expanded = true)
             SampleState.EXPANDED_TIMER -> build(IslandPresentation.EXPANDED, listOf(timer), expanded = true)
             SampleState.EXPANDED_CALL -> build(IslandPresentation.EXPANDED, listOf(call), expanded = true)
+            SampleState.EXPANDED_LIVE -> build(IslandPresentation.EXPANDED, listOf(delivery), expanded = true)
             SampleState.ALERT -> build(
                 IslandPresentation.ALERT,
                 listOf(media),
                 alert = IslandAlert("sample:alert", chargingAlert()),
+            )
+            SampleState.ALERT_MESSAGE, SampleState.ALERT_LOCKED -> build(
+                IslandPresentation.ALERT,
+                listOf(media),
+                alert = IslandAlert("sample:message", message()),
             )
         }
     }

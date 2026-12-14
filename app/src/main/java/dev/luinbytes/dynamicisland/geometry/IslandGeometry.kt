@@ -207,8 +207,9 @@ data class GeometryTuning(
  *
  * The rules, in short:
  * - The body always keeps the sensor covered and never moves it.
- * - A centred sensor gets equal "ears" on both sides, like the reference. A corner sensor gets
- *   the body growing inward from it. No sensor gets a floating pill under the top edge.
+ * - A centred sensor gets content on both sides, each side exactly as wide as what it shows. A
+ *   corner sensor gets the body growing inward from it. No sensor gets a floating pill under the
+ *   top edge.
  * - A sensor joined to the top edge gets a body that is also joined to the edge.
  * - Expanded cards and alerts are always centred on the screen and start at the body's top. The
  *   row beside the sensor is their header; their content starts just under the sensor.
@@ -403,18 +404,22 @@ object IslandGeometry {
         }
         val coversSensor = camera != null && camera.right > centre - half && camera.left < centre + half
         if (coversSensor) {
-            // A sensor straddling the card's edge would peek out from under it. Widen the
-            // card, still centred, until the sensor is fully underneath, with a little
-            // black around it where the screen margin allows.
+            val alert = request.mode == IslandPresentation.ALERT
+            // An alert never outgrows the card it would expand into.
+            val cardHalf = min(screenW - 2f * IslandSizing.CARD_MARGIN_DP * d, IslandSizing.CARD_MAX_WIDTH_DP * d) / 2f
             val reach = max(centre - camera!!.left, camera.right - centre)
             if (reach > half) {
+                // A sensor straddling the card's edge would peek out from under it. Widen the
+                // card, still centred, until the sensor is fully underneath, with a little
+                // black around it where the screen margin allows.
                 var padded = min(reach + 6f * d, centre - margin)
-                if (request.mode == IslandPresentation.ALERT) {
-                    // An alert never outgrows the card it would expand into.
-                    val cardHalf = min(screenW - 2f * IslandSizing.CARD_MARGIN_DP * d, IslandSizing.CARD_MAX_WIDTH_DP * d) / 2f
-                    padded = min(padded, cardHalf)
-                }
+                if (alert) padded = min(padded, cardHalf)
                 half = min(centre, max(reach, padded))
+            }
+            if (alert) {
+                // Beside a wide camera the narrower pop up would cut the app's name to a stub.
+                val named = reach + (IslandSizing.HEADER_GAP_DP + IslandSizing.HEADER_LABEL_DP + IslandSizing.CARD_PAD_DP) * d
+                half = max(half, min(named, cardHalf))
             }
         }
         val left = centre - half
@@ -455,9 +460,12 @@ object IslandGeometry {
         val start = row.left + edge
         val end = row.right - edge
 
+        val side = 36f * d
+
+        // The name gets the larger share, but the value always keeps room for a clock.
         fun strip(from: Float, to: Float, top: Float, bottom: Float): Pair<RectPx, RectPx> {
-            val middle = from + (to - from) * 0.62f
-            return RectPx(from, top, middle - gap / 2f, bottom) to RectPx(middle + gap / 2f, top, to, bottom)
+            val value = max(side, (to - from - gap) * 0.38f)
+            return RectPx(from, top, to - value - gap, bottom) to RectPx(to - value, top, to, bottom)
         }
 
         val below = row.bottom + 1f * d
@@ -468,8 +476,7 @@ object IslandGeometry {
         val bodyTop = max(below, camera.bottom + IslandSizing.BODY_DROP_DP * d)
         val leftRoom = camera.left - gap - start
         val rightRoom = end - camera.right - gap
-        val side = 36f * d
-        val long = 96f * d
+        val long = 2f * side + gap + 16f * d
         return when {
             leftRoom >= side && rightRoom >= side -> CardHeader(
                 RectPx(start, row.top + inset, camera.left - gap, row.bottom - inset),
@@ -523,6 +530,9 @@ object IslandGeometry {
         while (candidate > floor && !clears(candidate)) candidate -= d
         return max(candidate, floor)
     }
+
+    /** With less room than this beside a centred sensor, the words of a wing hang under it instead. */
+    private const val WING_MIN_ROOM_DP = 96f
 
     /** The horizontal range the body may occupy. */
     private class Span(val left: Float, val right: Float) {
@@ -618,8 +628,15 @@ object IslandGeometry {
             RectPx(left, top, left + width, bottom)
 
         if (sensor == null) {
-            val (lead, trail) = fit(leadW, trailW, span.width - 2f * endPad - between, floor)
-            val width = min(span.width, endPad + lead + between + trail + endPad)
+            // Centre placement leaves a corner camera unwrapped. The pill stops short of it
+            // where its content can give way that far.
+            val ignored = if (tuning.placement == IslandPlacement.CENTER) classify(display, IslandPlacement.AUTO).sensor else null
+            val reach = ignored?.takeIf { it.bottom > rowTop && it.top < rowTop + rowHeight }
+                ?.let { 2f * (max(it.left - screenW / 2f, screenW / 2f - it.right) - gap) }
+            val least = 2f * endPad + between + floor * if (trailW > 0f) 2f else 1f
+            val room = if (reach == null) span.width else min(span.width, max(reach, least))
+            val (lead, trail) = fit(leadW, trailW, room - 2f * endPad - between, floor)
+            val width = min(room, endPad + lead + between + trail + endPad)
             val left = (screenW - width) / 2f
             val pill = RectPx(left, rowTop, left + width, rowTop + rowHeight)
             return CompactRow(
@@ -647,15 +664,16 @@ object IslandGeometry {
             )
         }
 
-        // With nothing beside it, the sensor keeps the same black around it as above and below.
-        val bare = max(IslandSizing.SENSOR_PAD_DP * d, (rowHeight - sensor.height) / 2f)
+        // With nothing beside it, the sensor keeps the same black around it as above and below,
+        // which is also what lets the round end of the pill run parallel to the lens.
+        val bare = max(IslandSizing.SENSOR_PAD_DP * d, (rowHeight - min(sensor.width, sensor.height)) / 2f)
 
         when (cutout.side) {
             CutoutSide.CENTER -> {
                 val room = min(sensor.left - margin, screenW - margin - sensor.right) - gap - endPad
                 if (room < minRegion) return underRow()
                 // Words cut down to a sliver beside a wide notch say less than a row of their own.
-                if (request.isWing && max(leadW, trailW) > room) return underRow()
+                if (request.isWing && room < min(max(leadW, trailW), WING_MIN_ROOM_DP * d)) return underRow()
                 val lead = min(leadW, room)
                 val trail = min(trailW, room)
                 val right = if (trail > 0f) sensor.right + gap + trail + endPad else sensor.right + bare
@@ -672,7 +690,8 @@ object IslandGeometry {
                 val left = max(span.left, sensor.left - sensorPad)
                 val leadLeft = sensor.right + gap
                 val available = screenW - margin - endPad - leadLeft - between
-                if (available < (if (trailW > 0f) 2f * floor else floor)) return underRow()
+                val needed = if (trailW > 0f) 2f * floor else floor
+                if (needed > available) return underRow()
                 val (lead, trail) = fit(leadW, trailW, available, floor)
                 val trailLeft = leadLeft + lead + between
                 val pill = RectPx(left, rowTop, trailLeft + trail + endPad, rowTop + rowHeight)
@@ -688,7 +707,8 @@ object IslandGeometry {
                 val right = min(span.right, sensor.right + sensorPad)
                 val trailRight = sensor.left - gap
                 val available = trailRight - between - endPad - margin
-                if (available < (if (trailW > 0f) 2f * floor else floor)) return underRow()
+                val needed = if (trailW > 0f) 2f * floor else floor
+                if (needed > available) return underRow()
                 val (lead, trail) = fit(leadW, trailW, available, floor)
                 val leadRight = trailRight - trail - between
                 val pill = RectPx(leadRight - lead - endPad, rowTop, right, rowTop + rowHeight)

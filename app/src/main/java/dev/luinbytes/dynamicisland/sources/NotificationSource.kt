@@ -459,6 +459,8 @@ object NotificationSource : IslandAdapter {
         }
         if (entry.lastShownAt != Long.MIN_VALUE && now - entry.lastShownAt < POP_UP_GAP_MS) return
         entry.lastShownAt = now
+        // The buttons on the pop up are pressed through these, so they are the ones just shown.
+        entry.parts = extracted.parts
         IslandAppRegistry.record(facts.packageName)
         shownCount++
 
@@ -467,10 +469,12 @@ object NotificationSource : IslandAdapter {
         val alertId = ALERT_PREFIX + key
         val lock = lockScreen
         val post = { image: Bitmap? ->
+            val glance = NotificationCards.popUp(facts, parts, label, image, lock)
             IslandStateEngine.postAlert(
                 IslandAlert(
                     id = alertId,
-                    content = NotificationCards.popUp(facts, parts, label, image, lock),
+                    content = glance,
+                    detail = NotificationCards.popUpDetail(glance, parts, lock),
                     durationMillis = MESSAGE_POP_UP_MS,
                     // The system has already buzzed for this notification.
                     haptic = IslandHaptic.NONE,
@@ -537,7 +541,8 @@ object NotificationSource : IslandAdapter {
     // region Taps
 
     override fun performAction(sourceId: String, actionId: String): Boolean {
-        val record = records[sourceId.removePrefix(SOURCE_PREFIX)] ?: return false
+        val key = sourceId.removePrefix(SOURCE_PREFIX)
+        val record = records[key] ?: return performPopUpAction(key, actionId)
         // Only a button that is on the card right now can be pressed.
         if (record.content.actions.none { it.id == actionId && it.enabled }) return false
         val context = service ?: appContext ?: return false
@@ -554,6 +559,22 @@ object NotificationSource : IslandAdapter {
             }
         }
         return IslandIntents.send(context, intent)
+    }
+
+    /** A button on a pop up that was pulled open. The pop up has done its job once it is pressed. */
+    private fun performPopUpAction(key: String, actionId: String): Boolean {
+        val popUp = popUps[key] ?: return false
+        val alertId = ALERT_PREFIX + key
+        // Only a button that is on the pop up right now can be pressed.
+        val shown = IslandStateEngine.snapshot.alert?.takeIf { it.id == alertId }?.detail ?: return false
+        if (shown.actions.none { it.id == actionId && it.enabled }) return false
+        val context = service ?: appContext ?: return false
+        val index = actionId.removePrefix(NotificationCards.ACTION_PREFIX).toIntOrNull() ?: return false
+        val action = popUp.parts.actions.getOrNull(index) ?: return false
+        if (needsUnlock(action) && isLocked(context)) return false
+        val sent = IslandIntents.send(context, action.actionIntent)
+        if (sent) IslandStateEngine.dismissAlert(alertId)
+        return sent
     }
 
     override fun open(sourceId: String): Boolean {

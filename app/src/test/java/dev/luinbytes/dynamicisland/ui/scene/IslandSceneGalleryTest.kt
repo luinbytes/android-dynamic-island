@@ -11,6 +11,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import dev.luinbytes.dynamicisland.core.IslandAccessory
+import dev.luinbytes.dynamicisland.core.IslandAlert
 import dev.luinbytes.dynamicisland.core.IslandPresentation
 import dev.luinbytes.dynamicisland.core.IslandProgress
 import dev.luinbytes.dynamicisland.core.IslandSettings
@@ -70,7 +71,9 @@ class IslandSceneGalleryTest {
         "dualHoles" to DevicePresets.dualHoles,
     )
 
-    private fun samples(): List<Shot> = SampleState.entries.map { Shot("a${it.ordinal}-${it.name.lowercase()}", IslandSamples.snapshot(it)) }
+    private fun samples(): List<Shot> = SampleState.entries.map {
+        Shot("a${it.ordinal.toString().padStart(2, '0')}-${it.name.lowercase()}", IslandSamples.snapshot(it), locked = it.locked)
+    }
 
     private fun extras(): List<Shot> {
         fun card(name: String, content: dev.luinbytes.dynamicisland.core.IslandContent, locked: Boolean = false) =
@@ -105,13 +108,26 @@ class IslandSceneGalleryTest {
             pill("c7-pill-paused", Cases.pausedTimer),
             pill("c8-pill-long-countdown", IslandSamples.timer().copy(accessory = IslandAccessory.Frozen("12:08:42"))),
             pill("c9-pill-spinner", IslandSamples.download().copy(accessory = IslandAccessory.Ring(IslandProgress.Indeterminate))),
-            Shot("d0-no-glow", IslandSamples.snapshot(SampleState.COMPACT_MEDIA), IslandSettings(accentGlow = false)),
+            Shot("d0-glow-pill", IslandSamples.snapshot(SampleState.COMPACT_MEDIA), IslandSettings(accentGlow = true)),
+            Shot("d1-glow-card", IslandSamples.snapshot(SampleState.EXPANDED_LIVE), IslandSettings(accentGlow = true)),
+            Shot("d2-neutral-colours", IslandSamples.snapshot(SampleState.ALERT_MESSAGE), IslandSettings(matchPhoneColours = false)),
+            card("d3-rich-notification", Cases.richNotification()),
+            card("d4-rich-locked", Cases.richNotification().copy(sensitive = true), locked = true),
+            card("d5-route", Cases.route()),
+            card("d6-ride-search", Cases.rideSearch()),
+            Shot("d7-alert-rich", Cases.snapshot(IslandPresentation.ALERT, emptyList(), alert = IslandAlert("case:rich", Cases.richNotification()))),
+            Shot("d8-alert-torch", Cases.snapshot(IslandPresentation.ALERT, emptyList(), alert = IslandAlert("case:torch", Cases.torch))),
             Shot("e0-large-text-media", IslandSamples.snapshot(SampleState.EXPANDED_MEDIA), fontScale = 1.5f),
             Shot("e1-large-text-timer", Cases.snapshot(IslandPresentation.EXPANDED, listOf(Cases.pausedTimer)), fontScale = 1.5f),
             Shot("e2-large-text-message", Cases.snapshot(IslandPresentation.EXPANDED, listOf(Cases.messageWithActions)), fontScale = 1.5f),
             Shot("e3-large-text-progress", Cases.snapshot(IslandPresentation.EXPANDED, listOf(Cases.downloadWithActions)), fontScale = 1.5f),
             Shot("e4-large-text-alert", Cases.snapshot(IslandPresentation.ALERT, emptyList(), alert = Cases.messageAlert), fontScale = 1.5f),
             Shot("e5-large-text-pill", IslandSamples.snapshot(SampleState.COMPACT_TIMER), fontScale = 1.5f),
+            Shot("e6-large-text-rich", Cases.snapshot(IslandPresentation.EXPANDED, listOf(Cases.richNotification())), fontScale = 1.5f),
+            Shot("e7-large-text-live", IslandSamples.snapshot(SampleState.EXPANDED_LIVE), fontScale = 1.5f),
+            Shot("e8-large-text-wing", IslandSamples.snapshot(SampleState.ALERT), fontScale = 1.5f),
+            Shot("e9-large-text-locked", IslandSamples.snapshot(SampleState.ALERT_LOCKED), locked = true, fontScale = 1.5f),
+            Shot("f0-small-text-message", IslandSamples.snapshot(SampleState.ALERT_MESSAGE), fontScale = 0.85f),
         )
     }
 

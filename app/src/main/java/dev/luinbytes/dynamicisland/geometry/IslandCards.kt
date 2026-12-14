@@ -8,6 +8,7 @@ import dev.luinbytes.dynamicisland.core.IslandIcon
 import dev.luinbytes.dynamicisland.core.IslandPresentation
 import dev.luinbytes.dynamicisland.core.IslandProgress
 import dev.luinbytes.dynamicisland.core.IslandTemplate
+import kotlin.math.ceil
 import kotlin.math.max
 import kotlin.math.roundToInt
 
@@ -101,6 +102,9 @@ object IslandCards {
     /** A status this short reads better beside the camera than on a line of its own. */
     private const val MAX_STATUS_VALUE_DP = 92f
 
+    /** The most lines of text a pop up shows once it has been pulled open. */
+    const val OPENED_TEXT_LINES = 4
+
     const val NEW_LABEL = "1 new"
     const val LOCKED_LABEL = "Locked"
 
@@ -120,7 +124,9 @@ object IslandCards {
 
     /**
      * @param content what is drawn, already redacted when [redacted]
-     * @param bodyWidthDp the width the rows get, which decides whether the text needs a second line
+     * @param bodyWidthDp the width the rows get, which decides how many lines the text needs
+     * @param opened true for a pop up the user pulled open, which gives its text up to
+     * [OPENED_TEXT_LINES] lines
      */
     fun plan(
         content: IslandContent,
@@ -128,6 +134,7 @@ object IslandCards {
         bodyWidthDp: Float,
         fontScale: Float = 1f,
         redacted: Boolean = false,
+        opened: Boolean = false,
     ): CardPlan {
         val icon = headerIcon(content)
         if (redacted) {
@@ -213,6 +220,7 @@ object IslandCards {
                     // A pop up is a glance; the card has room for a message to run on.
                     val allowed = when {
                         text == null -> 0
+                        opened -> OPENED_TEXT_LINES
                         longText != null -> 2
                         template == IslandTemplate.MESSAGE && mode == IslandPresentation.EXPANDED -> 2
                         else -> 1
@@ -272,12 +280,17 @@ object IslandCards {
     }
 
     /**
-     * One line, or two when the text clearly does not fit on one. In doubt it stays on one line:
-     * a few letters cut short are better than an empty line under the text.
+     * How many of the [allowed] lines the text needs. In doubt it takes fewer: a few letters cut
+     * short are better than an empty line under the text.
      */
     private fun linesOf(text: String, widthDp: Float, fontScale: Float, allowed: Int): Int {
         if (allowed <= 1) return allowed.coerceAtLeast(0)
-        if ('\n' in text) return 2
-        return if (IslandSizing.textWidthDp(text, IslandSizing.TEXT_SP, fontScale) > widthDp * 1.04f) 2 else 1
+        var lines = 0
+        for (paragraph in text.split('\n')) {
+            val width = IslandSizing.textWidthDp(paragraph, IslandSizing.TEXT_SP, fontScale)
+            lines += if (width > widthDp * 1.04f && widthDp > 0f) ceil(width / widthDp).toInt().coerceAtMost(allowed) else 1
+            if (lines >= allowed) return allowed
+        }
+        return lines
     }
 }

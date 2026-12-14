@@ -9,6 +9,7 @@ import dev.luinbytes.dynamicisland.core.IslandPlacement
 import dev.luinbytes.dynamicisland.core.IslandPresentation
 import dev.luinbytes.dynamicisland.core.IslandProgress
 import dev.luinbytes.dynamicisland.core.IslandTemplate
+import dev.luinbytes.dynamicisland.core.forDisplay
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -212,18 +213,105 @@ class CutoutClassificationTest {
         val timer = content(IslandTemplate.TIMER, IslandAccessory.Countdown(0L))
         val compact = IslandSizing.request(IslandPresentation.COMPACT, timer, bubbleCount = 0)
         assertEquals(IslandSizing.ICON_DP, compact.leadingDp, 0f)
-        assertEquals(46f, compact.trailingDp, 0f)
+        assertEquals(IslandSizing.accessoryWidthDp(timer.accessory), compact.trailingDp, 0f)
         assertEquals(0, compact.bubbleCount)
+        assertFalse(compact.isWing)
 
         val multiple = IslandSizing.request(IslandPresentation.MULTIPLE, timer, bubbleCount = 7)
         assertEquals("never more than two bubbles", 2, multiple.bubbleCount)
         assertEquals(0, IslandSizing.request(IslandPresentation.MULTIPLE, timer, bubbleCount = -3).bubbleCount)
 
-        assertEquals(84f, IslandSizing.request(IslandPresentation.EXPANDED, timer, 0).bodyHeightDp, 0f)
-        assertEquals(48f, IslandSizing.request(IslandPresentation.ALERT, timer, 0).bodyHeightDp, 0f)
-        assertEquals(58f, IslandSizing.request(IslandPresentation.ALERT, content(IslandTemplate.STATUS, subtitle = "More"), 0).bodyHeightDp, 0f)
+        // A timer card is one row of round buttons and the large clock, and nothing else.
+        val card = IslandSizing.request(IslandPresentation.EXPANDED, timer, 0)
+        assertEquals(IslandCards.TOUCH_ROW_DP, card.bodyHeightDp, 0f)
+        assertEquals("the touch slack of the buttons counts as padding", 8f, card.bottomPadDp, 0f)
+
         assertEquals(IslandPresentation.IDLE, IslandSizing.request(IslandPresentation.IDLE, null, 0).mode)
-        assertTrue(IslandSizing.request(IslandPresentation.EXPANDED, null, 0).bodyHeightDp > 0f)
+        assertTrue("a card with nothing to show never drops a body", IslandSizing.request(IslandPresentation.EXPANDED, null, 0).isWing)
+    }
+
+    @Test
+    fun oneLineAlertsWidenThePillAndLongerOnesDropACard() {
+        // A title and a short status: both fit beside the camera.
+        val oneLine = IslandSizing.request(IslandPresentation.ALERT, content(IslandTemplate.STATUS, subtitle = "On"), 0)
+        assertTrue(oneLine.isWing)
+        assertEquals(IslandSizing.wingLeadingDp("Title"), oneLine.leadingDp, 0f)
+        assertEquals(IslandSizing.accessoryWidthDp(IslandAccessory.Label("On")), oneLine.trailingDp, 0f)
+
+        // A title and its value.
+        val valued = IslandSizing.request(IslandPresentation.ALERT, content(IslandTemplate.STATUS, IslandAccessory.Label("54%")), 0)
+        assertTrue(valued.isWing)
+        assertTrue(valued.trailingDp > 0f)
+
+        // A second line that is a sentence needs a row of its own, exactly one line of text tall.
+        val twoLines = IslandSizing.request(
+            IslandPresentation.ALERT,
+            content(IslandTemplate.STATUS, subtitle = "Plug in soon to keep going"),
+            0,
+        )
+        assertFalse(twoLines.isWing)
+        assertEquals(IslandSizing.TEXT_LINE_SP, twoLines.bodyHeightDp, 0f)
+        assertEquals(IslandSizing.CARD_BOTTOM_PAD_DP, twoLines.bottomPadDp, 0f)
+
+        // Buttons always need a card.
+        val actions = IslandSizing.request(IslandPresentation.ALERT, content(IslandTemplate.STATUS, actions = true), 0)
+        assertFalse(actions.isWing)
+        assertEquals(IslandCards.TOUCH_ROW_DP, actions.bodyHeightDp, 0f)
+    }
+
+    @Test
+    fun lockedContentIsAlwaysAWing() {
+        val private = IslandContent(
+            template = IslandTemplate.MESSAGE,
+            icon = IslandIcon.Glyph(IslandGlyph.MESSAGE),
+            accent = 0,
+            title = "Priya",
+            subtitle = "A long private message that would need a card of its own to show",
+            appLabel = "Messages",
+            actions = listOf(IslandAction("reply", "Reply")),
+            sensitive = true,
+        )
+        for (mode in listOf(IslandPresentation.ALERT, IslandPresentation.EXPANDED)) {
+            val open = IslandCards.plan(private, mode, bodyWidthDp = 300f)
+            assertFalse(open.isWing)
+            val locked = IslandCards.plan(private.forDisplay(locked = true), mode, bodyWidthDp = 300f, redacted = true)
+            assertTrue("$mode", locked.isWing)
+            assertEquals("Messages", locked.label)
+            assertNull(locked.title)
+            assertNull(locked.text)
+            assertTrue(IslandSizing.request(mode, private.forDisplay(locked = true), 0, redacted = true).isWing)
+        }
+        val popUp = IslandCards.plan(private.forDisplay(locked = true), IslandPresentation.ALERT, 300f, redacted = true)
+        assertEquals(IslandAccessory.Label(IslandCards.NEW_LABEL), popUp.value)
+    }
+
+    @Test
+    fun nothingIsSaidTwiceInACard() {
+        // The value that is already the text moves to the header and the text line goes.
+        val torch = IslandCards.plan(
+            content(IslandTemplate.STATUS, IslandAccessory.Label("On"), subtitle = "On", actions = true),
+            IslandPresentation.EXPANDED,
+            bodyWidthDp = 300f,
+        )
+        assertEquals("Title", torch.label)
+        assertNull("the header already carries the title", torch.title)
+        assertNull("the header already carries the value", torch.text)
+        assertEquals(IslandAccessory.Label("On"), torch.value)
+        assertEquals(listOf(CardRowKind.ACTIONS), torch.rows.map { it.kind })
+
+        // A percentage the text spells out is not repeated beside the camera.
+        val download = IslandCards.plan(
+            content(
+                IslandTemplate.PROGRESS,
+                IslandAccessory.Ring(IslandProgress.Fraction(0.62f)),
+                progress = IslandProgress.Fraction(0.62f),
+                subtitle = "62% of 1.4 GB, about two minutes left",
+            ),
+            IslandPresentation.EXPANDED,
+            bodyWidthDp = 300f,
+        )
+        assertEquals(IslandAccessory.None, download.value)
+        assertEquals(listOf(CardRowKind.TEXT, CardRowKind.PROGRESS), download.rows.map { it.kind })
     }
 
     @Test
@@ -241,16 +329,28 @@ class CutoutClassificationTest {
             IslandAccessory.Waveform(true),
             IslandAccessory.Glyph(IslandGlyph.PLAY),
         )
-        for (accessory in accessories) {
-            val width = IslandSizing.accessoryWidthDp(accessory)
-            assertTrue("$accessory -> $width", width in 0f..72f)
-            if (accessory != IslandAccessory.None) assertTrue("$accessory -> $width", width >= 14f)
+        val widest = GeometryFixtures.requests.maxOf { it.trailingDp }
+        for (scale in listOf(0.85f, 1f, 1.15f, 2f)) {
+            for (accessory in accessories) {
+                val width = IslandSizing.accessoryWidthDp(accessory, scale)
+                assertTrue("$accessory -> $width", width in 0f..widest)
+                if (accessory != IslandAccessory.None) assertTrue("$accessory -> $width", width >= 14f)
+            }
         }
+        val tallest = GeometryFixtures.requests.maxOf { it.bodyHeightDp }
         for (template in IslandTemplate.values()) {
             for (actions in listOf(false, true)) {
                 for (progress in listOf(null, IslandProgress.Fraction(0.3f))) {
-                    val height = IslandSizing.bodyHeightDp(content(template, actions = actions, progress = progress))
-                    assertTrue("$template -> $height", height in 62f..152f)
+                    for (scale in listOf(1f, 2f)) {
+                        val sample = content(template, actions = actions, progress = progress, subtitle = "A line of text. ".repeat(12))
+                        val plan = IslandCards.plan(sample, IslandPresentation.EXPANDED, bodyWidthDp = 260f, fontScale = scale)
+                        assertTrue("$template -> ${plan.bodyHeightDp}", plan.bodyHeightDp in 0f..tallest)
+                        // Hugging: the body is exactly its rows and the gaps between them.
+                        assertEquals(plan.rows.sumOf { (it.heightDp + it.gapBeforeDp).toDouble() }.toFloat(), plan.bodyHeightDp, 0.01f)
+                        assertTrue(plan.rows.all { it.heightDp > 0f && it.gapBeforeDp in 0f..IslandSizing.ROW_GAP_DP })
+                        assertEquals(0f, plan.rows.firstOrNull()?.gapBeforeDp ?: 0f, 0f)
+                        assertTrue(plan.bottomPadDp in 0f..IslandSizing.CARD_BOTTOM_PAD_DP)
+                    }
                 }
             }
         }

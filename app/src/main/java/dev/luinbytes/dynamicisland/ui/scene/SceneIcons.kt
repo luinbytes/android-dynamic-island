@@ -8,7 +8,6 @@ import android.graphics.drawable.Icon
 import android.os.Build
 import android.util.LruCache
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
@@ -19,7 +18,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
@@ -79,39 +77,6 @@ internal fun IslandIconView(icon: IslandIcon, accent: Color, size: Dp, modifier:
                 // Still loading: hold the space so nothing shifts when the icon arrives.
                 else -> Box(modifier.size(size))
             }
-        }
-    }
-}
-
-/**
- * The icon as a self-contained tile for cards: photos fill the tile, glyphs and monochrome icons
- * sit on a soft wash of the accent, and full-colour app icons are shown as they are.
- */
-@Composable
-internal fun IconTile(
-    icon: IslandIcon,
-    accent: Color,
-    size: Dp,
-    modifier: Modifier = Modifier,
-    circular: Boolean = false,
-    corner: Dp = size * 0.24f,
-) {
-    val shape: Shape = if (circular || (icon is IslandIcon.Image && icon.circular)) {
-        CircleShape
-    } else {
-        RoundedCornerShape(corner)
-    }
-    val monochrome = icon is IslandIcon.Glyph || (icon is IslandIcon.Platform && icon.tintable)
-    when {
-        icon is IslandIcon.Image -> BitmapImage(icon.bitmap, size, shape, accent, modifier)
-        monochrome -> Box(
-            modifier = modifier.size(size).background(accent.copy(alpha = 0.18f), shape),
-            contentAlignment = Alignment.Center,
-        ) {
-            IslandIconView(icon, accent, size * 0.56f)
-        }
-        else -> Box(modifier.size(size).clip(shape), contentAlignment = Alignment.Center) {
-            IslandIconView(icon, accent, size)
         }
     }
 }

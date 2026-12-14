@@ -47,8 +47,13 @@ internal fun undrawnActivities(snapshot: IslandSnapshot, placedBubbles: Int): In
     snapshot.queuedCount + (snapshot.bubbleIds.size - placedBubbles.coerceAtLeast(0)).coerceAtLeast(0)
 
 /** The plan the layout was sized for: same content, same width, same text scale. */
-private fun planFor(content: IslandContent, redacted: Boolean, mode: IslandPresentation, layout: IslandLayout): CardPlan =
-    IslandCards.plan(content, mode, layout.body.width / layout.density, layout.fontScale, redacted)
+private fun planFor(
+    content: IslandContent,
+    redacted: Boolean,
+    mode: IslandPresentation,
+    layout: IslandLayout,
+    opened: Boolean = false,
+): CardPlan = IslandCards.plan(content, mode, layout.body.width / layout.density, layout.fontScale, redacted, opened)
 
 internal fun resolveStage(snapshot: IslandSnapshot, target: IslandLayout, locked: Boolean): Stage? {
     if (!target.visible || target.pill.isEmpty) return null
@@ -56,8 +61,9 @@ internal fun resolveStage(snapshot: IslandSnapshot, target: IslandLayout, locked
         IslandPresentation.IDLE -> null
 
         IslandPresentation.ALERT -> snapshot.alert?.let { alert ->
-            val content = alert.content.forDisplay(locked)
-            val redacted = locked && alert.content.sensitive
+            val shown = snapshot.alertContent ?: alert.content
+            val content = shown.forDisplay(locked)
+            val redacted = locked && shown.sensitive
             Stage(
                 family = StageFamily.ALERT,
                 id = alert.id,
@@ -65,7 +71,7 @@ internal fun resolveStage(snapshot: IslandSnapshot, target: IslandLayout, locked
                 content = content,
                 redacted = redacted,
                 layout = target,
-                plan = planFor(content, redacted, snapshot.presentation, target),
+                plan = planFor(content, redacted, snapshot.presentation, target, snapshot.alertOpened),
             )
         }
 

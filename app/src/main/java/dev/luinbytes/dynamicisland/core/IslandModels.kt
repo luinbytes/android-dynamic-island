@@ -337,6 +337,11 @@ data class IslandAlert(
     val haptic: IslandHaptic = IslandHaptic.LIGHT,
     /** When set, tapping the alert opens this source through its owner. */
     val sourceId: String? = null,
+    /**
+     * What the pop up shows once it is pulled open: the same event with its full text and its
+     * buttons. Null when there is nothing more to show than [content], so a pull leads nowhere.
+     */
+    val detail: IslandContent? = null,
 )
 
 /**
@@ -358,8 +363,18 @@ data class IslandSnapshot(
     val queuedCount: Int,
     /** Live sources the user swiped away. They come back by themselves; see [IslandStateEngine.setHidden]. */
     val hiddenIds: Set<String> = emptySet(),
+    /** True once the user pulled [alert] open. It then shows [IslandAlert.detail]. */
+    val alertOpened: Boolean = false,
 ) {
     val selected: IslandSource? get() = selectedId?.let(sourcesById::get)
+
+    /** What the pop up is showing right now, or null when there is none. */
+    val alertContent: IslandContent?
+        get() = alert?.let { shown -> shown.detail?.takeIf { alertOpened } ?: shown.content }
+
+    /** True when [id] names an activity that may take a slot, hidden by the user or not. */
+    fun isRunning(id: String): Boolean =
+        sourcesById[id]?.lifecycle.let { it == IslandLifecycle.ACTIVE || it == IslandLifecycle.STALE }
 
     /** The detached activities next to the pill, in slot order. */
     val bubbleIds: List<String> get() = visibleIds.drop(1)
@@ -368,9 +383,51 @@ data class IslandSnapshot(
 
     /** True when nothing shows only because the user hid it, so a pull on the camera would bring it back. */
     val idleBecauseHidden: Boolean
-        get() = presentation == IslandPresentation.IDLE && hiddenIds.any { id ->
-            sourcesById[id]?.lifecycle.let { it == IslandLifecycle.ACTIVE || it == IslandLifecycle.STALE }
+        get() = presentation == IslandPresentation.IDLE && hiddenIds.any(::isRunning)
+
+    /**
+     * The snapshot a pull down, or a touch and hold, leads to, or null when it leads nowhere. It
+     * mirrors what [IslandInteractor] does with that gesture, so the renderer can draw where the
+     * finger is heading before anything has changed.
+     *
+     * A pill opens its card. A pop up opens the card of the activity behind it; a pop up with
+     * no activity opens in place to its [IslandAlert.detail], unless the device is [locked] and
+     * the text is private.
+     */
+    fun pulledOpen(locked: Boolean): IslandSnapshot? = when (presentation) {
+        IslandPresentation.COMPACT, IslandPresentation.MULTIPLE ->
+            selectedId?.let { copy(presentation = IslandPresentation.EXPANDED, expandedSourceId = it) }
+
+        IslandPresentation.ALERT -> alert?.let { shown ->
+            val activity = shown.sourceId?.takeIf(::isRunning)
+            when {
+                activity != null -> copy(
+                    presentation = IslandPresentation.EXPANDED,
+                    alert = null,
+                    alertOpened = false,
+                    selectedId = activity,
+                    selectionOrigin = IslandSelectionOrigin.USER,
+                    expandedSourceId = activity,
+                    visibleIds = (listOf(activity) + visibleIds.filterNot { it == activity })
+                        .take(IslandStateEngine.MAX_VISIBLE_SOURCES),
+                    hiddenIds = hiddenIds - activity,
+                )
+                alertOpened || shown.detail == null || (locked && shown.content.sensitive) -> null
+                else -> copy(alertOpened = true)
+            }
         }
+
+        IslandPresentation.EXPANDED, IslandPresentation.IDLE -> null
+    }
+
+    /** The snapshot a swipe up on an open card leads to, or null when a swipe up takes the Island away. */
+    fun pushedClosed(): IslandSnapshot? = when (presentation) {
+        IslandPresentation.EXPANDED -> copy(
+            presentation = if (visibleIds.size > 1) IslandPresentation.MULTIPLE else IslandPresentation.COMPACT,
+            expandedSourceId = null,
+        )
+        else -> null
+    }
 }
 
 /** Routes taps and control presses back to the adapter that published a source. */

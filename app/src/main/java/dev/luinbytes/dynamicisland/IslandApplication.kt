@@ -61,8 +61,12 @@ object IslandRuntime {
     /** The card that is open and on screen. Null while a pop up covers it. */
     private var expandedId: String? = null
 
-    /** True while a finger is down on the Island; the open card never closes under it. */
-    private var touching = false
+    /** Whether [shownAlert] has been pulled open, which is when it stays as long as a card does. */
+    private var shownAlertOpened = false
+
+    /** True while a finger is down on the Island; nothing closes or times out under it. */
+    var touching = false
+        private set
     private val expireAlert = Runnable { shownAlert?.let { IslandStateEngine.dismissAlert(it.id) } }
     private val autoCollapse = Runnable { IslandStateEngine.collapse() }
 
@@ -118,7 +122,9 @@ object IslandRuntime {
     }
 
     fun performAction(sourceId: String, actionId: String): Boolean {
-        if (sourceId !in IslandStateEngine.snapshot.sourcesById) return false
+        val snapshot = IslandStateEngine.snapshot
+        // A pop up that was pulled open has buttons too, and nothing but its owner knows it.
+        if (sourceId !in snapshot.sourcesById && snapshot.alert?.sourceId != sourceId) return false
         return guarded { ownerOf(sourceId)?.performAction(sourceId, actionId) } == true
     }
 
@@ -164,6 +170,8 @@ object IslandRuntime {
         val wasOn = screenOn
         screenOn = !screenOff && power?.isInteractive != false
         deviceLocked = keyguard?.isKeyguardLocked == true
+        // A screen that went dark took the finger with it, whether or not its lift was seen.
+        if (!screenOn) noteTouch(false)
         if (!screenOn || deviceLocked) IslandStateEngine.collapse()
         if (screenOn) {
             dropStaleAlerts()
@@ -223,13 +231,24 @@ object IslandRuntime {
     }
 
     /**
-     * A finger went down on the Island ([down] true) or the last one lifted. The countdown is
-     * held while a finger is down, so a card never closes in the middle of a drag or a long
-     * press, and starts again from the top on release.
+     * A finger went down on the Island ([down] true) or the last one lifted. Every countdown is
+     * held while a finger is down, so a card never closes and a pop up never leaves in the middle
+     * of a drag or a long press, and the engine swaps nothing under it. On release the card's
+     * countdown starts again from the top and the pop up gets at least [ALERT_GRACE_MS] more.
      */
     fun noteTouch(down: Boolean) {
+        if (touching == down) return
         touching = down
-        if (down) handler.removeCallbacks(autoCollapse) else noteInteraction()
+        if (down) {
+            handler.removeCallbacks(autoCollapse)
+            handler.removeCallbacks(expireAlert)
+        }
+        // Lifting publishes whatever waited, and with it the timers for what shows now.
+        IslandStateEngine.setHeld(down)
+        if (!down) {
+            noteInteraction()
+            if (shownAlert != null) scheduleAlertExpiry(ALERT_GRACE_MS)
+        }
     }
 
     private fun onSnapshot(snapshot: IslandSnapshot) {
@@ -238,13 +257,18 @@ object IslandRuntime {
         val now = SystemClock.elapsedRealtime()
         alertPostedAt.keys.retainAll { known -> pending.any { it === known } }
         pending.forEach { if (it !in alertPostedAt) alertPostedAt[it] = now }
-        if (alert !== shownAlert) {
-            handler.removeCallbacks(expireAlert)
+        val opened = snapshot.alertOpened
+        if (alert !== shownAlert || opened != shownAlertOpened) {
+            val arrived = alert !== shownAlert
             shownAlert = alert
+            shownAlertOpened = opened
+            handler.removeCallbacks(expireAlert)
             if (alert != null) {
-                alertDeadline = now + alert.durationMillis
-                handler.postDelayed(expireAlert, alert.durationMillis)
-                announce(alert)
+                // Pulled open, a pop up is something being read: it stays as long as a card would.
+                val stay = if (opened) IslandSettingsStore.settings.autoCollapseSeconds * 1_000L else alert.durationMillis
+                alertDeadline = if (stay > 0L) now + stay else Long.MAX_VALUE
+                scheduleAlertExpiry()
+                if (arrived) announce(alert)
             }
         }
         // A pop up covers an open card without closing it. The countdown stops while the card
@@ -270,6 +294,15 @@ object IslandRuntime {
         ) {
             haptic(alert.haptic, asAlarm = true)
         }
+    }
+
+    /** Lets the pop up leave at its deadline, or [atLeast] from now when that is later. Never under a finger. */
+    private fun scheduleAlertExpiry(atLeast: Long = 0L) {
+        handler.removeCallbacks(expireAlert)
+        if (touching || alertDeadline == Long.MAX_VALUE) return
+        val now = SystemClock.elapsedRealtime()
+        alertDeadline = maxOf(alertDeadline, now + atLeast)
+        handler.postDelayed(expireAlert, alertDeadline - now)
     }
 
     private fun scheduleAutoCollapse() {
@@ -332,6 +365,9 @@ object IslandRuntime {
 
     /** Pop ups from [TimerSource] for a timer that has just finished start with this. */
     private const val TIMER_FINISHED_PREFIX = "timer-finished:"
+
+    /** How long a pop up stays, at the least, after a finger has let go of it. */
+    private const val ALERT_GRACE_MS = 1_500L
 
     /** Longer than a full queue of pop ups takes to play; one that has waited this long slept through its turn. */
     private const val STALE_ALERT_MS = 30_000L

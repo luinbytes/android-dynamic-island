@@ -47,6 +47,9 @@ object IslandSizing {
     const val HEADER_GAP_DP = 8f
     const val HEADER_ICON_DP = 16f
 
+    /** Room for the header icon and a name such as "Messages" beside the sensor. */
+    const val HEADER_LABEL_DP = 84f
+
     /** The header row of a card whose sensor leaves no room beside it. */
     const val HANGING_HEADER_DP = 24f
     const val IDLE_MIN_WIDTH_DP = 86f
@@ -162,6 +165,7 @@ object IslandSizing {
      * @param content what is drawn, already redacted when [redacted]
      * @param bodyWidthDp the width a card's content gets on this display, which decides how its
      * text wraps. See [IslandGeometry.cardBodyWidthDp].
+     * @param opened true for a pop up the user pulled open. See [IslandCards.plan].
      */
     fun request(
         mode: IslandPresentation,
@@ -171,6 +175,7 @@ object IslandSizing {
         fontScale: Float = 1f,
         redacted: Boolean = false,
         nowElapsedRealtime: Long? = null,
+        opened: Boolean = false,
     ): LayoutRequest = when (mode) {
         IslandPresentation.IDLE -> LayoutRequest(mode)
         IslandPresentation.COMPACT, IslandPresentation.MULTIPLE -> LayoutRequest(
@@ -180,7 +185,7 @@ object IslandSizing {
             bubbleCount = bubbleCount.coerceIn(0, 2),
         )
         IslandPresentation.EXPANDED, IslandPresentation.ALERT -> {
-            val plan = content?.let { IslandCards.plan(it, mode, bodyWidthDp, fontScale, redacted) }
+            val plan = content?.let { IslandCards.plan(it, mode, bodyWidthDp, fontScale, redacted, opened) }
             when {
                 plan == null -> LayoutRequest(mode)
                 // Nothing to put under the camera row: the pill just widens.

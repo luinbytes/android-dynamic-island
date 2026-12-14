@@ -33,13 +33,16 @@ import dev.luinbytes.dynamicisland.core.IslandAccessory
 import dev.luinbytes.dynamicisland.core.IslandAction
 import dev.luinbytes.dynamicisland.core.IslandActionRole
 import dev.luinbytes.dynamicisland.core.IslandAlert
+import dev.luinbytes.dynamicisland.core.IslandChronometer
 import dev.luinbytes.dynamicisland.core.IslandContent
+import dev.luinbytes.dynamicisland.core.IslandDetails
 import dev.luinbytes.dynamicisland.core.IslandGlyph
 import dev.luinbytes.dynamicisland.core.IslandIcon
 import dev.luinbytes.dynamicisland.core.IslandLifecycle
 import dev.luinbytes.dynamicisland.core.IslandPalette
 import dev.luinbytes.dynamicisland.core.IslandPresentation
 import dev.luinbytes.dynamicisland.core.IslandProgress
+import dev.luinbytes.dynamicisland.core.IslandSegmentedProgress
 import dev.luinbytes.dynamicisland.core.IslandSelectionOrigin
 import dev.luinbytes.dynamicisland.core.IslandSettings
 import dev.luinbytes.dynamicisland.core.IslandSnapshot
@@ -101,8 +104,10 @@ internal fun SceneFrame(
     fontScale: Float = 1f,
     onSettled: (IslandLayout) -> Unit = {},
 ) = CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale)) {
-    val target = IslandLayouts.target(snapshot, display, settings)
-    val home = IslandLayouts.home(display, settings)
+    // The display reports the text scale, as the probe does on a phone, so the layout is sized for it.
+    val scaled = display.copy(fontScale = fontScale)
+    val target = IslandLayouts.target(snapshot, scaled, settings, locked)
+    val home = IslandLayouts.home(scaled, settings)
     Box(
         Modifier
             .size(display.widthPx.dp, topAreaHeight(display).dp)
@@ -222,6 +227,65 @@ internal object Cases {
         progress = null,
         accessory = IslandAccessory.Waveform(animating = false),
     )
+    /** Everything a notification can bring at once: sender, picture, long text, a bar and three buttons. */
+    fun richNotification() = IslandContent(
+        template = IslandTemplate.MESSAGE,
+        icon = IslandIcon.Image(picture(0xFFB06AB3.toInt(), 0xFF4568DC.toInt()), circular = true),
+        accent = IslandPalette.FOCUS,
+        title = "Design review",
+        subtitle = "Lena shared a file",
+        appLabel = "Workspace",
+        actions = listOf(
+            IslandAction("open", "Open", role = IslandActionRole.PRIMARY),
+            IslandAction("reply", "Reply"),
+            IslandAction("mute", "Mute"),
+        ),
+        details = IslandDetails(
+            appIcon = IslandIcon.Glyph(IslandGlyph.MESSAGE),
+            headerText = "lena@studio.example",
+            longText = "Lena shared a file with you and left three comments on the second page of the layout draft for tomorrow",
+            largeIcon = picture(0xFFF7971E.toInt(), 0xFFFFD200.toInt()),
+        ),
+    )
+
+    /** A route with traffic: every stretch keeps its colour and only the thumb shows the position. */
+    fun route() = IslandSamples.delivery().copy(
+        title = "Home in 24 min",
+        subtitle = "Heavy traffic on the ring road",
+        appLabel = "Maps",
+        accent = IslandPalette.NAVIGATION,
+        accessory = IslandAccessory.Label("18:42"),
+        details = IslandDetails(
+            segmentedProgress = IslandSegmentedProgress(
+                segments = listOf(
+                    IslandSegmentedProgress.Segment(40, IslandPalette.NAVIGATION),
+                    IslandSegmentedProgress.Segment(15, IslandPalette.WARNING),
+                    IslandSegmentedProgress.Segment(20, IslandPalette.DANGER),
+                    IslandSegmentedProgress.Segment(25, IslandPalette.NAVIGATION),
+                ),
+                progress = 33,
+                styledByProgress = false,
+                startIcon = picture(0xFF30D158.toInt(), 0xFF30D158.toInt()),
+                endIcon = picture(0xFFFF453A.toInt(), 0xFFFF453A.toInt()),
+            ),
+        ),
+    )
+
+    /** A live update with a clock of its own and a bar whose amount is not known. */
+    fun rideSearch(now: Long = android.os.SystemClock.elapsedRealtime()) = IslandSamples.delivery().copy(
+        title = "Finding your driver",
+        subtitle = null,
+        appLabel = "Ride",
+        accessory = IslandAccessory.None,
+        details = IslandDetails(
+            chronometer = IslandChronometer(now - 75_000L),
+            segmentedProgress = IslandSegmentedProgress(
+                segments = listOf(IslandSegmentedProgress.Segment(100, IslandPalette.INFO)),
+                indeterminate = true,
+            ),
+        ),
+    )
+
     val messageAlert = IslandAlert("case:alert", message.copy(sensitive = false, accessory = IslandAccessory.None))
     val pausedTimer = IslandSamples.timer().copy(
         accessory = IslandAccessory.Frozen("1:08:42"),

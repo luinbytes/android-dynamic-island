@@ -67,7 +67,7 @@ fun LookScreen(onOpenSetup: () -> Unit) {
 
     val preview: @Composable (Modifier) -> Unit = { modifier ->
         Column(modifier) {
-            PhonePreview(display, snapshot, settings, Modifier.gutter())
+            PhonePreview(display, snapshot, settings, Modifier.gutter(), locked = sample.locked)
             SampleStrip(sample, onSelect = { sample = it })
         }
     }
@@ -261,8 +261,8 @@ private fun LazyListScope.controls(
         Segmented(TapOptions, settings.tapAction, { choice -> update { it.copy(tapAction = choice) } }, Modifier.gutter())
         Text(
             when (settings.tapAction) {
-                IslandTapAction.EXPAND -> "Touch and hold opens the app instead."
-                IslandTapAction.OPEN_APP -> "Touch and hold expands it instead."
+                IslandTapAction.EXPAND -> "Pulling it down or holding it expands it too. Tap the open card to open the app."
+                IslandTapAction.OPEN_APP -> "Pull it down or hold it to expand it instead."
             },
             style = Type.Small,
             color = Ink.Muted,
