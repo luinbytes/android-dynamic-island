@@ -108,10 +108,11 @@ object IslandRuntime {
         return guarded { ownerOf(sourceId)?.performAction(sourceId, actionId) } == true
     }
 
-    fun open(sourceId: String): Boolean {
-        if (sourceId !in IslandStateEngine.snapshot.sourcesById) return false
-        return guarded { ownerOf(sourceId)?.open(sourceId) } == true
-    }
+    /**
+     * Opens a source's destination. The owner validates the ID itself, because an alert can point
+     * at something that is not an activity, such as the notification behind a pop up.
+     */
+    fun open(sourceId: String): Boolean = guarded { ownerOf(sourceId)?.open(sourceId) } == true
 
     fun seek(sourceId: String, positionMs: Long): Boolean {
         if (sourceId !in IslandStateEngine.snapshot.sourcesById) return false
