@@ -6,7 +6,6 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
-import android.media.AudioAttributes
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -33,7 +32,7 @@ import dev.luinbytes.dynamicisland.overlay.IslandOverlay
 import dev.luinbytes.dynamicisland.sources.DeviceSource
 import dev.luinbytes.dynamicisland.sources.MediaSource
 import dev.luinbytes.dynamicisland.sources.NotificationSource
-import dev.luinbytes.dynamicisland.sources.TimerSource
+import dev.luinbytes.dynamicisland.sources.TestActivitySource
 import java.util.IdentityHashMap
 
 class IslandApplication : Application() {
@@ -83,8 +82,11 @@ object IslandRuntime {
     lateinit var appContext: Context
         private set
 
-    /** In start order. Timers first, so the app's own source is ready before anything observed. */
-    val adapters: List<IslandAdapter> = listOf(TimerSource, MediaSource, DeviceSource, NotificationSource)
+    /**
+     * In start order. Island starts nothing of its own: everything shown is observed from the
+     * phone or from other apps. [TestActivitySource] is only the "Show a test activity" button.
+     */
+    val adapters: List<IslandAdapter> = listOf(MediaSource, DeviceSource, NotificationSource, TestActivitySource)
 
     var listenerConnected by mutableStateOf(false)
         private set
@@ -106,6 +108,7 @@ object IslandRuntime {
         IslandSettingsStore.initialize(appContext)
         IslandLog.log("settings", "loaded ${IslandLog.describe(IslandSettingsStore.settings)}")
         IslandAppRegistry.initialize(appContext)
+        guarded { RemovedTimers.cleanUp(appContext) }
 
         appContext.registerReceiver(
             screenReceiver,
@@ -229,28 +232,6 @@ object IslandRuntime {
 
     // endregion
 
-    // region Timer entry points used by the broadcast receivers
-
-    fun reconcileTimerAlarms() = TimerSource.reconcileAlarms()
-
-    fun onTimerAlarm(context: Context, timerId: String) {
-        IslandLog.log("timer", "alarm fired for timer:$timerId")
-        TimerSource.onAlarm(context, timerId)
-        // An exact alarm is one of the few moments Android lets a background app start a
-        // foreground service, so use it to bring the keep-alive service back if it was lost.
-        IslandKeepAliveService.sync(appContext)
-    }
-
-    internal fun onTimerNotificationAction(
-        @Suppress("UNUSED_PARAMETER") context: Context,
-        timerId: String,
-        action: TimerNotificationAction,
-        expectedState: TimerState,
-        expectedGeneration: Long,
-    ): Boolean = TimerSource.onNotificationAction(timerId, action, expectedState, expectedGeneration)
-
-    // endregion
-
     // region Alerts, auto-collapse and haptics
 
     /** Any gesture on the Island restarts the auto-collapse countdown. */
@@ -330,22 +311,12 @@ object IslandRuntime {
         }
     }
 
-    /**
-     * The haptic that goes with a pop up, only when the pop up can actually be seen. A finished
-     * timer is the exception: when neither the Island nor its own notification can announce it,
-     * the buzz is the only signal left.
-     */
+    /** The haptic that goes with a pop up, only when the pop up can actually be seen. */
     private fun announce(alert: IslandAlert) {
         if (alert.haptic == IslandHaptic.NONE) return
         val visible = IslandOverlay.wouldShow()
         IslandLog.log("alert", "announce ${IslandLog.ref(alert.id)} haptic=${alert.haptic} wouldShow=$visible")
-        if (visible) {
-            haptic(alert.haptic)
-        } else if (alert.id.startsWith(TIMER_FINISHED_PREFIX) &&
-            guarded { TimerAlarmScheduler.completionNotificationSounds(appContext) } != true
-        ) {
-            haptic(alert.haptic, asAlarm = true)
-        }
+        if (visible) haptic(alert.haptic)
     }
 
     /** Lets the pop up leave at its deadline, or [atLeast] from now when that is later. Never under a finger. */
@@ -374,11 +345,8 @@ object IslandRuntime {
         IslandOverlay.sync()
     }
 
-    /**
-     * [asAlarm] marks the vibration as an alarm, which Android still plays when the app is in
-     * the background with the screen off. Everything else is ordinary touch feedback.
-     */
-    fun haptic(kind: IslandHaptic, asAlarm: Boolean = false) {
+    /** Ordinary touch feedback. Best effort: a phone without a vibrator stays quiet. */
+    fun haptic(kind: IslandHaptic) {
         if (kind == IslandHaptic.NONE || !IslandSettingsStore.settings.haptics) return
         try {
             val vibrator = appContext.getSystemService(Vibrator::class.java) ?: return
@@ -398,27 +366,13 @@ object IslandRuntime {
                     else -> VibrationEffect.createWaveform(longArrayOf(0L, 24L, 90L, 24L), -1)
                 }
             }
-            if (asAlarm) {
-                @Suppress("DEPRECATION")
-                vibrator.vibrate(
-                    effect,
-                    AudioAttributes.Builder()
-                        .setUsage(AudioAttributes.USAGE_ALARM)
-                        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                        .build(),
-                )
-            } else {
-                vibrator.vibrate(effect)
-            }
+            vibrator.vibrate(effect)
         } catch (_: RuntimeException) {
             // Haptics are best effort.
         }
     }
 
     // endregion
-
-    /** Pop ups from [TimerSource] for a timer that has just finished start with this. */
-    private const val TIMER_FINISHED_PREFIX = "timer-finished:"
 
     /** How long a pop up stays, at the least, after a finger has let go of it. */
     private const val ALERT_GRACE_MS = 1_500L

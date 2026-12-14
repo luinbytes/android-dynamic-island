@@ -169,17 +169,6 @@ fun ActivitiesScreen() {
             )
         }
 
-        item(key = "timers") {
-            SectionTitle("Timers")
-            SwitchRow(
-                "Timer sound",
-                settings.timerSound,
-                { on -> update { it.copy(timerSound = on) } },
-                description = "Island's own chime when a timer finishes. With timer alerts on, the sound comes from " +
-                    "the Timer finished notification instead, and Android's notification settings control it.",
-            )
-        }
-
         val loaded = apps
         item(key = "apps-title") {
             SectionTitle(

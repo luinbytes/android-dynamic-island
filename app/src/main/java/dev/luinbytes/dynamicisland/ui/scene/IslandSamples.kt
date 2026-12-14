@@ -49,7 +49,8 @@ enum class SampleState(val label: String, /** Shown as on a locked phone, with p
 
 /**
  * Sample snapshots for the appearance preview, where the user tunes the Island without having to
- * start real music or a real call. Never published to the engine.
+ * start real music or a real call. Never published to the engine, apart from the two things the
+ * "Try it" buttons on the home screen show: [testPopUp] and [testActivity].
  */
 object IslandSamples {
     /**
@@ -69,12 +70,37 @@ object IslandSamples {
         haptic = IslandHaptic.LIGHT,
     )
 
+    /** How long the test activity lasts before it ends itself. */
+    const val TEST_ACTIVITY_MS = 60_000L
+
+    /**
+     * The activity the "Show a test activity" button on the home screen starts: a ring that runs
+     * for a minute, with one button that ends it. It lives here for the same reason as [testPopUp].
+     */
+    fun testActivity(now: Long = SystemClock.elapsedRealtime()): IslandContent {
+        val progress = IslandProgress.Timed(now, now + TEST_ACTIVITY_MS)
+        return IslandContent(
+            template = IslandTemplate.PROGRESS,
+            icon = IslandIcon.Glyph(IslandGlyph.BELL),
+            accent = IslandPalette.INFO,
+            title = "Test activity",
+            subtitle = "Ends by itself in a minute",
+            appLabel = "Island",
+            accessory = IslandAccessory.Ring(progress),
+            progress = progress,
+            actions = listOf(IslandAction("end", "End", IslandGlyph.CLOSE)),
+            canOpen = true,
+        )
+    }
+
+    /** A countdown as a clock app runs it. Island has no timers of its own; it shows the ones other apps post. */
     fun timer(now: Long = SystemClock.elapsedRealtime()) = IslandContent(
         template = IslandTemplate.TIMER,
         icon = IslandIcon.Glyph(IslandGlyph.TIMER),
         accent = IslandPalette.TIMER,
         title = "Pasta",
         subtitle = "Running",
+        appLabel = "Clock",
         accessory = IslandAccessory.Countdown(now + 8 * 60_000L + 42_000L),
         progress = IslandProgress.Timed(now - 96_000L, now + 8 * 60_000L + 42_000L),
         actions = listOf(

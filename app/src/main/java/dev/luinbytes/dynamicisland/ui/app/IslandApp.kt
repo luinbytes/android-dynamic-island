@@ -40,7 +40,6 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -94,7 +93,7 @@ fun rememberThisDisplay(): DisplaySpec {
 }
 
 @Composable
-fun IslandApp(timerLink: String?, onTimerLinkShown: () -> Unit) {
+fun IslandApp() {
     IslandTheme {
         val context = LocalContext.current
         val snackbar = remember { SnackbarHostState() }
@@ -130,7 +129,7 @@ fun IslandApp(timerLink: String?, onTimerLinkShown: () -> Unit) {
                 if (onboarding) {
                     Onboarding()
                 } else {
-                    MainScreens(timerLink, onTimerLinkShown)
+                    MainScreens()
                 }
                 SnackbarHost(
                     hostState = snackbar,
@@ -152,10 +151,9 @@ fun IslandApp(timerLink: String?, onTimerLinkShown: () -> Unit) {
 }
 
 @Composable
-private fun MainScreens(timerLink: String?, onTimerLinkShown: () -> Unit) {
+private fun MainScreens() {
     var tab by rememberSaveable { mutableStateOf(Tab.HOME) }
     val stateHolder = rememberSaveableStateHolder()
-    LaunchedEffect(timerLink) { if (timerLink != null) tab = Tab.HOME }
     BackHandler(enabled = tab != Tab.HOME) { tab = Tab.HOME }
 
     Box(Modifier.fillMaxSize()) {
@@ -166,7 +164,7 @@ private fun MainScreens(timerLink: String?, onTimerLinkShown: () -> Unit) {
         ) { current ->
             stateHolder.SaveableStateProvider(current.name) {
                 when (current) {
-                    Tab.HOME -> HomeScreen(timerLink, onTimerLinkShown)
+                    Tab.HOME -> HomeScreen()
                     Tab.ACTIVITIES -> ActivitiesScreen()
                     Tab.LOOK -> LookScreen(onOpenSetup = { tab = Tab.SETUP })
                     Tab.SETUP -> SetupScreen()

@@ -92,7 +92,6 @@ data class IslandSettings(
     val ringerAlerts: Boolean = true,
     val audioDeviceAlerts: Boolean = true,
     val focusAlerts: Boolean = true,
-    val timerSound: Boolean = true,
     /** Apps that may never appear in the Island. */
     val blockedPackages: Set<String> = emptySet(),
     /** Apps whose every ongoing notification is shown, beyond the automatic rules. */
@@ -205,7 +204,6 @@ object IslandSettingsStore {
             ringerAlerts = p.getBoolean(Keys.RINGER, d.ringerAlerts),
             audioDeviceAlerts = p.getBoolean(Keys.AUDIO_DEVICES, d.audioDeviceAlerts),
             focusAlerts = p.getBoolean(Keys.FOCUS, d.focusAlerts),
-            timerSound = p.getBoolean(Keys.TIMER_SOUND, d.timerSound),
             blockedPackages = p.getStringSet(Keys.BLOCKED, emptySet())?.toSet().orEmpty(),
             alwaysShowPackages = p.getStringSet(Keys.ALWAYS_SHOW, emptySet())?.toSet().orEmpty(),
         ).sanitized()
@@ -246,7 +244,6 @@ object IslandSettingsStore {
             .putBoolean(Keys.RINGER, s.ringerAlerts)
             .putBoolean(Keys.AUDIO_DEVICES, s.audioDeviceAlerts)
             .putBoolean(Keys.FOCUS, s.focusAlerts)
-            .putBoolean(Keys.TIMER_SOUND, s.timerSound)
             .putStringSet(Keys.BLOCKED, s.blockedPackages)
             .putStringSet(Keys.ALWAYS_SHOW, s.alwaysShowPackages)
             .apply()
@@ -291,7 +288,6 @@ object IslandSettingsStore {
         const val RINGER = "ringer_alerts"
         const val AUDIO_DEVICES = "audio_device_alerts"
         const val FOCUS = "focus_alerts"
-        const val TIMER_SOUND = "timer_sound"
         const val BLOCKED = "blocked_packages"
         const val ALWAYS_SHOW = "always_show_packages"
     }

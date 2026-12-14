@@ -104,7 +104,7 @@ class IslandKeepAliveService : Service() {
         private const val CHANNEL_NAME = "Keep Island running"
         private const val CHANNEL_DESCRIPTION = "A quiet notification that stops your phone from closing Island."
 
-        // Timer notifications start at 500 000 000, so a small ID can never collide.
+        // The only notification Island posts.
         private const val NOTIFICATION_ID = 41
 
         /**
@@ -128,8 +128,8 @@ class IslandKeepAliveService : Service() {
                 }
             } catch (error: RuntimeException) {
                 // Background starts are refused on API 31+ (ForegroundServiceStartNotAllowedException
-                // is an IllegalStateException). The next try comes when the app is opened, when the
-                // Island next appears on screen, or when a timer alarm fires.
+                // is an IllegalStateException). The next try comes when the app is opened or when the
+                // Island next appears on screen.
                 Log.w(TAG, "Could not change the keep-alive service", error)
             }
         }

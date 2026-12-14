@@ -255,7 +255,7 @@ private fun NotificationsPage(granted: Boolean) {
             "and pop ups for new messages.",
         "Island keeps what it shows in memory only while it is on screen. It has no internet access, " +
             "so nothing can leave your phone.",
-        "This is optional. Timers and phone status such as charging work without it.",
+        "This is optional. Phone status such as charging and the torch works without it.",
     )
     GrantStatus(granted, on = "Notification access is on", off = "Notification access is off")
     if (!granted && AppAccess.stuck == SpecialAccess.LISTENER) {
@@ -271,7 +271,7 @@ private fun DonePage(layer: IslandLayer, layerGranted: Boolean, listener: Boolea
     if (layerGranted) {
         PageText(
             "Island is ready",
-            "Turn it on, then start a timer or play some music to see it appear around your camera.",
+            "Turn it on, then play some music or start a timer in your clock app to see it appear around your camera.",
             if (listener) {
                 "Everything is set up."
             } else {

@@ -148,6 +148,10 @@ class IslandSceneGalleryTest {
             // Exactly what the "Test pop up" button on the home screen posts.
             Shot("i0-test-pop-up", Cases.snapshot(IslandPresentation.ALERT, emptyList(), alert = IslandSamples.testPopUp())),
             Shot("i1-test-pop-up-hugging", Cases.snapshot(IslandPresentation.ALERT, emptyList(), alert = IslandSamples.testPopUp()), IslandSettings(balancedSides = false)),
+            // Exactly what the "Show a test activity" button on the home screen starts.
+            pill("j0-test-activity-pill", IslandSamples.testActivity()),
+            card("j1-test-activity-card", IslandSamples.testActivity()),
+            Shot("j2-test-activity-large-text", Cases.snapshot(IslandPresentation.EXPANDED, listOf(IslandSamples.testActivity())), fontScale = 1.5f),
             Shot("i2-test-pop-up-large-text", Cases.snapshot(IslandPresentation.ALERT, emptyList(), alert = IslandSamples.testPopUp()), fontScale = 1.5f),
             Shot("i3-pop-up-short", Cases.snapshot(IslandPresentation.ALERT, emptyList(), alert = Cases.shortAlert)),
             Shot("i4-pop-up-one-button", Cases.snapshot(IslandPresentation.ALERT, emptyList(), alert = Cases.shortAlertWithButton)),

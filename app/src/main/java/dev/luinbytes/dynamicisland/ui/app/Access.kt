@@ -1,13 +1,10 @@
 package dev.luinbytes.dynamicisland.ui.app
 
 import android.Manifest
-import android.app.Activity
-import android.app.AlarmManager
 import android.app.NotificationManager
 import android.content.ActivityNotFoundException
 import android.content.ComponentName
 import android.content.Context
-import android.content.ContextWrapper
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -25,7 +22,6 @@ import dev.luinbytes.dynamicisland.core.IslandLayer
 import dev.luinbytes.dynamicisland.core.IslandSettingsStore
 import dev.luinbytes.dynamicisland.overlay.IslandAccessibilityService
 import dev.luinbytes.dynamicisland.overlay.OverlayPermission
-import dev.luinbytes.dynamicisland.sources.TimerSource
 
 /** What Android currently lets Island do. Re-read every time the app comes forward. */
 data class Access(
@@ -33,7 +29,6 @@ data class Access(
     val accessibility: Boolean = false,
     val listener: Boolean = false,
     val notifications: Boolean = false,
-    val exactAlarms: Boolean = true,
     val batteryUnrestricted: Boolean = false,
 ) {
     fun layerGranted(layer: IslandLayer): Boolean = when (layer) {
@@ -61,9 +56,6 @@ object AppAccess {
     var stuck by mutableStateOf<SpecialAccess?>(null)
         private set
 
-    /** The user asked for timer alerts but Android has not allowed notifications yet. */
-    var wantsTimerAlerts = false
-
     /** Counts refreshes so screens can re-read things that are not observable. */
     var generation by mutableIntStateOf(0)
         private set
@@ -79,17 +71,7 @@ object AppAccess {
         awaiting = null
         if (waited != null) stuck = waited.takeUnless { next.has(it) }
         if (stuck?.let { next.has(it) } == true) stuck = null
-        if (wantsTimerAlerts && next.notifications) {
-            wantsTimerAlerts = false
-            enableTimerAlerts(true)
-        }
         generation++
-    }
-
-    fun enableTimerAlerts(enabled: Boolean): Boolean = try {
-        TimerSource.setAlertsEnabled(enabled)
-    } catch (_: RuntimeException) {
-        false
     }
 
     private fun Access.has(access: SpecialAccess): Boolean = when (access) {
@@ -105,10 +87,6 @@ object AppAccess {
             accessibility = guarded(false) { accessibilityEnabled(context) },
             listener = guarded(false) { listenerEnabled(context, notifications) },
             notifications = guarded(false) { notifications?.areNotificationsEnabled() == true },
-            exactAlarms = guarded(true) {
-                Build.VERSION.SDK_INT < Build.VERSION_CODES.S ||
-                    context.getSystemService(AlarmManager::class.java)?.canScheduleExactAlarms() != false
-            },
             batteryUnrestricted = guarded(false) {
                 context.getSystemService(PowerManager::class.java)
                     ?.isIgnoringBatteryOptimizations(context.packageName) == true
@@ -197,23 +175,6 @@ class AccessActions(
         SpecialAccess.LISTENER -> openListener()
     }
 
-    /** Turns timer alerts on, asking Android for notifications first when that is what is missing. */
-    fun setTimerAlerts(enabled: Boolean) {
-        if (!enabled) {
-            AppAccess.wantsTimerAlerts = false
-            if (!AppAccess.enableTimerAlerts(false)) notify("Could not change timer alerts. Try again.")
-            return
-        }
-        if (AppAccess.state.notifications) {
-            if (!AppAccess.enableTimerAlerts(true)) notify("Could not turn on timer alerts. Try again.")
-            return
-        }
-        AppAccess.wantsTimerAlerts = true
-        // One prompt, one answer: from here on it belongs to timer alerts.
-        keepRunningWaits.value = false
-        if (needsNotificationGrant()) requestNotificationPermission() else openAppNotifications()
-    }
-
     /**
      * Turns the keep-alive service on or off. Its whole point is a notification the user can see,
      * and from Android 13 that needs a permission nothing else may have asked for yet.
@@ -230,21 +191,16 @@ class AccessActions(
         IslandSettingsStore.update { it.copy(persistentService = enabled) }
     }
 
-    /** The runtime prompt answered. When Android no longer shows it, the app's own settings are the way in. */
-    fun onNotificationPermissionResult(granted: Boolean) {
+    /**
+     * The runtime prompt answered. Only "Keep running in the background" asks, for the one
+     * notification Island posts itself.
+     */
+    fun onNotificationPermissionResult(@Suppress("UNUSED_PARAMETER") granted: Boolean) {
         AppAccess.refresh(context)
         if (keepRunningWaits.value) {
             // The service keeps Island alive either way; without the permission Android only hides its notification.
             keepRunningWaits.value = false
             IslandSettingsStore.update { it.copy(persistentService = true) }
-            return
-        }
-        if (granted || Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
-        val activity = context.findActivity()
-        if (activity?.shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS) == false) {
-            openAppNotifications()
-        } else {
-            AppAccess.wantsTimerAlerts = false
         }
     }
 
@@ -255,14 +211,6 @@ class AccessActions(
         open(
             Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName),
             Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, packageUri),
-        )
-    }
-
-    fun openExactAlarms() {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
-        open(
-            Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, packageUri),
-            Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM),
         )
     }
 
@@ -291,15 +239,6 @@ class AccessActions(
         }
         notify("This phone does not have that settings screen. Look for Island in the Settings app instead.")
     }
-}
-
-fun Context.findActivity(): Activity? {
-    var current: Context? = this
-    while (current is ContextWrapper) {
-        if (current is Activity) return current
-        current = current.baseContext
-    }
-    return null
 }
 
 val LocalAccessActions = staticCompositionLocalOf<AccessActions> { error("AccessActions not provided") }

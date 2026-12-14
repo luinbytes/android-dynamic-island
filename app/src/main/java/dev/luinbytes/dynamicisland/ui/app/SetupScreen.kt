@@ -29,7 +29,6 @@ import dev.luinbytes.dynamicisland.core.IslandStateEngine
 import dev.luinbytes.dynamicisland.geometry.IslandGeometry
 import dev.luinbytes.dynamicisland.overlay.IslandKeepAliveService
 import dev.luinbytes.dynamicisland.overlay.IslandOverlay
-import dev.luinbytes.dynamicisland.sources.TimerSource
 
 private fun versionName(context: Context): String = try {
     context.packageManager.getPackageInfo(context.packageName, 0).versionName.orEmpty()
@@ -46,15 +45,13 @@ fun SetupScreen() {
     val actions = LocalAccessActions.current
     val display = rememberThisDisplay()
     val overlayStatus = IslandOverlay.status
-    val alarmState = TimerSource.alarmState
     val listenerConnected = IslandRuntime.listenerConnected
-    val timerAlertsOn = access.notifications && alarmState?.alertsEnabled == true
     val keepAliveRunning = IslandKeepAliveService.running
     val version = remember { versionName(context) }
 
     // Adapter diagnostics are plain values, so re-read them whenever something they report on moves.
     val snapshotVersion = IslandStateEngine.snapshot.version
-    val adapterLines = remember(AppAccess.generation, snapshotVersion, listenerConnected, alarmState, settings) {
+    val adapterLines = remember(AppAccess.generation, snapshotVersion, listenerConnected, settings) {
         IslandRuntime.diagnostics()
     }
     // The display itself, whatever the placement: a corner camera is still there under Centre.
@@ -106,28 +103,6 @@ fun SetupScreen() {
                 onClick = actions::openListener,
             )
             if (stuck == SpecialAccess.LISTENER) RestrictedHint(Modifier.gutter().padding(bottom = 12.dp))
-            AccessRow(
-                title = "Timer alerts",
-                detail = "A notification with sound when a timer ends, even if the Island is hidden.",
-                state = when {
-                    timerAlertsOn -> "On"
-                    access.notifications -> "Off"
-                    else -> "Off. Android is not allowing notifications from Island."
-                },
-                ok = timerAlertsOn,
-                button = if (timerAlertsOn) "Turn off" else "Turn on",
-                onClick = { actions.setTimerAlerts(!timerAlertsOn) },
-            )
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                AccessRow(
-                    title = "Exact alarms",
-                    detail = "Lets timers finish on the second instead of roughly on time.",
-                    state = if (access.exactAlarms) "Allowed" else "Not allowed",
-                    ok = access.exactAlarms,
-                    button = if (access.exactAlarms) "Review" else "Allow",
-                    onClick = actions::openExactAlarms,
-                )
-            }
             AccessRow(
                 title = "Battery optimisation",
                 detail = "If the Island vanishes after a while, find Island in this list and choose not to optimise it.",
