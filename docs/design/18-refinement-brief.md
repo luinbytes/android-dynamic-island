@@ -89,3 +89,17 @@ the gesture to end.
   says "Hidden by you. Swipe down on the camera to bring it back" when everything eligible is hidden,
   instead of "Waiting for something to show". A pull down or tap on the camera area (the resting home
   rectangle) restores hidden activities.
+
+## Balanced sides (owner, after seeing the new renders: "not a huge fan of the lopsidedness")
+LATE ADDITION: whoever reads this next (critics, polish) must check it is implemented and implement it if not.
+- New setting "Balanced sides", default ON, in the Look screen: when the camera is centred (centre hole,
+  centre pill, notch, or no cutout), the compact pill, wing pop ups and the multiple bubbles row extend the
+  same distance on both sides of the camera. Each side takes the width of the wider side, so the camera sits
+  in the exact middle of the pill. Content stays hugged against the camera on each side (leading content
+  right aligned to the camera, trailing content left aligned), not pushed out to the pill ends.
+- With one bubble on one side only, mirror the space on the other side is NOT required: bubbles are
+  separate shapes. Only each body is balanced around the camera.
+- OFF gives the current content hugging widths.
+- Corner and off centre cameras ignore the setting (there is no symmetric option there).
+- Add gallery states for balanced on and off, and geometry tests: with the setting on and a centred sensor,
+  |pill.centerX - sensor.centerX| is under one pixel for every compact and wing request.

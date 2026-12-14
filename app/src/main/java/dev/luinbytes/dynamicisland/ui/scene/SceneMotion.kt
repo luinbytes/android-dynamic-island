@@ -9,6 +9,9 @@ import androidx.compose.animation.core.TwoWayConverter
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.runtime.Stable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -17,6 +20,7 @@ import androidx.compose.ui.graphics.Path
 import dev.luinbytes.dynamicisland.geometry.IslandLayout
 import dev.luinbytes.dynamicisland.geometry.RectPx
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.max
 import kotlin.math.min
@@ -32,6 +36,49 @@ internal data class BodyGoal(
     companion object {
         fun of(layout: IslandLayout, presence: Float) =
             BodyGoal(layout.pill, layout.topRadiusPx, layout.bottomRadiusPx, presence)
+    }
+}
+
+/** The body as a finger holds it: where it is, how round, and how much of it is there. */
+internal data class BodyShape(
+    val rect: RectPx,
+    val topRadius: Float,
+    val bottomRadius: Float,
+    val alpha: Float = 1f,
+) {
+    /**
+     * This shape, taken where [drag] has got to. A pull grows it towards [opened], or only
+     * stretches it when there is nothing to open. A push shrinks it towards [closed], fading when
+     * [leaving] because the swipe takes it away rather than closing it. A slide moves it sideways.
+     */
+    fun dragged(drag: Drag, opened: BodyShape?, closed: BodyShape, leaving: Boolean): BodyShape = when (drag.kind) {
+        DragKind.PULL -> {
+            val grown = if (opened != null) towards(opened, drag.progress) else this
+            grown.copy(rect = grown.rect.copy(bottom = grown.rect.bottom + drag.stretch))
+        }
+        DragKind.PUSH -> towards(closed, drag.progress).copy(alpha = if (leaving) 1f - LEAVING_FADE * drag.progress else 1f)
+        DragKind.SLIDE -> copy(rect = rect.offset(drag.stretch, 0f), alpha = 1f - LEAVING_FADE * drag.progress)
+    }
+
+    private fun towards(other: BodyShape, fraction: Float): BodyShape {
+        fun mix(from: Float, to: Float) = from + (to - from) * fraction
+        return BodyShape(
+            RectPx(
+                mix(rect.left, other.rect.left),
+                mix(rect.top, other.rect.top),
+                mix(rect.right, other.rect.right),
+                mix(rect.bottom, other.rect.bottom),
+            ),
+            mix(topRadius, other.topRadius),
+            mix(bottomRadius, other.bottomRadius),
+        )
+    }
+
+    companion object {
+        /** How much of the body has faded by the time a drag that takes it away is complete. */
+        private const val LEAVING_FADE = 0.5f
+
+        fun of(layout: IslandLayout) = BodyShape(layout.pill, layout.topRadiusPx, layout.bottomRadiusPx)
     }
 }
 
@@ -52,6 +99,9 @@ private val RectThreshold = RectPx(0.5f, 0.5f, 1f, 1f)
 /**
  * The body's shape over time. Every change retargets the running springs from their current
  * value and velocity, so interrupting an expansion halfway never produces a jump.
+ *
+ * A finger can take the body over with [dragTo]. From then until [animateTo] next runs the body
+ * is exactly the shape the finger gave it, and the springs pick it up from there.
  */
 @Stable
 internal class BodyMotion(initial: BodyGoal) {
@@ -62,13 +112,50 @@ internal class BodyMotion(initial: BodyGoal) {
     /** The furthest the body may reach while it overshoots, so it stays inside the host window. */
     private var limit: RectPx = initial.rect
 
-    val presence: Float get() = presenceAnim.value
+    /** The shape a finger is holding the body at, or left it at when it lifted. */
+    private var held by mutableStateOf<BodyShape?>(null)
+    private val heldAlpha = Animatable(1f)
+    private var awaitsGoal = false
+
+    /** True while a finger is moving the body. No spring runs and nothing is reported as settled. */
+    var dragging by mutableStateOf(false)
+        private set
+
+    val presence: Float get() = presenceAnim.value * (held?.alpha ?: heldAlpha.value)
 
     /** True while the top corners are square, which is when the body hangs from the display edge. */
-    val squareTop: Boolean get() = radii.value.x <= 0.5f
+    val squareTop: Boolean get() = (held?.topRadius ?: radii.value.x) <= 0.5f
+
+    /** The body as it is right now, for a drag to start from. */
+    fun shape(): BodyShape = held ?: BodyShape(current(), radii.value.x, radii.value.y)
+
+    /** Puts the body where the finger has it. */
+    fun dragTo(shape: BodyShape) {
+        held = shape
+        dragging = true
+    }
+
+    /**
+     * The finger let go. The body stays as it was left until [animateTo] takes it from there.
+     * When the drag was [committed] the goal is about to change, so [awaitGoal] gives the new
+     * one a moment to arrive rather than starting back towards the old one.
+     */
+    fun endDrag(committed: Boolean) {
+        if (!dragging) return
+        dragging = false
+        awaitsGoal = committed
+    }
+
+    /** Waits briefly after a committed drag. A new goal restarts the caller, which ends the wait. */
+    suspend fun awaitGoal() {
+        if (!awaitsGoal) return
+        awaitsGoal = false
+        delay(COMMIT_WAIT_MS)
+    }
 
     /** The body rectangle right now, in display pixels. */
     fun current(): RectPx {
+        held?.let { return it.rect }
         val r = rect.value
         val left = max(r.left, limit.left)
         val top = max(r.top, limit.top)
@@ -85,8 +172,9 @@ internal class BodyMotion(initial: BodyGoal) {
         val height = r.height - 2f * inset
         if (width <= 0f || height <= 0f) return
         val cap = min(width, height) / 2f
-        val top = (radii.value.x - inset).coerceIn(0f, cap)
-        val bottom = (radii.value.y - inset).coerceIn(0f, cap)
+        val shape = held
+        val top = ((shape?.topRadius ?: radii.value.x) - inset).coerceIn(0f, cap)
+        val bottom = ((shape?.bottomRadius ?: radii.value.y) - inset).coerceIn(0f, cap)
         val left = r.left - origin.x + inset
         val topEdge = r.top - origin.y + inset
         path.addRoundRect(
@@ -102,6 +190,13 @@ internal class BodyMotion(initial: BodyGoal) {
 
     /** Runs until the body has come to rest at [goal]. Cancelling it leaves the motion mid-flight. */
     suspend fun animateTo(goal: BodyGoal, reduceMotion: Boolean, overshootPx: Float) {
+        held?.let { left ->
+            // Carry on from where the finger left the body.
+            rect.snapTo(left.rect)
+            radii.snapTo(Offset(left.topRadius, left.bottomRadius))
+            heldAlpha.snapTo(left.alpha)
+            held = null
+        }
         val from = rect.value
         val growing = goal.rect.width * goal.rect.height >= from.width * from.height
         limit = from.union(current()).union(goal.rect).inset(-overshootPx, -overshootPx)
@@ -125,6 +220,12 @@ internal class BodyMotion(initial: BodyGoal) {
             launch { rect.animateTo(goal.rect, rectSpec) }
             launch { radii.animateTo(Offset(goal.topRadius, goal.bottomRadius), radiiSpec) }
             launch { presenceAnim.animateTo(goal.presence, presenceSpec) }
+            launch { heldAlpha.animateTo(1f, tween(160)) }
         }
+    }
+
+    private companion object {
+        /** Longer than the host takes to hand the scene the target a committed drag leads to. */
+        const val COMMIT_WAIT_MS = 250L
     }
 }
