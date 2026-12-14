@@ -1,12 +1,70 @@
 package dev.luinbytes.dynamicisland.ui.scene
 
+import android.os.Build
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.EnterExitState
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.State
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.BlurEffect
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.TileMode
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.onLongClick
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.dp
 import dev.luinbytes.dynamicisland.core.IslandSettings
 import dev.luinbytes.dynamicisland.core.IslandSnapshot
 import dev.luinbytes.dynamicisland.core.IslandSwipe
+import dev.luinbytes.dynamicisland.core.IslandTapAction
 import dev.luinbytes.dynamicisland.geometry.IslandLayout
+import kotlin.math.abs
+import kotlin.math.roundToInt
 
 /** Gestures reported by the scene. Called on the main thread. */
 interface IslandSceneActions {
@@ -18,6 +76,14 @@ interface IslandSceneActions {
     fun onSeek(sourceId: String, positionMs: Long)
 }
 
+/** The largest system text scale the Island follows; beyond it the cards would no longer fit. */
+private const val MAX_FONT_SCALE = 1.15f
+
+// The outer glow: each stroke is centred on the edge, so half of its width falls outside.
+private const val EDGE_BLEED = 4096f
+private val GLOW_WIDTHS_DP = floatArrayOf(7f, 5f, 3f, 1.5f)
+private val GLOW_ALPHAS = floatArrayOf(0.035f, 0.045f, 0.06f, 0.08f)
+
 /**
  * Draws the Island and animates it towards [target].
  *
@@ -25,8 +91,6 @@ interface IslandSceneActions {
  * left corner, so the same scene can run inside a tightly sized overlay window or inside a scaled
  * phone preview. It calls [onSettled] once the body has stopped moving at [target], which is when
  * the host may shrink its window.
- *
- * Placeholder: replaced by the scene work package.
  */
 @Composable
 fun IslandScene(
@@ -40,4 +104,348 @@ fun IslandScene(
     modifier: Modifier = Modifier,
     onSettled: (IslandLayout) -> Unit = {},
 ) {
+    val ambient = LocalDensity.current
+    // The layout is in display pixels at the display's density. Using that same density inside
+    // keeps every dp and sp in step with the pill, even when a preview draws the scene scaled.
+    val density = remember(target.density, ambient.density, ambient.fontScale) {
+        Density(
+            density = if (target.density > 0f) target.density else ambient.density,
+            fontScale = ambient.fontScale.coerceAtMost(MAX_FONT_SCALE),
+        )
+    }
+    CompositionLocalProvider(
+        LocalDensity provides density,
+        LocalReduceMotion provides settings.reduceMotion,
+        // Leading and trailing are physical sides of the camera, not reading directions.
+        LocalLayoutDirection provides LayoutDirection.Ltr,
+    ) {
+        SceneRoot(snapshot, target, home, settings, origin, locked, actions, modifier, onSettled)
+    }
+}
+
+@Composable
+private fun SceneRoot(
+    snapshot: IslandSnapshot,
+    target: IslandLayout,
+    home: IslandLayout,
+    settings: IslandSettings,
+    origin: Offset,
+    locked: Boolean,
+    actions: IslandSceneActions,
+    modifier: Modifier,
+    onSettled: (IslandLayout) -> Unit,
+) {
+    val stage = resolveStage(snapshot, target, locked)
+    val showing = stage != null
+    val goal = when {
+        showing -> BodyGoal.of(target, presence = 1f)
+        // Nothing to show: rest around the camera, or shrink into it and let go.
+        else -> BodyGoal.of(home, presence = if (home.visible) 1f else 0f)
+    }
+    val motion = remember { BodyMotion(BodyGoal.of(home, presence = if (home.visible) 1f else 0f)) }
+    val reduceMotion = settings.reduceMotion
+    val currentReduceMotion by rememberUpdatedState(reduceMotion)
+    val currentOnSettled by rememberUpdatedState(onSettled)
+    val overshootPx = with(LocalDensity.current) { 2.5.dp.toPx() }
+    LaunchedEffect(goal, target) {
+        motion.animateTo(goal, currentReduceMotion, overshootPx)
+        currentOnSettled(target)
+    }
+
+    val currentActions = rememberUpdatedState(actions)
+    val currentStage = rememberUpdatedState(stage)
+    val pressed = remember { mutableStateOf(false) }
+    val pressScale by animateFloatAsState(
+        targetValue = if (pressed.value && showing) 0.97f else 1f,
+        animationSpec = if (reduceMotion) tween(120) else spring(dampingRatio = 0.55f, stiffness = 600f),
+        label = "press",
+    )
+
+    var lastAccent by remember { mutableStateOf(Color.White) }
+    val stageAccent = stage?.let { Color(it.content.accent) }
+    SideEffect { if (stageAccent != null) lastAccent = stageAccent }
+    val accent by animateColorAsState(stageAccent ?: lastAccent, tween(if (reduceMotion) 160 else 320), label = "accent")
+    val glow by animateFloatAsState(
+        targetValue = if (showing && settings.accentGlow) 1f else 0f,
+        animationSpec = tween(if (reduceMotion) 160 else 280),
+        label = "glow",
+    )
+
+    val bodyPath = remember { Path() }
+    val edgePath = remember { Path() }
+    Box(modifier.fillMaxSize()) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                    alpha = motion.presence.coerceIn(0f, 1f)
+                    scaleX = pressScale
+                    scaleY = pressScale
+                    val body = motion.current()
+                    if (size.width > 0f && size.height > 0f) {
+                        transformOrigin = TransformOrigin(
+                            (body.centerX - origin.x) / size.width,
+                            (body.centerY - origin.y) / size.height,
+                        )
+                    }
+                }
+                .drawWithContent {
+                    if (motion.presence <= 0.001f) return@drawWithContent
+                    motion.outline(bodyPath, origin)
+                    if (bodyPath.isEmpty) return@drawWithContent
+                    // A body that hangs from the display edge has no top edge to outline; a line
+                    // drawn there would sit on the very first row of pixels.
+                    val edgeTop = if (motion.squareTop) motion.current().top - origin.y else Float.NEGATIVE_INFINITY
+                    if (glow > 0.01f) {
+                        // Wide, faint strokes stand in for a blur. They reach 3.5 dp at most.
+                        clipBelow(edgeTop) {
+                            for (i in GLOW_WIDTHS_DP.indices) {
+                                drawPath(bodyPath, accent.copy(alpha = GLOW_ALPHAS[i] * glow), style = Stroke(GLOW_WIDTHS_DP[i].dp.toPx()))
+                            }
+                        }
+                    }
+                    drawPath(bodyPath, Color.Black)
+                    clipPath(bodyPath) { this@drawWithContent.drawContent() }
+                    // Strokes are centred on their path, so inset it to keep the line inside the body.
+                    val hairline = 1.dp.toPx()
+                    val rim = 1.5.dp.toPx()
+                    clipBelow(edgeTop + rim) {
+                        motion.outline(edgePath, origin, inset = hairline / 2f)
+                        drawPath(edgePath, SceneColors.Keyline, style = Stroke(hairline))
+                        if (glow > 0.01f) {
+                            motion.outline(edgePath, origin, inset = rim / 2f)
+                            drawPath(edgePath, accent.copy(alpha = 0.4f * glow), style = Stroke(rim))
+                        }
+                    }
+                },
+        ) {
+            // The touch surface tracks the body exactly; nothing outside the black takes a touch.
+            Box(
+                Modifier
+                    .layout { measurable, constraints ->
+                        val body = motion.current()
+                        val width = body.width.roundToInt().coerceAtLeast(0)
+                        val height = body.height.roundToInt().coerceAtLeast(0)
+                        val placeable = measurable.measure(Constraints.fixed(width, height))
+                        val x = (body.left - origin.x).roundToInt()
+                        val y = (body.top - origin.y).roundToInt()
+                        layout(
+                            if (constraints.hasBoundedWidth) constraints.maxWidth else x + width,
+                            if (constraints.hasBoundedHeight) constraints.maxHeight else y + height,
+                        ) { placeable.place(x, y) }
+                    }
+                    .then(
+                        if (stage != null) {
+                            Modifier
+                                .islandSemantics(stage, snapshot, settings, currentActions)
+                                .focusable()
+                                .islandGestures(pressed, currentActions)
+                        } else {
+                            Modifier
+                        },
+                    ),
+            )
+            StageHost(stage, origin, reduceMotion, currentStage, currentActions)
+        }
+        BubbleLayer(snapshot, target, origin, showing, locked) { id -> currentActions.value.onBubbleTap(id) }
+    }
+}
+
+/** Swaps what the body shows, fading and settling the new content in as the body arrives. */
+@Composable
+private fun StageHost(
+    stage: Stage?,
+    origin: Offset,
+    reduceMotion: Boolean,
+    currentStage: State<Stage?>,
+    actions: State<IslandSceneActions>,
+) {
+    val enterMs = if (reduceMotion) 160 else 230
+    val enterDelay = if (reduceMotion) 0 else 80
+    val exitMs = if (reduceMotion) 120 else 170
+    AnimatedContent(
+        targetState = stage,
+        modifier = Modifier.fillMaxSize(),
+        contentKey = { it?.key },
+        contentAlignment = Alignment.TopStart,
+        transitionSpec = {
+            fadeIn(tween(enterMs, enterDelay)) togetherWith fadeOut(tween(exitMs)) using null
+        },
+        label = "stage",
+    ) { shown ->
+        if (shown == null) {
+            Box(Modifier.fillMaxSize())
+            return@AnimatedContent
+        }
+        val settle by transition.animateFloat(
+            transitionSpec = {
+                if (targetState == EnterExitState.Visible) tween(enterMs, enterDelay) else tween(exitMs)
+            },
+            label = "settle",
+        ) { if (it == EnterExitState.Visible) 1f else 0f }
+        val blurPx = with(LocalDensity.current) { 10.dp.toPx() }
+        Box(
+            Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                    if (reduceMotion) return@graphicsLayer
+                    val scale = 0.92f + 0.08f * settle
+                    scaleX = scale
+                    scaleY = scale
+                    if (size.width > 0f && size.height > 0f) {
+                        val pill = shown.layout.pill
+                        transformOrigin = TransformOrigin(
+                            (pill.centerX - origin.x) / size.width,
+                            (pill.centerY - origin.y) / size.height,
+                        )
+                    }
+                    val blur = blurPx * (1f - settle)
+                    renderEffect = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && blur > 0.5f) {
+                        BlurEffect(blur, blur, TileMode.Decal)
+                    } else {
+                        null
+                    }
+                },
+        ) {
+            // Buttons act on the activity that is current when they are pressed, not the one
+            // that was showing when this card was first composed.
+            fun sourceId(): String? = currentStage.value?.takeIf { it.key == shown.key }?.sourceId ?: shown.sourceId
+            when (shown.family) {
+                StageFamily.COMPACT -> CompactContent(shown, origin)
+                StageFamily.ALERT -> AlertContent(shown, origin)
+                StageFamily.EXPANDED -> ExpandedContent(
+                    stage = shown,
+                    origin = origin,
+                    onAction = { actionId -> sourceId()?.let { actions.value.onAction(it, actionId) } },
+                    onSeek = { positionMs -> sourceId()?.let { actions.value.onSeek(it, positionMs) } },
+                )
+            }
+        }
+    }
+}
+
+/** Draws [block] only below [top]; no clip at all when [top] is negative infinity. */
+private inline fun DrawScope.clipBelow(top: Float, block: DrawScope.() -> Unit) {
+    if (top == Float.NEGATIVE_INFINITY) {
+        block()
+    } else {
+        // The sides and bottom stay open so the glow can spill past the scene's own bounds.
+        clipRect(left = -EDGE_BLEED, top = top, right = size.width + EDGE_BLEED, bottom = size.height + EDGE_BLEED, block = block)
+    }
+}
+
+/**
+ * One gesture, one callback: a tap, a hold, or a swipe in one of four directions. The first
+ * that qualifies wins and the rest of the touch is ignored.
+ */
+private fun Modifier.islandGestures(
+    pressed: MutableState<Boolean>,
+    actions: State<IslandSceneActions>,
+): Modifier = pointerInput(Unit) {
+    val swipeX = 24.dp.toPx()
+    val swipeY = 20.dp.toPx()
+    awaitEachGesture {
+        val down = awaitFirstDown()
+        pressed.value = true
+        try {
+            val finished = withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
+                while (true) {
+                    val event = awaitPointerEvent()
+                    val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                    if (change.isConsumed) break
+                    val dx = change.position.x - down.position.x
+                    val dy = change.position.y - down.position.y
+                    val swipe = when {
+                        abs(dx) >= swipeX && abs(dx) > abs(dy) -> if (dx < 0f) IslandSwipe.LEFT else IslandSwipe.RIGHT
+                        abs(dy) >= swipeY && abs(dy) >= abs(dx) -> if (dy < 0f) IslandSwipe.UP else IslandSwipe.DOWN
+                        else -> null
+                    }
+                    if (swipe != null) {
+                        change.consume()
+                        actions.value.onSwipe(swipe)
+                        break
+                    }
+                    if (!change.pressed) {
+                        change.consume()
+                        actions.value.onTap()
+                        break
+                    }
+                }
+                true
+            }
+            if (finished == null) actions.value.onLongPress()
+        } finally {
+            pressed.value = false
+        }
+    }
+}
+
+private fun Modifier.islandSemantics(
+    stage: Stage,
+    snapshot: IslandSnapshot,
+    settings: IslandSettings,
+    actions: State<IslandSceneActions>,
+): Modifier = semantics {
+    val content = stage.content
+    contentDescription = listOfNotNull(content.title, content.subtitle?.takeIf { it.isNotBlank() }).joinToString(", ")
+    role = Role.Button
+    val several = snapshot.eligibleCount > 1
+    val switch = CustomAccessibilityAction("Switch activity") {
+        actions.value.onSwipe(IslandSwipe.LEFT)
+        true
+    }
+    when (stage.family) {
+        StageFamily.COMPACT -> {
+            stateDescription = "Compact"
+            val tapExpands = settings.tapAction == IslandTapAction.EXPAND
+            onClick(if (tapExpands) "Expand" else "Open") {
+                actions.value.onTap()
+                true
+            }
+            onLongClick(if (tapExpands) "Open" else "Expand") {
+                actions.value.onLongPress()
+                true
+            }
+            customActions = listOfNotNull(
+                CustomAccessibilityAction("Expand") {
+                    actions.value.onSwipe(IslandSwipe.DOWN)
+                    true
+                },
+                switch.takeIf { several },
+                CustomAccessibilityAction("Hide") {
+                    actions.value.onSwipe(IslandSwipe.UP)
+                    true
+                },
+            )
+        }
+
+        StageFamily.EXPANDED -> {
+            stateDescription = "Expanded"
+            onClick(if (content.canOpen) "Open" else null) {
+                actions.value.onTap()
+                true
+            }
+            customActions = listOfNotNull(
+                CustomAccessibilityAction("Collapse") {
+                    actions.value.onSwipe(IslandSwipe.UP)
+                    true
+                },
+                switch.takeIf { several },
+            )
+        }
+
+        StageFamily.ALERT -> {
+            stateDescription = "Pop up"
+            onClick(if (stage.sourceId != null) "Open" else "Dismiss") {
+                actions.value.onTap()
+                true
+            }
+            customActions = listOf(
+                CustomAccessibilityAction("Dismiss") {
+                    actions.value.onSwipe(IslandSwipe.UP)
+                    true
+                },
+            )
+        }
+    }
 }
