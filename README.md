@@ -44,7 +44,7 @@ The Island follows your finger while you drag, and springs back if you let go ea
 
 Hiding an activity never stops it. It comes back when it changes (a new song, music playing again, a timer finishing, a call changing) or after the screen has been off and on. When everything is hidden the app says "Hidden by you", and a tap or pull down on the camera brings it all back.
 
-The look is kept quiet so it reads as part of the phone: a black body with a thin edge, your phone's own font and theme colours on Android 12 and newer, cards only as tall as what they hold, and one line pop ups that simply widen the pill. Cards and pop ups have gently rounded corners (28 dp at most), everything inside lines up on one left and one right edge, and a pop up is only as wide as its text needs.
+The look is kept quiet so it reads as part of the phone: a black body with a thin edge, your phone's own font and theme colours on Android 12 and newer, cards only as tall as what they hold, and one line pop ups that simply widen the pill. Cards and pop ups have gently rounded corners (28 dp at most), everything inside lines up on one left and one right edge, and a pop up is only as wide as its text needs. A pop up says how long ago it arrived on the far side of the camera, and a single button sits under the text at the left edge.
 
 ## Works with any cutout
 
@@ -87,6 +87,7 @@ Installed from a file rather than a store? Recent Android versions hide these pe
 ## Good to know
 
 - In the Standard layer Android draws the status bar on top of the pill and keeps overlays off the lock screen. Use the System layer if that bothers you.
+- On the System layer, hiding in fullscreen apps works best when *display over other apps* is allowed too. Without it Island asks the screen once a second, so it can be up to a second late.
 - Some screens, such as payment and permission prompts, ask Android to hide overlays. Island steps aside and comes back afterwards.
 - Timer end sounds use your notification sound and stay quiet when the phone is on silent or vibrate.
 - The design and motion are this app's own. It is inspired by the iPhone's Dynamic Island and does not claim to match it.

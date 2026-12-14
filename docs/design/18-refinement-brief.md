@@ -123,8 +123,10 @@ artwork or anything a notification says: IDs, kinds, package names, numbers and 
 What is wrong in that screenshot, and the rules that replace it:
 - A short card with display concentric corners (47 to 55 dp) is neither a pill nor a card: its ends are
   almost semicircles. RULE: a card's corner radius is min(concentric radius, 28 dp), and never more than
-  40 percent of the card's height. Only bodies at row height (pill, wing) are stadiums. The radius must not
-  jump when a wing grows into a card: animate it.
+  32 percent of the card's height. Only bodies at row height (pill, wing) are stadiums. The radius must not
+  jump when a wing grows into a card: animate it. (First built at 40 percent. Judged by eye on the Pixel
+  9 Pro XL, the 70 dp test pop up with 28 dp corners still read as a stadium. At 32 percent it gets about
+  22 dp corners and more than a third of each end is a straight line, so it reads as a small card.)
 - Text sits inside the curve's shoulder: the header starts where the corner is still curving. RULE: side
   padding is max(16 dp, 0.55 x corner radius) and top padding puts the header row's centre line on the
   camera's centre line.
@@ -137,19 +139,54 @@ What is wrong in that screenshot, and the rules that replace it:
 - The rim is tinted with the accent although Accent glow is off. RULE: with glow off the rim is a neutral
   hairline (white at 10 percent), never accent coloured.
 - The pop up is wide but uses a third of its width. RULE: a pop up card is only as wide as its longest
-  line needs (plus padding), with a minimum of the balanced pill width and a maximum of the normal card
-  width; it stays centred on the camera when the camera is centred.
+  line and its header need (plus padding), with a maximum of the normal card width. It stays centred on
+  a centred camera only while that adds no more than 24 dp of empty width. Past that it hugs its content.
 - Add a gallery state reproducing exactly this: title "Test pop up", text "This is how new alerts appear",
   on a 1344 x 2992 at 3.0x centre punch hole display (add that device as a preset, "pixel9ProXl").
 Status: built. Decisions taken while building it:
-- The pop up stays centred on a centred camera only while "Balanced sides" is on. With it off the pop up
-  keeps its left edge and is as wide as the header and the longest line need.
-- With "Balanced sides" on, the app name mirrored around the camera can decide the width, so a short
-  message may leave free space at the right.
+- The pop up stays centred on a centred camera only while "Balanced sides" is on and centring adds no
+  more than 24 dp of empty width. Otherwise it keeps its left edge and is as wide as the header and the
+  longest line need. The test pop up on the Pixel 9 Pro XL hugs: centred it was 56 dp wider than its text.
 - Body text never starts less than 2 dp under the camera, even when 4 dp under the header would allow it.
 - When the camera sits at the left or right end of a card, the header starts beside it. The rows under it
   still share the card's left and right edge.
 - A pop up with more than one text line, a "more" handle, media, a timer or a call keeps the full width.
 - The Pixel 9 Pro XL preset uses an estimated hole position (92 px wide, 54 px from the top) and an
   estimated 57 dp display corner. Check both against a real device.
-- Open: on a display with no camera the header sits about 9 dp from the top, closer than the 16 dp sides.
+
+## Pop up review (a design reviewer refused to ship the pop ups; these rules answer the review)
+- The far side of the camera is never empty on a pop up. RULE: the header of a pop up always carries a
+  trailing value, right aligned on the shared right edge. A pop up with no other live detail says how long
+  ago it arrived ("now", "2m"), the way a notification does. The in app test pop up says "now".
+- Everything past the camera is right aligned. RULE: a header note that moves past the camera ends where
+  the trailing value starts, with the dot between them ("lena@studio.example · now"). Nothing starts at the
+  camera and stops short of the edge.
+- A lone button. RULE: one button under text starts at the shared left edge and hugs its label, 24 dp
+  either side of it and never under 72 dp wide. It never floats at the far right of a wide card. Two or
+  three buttons still share the row in equal widths. A status with one button and nothing else to say
+  keeps the button as a chip at the end of its wing.
+- Notch pop ups hug. RULE: where the name has no room beside the camera, the whole header (icon, name,
+  note and trailing value) is the first row under the camera and the camera row holds nothing. The pop up
+  is then as wide as its widest row, and never narrower than the camera plus 8 dp of black either side.
+  Nothing is mirrored around the notch. In a card the trailing value rides at the end of that row too.
+- No camera. RULE: with no camera in the row the header sits 14 dp under the top of the card, the same
+  as the black under the last row, and the pop up is as wide as its widest row or as its name, 8 dp and
+  its trailing value, whichever is more.
+- The wing chip. RULE: the button at the end of a wing keeps at least 4 dp of black above and below it.
+  It is the row's height less 8 dp, at most 32 dp and at least 24 dp tall. A row under 32 dp grows to
+  32 dp while it carries a button. The touch target stays at least 40 dp tall.
+- Word boundaries. RULE: every title line, text line, header name and wing label is cut between words.
+  A hyphen or a slash that joins two words counts as a boundary and goes with the cut ("Alexandria
+  Montgomery…"). A cut is moved back only if at least half the line is kept.
+- Even sides. RULE: a pop up cut to its content is measured with the font and the size the text is drawn
+  with, at every text scale, so it ends 16 dp after its longest line as it starts 16 dp before it.
+- The count bubble. RULE: one rule on every display. A bubble with room (34 dp or more) shows its glyph
+  with the "+N" badge in the corner, and its progress ring opens where the badge sits. A smaller bubble
+  shows only the "+N", and a bubble that shows a count never has a progress ring.
+Status: built. Decisions taken while building it:
+- "How long ago" is only added to pop ups that drop a card (status, message and progress). Wings, calls,
+  timers and media keep what they had. A card that is not a pop up says when only for a dated message.
+- A lone button is left aligned everywhere, in pop ups and in cards. The trailing chip on the text row was
+  not taken: a left aligned tonal button is what a Pixel notification shows.
+- A note past a 125 dp camera pill can still be cut short ("lena@stu… · now"): there is no more room.
+- Body text under a notch still starts 2 dp under it, as in a card.

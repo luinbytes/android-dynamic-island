@@ -1,5 +1,6 @@
 package dev.luinbytes.dynamicisland.overlay
 
+import androidx.annotation.RequiresApi
 import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.PixelFormat
@@ -237,6 +238,7 @@ internal class ProbeWindow(val host: WindowHost, private val onChange: () -> Uni
         if (left != oldLeft || top != oldTop || right != oldRight || bottom != oldBottom) recheck("layout")
     }
 
+    @RequiresApi(Build.VERSION_CODES.R)
     private fun read(insets: WindowInsets): ProbeRule.Bar = ProbeRule.Bar(
         visible = insets.isVisible(WindowInsets.Type.statusBars()),
         height = insets.getInsetsIgnoringVisibility(WindowInsets.Type.statusBars()).top,

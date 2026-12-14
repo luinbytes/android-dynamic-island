@@ -3,6 +3,8 @@ package dev.luinbytes.dynamicisland.geometry
 import android.graphics.Paint
 import android.graphics.Typeface
 import android.os.Build
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.sp
 
 /**
  * Measures a line of text the way the scene will draw it: in the phone's own faces, Google Sans
@@ -42,11 +44,24 @@ internal object PlatformTextWidth {
         return paint.measureText(text)
     }
 
+    private var scaling: Density? = null
+
+    /**
+     * The size in pixels the scene draws [sizeSp] at. It asks the same [Density] the scene uses,
+     * because above a text scale of about 1.03 Android no longer scales text in a straight
+     * line: 13 sp at 1.15 is a little more than 13 x 1.15.
+     */
+    @Synchronized
+    private fun sizePx(sizeSp: Float, density: Float, fontScale: Float): Float {
+        val held = scaling?.takeIf { it.density == density && it.fontScale == fontScale } ?: Density(density, fontScale).also { scaling = it }
+        return with(held) { sizeSp.sp.toPx() }
+    }
+
     /** A measure for a display of this [density], in pixels per dp. */
     fun at(density: Float): TextWidth {
         if (density <= 0f || !usable) return TextWidth.Estimate
         return TextWidth { text, sizeSp, fontScale, medium, display ->
-            measure(text, sizeSp * IslandSizing.fontScale(fontScale) * density, medium, display) / density
+            measure(text, sizePx(sizeSp, density, IslandSizing.fontScale(fontScale)), medium, display) / density
         }
     }
 }

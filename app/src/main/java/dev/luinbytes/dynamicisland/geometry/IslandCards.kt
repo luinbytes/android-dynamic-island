@@ -15,7 +15,7 @@ import kotlin.math.roundToInt
 
 /** What one row of a card holds. The renderer draws each kind; the plan only sizes it. */
 enum class CardRowKind {
-    /** The app's icon and name, where the camera leaves no room for the name beside it. */
+    /** The app's icon and name and the live detail, where the camera leaves no room for the name beside it. */
     LABEL,
 
     /** Artwork with the track and the artist beside it. */
@@ -39,7 +39,7 @@ enum class CardRowKind {
     /** The progress bar. */
     PROGRESS,
 
-    /** Up to three text buttons. */
+    /** Up to three text buttons. One on its own hugs its label at the left edge. */
     ACTIONS,
 }
 
@@ -78,7 +78,10 @@ data class CardPlan(
     val bottomPadDp: Float,
     /** The one button of a status with nothing else to say. It rides at the trailing end of a wing. */
     val chip: IslandAction? = null,
-    /** True when [label] is drawn by a [CardRowKind.LABEL] row and not beside the camera. */
+    /**
+     * True when [label] is drawn by a [CardRowKind.LABEL] row and not beside the camera. The
+     * whole header goes with it: [note] after the name and [value] at the end of that row.
+     */
     val labelInBody: Boolean = false,
     /** When a message arrived, as wall clock time, for a card with no other live detail. */
     val postedAtMillis: Long? = null,

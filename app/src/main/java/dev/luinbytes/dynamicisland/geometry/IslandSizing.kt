@@ -38,10 +38,10 @@ object IslandSizing {
     const val MIN_CARD_RADIUS_DP = 24f
 
     /**
-     * A card's corners never take more than this share of its height, so a third of each end
-     * stays straight and a two row pop up reads as a small card. Only a pill is a stadium.
+     * A card's corners never take more than this share of its height, so more than a third of
+     * each end stays straight and a two row pop up reads as a small card. Only a pill is a stadium.
      */
-    const val CARD_RADIUS_HEIGHT_SHARE = 0.34f
+    const val CARD_RADIUS_HEIGHT_SHARE = 0.32f
 
     /** The least black either side of the card content. */
     const val CARD_PAD_DP = 16f

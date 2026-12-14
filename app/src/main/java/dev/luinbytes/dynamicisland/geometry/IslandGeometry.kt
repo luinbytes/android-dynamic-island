@@ -571,7 +571,11 @@ object IslandGeometry {
      * The header starts and ends [pad] in from the card's edges, exactly where the rows under it
      * do. Its line of text is centred on the camera's own centre line, and the content under it
      * starts [IslandSizing.HEADER_TO_BODY_DP] below that line, or just clear of the camera where
-     * the camera reaches lower.
+     * the camera reaches lower. With no camera in the row the header sits
+     * [IslandSizing.CARD_TOP_PAD_DP] under the top of the card.
+     *
+     * [want] is what a pop up cut to its content asks: a strip then gives the value exactly its
+     * room, and a pop up that asks nothing of the camera row gets [HeaderKind.BARE].
      */
     private fun cardHeader(
         row: RectPx,
@@ -632,7 +636,8 @@ object IslandGeometry {
         val rightRoom = end - camera.right - gap
         val long = LONG_STRIP_DP * d
         return when {
-            leftRoom >= side && rightRoom >= side -> CardHeader(
+            // Half a pixel of slack: a pop up cut to exactly this much room must not lose it to rounding.
+            leftRoom >= side - 0.5f && rightRoom >= side - 0.5f -> CardHeader(
                 HeaderKind.SPLIT,
                 RectPx(start, bandTop, camera.left - gap, bandBottom),
                 RectPx(camera.right + gap, bandTop, end, bandBottom),

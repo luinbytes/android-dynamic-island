@@ -118,7 +118,7 @@ class CardShapeTest {
         }
         assertEquals(28f, IslandSizing.MAX_CARD_RADIUS_DP, 0f)
         // The rule changed: two fifths of the height still read as a stadium on a two row pop up.
-        assertEquals(0.34f, IslandSizing.CARD_RADIUS_HEIGHT_SHARE, 0f)
+        assertEquals(0.32f, IslandSizing.CARD_RADIUS_HEIGHT_SHARE, 0f)
     }
 
     @Test
@@ -129,12 +129,12 @@ class CardShapeTest {
         val d = pixel.density
         assertEquals(28f, IslandSizing.cardRadiusDp(pixel), 0f)
         assertTrue("the pop up is shorter than 70 dp", layout.pill.height < 70f * d)
-        assertEquals(0.34f * layout.pill.height, layout.bottomRadiusPx, EPS)
+        assertEquals(0.32f * layout.pill.height, layout.bottomRadiusPx, EPS)
         assertEquals(layout.bottomRadiusPx, layout.topRadiusPx, 0f)
         assertTrue("the ends are half circles", layout.bottomRadiusPx < layout.pill.height / 2f - 10f * d)
-        // A small card: 22 to 24 dp corners, and close to a third of each end is a straight line.
+        // A small card: 22 to 24 dp corners, and more than a third of each end is a straight line.
         assertTrue("radius ${layout.bottomRadiusPx / d} dp", layout.bottomRadiusPx in 22f * d..24f * d)
-        assertTrue("straight end", layout.pill.height - 2f * layout.bottomRadiusPx >= 0.3f * layout.pill.height)
+        assertTrue("straight end", layout.pill.height - 2f * layout.bottomRadiusPx >= 0.34f * layout.pill.height)
 
         // A taller card gets the full 28 dp and no more.
         val card = IslandGeometry.layout(pixel, GeometryTuning(), LayoutRequest(IslandPresentation.EXPANDED, bodyHeightDp = 84f))
