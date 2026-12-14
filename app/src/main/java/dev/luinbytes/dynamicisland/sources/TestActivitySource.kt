@@ -68,9 +68,9 @@ object TestActivitySource : IslandAdapter {
         if (endsAt == null) return false
         endsAt = null
         handler.removeCallbacks(expire)
-        revision++
         IslandLog.log("test", "test activity ended: $why")
-        IslandStateEngine.remove(SOURCE_ID, revision)
+        // Discarded, not removed: the same ID is shown again by the next press of the button.
+        IslandStateEngine.discard(SOURCE_ID)
         return true
     }
 
