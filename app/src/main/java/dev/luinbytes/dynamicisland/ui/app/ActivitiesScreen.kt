@@ -1,0 +1,238 @@
+package dev.luinbytes.dynamicisland.ui.app
+
+import android.content.Context
+import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import dev.luinbytes.dynamicisland.core.IslandAppRegistry
+import dev.luinbytes.dynamicisland.core.IslandSettings
+import dev.luinbytes.dynamicisland.core.IslandSettingsStore
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+private class SeenApp(val packageName: String, val label: String, val icon: ImageBitmap?)
+
+private enum class AppRule { AUTOMATIC, ALWAYS, NEVER }
+
+private val AppRuleOptions = listOf(
+    AppRule.AUTOMATIC to "Automatic",
+    AppRule.ALWAYS to "Always show",
+    AppRule.NEVER to "Never show",
+)
+
+private const val ICON_PX = 96
+
+/** Reads names and icons. Slow on some phones, so never on the main thread. */
+private fun loadApps(context: Context, packages: Set<String>): List<SeenApp> {
+    val manager = context.packageManager
+    return packages.mapNotNull { name ->
+        try {
+            val info = manager.getApplicationInfo(name, 0)
+            val icon = try {
+                val drawable = manager.getApplicationIcon(info)
+                val bitmap = Bitmap.createBitmap(ICON_PX, ICON_PX, Bitmap.Config.ARGB_8888)
+                drawable.setBounds(0, 0, ICON_PX, ICON_PX)
+                drawable.draw(Canvas(bitmap))
+                bitmap.asImageBitmap()
+            } catch (_: RuntimeException) {
+                null
+            } catch (_: OutOfMemoryError) {
+                null
+            }
+            SeenApp(name, manager.getApplicationLabel(info).toString().ifBlank { name }, icon)
+        } catch (_: PackageManager.NameNotFoundException) {
+            // Uninstalled, or not visible to Island any more.
+            null
+        } catch (_: RuntimeException) {
+            null
+        }
+    }.sortedBy { it.label.lowercase() }
+}
+
+private fun update(transform: (IslandSettings) -> IslandSettings) = IslandSettingsStore.update(transform)
+
+@Composable
+fun ActivitiesScreen() {
+    val settings = IslandSettingsStore.settings
+    val listenerOff = !AppAccess.state.listener
+    val actions = LocalAccessActions.current
+    val context = LocalContext.current.applicationContext
+
+    // Apps the user already made a choice for stay listed even if the registry forgot them.
+    val packages = IslandAppRegistry.seenPackages + settings.blockedPackages + settings.alwaysShowPackages
+    val apps by produceState<List<SeenApp>?>(initialValue = null, packages) {
+        value = withContext(Dispatchers.IO) { loadApps(context, packages) }
+    }
+
+    val accessNote: (@Composable () -> Unit)? = if (listenerOff) {
+        { InlineNote("Needs notification access", onClick = actions::openListener) }
+    } else {
+        null
+    }
+
+    ScreenList {
+        item(key = "title") { ScreenTitle("Activities", subtitle = "Choose what is allowed to appear in the Island.") }
+
+        item(key = "from-apps") {
+            SectionTitle("From your apps")
+            SwitchRow(
+                "Music and media",
+                settings.mediaEnabled,
+                { on -> update { it.copy(mediaEnabled = on) } },
+                description = "What is playing, with playback controls.",
+                footer = accessNote.takeIf { settings.mediaEnabled },
+            )
+            SwitchRow(
+                "Live activities",
+                settings.liveNotificationsEnabled,
+                { on -> update { it.copy(liveNotificationsEnabled = on) } },
+                description = "Ongoing things such as navigation, downloads, rides and deliveries.",
+                footer = accessNote.takeIf { settings.liveNotificationsEnabled },
+            )
+            SwitchRow(
+                "Pop ups",
+                settings.notificationAlertsEnabled,
+                { on -> update { it.copy(notificationAlertsEnabled = on) } },
+                description = "A brief banner for new messages and alerts.",
+                footer = accessNote.takeIf { settings.notificationAlertsEnabled },
+            )
+            SwitchRow(
+                "Calls",
+                settings.callsEnabled,
+                { on -> update { it.copy(callsEnabled = on) } },
+                description = "Incoming and ongoing calls, with a way to hang up.",
+                footer = accessNote.takeIf { settings.callsEnabled },
+            )
+        }
+
+        item(key = "this-phone") {
+            SectionTitle("This phone")
+            SwitchRow(
+                "Charging pop up",
+                settings.chargingAlerts,
+                { on -> update { it.copy(chargingAlerts = on) } },
+                description = "A brief banner with the battery level when you plug in.",
+            )
+            SwitchRow(
+                "Keep charging visible",
+                settings.chargingActivity,
+                { on -> update { it.copy(chargingActivity = on) } },
+                description = "Stays in the Island for as long as the phone is charging.",
+            )
+            SwitchRow(
+                "Battery warnings",
+                settings.batteryAlerts,
+                { on -> update { it.copy(batteryAlerts = on) } },
+                description = "A pop up when the battery runs low.",
+            )
+            SwitchRow(
+                "Flashlight",
+                settings.torchActivity,
+                { on -> update { it.copy(torchActivity = on) } },
+                description = "Shows while the flashlight is on, so you do not leave it running.",
+            )
+            SwitchRow(
+                "Ring and silent changes",
+                settings.ringerAlerts,
+                { on -> update { it.copy(ringerAlerts = on) } },
+                description = "A pop up when you switch between ring, vibrate and silent.",
+            )
+            SwitchRow(
+                "Headphones and speakers",
+                settings.audioDeviceAlerts,
+                { on -> update { it.copy(audioDeviceAlerts = on) } },
+                description = "A pop up when an audio device connects or disconnects.",
+            )
+            SwitchRow(
+                "Do Not Disturb",
+                settings.focusAlerts,
+                { on -> update { it.copy(focusAlerts = on) } },
+                description = "A pop up when Do Not Disturb turns on or off.",
+            )
+        }
+
+        item(key = "timers") {
+            SectionTitle("Timers")
+            SwitchRow(
+                "Timer sound",
+                settings.timerSound,
+                { on -> update { it.copy(timerSound = on) } },
+                description = "Play a chime when a timer finishes.",
+            )
+        }
+
+        val loaded = apps
+        item(key = "apps-title") {
+            SectionTitle(
+                "Apps",
+                note = when {
+                    loaded == null -> "Looking for apps."
+                    loaded.isEmpty() -> "Apps appear here once they show something in the Island. " +
+                        "Then you can decide which ones always show and which never do."
+                    else -> "Automatic lets Island decide. Always show brings in every ongoing notification from an app."
+                },
+            )
+        }
+        items(loaded.orEmpty(), key = { "app:${it.packageName}" }) { app ->
+            AppRow(app, settings, Modifier.animateItem())
+        }
+    }
+}
+
+@Composable
+private fun AppRow(app: SeenApp, settings: IslandSettings, modifier: Modifier = Modifier) {
+    val rule = when (app.packageName) {
+        in settings.blockedPackages -> AppRule.NEVER
+        in settings.alwaysShowPackages -> AppRule.ALWAYS
+        else -> AppRule.AUTOMATIC
+    }
+    Column(modifier.fillMaxWidth().gutter().padding(vertical = 10.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            if (app.icon != null) {
+                Image(app.icon, contentDescription = null, modifier = Modifier.size(32.dp))
+            } else {
+                StatusDot(Ink.Muted, Modifier.padding(12.dp))
+            }
+            Text(
+                app.label,
+                style = Type.Row,
+                color = Ink.Text,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(start = 12.dp),
+            )
+        }
+        Segmented(
+            options = AppRuleOptions,
+            selected = rule,
+            onSelect = { choice ->
+                val name = app.packageName
+                update {
+                    it.copy(
+                        blockedPackages = if (choice == AppRule.NEVER) it.blockedPackages + name else it.blockedPackages - name,
+                        alwaysShowPackages = if (choice == AppRule.ALWAYS) it.alwaysShowPackages + name else it.alwaysShowPackages - name,
+                    )
+                }
+            },
+            modifier = Modifier.padding(top = 10.dp),
+        )
+    }
+}

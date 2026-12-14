@@ -1,0 +1,241 @@
+package dev.luinbytes.dynamicisland.ui.app
+
+import android.content.Context
+import android.os.Build
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
+import dev.luinbytes.dynamicisland.IslandRuntime
+import dev.luinbytes.dynamicisland.core.DiagnosticLine
+import dev.luinbytes.dynamicisland.core.IslandLayer
+import dev.luinbytes.dynamicisland.core.IslandSettingsStore
+import dev.luinbytes.dynamicisland.core.IslandStateEngine
+import dev.luinbytes.dynamicisland.geometry.IslandGeometry
+import dev.luinbytes.dynamicisland.overlay.IslandOverlay
+import dev.luinbytes.dynamicisland.sources.TimerSource
+
+private fun versionName(context: Context): String = try {
+    context.packageManager.getPackageInfo(context.packageName, 0).versionName.orEmpty()
+} catch (_: Exception) {
+    ""
+}
+
+@Composable
+fun SetupScreen() {
+    val context = LocalContext.current
+    val settings = IslandSettingsStore.settings
+    val access = AppAccess.state
+    val stuck = AppAccess.stuck
+    val actions = LocalAccessActions.current
+    val display = rememberThisDisplay()
+    val overlayStatus = IslandOverlay.status
+    val alarmState = TimerSource.alarmState
+    val listenerConnected = IslandRuntime.listenerConnected
+    val timerAlertsOn = access.notifications && alarmState?.alertsEnabled == true
+    val version = remember { versionName(context) }
+
+    // Adapter diagnostics are plain values, so re-read them whenever something they report on moves.
+    val snapshotVersion = IslandStateEngine.snapshot.version
+    val adapterLines = remember(AppAccess.generation, snapshotVersion, listenerConnected, alarmState, settings) {
+        IslandRuntime.diagnostics()
+    }
+    val cutout = remember(display, settings.placement) { IslandGeometry.classify(display, settings.placement) }
+
+    ScreenList {
+        item(key = "title") { ScreenTitle("Setup", subtitle = "What Android needs to allow, and how Island is doing.") }
+
+        item(key = "layer") {
+            SectionTitle("How Island is drawn", topGap = 12.dp)
+            LayerChoice(
+                selected = settings.layer,
+                onSelect = { layer -> IslandSettingsStore.update { it.copy(layer = layer) } },
+                modifier = Modifier.gutter(),
+            )
+        }
+
+        item(key = "permissions") {
+            SectionTitle("Permissions")
+            AccessRow(
+                title = "Display over other apps",
+                detail = "Lets the Standard layer draw the Island on top of other apps.",
+                state = onOff(access.overlay),
+                ok = access.overlay.takeIf { it || settings.layer == IslandLayer.OVERLAY },
+                button = if (access.overlay) "Review" else "Allow",
+                onClick = actions::openOverlay,
+            )
+            if (stuck == SpecialAccess.OVERLAY) RestrictedHint(Modifier.gutter().padding(bottom = 12.dp))
+            AccessRow(
+                title = "Island system layer",
+                detail = "An accessibility service that lets the System layer draw above the status bar and on the lock screen. " +
+                    "It reads nothing on your screen.",
+                state = onOff(access.accessibility),
+                ok = access.accessibility.takeIf { it || settings.layer == IslandLayer.ACCESSIBILITY },
+                button = if (access.accessibility) "Review" else "Turn on",
+                onClick = actions::openAccessibility,
+            )
+            if (stuck == SpecialAccess.ACCESSIBILITY) RestrictedHint(Modifier.gutter().padding(bottom = 12.dp))
+            AccessRow(
+                title = "Notification access",
+                detail = "Powers music, calls, live activities and pop ups.",
+                state = when {
+                    !access.listener -> "Off"
+                    listenerConnected -> "On"
+                    else -> "On, connecting"
+                },
+                ok = access.listener,
+                button = if (access.listener) "Review" else "Allow",
+                onClick = actions::openListener,
+            )
+            if (stuck == SpecialAccess.LISTENER) RestrictedHint(Modifier.gutter().padding(bottom = 12.dp))
+            AccessRow(
+                title = "Timer alerts",
+                detail = "A notification with sound when a timer ends, even if the Island is hidden.",
+                state = when {
+                    timerAlertsOn -> "On"
+                    access.notifications -> "Off"
+                    else -> "Off. Android is not allowing notifications from Island."
+                },
+                ok = timerAlertsOn,
+                button = if (timerAlertsOn) "Turn off" else "Turn on",
+                onClick = { actions.setTimerAlerts(!timerAlertsOn) },
+            )
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                AccessRow(
+                    title = "Exact alarms",
+                    detail = "Lets timers finish on the second instead of roughly on time.",
+                    state = if (access.exactAlarms) "Allowed" else "Not allowed",
+                    ok = access.exactAlarms,
+                    button = if (access.exactAlarms) "Review" else "Allow",
+                    onClick = actions::openExactAlarms,
+                )
+            }
+            AccessRow(
+                title = "Battery optimisation",
+                detail = "If the Island vanishes after a while, find Island in this list and choose not to optimise it.",
+                state = if (access.batteryUnrestricted) "Not restricted" else "Android may pause Island to save battery",
+                ok = access.batteryUnrestricted.takeIf { it },
+                button = "Open list",
+                onClick = actions::openBatteryOptimisation,
+            )
+            SwitchRow(
+                "Keep running in the background",
+                settings.persistentService,
+                { on -> IslandSettingsStore.update { it.copy(persistentService = on) } },
+                description = "Shows a small permanent notification so battery savers leave Island alone.",
+            )
+        }
+
+        item(key = "diagnostics") {
+            SectionTitle("Diagnostics")
+            DiagnosticRow(DiagnosticLine("Island", overlayStatus.reason, overlayStatus.showing.takeIf { settings.enabled }))
+            if (overlayStatus.geometry.isNotBlank()) DiagnosticRow(DiagnosticLine("Position", overlayStatus.geometry))
+            DiagnosticRow(DiagnosticLine("Drawn with", layerName(settings.layer), access.layerGranted(settings.layer)))
+            DiagnosticRow(DiagnosticLine("Camera cutout", describeCutout(cutout)))
+            DiagnosticRow(
+                DiagnosticLine(
+                    "Screen",
+                    "${display.widthPx} x ${display.heightPx}, ${"%.2f".format(java.util.Locale.US, display.density)}x, " +
+                        "status bar ${display.statusBarHeightPx} px",
+                ),
+            )
+            DiagnosticRow(
+                DiagnosticLine(
+                    "Notifications",
+                    when {
+                        !access.listener -> "No access"
+                        listenerConnected -> "Connected"
+                        else -> "Allowed, not connected yet"
+                    },
+                    access.listener && listenerConnected,
+                ),
+            )
+            for (line in adapterLines) DiagnosticRow(line)
+            DiagnosticRow(DiagnosticLine("Android", "${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})"))
+        }
+
+        item(key = "about") {
+            SectionTitle("About", note = if (version.isNotEmpty()) "Island $version" else "Island")
+            Column(Modifier.gutter()) {
+                for (fact in PrivacyFacts) {
+                    Row(Modifier.padding(vertical = 6.dp)) {
+                        StatusDot(Ink.Tide, Modifier.padding(top = 8.dp))
+                        Text(fact, style = Type.Body, color = Ink.Muted, modifier = Modifier.padding(start = 12.dp))
+                    }
+                }
+            }
+        }
+    }
+}
+
+private val PrivacyFacts = listOf(
+    "Island has no internet permission. It cannot connect to anything.",
+    "Nothing leaves your phone. There are no accounts, ads or analytics.",
+    "What your notifications say is kept in memory only while it is shown, and never saved.",
+)
+
+private fun onOff(on: Boolean) = if (on) "On" else "Off"
+
+/**
+ * One Android permission: what it is for, where it stands, and the way to change it.
+ * [ok] null means its state does not matter right now, so it is not flagged.
+ */
+@Composable
+private fun AccessRow(title: String, detail: String, state: String, ok: Boolean?, button: String, onClick: () -> Unit) {
+    val tone = when (ok) {
+        true -> Ink.Good
+        false -> Ink.Warn
+        null -> Ink.Muted
+    }
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 72.dp).padding(start = Gutter, end = Gutter, top = 10.dp, bottom = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f).padding(end = 12.dp)) {
+            Text(title, style = Type.Row, color = Ink.Text)
+            Text(detail, style = Type.Small, color = Ink.Muted, modifier = Modifier.padding(top = 2.dp))
+            Row(Modifier.padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                StatusDot(tone)
+                Text(state, style = Type.Small, color = tone, modifier = Modifier.padding(start = 8.dp))
+            }
+        }
+        ActionButton(
+            button,
+            onClick = onClick,
+            kind = ButtonKind.OUTLINE,
+            modifier = Modifier.semantics { contentDescription = "$button, $title" },
+        )
+    }
+}
+
+@Composable
+private fun DiagnosticRow(line: DiagnosticLine) {
+    val tone: Color = when (line.ok) {
+        true -> Ink.Good
+        false -> Ink.Warn
+        null -> Ink.Line
+    }
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .gutter()
+            .padding(vertical = 8.dp)
+            .semantics(mergeDescendants = true) {},
+        verticalAlignment = Alignment.Top,
+    ) {
+        StatusDot(tone, Modifier.padding(top = 7.dp))
+        Text(line.label, style = Type.Small, color = Ink.Muted, modifier = Modifier.padding(start = 12.dp).weight(0.42f))
+        Text(line.value, style = Type.Small, color = Ink.Text, modifier = Modifier.padding(start = 12.dp).weight(0.58f))
+    }
+}
