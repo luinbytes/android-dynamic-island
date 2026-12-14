@@ -4,6 +4,8 @@ Status: living research specification, 2026-09-29; **1:1 parity unverified**. Th
 
 The specification is split by topic. Start with the capture matrix for iPhone behavior, then use the Android map and completion ledger to trace each state to a proof requirement.
 
+The shipped app treats this specification as guidance, not a contract. Where the app deliberately differs, for example by supporting every cutout shape and Android 8.0 and newer instead of a single Pixel, the reasons are in [product decisions](docs/product/01-product-decisions.md).
+
 ## iOS reference and capture
 
 1. [iOS reference and evidence](docs/reference/01-ios-reference.md) — target and parity boundary.

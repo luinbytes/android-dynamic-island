@@ -1,10 +1,12 @@
 # Development handoff
 
-Updated 2026-09-29. This is an agent working note; recheck Git, PR, device and clock state before relying on it.
+Updated 2026-12-14. This is an agent working note; recheck Git, PR, device and clock state before relying on it.
 
-- Work on `feature/android-app-scaffold` in Lu's personal `luinbytes/android-dynamic-island` repository. PR #1 targets `spec/ios27-android17-pixel`. Do not merge or release without explicit authority.
-- The current APK has an app-owned source engine, bounded overlay, multi-timer repository, media-session discovery and token-bound transport dispatch. Timer completion scheduling, notifications, reboot receiver and direct timer destination are in progress on this branch.
-- Build with JDK 17 and `./gradlew --no-daemon --max-workers=1 :app:assembleDebug :app:lintDebug`; run only one heavy build at a time. Do not add or modify tests under the user's supplied global instructions unless explicitly requested.
-- Physical prototype phone: Samsung SM-S906E, ADB serial `RZCT81C29ND`, Android API 36. Target every ADB command with `-s RZCT81C29ND`. The device's Do Not Disturb setting is `zen_mode=2`; preserve it and leave the display off after QA. Revoke temporary permissions and clear app-owned QA timers.
-- See [Samsung evidence](../docs/verification/13-samsung-prototype-evidence.md) for observed results and open device checks. No iPhone native capture, Pixel physical qualification, selected SystemUI source or safe recovery route is present. Do not describe public-API overlay results as platform-layer or 1:1 parity.
-- The user approved autonomous implementation, pushes, screenshots and QA until 10:00 BST on 2026-09-29. Check Europe/London time regularly and finish the authorized PR path without merging.
+- Work is on `erm/peaceful-lamport-wa3ffq`, targeting `spec/ios27-android17-pixel`. Do not merge or release without explicit authority.
+- The app was rebuilt on this branch. Only timer storage and alarm scheduling (`AppTimerRepository`, `TimerAlarmScheduler`, the two timer receivers) and the media session watcher survive from the earlier prototype. Start with [product decisions](../docs/product/01-product-decisions.md) and the README for the architecture.
+- Data flow: `sources/*` adapters report facts to `core/IslandStateEngine`, which publishes an `IslandSnapshot`; `geometry/IslandGeometry` turns that plus a `DisplaySpec` into an `IslandLayout`; `ui/scene/IslandScene` draws it; `overlay/IslandOverlay` hosts it. `IslandRuntime` in `IslandApplication.kt` wires these together.
+- Build with JDK 17: `./gradlew --no-daemon :app:assembleDebug :app:testDebugUnitTest :app:lintDebug`. Render every sample state on every device preset with `./gradlew :app:testDebugUnitTest -Pisland.gallery` and look in `app/build/island-gallery`.
+- Verified so far: unit tests, lint, and rendered gallery images for all cutout presets. The app installs and launches on an API 34 emulator without crashing, but that emulator ran without hardware acceleration and was too slow to exercise the overlay, gestures, permissions flow or services. Nothing has been checked on a physical phone since the rebuild.
+- Still to check on real hardware: both drawing layers, touch pass through around the Island, the lock screen, rotation, fullscreen hiding, media controls, call actions, timer alarms after reboot, and at least one phone of each cutout kind.
+- Known platform limits: with the standard overlay layer the status bar draws above the Island and takes touches in its strip, and nothing shows on the lock screen; the accessibility layer is the fix and the setup screen says so. Call button roles are guessed from English action labels when the notification does not use `CallStyle`.
+- Earlier Samsung evidence in `docs/verification` describes the previous prototype, not this build.
