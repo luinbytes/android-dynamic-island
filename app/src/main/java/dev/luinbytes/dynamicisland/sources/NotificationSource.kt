@@ -103,6 +103,9 @@ object NotificationSource : IslandAdapter {
     /** What a tap on a pop up needs. No text is kept. */
     private class PopUp(val packageName: String, var facts: NotificationFacts, var parts: NotificationParts) {
         var lastShownAt = Long.MIN_VALUE
+
+        /** The parts the buttons on screen were drawn from. A quiet update never swaps these. */
+        var shownParts: NotificationParts = parts
     }
 
     private val handler = Handler(Looper.getMainLooper())
@@ -295,7 +298,8 @@ object NotificationSource : IslandAdapter {
         val isNewPost = NotificationAdmission.isNewPost(seen[key], facts, fromSnapshot)
         remember(key, facts.alertSignature)
         popUps[key]?.let { known ->
-            // Keep the tap target current even when the update itself is not announced.
+            // Keep the tap target current even when the update itself is not announced. The
+            // buttons already on screen keep the actions they were drawn from.
             known.facts = facts.withoutText()
             known.parts = extracted.parts
         }
@@ -508,6 +512,7 @@ object NotificationSource : IslandAdapter {
         entry.lastShownAt = now
         // The buttons on the pop up are pressed through these, so they are the ones just shown.
         entry.parts = extracted.parts
+        entry.shownParts = extracted.parts
         IslandAppRegistry.record(facts.packageName)
         shownCount++
 
@@ -619,7 +624,7 @@ object NotificationSource : IslandAdapter {
         if (shown.actions.none { it.id == actionId && it.enabled }) return false
         val context = service ?: appContext ?: return false
         val index = actionId.removePrefix(NotificationCards.ACTION_PREFIX).toIntOrNull() ?: return false
-        val action = popUp.parts.actions.getOrNull(index) ?: return false
+        val action = popUp.shownParts.actions.getOrNull(index) ?: return false
         if (needsUnlock(action) && isLocked(context)) return false
         val sent = IslandIntents.send(context, action.actionIntent)
         if (sent) IslandStateEngine.dismissAlert(alertId)
