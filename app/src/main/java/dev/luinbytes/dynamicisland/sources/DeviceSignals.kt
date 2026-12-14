@@ -1,4 +1,4 @@
-package dev.luinbytes.dynamicisland
+package dev.luinbytes.dynamicisland.sources
 
 import android.content.BroadcastReceiver
 import android.content.Context

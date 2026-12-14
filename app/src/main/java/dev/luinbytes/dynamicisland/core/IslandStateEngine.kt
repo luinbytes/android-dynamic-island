@@ -1,0 +1,359 @@
+package dev.luinbytes.dynamicisland.core
+
+import androidx.compose.runtime.mutableStateOf
+import java.util.Collections
+
+/**
+ * Process-local source store and presentation arbiter.
+ *
+ * Adapters report facts here; the renderer animates between the immutable snapshots this object
+ * publishes. Adapters never draw and the renderer never mutates sources.
+ *
+ * All mutations are confined to one thread (the main thread in the app). Source payloads are never
+ * written to disk. Unavailable and terminal records have their content scrubbed immediately. A
+ * terminal ID stays tombstoned so a delayed callback cannot revive it; a new activity needs a new
+ * ID. Tombstones are bounded: the oldest are forgotten once [MAX_TOMBSTONES] is exceeded.
+ */
+object IslandStateEngine {
+    const val POLICY_VERSION: String = "android-v3"
+    const val MAX_VISIBLE_SOURCES: Int = 3
+    private const val MAX_TOMBSTONES = 512
+    private const val MAX_QUEUED_ALERTS = 4
+
+    /** Replaced in unit tests, where there is no main looper. */
+    @Volatile
+    var threadGuard: () -> Unit = {
+        check(android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) {
+            "IslandStateEngine mutations must run on the main thread"
+        }
+    }
+
+    private val sourceRecords = LinkedHashMap<String, IslandSource>()
+    private val terminalIds = LinkedHashSet<String>()
+    private val hiddenIds = HashSet<String>()
+    private val alertQueue = ArrayDeque<IslandAlert>()
+    private var selectedSourceId: String? = null
+    private var selectionOrigin = IslandSelectionOrigin.AUTOMATIC
+    private var expandedSourceId: String? = null
+
+    private val observableSnapshot = mutableStateOf(emptySnapshot(0L))
+    private val listeners = LinkedHashSet<(IslandSnapshot) -> Unit>()
+
+    /** Calls [listener] after every published snapshot. Returns a handle that removes it. */
+    fun addListener(listener: (IslandSnapshot) -> Unit): () -> Unit {
+        listeners += listener
+        return { listeners -= listener }
+    }
+
+    /** Compose reads this as observable state and receives one complete snapshot per change. */
+    val snapshot: IslandSnapshot
+        get() = observableSnapshot.value
+
+    /** Adds or updates one source if its per-source revision is newer. */
+    fun upsert(source: IslandSource): Boolean {
+        threadGuard()
+        validate(source)
+
+        if (source.id in terminalIds) return false
+        val previous = sourceRecords[source.id]
+        if (previous != null) {
+            if (source.revision <= previous.revision) return false
+            // An ID cannot silently change owners mid-lifecycle.
+            if (source.publisherId != previous.publisherId) return false
+        }
+
+        if (source.lifecycle.isTerminal()) {
+            return terminalize(source.id, source.revision, source.lifecycle)
+        }
+
+        sourceRecords[source.id] = source.scrubIfUnavailable()
+        publish()
+        return true
+    }
+
+    /**
+     * Changes only lifecycle for a known source. Reconnecting an unavailable source requires a
+     * fresh [upsert] so stale or permission-revoked content is never re-exposed.
+     */
+    fun transition(id: String, revision: Long, lifecycle: IslandLifecycle): Boolean {
+        threadGuard()
+        require(id.isNotBlank()) { "Source ID must not be blank" }
+        require(revision >= 0L) { "Source revision must be non-negative" }
+
+        if (id in terminalIds) return false
+        val previous = sourceRecords[id] ?: return if (lifecycle.isTerminal()) {
+            terminalize(id, revision, lifecycle)
+        } else {
+            false
+        }
+        if (revision <= previous.revision) return false
+        if (previous.lifecycle == IslandLifecycle.UNAVAILABLE && !lifecycle.isTerminal()) return false
+
+        if (lifecycle.isTerminal()) return terminalize(id, revision, lifecycle)
+
+        sourceRecords[id] = previous.copy(lifecycle = lifecycle, revision = revision).scrubIfUnavailable()
+        publish()
+        return true
+    }
+
+    /** Terminally removes a source. The tombstone also covers an end arriving before its start. */
+    fun remove(id: String, revision: Long): Boolean = transition(id, revision, IslandLifecycle.ENDED)
+
+    /**
+     * Ends a source and drops its record and tombstone, so the same ID can be published again.
+     * Only for owners whose callbacks are synchronous and cannot arrive late.
+     */
+    fun discard(id: String): Boolean {
+        threadGuard()
+        val known = sourceRecords.remove(id) != null
+        val tombstoned = terminalIds.remove(id)
+        hiddenIds.remove(id)
+        if (!known && !tombstoned) return false
+        publish()
+        return true
+    }
+
+    /** Selects a currently eligible source manually, or restores automatic selection with null. */
+    fun select(id: String?): Boolean {
+        threadGuard()
+        val eligibleIds = orderedEligibleSources().map { it.id }
+        if (id != null && id !in eligibleIds) return false
+
+        val newId = id ?: eligibleIds.firstOrNull()
+        val newOrigin = if (id == null) IslandSelectionOrigin.AUTOMATIC else IslandSelectionOrigin.USER
+        if (selectedSourceId == newId && selectionOrigin == newOrigin) return false
+
+        selectedSourceId = newId
+        selectionOrigin = newOrigin
+        if (expandedSourceId != selectedSourceId) expandedSourceId = null
+        publish()
+        return true
+    }
+
+    /** Moves the selection to the next (+1) or previous (-1) eligible source, wrapping around. */
+    fun cycle(direction: Int): Boolean {
+        threadGuard()
+        val eligibleIds = orderedEligibleSources().map { it.id }
+        if (eligibleIds.size < 2) return false
+        val index = eligibleIds.indexOf(selectedSourceId).coerceAtLeast(0)
+        val next = eligibleIds[Math.floorMod(index + direction, eligibleIds.size)]
+        return select(next)
+    }
+
+    /** Expands or collapses the selected visible source, keeping expansion bound to its ID. */
+    fun setExpanded(sourceId: String, expanded: Boolean): Boolean {
+        threadGuard()
+        require(sourceId.isNotBlank()) { "Source ID must not be blank" }
+        if (sourceId != selectedSourceId || sourceId !in snapshot.visibleIds) return false
+
+        val nextExpandedId = if (expanded) sourceId else null
+        if (expandedSourceId == nextExpandedId) return false
+        expandedSourceId = nextExpandedId
+        if (expanded) alertQueue.clear()
+        publish()
+        return true
+    }
+
+    /** Collapses whatever is expanded. */
+    fun collapse(): Boolean {
+        threadGuard()
+        if (expandedSourceId == null) return false
+        expandedSourceId = null
+        publish()
+        return true
+    }
+
+    /**
+     * Hides a source from the Island without ending it. The publisher's work continues and the
+     * source returns only when the user restores it or a new activity with a new ID starts.
+     */
+    fun setHidden(sourceId: String, hidden: Boolean): Boolean {
+        threadGuard()
+        if (sourceId !in sourceRecords) return false
+        val changed = if (hidden) hiddenIds.add(sourceId) else hiddenIds.remove(sourceId)
+        if (!changed) return false
+        publish()
+        return true
+    }
+
+    /** Restores every source the user has hidden. */
+    fun restoreHidden(): Boolean {
+        threadGuard()
+        if (hiddenIds.isEmpty()) return false
+        hiddenIds.clear()
+        publish()
+        return true
+    }
+
+    val hiddenSourceIds: Set<String> get() = hiddenIds.toSet()
+
+    /**
+     * Shows a momentary banner. An alert with the same ID as the current or a queued one replaces
+     * it in place. The oldest queued alerts are dropped once the queue is full.
+     */
+    fun postAlert(alert: IslandAlert) {
+        threadGuard()
+        require(alert.id.isNotBlank()) { "Alert ID must not be blank" }
+        require(alert.durationMillis > 0L) { "Alert duration must be positive" }
+        val index = alertQueue.indexOfFirst { it.id == alert.id }
+        if (index >= 0) {
+            alertQueue[index] = alert
+        } else {
+            alertQueue.addLast(alert)
+            while (alertQueue.size > MAX_QUEUED_ALERTS + 1) alertQueue.removeAt(1)
+        }
+        expandedSourceId = null
+        publish()
+    }
+
+    /** Ends the alert with this ID, whether it is showing or still queued. */
+    fun dismissAlert(id: String): Boolean {
+        threadGuard()
+        if (!alertQueue.removeAll { it.id == id }) return false
+        publish()
+        return true
+    }
+
+    /** Ends every alert tied to a source, for example when its notification is removed. */
+    fun dismissAlertsFor(sourceId: String): Boolean {
+        threadGuard()
+        if (!alertQueue.removeAll { it.sourceId == sourceId }) return false
+        publish()
+        return true
+    }
+
+    fun clearAlerts(): Boolean {
+        threadGuard()
+        if (alertQueue.isEmpty()) return false
+        alertQueue.clear()
+        publish()
+        return true
+    }
+
+    /** Drops everything. For tests and for a full stop of the app's sources. */
+    fun reset() {
+        threadGuard()
+        sourceRecords.clear()
+        terminalIds.clear()
+        hiddenIds.clear()
+        alertQueue.clear()
+        selectedSourceId = null
+        selectionOrigin = IslandSelectionOrigin.AUTOMATIC
+        expandedSourceId = null
+        publish()
+    }
+
+    private fun terminalize(id: String, revision: Long, lifecycle: IslandLifecycle): Boolean {
+        val previous = sourceRecords[id]
+        if (id in terminalIds) return false
+        if (previous != null && revision <= previous.revision) return false
+
+        terminalIds += id
+        hiddenIds -= id
+        alertQueue.removeAll { it.sourceId == id }
+        // Terminal records carry no content, so only the tombstone needs to be kept.
+        sourceRecords.remove(id)
+        while (terminalIds.size > MAX_TOMBSTONES) terminalIds.remove(terminalIds.first())
+        publish()
+        return true
+    }
+
+    private fun publish() {
+        val eligible = orderedEligibleSources()
+        val retainedSelection = selectedSourceId?.takeIf { id -> eligible.any { it.id == id } }
+        if (selectionOrigin == IslandSelectionOrigin.AUTOMATIC || retainedSelection == null) {
+            selectedSourceId = eligible.firstOrNull()?.id
+            selectionOrigin = IslandSelectionOrigin.AUTOMATIC
+        }
+
+        val selectedId = selectedSourceId
+        val visible = buildList {
+            if (selectedId != null) add(selectedId)
+            eligible.asSequence().map { it.id }.filterNot { it == selectedId }
+                .take(MAX_VISIBLE_SOURCES - size).forEach(::add)
+        }
+
+        if (expandedSourceId != selectedId || selectedId == null) expandedSourceId = null
+        val alert = alertQueue.firstOrNull()
+
+        val presentation = when {
+            alert != null -> IslandPresentation.ALERT
+            expandedSourceId != null -> IslandPresentation.EXPANDED
+            visible.isEmpty() -> IslandPresentation.IDLE
+            visible.size == 1 -> IslandPresentation.COMPACT
+            else -> IslandPresentation.MULTIPLE
+        }
+
+        val previousVersion = observableSnapshot.value.version
+        observableSnapshot.value = IslandSnapshot(
+            version = previousVersion + 1L,
+            policyVersion = POLICY_VERSION,
+            sourcesById = Collections.unmodifiableMap(LinkedHashMap(sourceRecords)),
+            visibleIds = Collections.unmodifiableList(ArrayList(visible)),
+            selectedId = selectedId,
+            selectionOrigin = selectionOrigin,
+            presentation = presentation,
+            expandedSourceId = expandedSourceId,
+            alert = alert,
+            queuedCount = eligible.size - visible.size,
+        )
+        val published = observableSnapshot.value
+        listeners.toList().forEach { it(published) }
+    }
+
+    /**
+     * Ordering policy [POLICY_VERSION]: higher priority first, then the most recently started,
+     * then ID for stability. A user selection is retained while its source stays eligible, so a
+     * new event never silently replaces what the user chose.
+     */
+    private fun orderedEligibleSources(): List<IslandSource> = sourceRecords.values
+        .asSequence()
+        .filter { it.lifecycle.isEligible() && it.id !in hiddenIds }
+        .sortedWith(
+            compareByDescending<IslandSource> { it.priority }
+                .thenByDescending { it.startedAtMillis }
+                .thenBy { it.id },
+        )
+        .toList()
+
+    private fun validate(source: IslandSource) {
+        require(source.id.isNotBlank()) { "Source ID must not be blank" }
+        require(source.publisherId.isNotBlank()) { "Publisher ID must not be blank" }
+        require(source.revision >= 0L) { "Source revision must be non-negative" }
+    }
+
+    private fun IslandSource.scrubIfUnavailable(): IslandSource =
+        if (lifecycle == IslandLifecycle.UNAVAILABLE) {
+            copy(
+                content = content.copy(
+                    title = "",
+                    subtitle = null,
+                    artwork = null,
+                    actions = emptyList(),
+                    progress = null,
+                    accessory = IslandAccessory.None,
+                ),
+            )
+        } else {
+            this
+        }
+
+    private fun IslandLifecycle.isEligible(): Boolean =
+        this == IslandLifecycle.ACTIVE || this == IslandLifecycle.STALE
+
+    private fun IslandLifecycle.isTerminal(): Boolean =
+        this == IslandLifecycle.ENDED || this == IslandLifecycle.DISMISSED
+
+    private fun emptySnapshot(version: Long) = IslandSnapshot(
+        version = version,
+        policyVersion = POLICY_VERSION,
+        sourcesById = emptyMap(),
+        visibleIds = emptyList(),
+        selectedId = null,
+        selectionOrigin = IslandSelectionOrigin.AUTOMATIC,
+        presentation = IslandPresentation.IDLE,
+        expandedSourceId = null,
+        alert = null,
+        queuedCount = 0,
+    )
+}

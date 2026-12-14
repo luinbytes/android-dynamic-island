@@ -1,0 +1,32 @@
+package dev.luinbytes.dynamicisland.core
+
+import android.content.Context
+import android.service.notification.NotificationListenerService
+
+/** One line on the diagnostics screen. [ok] null means informational. */
+data class DiagnosticLine(val label: String, val value: String, val ok: Boolean? = null)
+
+/**
+ * A source of activities and alerts. Adapters report facts to [IslandStateEngine] and answer
+ * taps for the sources they published; they never draw. Every method runs on the main thread.
+ */
+interface IslandAdapter : IslandSourceOwner {
+    /** Source IDs published by this adapter start with "<idPrefix>:". */
+    val idPrefix: String
+
+    /** Called once at process start. Read [IslandSettingsStore.settings] to decide what to observe. */
+    fun start(context: Context)
+
+    fun onSettingsChanged(previous: IslandSettings, current: IslandSettings) {}
+
+    /** The notification listener is bound and may be queried. */
+    fun onListenerConnected(service: NotificationListenerService) {}
+
+    /** The listener is gone: drop everything that depended on it and never replay cached content. */
+    fun onListenerDisconnected() {}
+
+    /** The app's own screen came to the foreground; a good moment to re-read permission state. */
+    fun onForeground() {}
+
+    fun diagnostics(): List<DiagnosticLine> = emptyList()
+}
