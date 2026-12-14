@@ -472,12 +472,10 @@ internal object SceneGlyphs {
                 b.solid { circle(4f, 18.6f, 1.1f) }
             }
 
-            IslandGlyph.PHONE_SPEAKER -> {
-                b.stroke {
-                    roundRect(6.6f, 2.8f, 17.4f, 21.2f, 2.6f)
-                    circle(12f, 14.6f, 2.6f)
-                }
-                b.solid { circle(12f, 7.4f, 1.2f) }
+            // This phone as a place for sound to play: the handset itself, not a loudspeaker.
+            IslandGlyph.PHONE_SPEAKER -> b.stroke {
+                roundRect(6.8f, 2.8f, 17.2f, 21.2f, 2.6f)
+                line(10.6f, 17.8f, 13.4f, 17.8f)
             }
 
             IslandGlyph.VOLUME_LOW -> b.stroke {

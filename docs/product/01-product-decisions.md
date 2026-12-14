@@ -115,3 +115,35 @@ These are properties of Android, not unfinished work:
 - Call buttons, media buttons and notification buttons exist only when the other app offers them.
 - Without notification access the Island shows only device status.
 - The look and motion are designed for this app. They have not been measured against an iPhone, and the app does not claim to match one.
+
+### Looked at and not built
+
+The comparison with the iPhone's Island in December 2026 raised the things below. Each was checked against what Android lets an ordinary app do and against the promises in the README, and each was turned down. They are written here so nobody has to work them out again.
+
+**A coloured edge that follows the current activity.** The edge stays a plain thin line. The owner saw a coloured rim on a Pixel and found it read as a third party add on, and the design brief now says so. People who want colour on the edge have the "Accent glow" switch. The part that makes it look right on an iPhone, a tint that gets stronger over dark content, needs to know what is behind the pill, and Island never reads the screen.
+
+**Stepping aside while an activity's own app is open.** Island keeps showing the music pill while the player is on screen. To know which app is in front it would need usage access or window events from the accessibility service, and that service only places a window. The animation where an app shrinks into the Island is not open to other apps at all.
+
+**Layouts supplied by other apps, and a way for apps to publish to Island directly.** Apps reach Island by posting an ongoing notification or an Android 16 Live Update. Drawing another app's own notification layout inside a card would ignore the black body, the type sizes and the measured height, and Google's rules say a Live Update must not carry such a layout anyway. A publishing interface only Island understands would have no apps using it and would open a door into an app that otherwise exports almost nothing.
+
+**A stack of cards on the lock screen, the always on display, a bedside mode, and other devices.** On the lock screen Island stays a pill that can be pulled open, with private text hidden. A second stack of cards would sit on top of Android's own lock screen notifications with no way to know where they are. No ordinary app can draw while the screen is dozing. Watches, cars and desktops would need a network path, and Island has no internet permission.
+
+**A lock screen card for each activity that stays for hours after it ended.** Keeping what an activity last said after its notification is gone would break the promise that content is held only while it is on screen. It would also take touches in the middle of the lock screen, where Island must never be in the way.
+
+**Full call control by other means.** Island shows the buttons the phone app puts on its call notification and nothing else. Mute, hold, speaker and the keypad are only open to the app that is the phone app, and Island does not replace it. The older permission for answering and ending calls is deprecated, cannot end every call, and would be a button the other app did not offer. Muting the microphone for the whole phone behind the calling app's back could leave it muted, and pressing the dialer's own buttons through the accessibility service would mean reading the screen.
+
+**Hold assistance, live voicemail and call screening.** These live inside the phone app. Island sees only its notification, so whatever that says appears on the call card as text. Transcripts are not available to a notification listener, and screening calls would mean replacing the user's screener.
+
+**Shared listening, push to talk and activities that start inside another app.** Android has no system signal for any of them. Such an app appears in the Island through its own ongoing notification, like every other live activity. Hold to talk would need the microphone and a network, and Island has neither.
+
+**A waveform that follows the real sound.** The bars beside what is playing are a drawn animation. Reading the actual audio needs the microphone permission, or a screen capture consent for every session with the system's casting indicator on. Neither is worth five moving bars on an app that promises nothing leaves the phone.
+
+**An offer to move playback to a speaker that is near.** The phone's own output switcher does this. An ordinary app has no signal that a speaker is near without scanning permissions, and cannot move another app's playback.
+
+**No connection and SIM alerts.** The status bar keeps showing them. Knowing the network state needs a permission Island deliberately does not hold, and SIM state needs the Phone permission, which reaches far further than a pop up is worth.
+
+**A hotspot pop up or activity.** Hotspot keeps its status bar icon. The documented way to follow it needs the same network state permission, and the number of connected devices, which is what makes the iPhone version useful, is reserved for the system. If the phone posts an ongoing hotspot notification, Island treats it like any other.
+
+**Confirmations the system keeps to itself.** Unlocking and fingerprint or face checks, tap to pay, satellite, car keys and finding devices give other apps no signal. An "unlocked" flourish after every unlock would be decoration pretending to be system state. A receipt or an alert from such an app still appears as an ordinary pop up when the app posts a notification.
+
+**A bedside display while charging.** This one is not a limit of Android: it could be built as a screen saver the user picks by hand. It is a different product from the Island, with its own questions about burn in and night colours, and it waits until Island itself has been checked on a real phone.
