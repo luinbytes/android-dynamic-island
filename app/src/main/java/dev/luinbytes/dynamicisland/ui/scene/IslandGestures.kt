@@ -1,0 +1,320 @@
+package dev.luinbytes.dynamicisland.ui.scene
+
+import dev.luinbytes.dynamicisland.core.IslandSwipe
+import kotlin.math.abs
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.sign
+
+/** What the finger landed on. Each answers the same movements in its own way; see [IslandGesture]. */
+internal enum class GestureSurface {
+    /** The compact pill of the selected activity. */
+    PILL,
+
+    /** An open card. */
+    CARD,
+
+    /** A pop up, whether it is a card or only a widened pill. */
+    POP_UP,
+
+    /** The resting pill that stands in for everything the user swiped away. */
+    RESTORE,
+}
+
+/**
+ * Everything the decision needs to know about the thing under the finger, in pixels.
+ *
+ * @property pullTravel how far the bottom edge moves when the surface is pulled fully open. Zero
+ * when a pull down leads nowhere: the body then only stretches and springs back.
+ * @property pushTravel how far a swipe up has to go to shrink the surface away completely.
+ * @property loneActivity true when a sideways swipe on the pill would hide the only activity
+ * there is, rather than switch to another, and so has to be meant.
+ */
+internal data class GestureContext(
+    val surface: GestureSurface,
+    val pullTravel: Float = 0f,
+    val pushTravel: Float = 0f,
+    val loneActivity: Boolean = false,
+)
+
+/**
+ * The distances and speeds that separate one gesture from another, in pixels and pixels per
+ * second. Kept apart from the pointer plumbing so they can be tested without a device.
+ */
+internal data class GestureRules(
+    /** Travel before a touch stops being a tap in the making and the body starts to follow it. */
+    val slop: Float,
+    /** Sideways travel that switches activity, and the most a tap may wander sideways. */
+    val swipeX: Float,
+    /** The most a tap may wander up or down, and the pull that commits where there is no travel to measure. */
+    val swipeY: Float,
+    /** Sideways travel that takes something away: the only activity, or a pop up. */
+    val deliberateX: Float,
+    val flingX: Float,
+    val flingY: Float,
+    /** The most a body stretches past where it can go. */
+    val band: Float,
+    /** The share of the travel past which letting go completes a pull or a push. */
+    val commitFraction: Float = COMMIT_FRACTION,
+) {
+    /** The furthest a pop up follows a sideways drag from where it sits. */
+    val maxSlide: Float get() = deliberateX + band
+
+    /**
+     * Resistance past the end of the travel: [over] pixels of finger move the body less and less,
+     * and never more than [band] in all.
+     */
+    fun rubberBand(over: Float): Float {
+        if (over <= 0f || band <= 0f) return 0f
+        return band * (1f - 1f / (over * RUBBER_PULL / band + 1f))
+    }
+
+    companion object {
+        const val SLOP_DP = 8f
+        const val SWIPE_X_DP = 24f
+        const val SWIPE_Y_DP = 20f
+        const val DELIBERATE_X_DP = 56f
+        const val FLING_X_DP_PER_S = 800f
+        const val FLING_Y_DP_PER_S = 600f
+        const val BAND_DP = 48f
+        const val COMMIT_FRACTION = 0.4f
+
+        /** A swipe up always has at least this much travel, so a small pill is not hidden by a twitch. */
+        const val MIN_PUSH_TRAVEL_DP = 50f
+
+        /** Travel given to a pull that opens something no taller than what is there. */
+        const val MIN_PULL_TRAVEL_DP = 40f
+
+        /** How far the touch target reaches past the visible pill. */
+        const val HIT_SLOP_DP = 8f
+
+        /** The least height of the pill's touch target. */
+        const val MIN_TARGET_DP = 48f
+
+        /** Taps are ignored for this long after a card has finished opening under a finger. */
+        const val TAP_GUARD_MS = 250L
+
+        private const val RUBBER_PULL = 0.55f
+
+        /** The rules at [density] pixels per dp. */
+        fun of(density: Float) = GestureRules(
+            slop = SLOP_DP * density,
+            swipeX = SWIPE_X_DP * density,
+            swipeY = SWIPE_Y_DP * density,
+            deliberateX = DELIBERATE_X_DP * density,
+            flingX = FLING_X_DP_PER_S * density,
+            flingY = FLING_Y_DP_PER_S * density,
+            band = BAND_DP * density,
+        )
+    }
+}
+
+internal enum class DragKind {
+    /** Downwards: the body grows towards what a pull opens. */
+    PULL,
+
+    /** Upwards: the body shrinks towards where it goes when closed or taken away. */
+    PUSH,
+
+    /** Sideways, for a pop up: the body moves with the finger. */
+    SLIDE,
+}
+
+/**
+ * How far a drag has taken the body, for the renderer to draw. The finger is still down.
+ *
+ * @property progress 0 at rest, 1 where the drag ends: fully open, fully closed, or far enough
+ * sideways to go
+ * @property stretch extra pixels of rubber band. For a pull it is added under the body; for a
+ * slide it is the whole signed sideways offset
+ * @property armed true while letting go would complete the gesture
+ */
+internal data class Drag(val kind: DragKind, val progress: Float, val stretch: Float, val armed: Boolean)
+
+/** What one movement of the finger led to. */
+internal data class GestureStep(
+    /** A swipe that is complete before the finger lifts: the gesture is over and the rest of the touch is ignored. */
+    val swipe: IslandSwipe? = null,
+    /** True at the moment the drag becomes [Drag.armed], which is when the commit tick is felt. */
+    val tick: Boolean = false,
+)
+
+/** What a touch amounted to once the finger lifted. */
+internal sealed interface GestureEnd {
+    data object None : GestureEnd
+    data object Tap : GestureEnd
+    data class Swipe(val direction: IslandSwipe) : GestureEnd
+}
+
+/**
+ * Decides what one finger on the Island means, from where it has moved since it landed. One
+ * instance per touch; feed it every movement, the hold timeout and the lift.
+ *
+ * Which gesture wins:
+ * - Until the finger has travelled [GestureRules.slop] it is a tap or a touch and hold in the
+ *   making. Lifting inside the tap area is a tap; staying down is a hold.
+ * - The first axis to pass its threshold takes the touch and keeps it. Mostly vertical travel
+ *   becomes a tracked [DragKind.PULL] or [DragKind.PUSH], and a drag that has started never turns
+ *   into a sideways swipe or a tap, however the finger wanders afterwards.
+ * - Sideways on a pill or a card is a switch: it completes at [GestureRules.swipeX] with the
+ *   finger still down. When it would hide the only activity it needs [GestureRules.deliberateX],
+ *   or a fling once past [GestureRules.swipeX], and until then the finger is free to turn the
+ *   touch into a pull down, so a sloppy tap or the start of a pull never hides anything.
+ * - Sideways on a pop up is a tracked [DragKind.SLIDE] that dismisses.
+ *
+ * Commit or cancel, decided when the finger lifts:
+ * - A pull or a push completes past [GestureRules.commitFraction] of its travel, or on a fling in
+ *   its direction. A pull with nowhere to go ([GestureContext.pullTravel] of zero) never
+ *   completes; on [GestureSurface.RESTORE], where there is nothing to measure, it completes
+ *   after [GestureRules.swipeY].
+ * - A slide completes past [GestureRules.deliberateX] or on a fling.
+ * - Anything else springs back and does nothing.
+ */
+internal class IslandGesture(private val rules: GestureRules, private val context: GestureContext) {
+    private enum class Axis { UNDECIDED, PULL, PUSH, SLIDE }
+
+    private var axis = Axis.UNDECIDED
+    private var over = false
+    private var withinTap = true
+
+    /** The drag in progress, or null while the touch is still undecided or after it is over. */
+    var drag: Drag? = null
+        private set
+
+    /** True while staying down long enough would still be a touch and hold. */
+    val canHold: Boolean get() = !over && axis == Axis.UNDECIDED && withinTap
+
+    private val canPull: Boolean
+        get() = context.pullTravel > 0f || context.surface == GestureSurface.RESTORE
+
+    private val canPush: Boolean get() = context.surface != GestureSurface.RESTORE
+
+    /** The finger moved to ([dx], [dy]) from where it landed. */
+    fun onMove(dx: Float, dy: Float): GestureStep {
+        if (over) return GestureStep()
+        if (axis == Axis.UNDECIDED) {
+            if (!isTap(dx, dy)) withinTap = false
+            val surface = context.surface
+            val sideways = abs(dx) > abs(dy)
+            when {
+                surface == GestureSurface.POP_UP && sideways && abs(dx) >= rules.slop -> axis = Axis.SLIDE
+                surface != GestureSurface.POP_UP && surface != GestureSurface.RESTORE && sideways && abs(dx) >= switchTravel() -> {
+                    over = true
+                    return GestureStep(swipe = horizontal(dx))
+                }
+                !sideways && abs(dy) >= rules.slop -> axis = if (dy > 0f) Axis.PULL else Axis.PUSH
+                else -> return GestureStep()
+            }
+        }
+        val wasArmed = drag?.armed == true
+        val next = when (axis) {
+            Axis.PULL -> pull(dy)
+            Axis.PUSH -> push(dy)
+            Axis.SLIDE -> slide(dx)
+            Axis.UNDECIDED -> null
+        }
+        drag = next
+        return GestureStep(tick = next?.armed == true && !wasArmed)
+    }
+
+    /** The hold timeout ran out. True when this touch is a touch and hold, which ends it. */
+    fun onHold(): Boolean {
+        if (!canHold) return false
+        over = true
+        return true
+    }
+
+    /** The finger lifted at ([dx], [dy]) moving at ([velocityX], [velocityY]) pixels per second. */
+    fun onLift(dx: Float, dy: Float, velocityX: Float, velocityY: Float): GestureEnd {
+        if (over) return GestureEnd.None
+        over = true
+        val armed = drag?.armed == true
+        drag = null
+        return when (axis) {
+            Axis.PULL ->
+                if (canPull && (armed || (velocityY >= rules.flingY && dy > rules.slop))) GestureEnd.Swipe(IslandSwipe.DOWN) else GestureEnd.None
+            Axis.PUSH ->
+                if (canPush && (armed || (velocityY <= -rules.flingY && dy < -rules.slop))) GestureEnd.Swipe(IslandSwipe.UP) else GestureEnd.None
+            Axis.SLIDE -> if (armed || flungSideways(dx, velocityX)) GestureEnd.Swipe(horizontal(dx)) else GestureEnd.None
+            Axis.UNDECIDED -> when {
+                // Not far enough to hide the only activity by travel alone, but flung that way.
+                context.surface == GestureSurface.PILL && context.loneActivity &&
+                    abs(dx) >= rules.swipeX && abs(dx) > abs(dy) && flungSideways(dx, velocityX) ->
+                    GestureEnd.Swipe(horizontal(dx))
+                withinTap && isTap(dx, dy) -> GestureEnd.Tap
+                else -> GestureEnd.None
+            }
+        }
+    }
+
+    private fun pull(dy: Float): Drag {
+        val travelled = max(0f, dy - rules.slop)
+        val travel = context.pullTravel
+        return if (travel > 0f) {
+            val progress = travelled / travel
+            Drag(DragKind.PULL, min(progress, 1f), rules.rubberBand(travelled - travel), progress >= rules.commitFraction)
+        } else {
+            Drag(DragKind.PULL, 0f, rules.rubberBand(travelled), canPull && travelled >= rules.swipeY)
+        }
+    }
+
+    private fun push(dy: Float): Drag {
+        val travel = context.pushTravel
+        if (!canPush || travel <= 0f) return Drag(DragKind.PUSH, 0f, 0f, false)
+        val progress = min(max(0f, -dy - rules.slop) / travel, 1f)
+        return Drag(DragKind.PUSH, progress, 0f, progress >= rules.commitFraction)
+    }
+
+    private fun slide(dx: Float): Drag {
+        val travelled = max(0f, abs(dx) - rules.slop)
+        val free = min(travelled, rules.deliberateX)
+        val offset = free + rules.rubberBand(travelled - free)
+        return Drag(DragKind.SLIDE, free / rules.deliberateX, offset * sign(dx), abs(dx) >= rules.deliberateX)
+    }
+
+    private fun switchTravel(): Float =
+        if (context.surface == GestureSurface.PILL && context.loneActivity) rules.deliberateX else rules.swipeX
+
+    private fun flungSideways(dx: Float, velocityX: Float): Boolean =
+        abs(velocityX) >= rules.flingX && sign(velocityX) == sign(dx)
+
+    /** True while the finger has stayed close enough to its start for lifting it to be a tap. */
+    private fun isTap(dx: Float, dy: Float): Boolean = abs(dx) < rules.swipeX && abs(dy) < rules.swipeY
+
+    private fun horizontal(dx: Float) = if (dx < 0f) IslandSwipe.LEFT else IslandSwipe.RIGHT
+}
+
+/**
+ * Keeps a card that has just opened under a finger from being pressed by that same finger: the
+ * pull or the hold ends where the card's buttons are about to be, and a button such as "Decline"
+ * or "Cancel" must not take the tail end of the gesture for a tap.
+ *
+ * Taps are refused from the moment the expansion is committed until [quietMs] after the card has
+ * come to rest. Times are any one monotonic clock, in milliseconds.
+ */
+internal class TapGuard(private val quietMs: Long = GestureRules.TAP_GUARD_MS) {
+    private var openingSince = Long.MIN_VALUE
+    private var quietUntil = Long.MIN_VALUE
+
+    /** A pull down or a touch and hold has just told the card to open. */
+    fun onExpanding(now: Long) {
+        openingSince = now
+    }
+
+    /** The body has come to rest. */
+    fun onSettled(now: Long) {
+        if (openingSince == Long.MIN_VALUE) return
+        openingSince = Long.MIN_VALUE
+        quietUntil = now + quietMs
+    }
+
+    fun allows(now: Long): Boolean {
+        // An expansion that never reports back, because nothing opened after all, must not block for ever.
+        if (openingSince != Long.MIN_VALUE && now - openingSince < MAX_OPENING_MS) return false
+        return now >= quietUntil
+    }
+
+    private companion object {
+        const val MAX_OPENING_MS = 1_200L
+    }
+}
