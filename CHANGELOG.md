@@ -45,7 +45,7 @@ What's new. The first part of each section is for everyone; "Technical notes" is
 - The row beside the camera is used properly now. Downloads show their percentage there, messages show how long ago they came, an incoming call says so, and an account name that does not fit before the camera moves to the far side of it and is no longer cut short.
 - On phones with a wide notch a card no longer loses the app's name. When there is no room beside the notch, the icon and name become the first line of the card.
 - On foldables and tablets a card slides over to keep the camera inside it, so it no longer opens beside the camera.
-- Pop ups are now exactly as wide as the cards they open into.
+- A pop up is never wider than the card it opens into.
 - A status with a single button, such as the torch, stays one row tall with the button at its end.
 - Locked messages always say how many are new. Anything else that is locked shows a small lock.
 - A paused timer is grey in the pill and in its card, and a running one keeps its colour.
@@ -53,22 +53,32 @@ What's new. The first part of each section is for everyone; "Technical notes" is
 - The small circles for other activities are lighter, show a ring only when there is progress to show, and keep the "+N" count inside the circle.
 - Progress bars keep the same space underneath whatever they carry, and the start and end pictures of a route are drawn as small round badges on the bar.
 - A pop up whose text is cut short shows a small handle, as a hint that you can pull it open.
-- Cards with very round corners give their content a little more room at the sides.
 - New "Copy debug report" button on the Setup tab, for when something does not show. It now records why each thing happened: every gesture, every notification Island let in or left out and the reason, timers, pop ups, and what the screen and the camera cutout look like to Island. It never includes what a notification says, the names of your headphones or timers, or which apps you blocked.
 - A swipe, tap or hold now only ever acts on the thing your finger landed on. If a call ends or a timer is cancelled while you are mid swipe, the Island springs back and nothing happens to whatever took its place.
 - A small sideways twitch as your finger leaves a pop up no longer dismisses it. A sideways flick needs real travel, like a swipe up.
 - "Move down" now works on phones that report a punch hole camera as touching the top edge. Moving the Island down takes it off the edge, by the height of the status bar at most, and the Look tab says so. This also applies to a real notch, because the phone reports both the same way.
 - Hiding in fullscreen apps is more careful: the Island is only taken away when the phone clearly says the status bar has gone, so it should no longer stay hidden for good on phones that report this wrongly.
 - The debug report no longer does any work while the Island animates, and it no longer copies a notification's category unless it is one of Android's standard ones. Error messages from the system are cut to 80 characters.
+- Cards and pop ups have a calmer shape. Their corners are never rounder than 28 dp or 40 percent of the card's height, so a short pop up looks like a small card and not a stretched pill. Pills and wings keep their fully round ends.
+- Everything in a card now lines up. The icon, the name, the text, the progress bar and the first button share one left edge, and one right edge. Side padding is 16 dp, the name sits level with the camera, the text follows 4 dp below it, and the space under the last line is 14 dp.
+- A pop up is only as wide as its longest line needs. With "Balanced sides" on it stays the same width on both sides of a centred camera.
+- Text that does not fit is now cut at the end of a word.
+- The small button on a wing can be up to 32 dp tall, and it reacts to touches in an area at least 40 dp tall.
+- A bubble that is too small for an icon and a "+N" badge shows the count on its own. On a bubble with a progress ring, the ring opens where the badge sits, so the badge never covers it.
+- "Test pop up" on the Home tab and the render gallery now show the very same pop up.
 
 ### Technical notes
+- Card shape rules from `docs/design/18-refinement-brief.md`: `IslandSizing.MAX_CARD_RADIUS_DP` is 28 and `CARD_RADIUS_HEIGHT_SHARE` is 0.4; `cardPadDp` is max(16, 0.55 x radius), which replaces the 18 dp step for round cards; `HEADER_TO_BODY_DP` is 4 and `CARD_BOTTOM_PAD_DP` is 14.
+- `IslandCards.hug` returns the width a pop up's content needs (`CardHug`), measured through the `TextWidth` interface. `PlatformTextWidth` measures with the platform font and falls back to the estimate on a plain JVM. `LayoutRequest.hugWidthDp` carries it into `IslandGeometry`, which keeps the pop up centred only when `balancedSides` is on.
+- New preset `DevicePresets.pixel9ProXl` (1344 x 2992, 3.0x, centre punch hole; the hole rectangle and corner radius are estimates). There are now 15 presets. New gallery states `i0` to `i5` render `IslandSamples.testPopUp()`, which is also what the Home tab posts.
+- `FadingText(words = true)` cuts at a word boundary (`trimToWord`). `ProgressRing` takes `startAngle` and `sweep`. `IslandCards.CHIP_DP` is 32 and `CHIP_TOUCH_DP` is 40.
 - `IslandStateEngine` keeps a `HiddenMark` per hidden source and lifts it on a title, template or call state change or a priority rise. `IslandSnapshot.hiddenIds` and `idleBecauseHidden` make the hidden set observable.
 - Gesture decisions (thresholds, which gesture wins, commit or cancel, rubber band, tap guard) live in the pure `IslandGesture`, `GestureRules` and `TapGuard` in `ui/scene/IslandGestures.kt`, which replace `SwipeRules`. `IslandSnapshot.pulledOpen` and `pushedClosed` describe where a drag leads, `IslandLayouts.reach` turns that into layouts, and the scene draws the body between them.
 - `IslandStateEngine.setHeld` freezes the selection and the showing pop up under a finger; `openAlert` opens a pop up to `IslandAlert.detail`.
 - A tight overlay window grows to the drag's reach when the finger lands and shrinks on settle; the envelope widens its touchable region instead. See the "Dragging" section of `IslandWindow`.
 - `GeometryTuning.balancedSides` (setting `balanced_sides`) widens the shorter side of a compact row or wing around a centred sensor; content regions still hug the sensor. It gives way where the wider body would cost a bubble, and corner sensors ignore it.
 - `IslandCards.plan` takes `headerWidthDp` (from `IslandGeometry.cardHeaderWidthDp`) and adds a `CardRowKind.LABEL` row when the name does not fit beside the camera. `CardPlan` gained `chip`, `labelInBody`, `postedAtMillis` and `hasMore`; `IslandDetails` gained `postedAtMillis`; `IslandGlyph` gained `LOCK`.
-- `IslandSizing.ALERT_MAX_WIDTH_DP` now equals `CARD_MAX_WIDTH_DP`. A card slides towards a wrapped sensor on displays wider than a card. `IslandSizing.cardPadDp` gives 18 dp side padding when the card radius is above 32 dp.
+- `IslandSizing.ALERT_MAX_WIDTH_DP` now equals `CARD_MAX_WIDTH_DP`. A card slides towards a wrapped sensor on displays wider than a card.
 - The render gallery now renders every extra state on `foldableInner` and `dualHoles` too.
 - `core/IslandLog` is an in memory ring buffer (3000 lines, parallel arrays, formatted only when a report is built, consecutive repeats folded into a count) behind the debug report. `IslandLog.log(area, message)` is called at every decision point: gestures, overlay passes and window calls, notification admission, media sessions, timers and alarms, device alerts, soft dismiss, pop up queueing and expiry, service connections and settings changes. Notification keys only appear as a salted hash (`IslandLog.keyHash`, `IslandLog.ref`). The report adds the display spec, the cutout classification and the current layout rectangles. Logcat mirroring is off unless `log.tag.IslandLog` is set to `DEBUG`.
 - `IslandInteractor.touch(true)` records the target under the finger (`targetOf`: presentation plus alert or source ID). `tap`, `longPress` and `swipe` do nothing while that finger is down and the target has changed, and log "dropped". In the scene, `GestureModel.key` (the stage key) is taken at finger down; a different key cancels the touch at its next event, and a `LaunchedEffect` releases a held body at once so it springs to the new goal.
@@ -81,6 +91,6 @@ What's new. The first part of each section is for everyone; "Technical notes" is
 - `minSdk` lowered from 30 to 26. `targetSdk` and `compileSdk` stay at 36.
 - Cutouts are classified from `DisplayCutout` bounding rectangles, refined with the cutout path on API 31 and newer.
 - The overlay uses one fixed envelope window with a touchable region on API 33 and newer, and a tightly sized window below that.
-- Unit tests cover the state engine, geometry across 14 device presets and randomised displays, notification admission and device alert policy. A Robolectric render gallery is available with `-Pisland.gallery`.
+- Unit tests cover the state engine, geometry across 15 device presets and randomised displays, notification admission and device alert policy. A Robolectric render gallery is available with `-Pisland.gallery`.
 - CI job `build` now runs `assembleDebug`, `testDebugUnitTest` and `lintDebug` and uploads the debug APK.
 - Synced the shared workflow files from luinbytes/workflow.

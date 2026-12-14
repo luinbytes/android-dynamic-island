@@ -38,11 +38,13 @@ Up to three activities show at once: one in the pill and the others as small bub
 | Swipe up | Close the card, hide the activity, or dismiss the pop up |
 | Tap outside | Close the card |
 
+A gesture only ever acts on what your finger landed on. If that goes away mid swipe, nothing happens to whatever took its place.
+
 The Island follows your finger while you drag, and springs back if you let go early.
 
 Hiding an activity never stops it. It comes back when it changes (a new song, music playing again, a timer finishing, a call changing) or after the screen has been off and on. When everything is hidden the app says "Hidden by you", and a tap or pull down on the camera brings it all back.
 
-The look is kept quiet so it reads as part of the phone: a black body with a thin edge, your phone's own font and theme colours on Android 12 and newer, cards only as tall as what they hold, and one line pop ups that simply widen the pill.
+The look is kept quiet so it reads as part of the phone: a black body with a thin edge, your phone's own font and theme colours on Android 12 and newer, cards only as tall as what they hold, and one line pop ups that simply widen the pill. Cards and pop ups have gently rounded corners (28 dp at most), everything inside lines up on one left and one right edge, and a pop up is only as wide as its text needs.
 
 ## Works with any cutout
 
@@ -56,7 +58,7 @@ Island reads your display and adapts. Nothing to configure.
 | A hole in a corner | A pill that starts at the hole and grows inward |
 | No cutout at all | A floating pill under the top edge |
 
-If your phone reports its cutout slightly wrong, the **Look** tab lets you nudge the position and size, and preview the result on every cutout type.
+If your phone reports its cutout slightly wrong, the **Look** tab lets you nudge the position and size, and preview the result on every cutout type. "Move down" also works when the phone says the camera touches the top edge: the Island then floats just below it.
 
 ## Get started
 

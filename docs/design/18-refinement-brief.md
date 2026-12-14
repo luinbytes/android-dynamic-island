@@ -141,3 +141,15 @@ What is wrong in that screenshot, and the rules that replace it:
   width; it stays centred on the camera when the camera is centred.
 - Add a gallery state reproducing exactly this: title "Test pop up", text "This is how new alerts appear",
   on a 1344 x 2992 at 3.0x centre punch hole display (add that device as a preset, "pixel9ProXl").
+Status: built. Decisions taken while building it:
+- The pop up stays centred on a centred camera only while "Balanced sides" is on. With it off the pop up
+  keeps its left edge and is as wide as the header and the longest line need.
+- With "Balanced sides" on, the app name mirrored around the camera can decide the width, so a short
+  message may leave free space at the right.
+- Body text never starts less than 2 dp under the camera, even when 4 dp under the header would allow it.
+- When the camera sits at the left or right end of a card, the header starts beside it. The rows under it
+  still share the card's left and right edge.
+- A pop up with more than one text line, a "more" handle, media, a timer or a call keeps the full width.
+- The Pixel 9 Pro XL preset uses an estimated hole position (92 px wide, 54 px from the top) and an
+  estimated 57 dp display corner. Check both against a real device.
+- Open: on a display with no camera the header sits about 9 dp from the top, closer than the 16 dp sides.
