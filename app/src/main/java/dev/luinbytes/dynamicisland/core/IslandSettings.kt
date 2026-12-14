@@ -50,8 +50,13 @@ data class IslandSettings(
     val heightScale: Float = 1f,
     /** Draw a resting black pill around the cutout when nothing is active. */
     val showIdlePill: Boolean = false,
-    /** A soft accent-coloured edge around the pill. */
-    val accentGlow: Boolean = true,
+    /** A subtle accent-coloured edge around the pill. Without it the edge is a plain hairline. */
+    val accentGlow: Boolean = false,
+    /**
+     * Buttons and tracks take the phone's own Material You colours, so the Island matches the
+     * system theme. Has an effect from Android 12; older phones always get the neutral greys.
+     */
+    val matchPhoneColours: Boolean = true,
     val reduceMotion: Boolean = false,
 
     // Behaviour
@@ -167,6 +172,7 @@ object IslandSettingsStore {
             heightScale = p.getFloat(Keys.HEIGHT_SCALE, d.heightScale),
             showIdlePill = p.getBoolean(Keys.IDLE_PILL, d.showIdlePill),
             accentGlow = p.getBoolean(Keys.GLOW, d.accentGlow),
+            matchPhoneColours = p.getBoolean(Keys.MATCH_PHONE_COLOURS, d.matchPhoneColours),
             reduceMotion = p.getBoolean(Keys.REDUCE_MOTION, d.reduceMotion),
             tapAction = enumOr(p.getString(Keys.TAP_ACTION, null), d.tapAction),
             haptics = p.getBoolean(Keys.HAPTICS, d.haptics),
@@ -205,6 +211,7 @@ object IslandSettingsStore {
             .putFloat(Keys.HEIGHT_SCALE, s.heightScale)
             .putBoolean(Keys.IDLE_PILL, s.showIdlePill)
             .putBoolean(Keys.GLOW, s.accentGlow)
+            .putBoolean(Keys.MATCH_PHONE_COLOURS, s.matchPhoneColours)
             .putBoolean(Keys.REDUCE_MOTION, s.reduceMotion)
             .putString(Keys.TAP_ACTION, s.tapAction.name)
             .putBoolean(Keys.HAPTICS, s.haptics)
@@ -244,7 +251,10 @@ object IslandSettingsStore {
         const val WIDTH_SCALE = "width_scale"
         const val HEIGHT_SCALE = "height_scale"
         const val IDLE_PILL = "idle_pill"
-        const val GLOW = "accent_glow"
+        // Not "accent_glow": that key holds the old default of on for every earlier install, and
+        // the glow is now something to opt in to.
+        const val GLOW = "subtle_glow"
+        const val MATCH_PHONE_COLOURS = "match_phone_colours"
         const val REDUCE_MOTION = "reduce_motion"
         const val TAP_ACTION = "tap_action"
         const val HAPTICS = "haptics"

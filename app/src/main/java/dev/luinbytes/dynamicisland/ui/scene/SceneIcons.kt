@@ -138,6 +138,12 @@ internal fun BitmapImage(
     }
 }
 
+/** Another app's bitmap as something a canvas can draw, or null when it is missing or already recycled. */
+@Composable
+internal fun rememberImage(bitmap: Bitmap?): ImageBitmap? = remember(bitmap) {
+    bitmap?.takeUnless { it.isRecycled }?.let { runCatching { it.asImageBitmap() }.getOrNull() }
+}
+
 internal class LoadedIcon(val bitmap: ImageBitmap?, val failed: Boolean)
 
 /**

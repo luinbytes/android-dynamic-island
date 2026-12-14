@@ -1,15 +1,13 @@
 package dev.luinbytes.dynamicisland.geometry
 
-import dev.luinbytes.dynamicisland.core.IslandAccessory
-import dev.luinbytes.dynamicisland.core.IslandContent
 import dev.luinbytes.dynamicisland.core.IslandPlacement
 import dev.luinbytes.dynamicisland.core.IslandPresentation
 import dev.luinbytes.dynamicisland.core.IslandSettings
-import dev.luinbytes.dynamicisland.core.IslandTemplate
 import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.sqrt
 
 /** A rectangle in physical pixels, in the coordinate space of the display's current rotation. */
 data class RectPx(val left: Float, val top: Float, val right: Float, val bottom: Float) {
@@ -59,6 +57,10 @@ data class DisplaySpec(
     /** Bounds of `DisplayCutout.getCutoutPath()` on API 31+: the true outline of the sensor. */
     val cutoutPathBounds: RectPx? = null,
     val name: String = "",
+    /** Radius of the display's own top corners from `RoundedCorner` on API 31+, or null when unknown. */
+    val cornerRadiusPx: Float? = null,
+    /** The system text scale. Card heights follow it, within the limits of [IslandSizing.fontScale]. */
+    val fontScale: Float = 1f,
 ) {
     /**
      * A phone turned on its side: wider than tall and less than 600 dp tall.
@@ -112,12 +114,22 @@ data class CutoutInfo(
 data class LayoutRequest(
     val mode: IslandPresentation,
     val leadingDp: Float = IslandSizing.ICON_DP,
+    /** Zero when there is nothing to show on the trailing side; the body then ends at the sensor. */
     val trailingDp: Float = IslandSizing.ICON_DP,
     /** Detached activities beside the pill, 0 to 2. */
     val bubbleCount: Int = 0,
-    /** Height of the expanded or alert content below the sensor. */
+    /** Height of the expanded or alert content below the camera row. Zero asks for a wing. */
     val bodyHeightDp: Float = 0f,
-)
+    /** Black under that content. */
+    val bottomPadDp: Float = IslandSizing.CARD_BOTTOM_PAD_DP,
+) {
+    /**
+     * A card or pop up with nothing to put under the camera row. It is laid out as a pill that
+     * widens to [leadingDp] and [trailingDp] at row height, and nothing drops below the sensor.
+     */
+    val isWing: Boolean
+        get() = (mode == IslandPresentation.EXPANDED || mode == IslandPresentation.ALERT) && bodyHeightDp <= 0f
+}
 
 /**
  * A resolved layout in display pixels. The renderer animates between two of these; it never
@@ -133,84 +145,24 @@ data class IslandLayout(
     val bottomRadiusPx: Float,
     /** The sensor inside the body, or null. Content must not be placed over it. */
     val sensor: RectPx?,
-    /** Compact content left of the sensor (or at the start when there is no sensor inside). */
+    /**
+     * Content left of the sensor, or at the start of the row when no sensor splits it. In a pill
+     * this is the icon; in a card it is the leading half of the header.
+     */
     val leading: RectPx,
-    /** Compact content right of the sensor. */
+    /** Content right of the sensor: the live detail. Zero wide when there is none to show. */
     val trailing: RectPx,
-    /** Expanded and alert content area. Empty in compact modes. */
+    /** Card content under the camera row. Empty in pills and wings. */
     val body: RectPx,
     /** Detached circles for the other visible activities. */
     val bubbles: List<RectPx>,
     val cutout: CutoutInfo,
     val density: Float,
+    /** The text scale the heights were worked out for. The renderer draws its text at this scale. */
+    val fontScale: Float = 1f,
 ) {
     /** Everything that can receive a touch or be drawn, for sizing the window. */
     val bounds: RectPx get() = bubbles.fold(pill) { acc, bubble -> acc.union(bubble) }
-}
-
-/** Size hints shared by the geometry and the renderer so both agree without measuring. */
-object IslandSizing {
-    const val ICON_DP = 22f
-    const val MIN_PILL_HEIGHT_DP = 30f
-    const val MAX_PILL_HEIGHT_DP = 44f
-    const val SENSOR_PAD_DP = 5f
-    const val END_PAD_DP = 9f
-    const val SENSOR_GAP_DP = 7f
-    const val BUBBLE_GAP_DP = 6f
-    const val SCREEN_MARGIN_DP = 4f
-    const val CARD_MARGIN_DP = 10f
-    const val CARD_MAX_WIDTH_DP = 400f
-    const val ALERT_MAX_WIDTH_DP = 368f
-    const val CARD_RADIUS_DP = 34f
-    const val CARD_PAD_DP = 14f
-    const val IDLE_MIN_WIDTH_DP = 86f
-    const val MIN_REGION_DP = 20f
-    const val ATTACHED_RADIUS_DP = 20f
-
-    /** Width of the compact trailing element. */
-    fun accessoryWidthDp(accessory: IslandAccessory): Float = when (accessory) {
-        IslandAccessory.None -> 0f
-        is IslandAccessory.Label -> (accessory.text.length * 7.2f + 2f).coerceIn(14f, 72f)
-        is IslandAccessory.Countdown -> 46f
-        is IslandAccessory.Stopwatch -> 46f
-        is IslandAccessory.Frozen -> (accessory.text.length * 7.6f + 2f).coerceIn(30f, 62f)
-        is IslandAccessory.Ring -> ICON_DP
-        is IslandAccessory.Waveform -> 26f
-        is IslandAccessory.Glyph -> ICON_DP
-    }
-
-    /** Height of the expanded card content for a template, excluding the band beside the sensor. */
-    fun bodyHeightDp(content: IslandContent): Float {
-        val actions = content.actions.isNotEmpty()
-        return when (content.template) {
-            IslandTemplate.MEDIA -> if (content.progress != null) 152f else 122f
-            IslandTemplate.TIMER -> 84f
-            IslandTemplate.CALL -> 84f
-            IslandTemplate.PROGRESS -> if (actions) 126f else 76f
-            IslandTemplate.STATUS -> if (actions) 112f else 62f
-            IslandTemplate.MESSAGE -> if (actions) 122f else 72f
-        }
-    }
-
-    /** Height of an alert banner's content. */
-    fun alertHeightDp(content: IslandContent): Float = if (content.subtitle.isNullOrBlank()) 48f else 58f
-
-    /** The layout request for a snapshot's current presentation. */
-    fun request(
-        mode: IslandPresentation,
-        content: IslandContent?,
-        bubbleCount: Int,
-    ): LayoutRequest = when (mode) {
-        IslandPresentation.IDLE -> LayoutRequest(mode)
-        IslandPresentation.COMPACT, IslandPresentation.MULTIPLE -> LayoutRequest(
-            mode = mode,
-            leadingDp = ICON_DP,
-            trailingDp = content?.let { accessoryWidthDp(it.accessory) } ?: ICON_DP,
-            bubbleCount = bubbleCount.coerceIn(0, 2),
-        )
-        IslandPresentation.EXPANDED -> LayoutRequest(mode, bodyHeightDp = content?.let(::bodyHeightDp) ?: 72f)
-        IslandPresentation.ALERT -> LayoutRequest(mode, bodyHeightDp = content?.let(::alertHeightDp) ?: 48f)
-    }
 }
 
 /** The subset of settings that changes geometry. */
@@ -258,7 +210,9 @@ data class GeometryTuning(
  * - A centred sensor gets equal "ears" on both sides, like the reference. A corner sensor gets
  *   the body growing inward from it. No sensor gets a floating pill under the top edge.
  * - A sensor joined to the top edge gets a body that is also joined to the edge.
- * - Expanded cards and alerts are always centred on the screen and start at the body's top.
+ * - Expanded cards and alerts are always centred on the screen and start at the body's top. The
+ *   row beside the sensor is their header; their content starts just under the sensor.
+ * - A card with nothing to put under that row is a wing: the pill widens and stays one row tall.
  */
 object IslandGeometry {
 
@@ -418,70 +372,123 @@ object IslandGeometry {
                 bubbles = bubbles(display, cutout, shifted, bubbleCount),
                 cutout = cutout,
                 density = d,
+                fontScale = IslandSizing.fontScale(display.fontScale),
             )
         }
 
-        return when (request.mode) {
-            IslandPresentation.IDLE -> {
-                val pill = idlePill(display, cutout, tuning, span, rowTop, rowHeight)
-                finish(pill, visible = tuning.showIdlePill)
-            }
+        if (request.mode == IslandPresentation.IDLE) {
+            val pill = idlePill(display, cutout, tuning, span, rowTop, rowHeight)
+            return finish(pill, visible = tuning.showIdlePill)
+        }
+        if (request.mode == IslandPresentation.COMPACT || request.mode == IslandPresentation.MULTIPLE || request.isWing) {
+            val row = compactRow(display, cutout, tuning, request, span, rowTop, rowHeight)
+            val bubbleCount = if (request.isWing) 0 else request.bubbleCount.coerceIn(0, 2)
+            return finish(row.pill, row.leading, row.trailing, bubbleCount = bubbleCount, radius = row.radius)
+        }
 
-            IslandPresentation.COMPACT, IslandPresentation.MULTIPLE -> {
-                val wanted = request.bubbleCount.coerceIn(0, 2)
-                var compact = compactRow(display, cutout, tuning, request, span, rowTop, rowHeight, tightEars = false)
-                if (cutout.side == CutoutSide.CENTER && sensor != null && wanted > 0) {
-                    // Equal ears look best, but when they leave no room for the other activities,
-                    // fitting each ear to its own content frees space for them.
-                    val roomy = bubbles(display, cutout, compact.pill, wanted).size
-                    if (roomy < wanted) {
-                        val tight = compactRow(display, cutout, tuning, request, span, rowTop, rowHeight, tightEars = true)
-                        if (bubbles(display, cutout, tight.pill, wanted).size > roomy) compact = tight
-                    }
+        val maxWidthDp = if (request.mode == IslandPresentation.ALERT) {
+            IslandSizing.ALERT_MAX_WIDTH_DP
+        } else {
+            IslandSizing.CARD_MAX_WIDTH_DP
+        }
+        val centre = screenW / 2f
+        var half = min(screenW - 2f * IslandSizing.CARD_MARGIN_DP * d, maxWidthDp * d) / 2f
+        val top = rowTop
+        // Centre placement stops the pill from wrapping a corner camera, but a card is wide
+        // enough to reach it anyway, so the card still has to know where the lens is.
+        val camera = sensor ?: if (tuning.placement == IslandPlacement.CENTER) {
+            classify(display, IslandPlacement.AUTO).sensor?.takeIf { it.bottom > top }
+        } else {
+            null
+        }
+        val coversSensor = camera != null && camera.right > centre - half && camera.left < centre + half
+        if (coversSensor) {
+            // A sensor straddling the card's edge would peek out from under it. Widen the
+            // card, still centred, until the sensor is fully underneath, with a little
+            // black around it where the screen margin allows.
+            val reach = max(centre - camera!!.left, camera.right - centre)
+            if (reach > half) {
+                var padded = min(reach + 6f * d, centre - margin)
+                if (request.mode == IslandPresentation.ALERT) {
+                    // An alert never outgrows the card it would expand into.
+                    val cardHalf = min(screenW - 2f * IslandSizing.CARD_MARGIN_DP * d, IslandSizing.CARD_MAX_WIDTH_DP * d) / 2f
+                    padded = min(padded, cardHalf)
                 }
-                finish(compact.pill, compact.leading, compact.trailing, bubbleCount = wanted, radius = compact.radius)
+                half = min(centre, max(reach, padded))
             }
+        }
+        val left = centre - half
+        val right = centre + half
+        val pad = IslandSizing.CARD_PAD_DP * d
+        val radius = IslandSizing.cardRadiusDp(display) * d
+        val header = cardHeader(
+            row = RectPx(left, top, right, top + rowHeight),
+            camera = camera.takeIf { coversSensor },
+            cornerRadius = if (attached) 0f else radius,
+            d = d,
+        )
+        val bodyHeight = request.bodyHeightDp * d
+        val pill = RectPx(left, top, right, header.bodyTop + bodyHeight + request.bottomPadDp * d)
+        val body = RectPx(left + pad, header.bodyTop, right - pad, header.bodyTop + bodyHeight)
+        return finish(pill, header.leading, header.trailing, body, radius = radius, shiftX = false, clearOf = camera)
+    }
 
-            IslandPresentation.EXPANDED, IslandPresentation.ALERT -> {
-                val maxWidthDp = if (request.mode == IslandPresentation.ALERT) {
-                    IslandSizing.ALERT_MAX_WIDTH_DP
+    private class CardHeader(val leading: RectPx, val trailing: RectPx, val bodyTop: Float)
+
+    /**
+     * Splits the camera row of a card into the two halves of its header and says where the content
+     * under it starts.
+     *
+     * A camera in the middle of [row] gets one half on each side. A camera at one end leaves one
+     * long strip, which the halves share. A camera so wide that neither side is usable pushes the
+     * header into a short row of its own underneath.
+     */
+    private fun cardHeader(row: RectPx, camera: RectPx?, cornerRadius: Float, d: Float): CardHeader {
+        val pad = IslandSizing.CARD_PAD_DP * d
+        val gap = IslandSizing.HEADER_GAP_DP * d
+        val inset = min(4f * d, row.height * 0.14f)
+        // Line up with the card content, unless the rounded corner cuts in further than that at
+        // the height of a line of header text.
+        val depth = max(0f, (row.height - IslandSizing.HEADER_LINE_SP * IslandSizing.MAX_FONT_SCALE * d) / 2f)
+        val cut = if (depth < cornerRadius) cornerRadius - sqrt(cornerRadius * cornerRadius - (cornerRadius - depth) * (cornerRadius - depth)) else 0f
+        val edge = max(pad, cut + 2f * d)
+        val start = row.left + edge
+        val end = row.right - edge
+
+        fun strip(from: Float, to: Float, top: Float, bottom: Float): Pair<RectPx, RectPx> {
+            val middle = from + (to - from) * 0.62f
+            return RectPx(from, top, middle - gap / 2f, bottom) to RectPx(middle + gap / 2f, top, to, bottom)
+        }
+
+        val below = row.bottom + 1f * d
+        if (camera == null) {
+            val (leading, trailing) = strip(start, end, row.top + inset, row.bottom - inset)
+            return CardHeader(leading, trailing, below)
+        }
+        val bodyTop = max(below, camera.bottom + IslandSizing.BODY_DROP_DP * d)
+        val leftRoom = camera.left - gap - start
+        val rightRoom = end - camera.right - gap
+        val side = 36f * d
+        val long = 96f * d
+        return when {
+            leftRoom >= side && rightRoom >= side -> CardHeader(
+                RectPx(start, row.top + inset, camera.left - gap, row.bottom - inset),
+                RectPx(camera.right + gap, row.top + inset, end, row.bottom - inset),
+                bodyTop,
+            )
+            max(leftRoom, rightRoom) >= long -> {
+                val (leading, trailing) = if (rightRoom >= leftRoom) {
+                    strip(camera.right + gap, end, row.top + inset, row.bottom - inset)
                 } else {
-                    IslandSizing.CARD_MAX_WIDTH_DP
+                    strip(start, camera.left - gap, row.top + inset, row.bottom - inset)
                 }
-                val centre = screenW / 2f
-                var half = min(screenW - 2f * IslandSizing.CARD_MARGIN_DP * d, maxWidthDp * d) / 2f
-                val top = rowTop
-                // Centre placement stops the pill from wrapping a corner camera, but a card is wide
-                // enough to reach it anyway, so the card still has to know where the lens is.
-                val camera = sensor ?: if (tuning.placement == IslandPlacement.CENTER) {
-                    classify(display, IslandPlacement.AUTO).sensor?.takeIf { it.bottom > top }
-                } else {
-                    null
-                }
-                val coversSensor = camera != null && camera.right > centre - half && camera.left < centre + half
-                if (coversSensor) {
-                    // A sensor straddling the card's edge would peek out from under it. Widen the
-                    // card, still centred, until the sensor is fully underneath, with a little
-                    // black around it where the screen margin allows.
-                    val reach = max(centre - camera!!.left, camera.right - centre)
-                    if (reach > half) {
-                        var padded = min(reach + 6f * d, centre - margin)
-                        if (request.mode == IslandPresentation.ALERT) {
-                            // An alert never outgrows the card it would expand into.
-                            val cardHalf = min(screenW - 2f * IslandSizing.CARD_MARGIN_DP * d, IslandSizing.CARD_MAX_WIDTH_DP * d) / 2f
-                            padded = min(padded, cardHalf)
-                        }
-                        half = min(centre, max(reach, padded))
-                    }
-                }
-                val left = centre - half
-                val right = centre + half
-                val pad = IslandSizing.CARD_PAD_DP * d
-                val bodyTop = if (coversSensor) max(top + pad, camera!!.bottom + 8f * d) else top + pad
-                val bodyHeight = request.bodyHeightDp * d
-                val pill = RectPx(left, top, right, bodyTop + bodyHeight + pad)
-                val body = RectPx(left + pad, bodyTop, right - pad, bodyTop + bodyHeight)
-                finish(pill, body = body, radius = IslandSizing.CARD_RADIUS_DP * d, shiftX = false, clearOf = camera)
+                CardHeader(leading, trailing, bodyTop)
+            }
+            else -> {
+                val hangTop = max(row.bottom, camera.bottom + 4f * d)
+                val hangBottom = hangTop + IslandSizing.HANGING_HEADER_DP * d
+                val (leading, trailing) = strip(row.left + pad, row.right - pad, hangTop, hangBottom)
+                CardHeader(leading, trailing, hangBottom + 2f * d)
             }
         }
     }
@@ -559,9 +566,10 @@ object IslandGeometry {
 
     /**
      * Shrinks the two content widths to share [available], never taking either below [floor]
-     * while there is room for both.
+     * while there is room for both. A side that asked for nothing gets nothing.
      */
     private fun fit(lead: Float, trail: Float, available: Float, floor: Float): Pair<Float, Float> {
+        if (trail <= 0f) return min(lead, max(available, 0f)) to 0f
         if (lead + trail <= available) return lead to trail
         if (available <= 2f * floor) return available / 2f to available / 2f
         val scale = available / (lead + trail)
@@ -574,6 +582,10 @@ object IslandGeometry {
         }
     }
 
+    /**
+     * The one row pill of a compact activity or a wing. Each side of the sensor is exactly as
+     * wide as its own content, so the body is never wider than what it shows.
+     */
     private fun compactRow(
         display: DisplaySpec,
         cutout: CutoutInfo,
@@ -582,7 +594,6 @@ object IslandGeometry {
         span: Span,
         rowTop: Float,
         rowHeight: Float,
-        tightEars: Boolean,
     ): CompactRow {
         val d = display.density
         val screenW = display.widthPx.toFloat()
@@ -590,34 +601,39 @@ object IslandGeometry {
         val endPad = IslandSizing.END_PAD_DP * d
         val gap = IslandSizing.SENSOR_GAP_DP * d
         val minRegion = IslandSizing.MIN_REGION_DP * d
-        val leadW = max(request.leadingDp, IslandSizing.MIN_REGION_DP) * d * tuning.widthScale
-        val trailW = max(request.trailingDp, IslandSizing.MIN_REGION_DP) * d * tuning.widthScale
+        // The width setting stretches the icon and detail of an activity, not the words of a wing.
+        val widthScale = if (request.isWing) 1f else tuning.widthScale
+        val leadW = max(request.leadingDp, IslandSizing.MIN_REGION_DP) * d * widthScale
+        val trailW = if (request.trailingDp > 0f) max(request.trailingDp, IslandSizing.MIN_REGION_DP) * d * widthScale else 0f
         // A narrower Island setting may take content below the usual minimum, but nothing else may.
-        val floor = minRegion * min(1f, tuning.widthScale)
+        val floor = minRegion * min(1f, widthScale)
         val sensor = cutout.sensor
         val contentInset = min(4f * d, rowHeight * 0.14f)
         val cTop = rowTop + contentInset
         val cBottom = rowTop + rowHeight - contentInset
-        val mid = 14f * d
+        val between = if (trailW > 0f) IslandSizing.CONTENT_GAP_DP * d else 0f
+
+        /** The trailing region, or a zero wide marker at [left] when there is nothing to show. */
+        fun trailing(left: Float, width: Float, top: Float = cTop, bottom: Float = cBottom) =
+            RectPx(left, top, left + width, bottom)
 
         if (sensor == null) {
-            val (lead, trail) = fit(leadW, trailW, span.width - 2f * endPad - mid, floor)
-            val width = max(endPad + lead + mid + trail + endPad, IslandSizing.IDLE_MIN_WIDTH_DP * d)
-                .coerceAtMost(span.width)
+            val (lead, trail) = fit(leadW, trailW, span.width - 2f * endPad - between, floor)
+            val width = min(span.width, endPad + lead + between + trail + endPad)
             val left = (screenW - width) / 2f
             val pill = RectPx(left, rowTop, left + width, rowTop + rowHeight)
             return CompactRow(
                 pill,
                 RectPx(left + endPad, cTop, left + endPad + lead, cBottom),
-                RectPx(pill.right - endPad - trail, cTop, pill.right - endPad, cBottom),
+                trailing(pill.right - endPad - trail, trail),
             )
         }
 
         // The sensor leaves no usable room beside it: hang the content row underneath.
         fun underRow(): CompactRow {
             val rowH = IslandSizing.MIN_PILL_HEIGHT_DP * d
-            val (lead, trail) = fit(leadW, trailW, span.width - 2f * endPad - mid, floor)
-            val width = min(span.width, max(sensor.width, endPad + lead + mid + trail + endPad))
+            val (lead, trail) = fit(leadW, trailW, span.width - 2f * endPad - between, floor)
+            val width = min(span.width, max(sensor.width, endPad + lead + between + trail + endPad))
             val left = (sensor.centerX - width / 2f).coerceIn(span.left, max(span.left, span.right - width))
             val top = sensor.bottom
             val pill = RectPx(min(left, sensor.left), rowTop, max(left + width, sensor.right), top + rowH)
@@ -625,33 +641,29 @@ object IslandGeometry {
             return CompactRow(
                 pill,
                 RectPx(pill.left + endPad, top + inset, pill.left + endPad + lead, top + rowH - inset),
-                RectPx(pill.right - endPad - trail, top + inset, pill.right - endPad, top + rowH - inset),
+                trailing(pill.right - endPad - trail, trail, top + inset, top + rowH - inset),
                 // A full capsule this tall would round the corners away from under the content.
                 radius = rowH / 2f + 3f * d,
             )
         }
 
+        // With nothing beside it, the sensor keeps the same black around it as above and below.
+        val bare = max(IslandSizing.SENSOR_PAD_DP * d, (rowHeight - sensor.height) / 2f)
+
         when (cutout.side) {
             CutoutSide.CENTER -> {
                 val room = min(sensor.left - margin, screenW - margin - sensor.right) - gap - endPad
                 if (room < minRegion) return underRow()
-                // Equal ears keep the body symmetrical around the sensor.
-                val ear = min(max(leadW, trailW), room)
-                val lead = min(leadW, ear)
-                val trail = min(trailW, ear)
-                val leftEar = if (tightEars) lead else ear
-                val rightEar = if (tightEars) trail else ear
-                val pill = RectPx(
-                    sensor.left - gap - leftEar - endPad,
-                    rowTop,
-                    sensor.right + gap + rightEar + endPad,
-                    rowTop + rowHeight,
-                )
+                // Words cut down to a sliver beside a wide notch say less than a row of their own.
+                if (request.isWing && max(leadW, trailW) > room) return underRow()
+                val lead = min(leadW, room)
+                val trail = min(trailW, room)
+                val right = if (trail > 0f) sensor.right + gap + trail + endPad else sensor.right + bare
+                val pill = RectPx(sensor.left - gap - lead - endPad, rowTop, right, rowTop + rowHeight)
                 return CompactRow(
                     pill,
-                    // Content hugs the outer ends so it reads as leading and trailing.
                     RectPx(pill.left + endPad, cTop, pill.left + endPad + lead, cBottom),
-                    RectPx(pill.right - endPad - trail, cTop, pill.right - endPad, cBottom),
+                    trailing(if (trail > 0f) sensor.right + gap else right, trail),
                 )
             }
 
@@ -659,15 +671,15 @@ object IslandGeometry {
                 val sensorPad = max(6f * d, (rowHeight - sensor.height) / 2f)
                 val left = max(span.left, sensor.left - sensorPad)
                 val leadLeft = sensor.right + gap
-                val available = screenW - margin - endPad - leadLeft - gap
-                if (available < 2f * floor) return underRow()
+                val available = screenW - margin - endPad - leadLeft - between
+                if (available < (if (trailW > 0f) 2f * floor else floor)) return underRow()
                 val (lead, trail) = fit(leadW, trailW, available, floor)
-                val trailLeft = leadLeft + lead + gap
+                val trailLeft = leadLeft + lead + between
                 val pill = RectPx(left, rowTop, trailLeft + trail + endPad, rowTop + rowHeight)
                 return CompactRow(
                     pill,
                     RectPx(leadLeft, cTop, leadLeft + lead, cBottom),
-                    RectPx(trailLeft, cTop, trailLeft + trail, cBottom),
+                    trailing(trailLeft, trail),
                 )
             }
 
@@ -675,18 +687,27 @@ object IslandGeometry {
                 val sensorPad = max(6f * d, (rowHeight - sensor.height) / 2f)
                 val right = min(span.right, sensor.right + sensorPad)
                 val trailRight = sensor.left - gap
-                val available = trailRight - gap - endPad - margin
-                if (available < 2f * floor) return underRow()
+                val available = trailRight - between - endPad - margin
+                if (available < (if (trailW > 0f) 2f * floor else floor)) return underRow()
                 val (lead, trail) = fit(leadW, trailW, available, floor)
-                val leadRight = trailRight - trail - gap
+                val leadRight = trailRight - trail - between
                 val pill = RectPx(leadRight - lead - endPad, rowTop, right, rowTop + rowHeight)
                 return CompactRow(
                     pill,
                     RectPx(leadRight - lead, cTop, leadRight, cBottom),
-                    RectPx(trailRight - trail, cTop, trailRight, cBottom),
+                    trailing(trailRight - trail, trail),
                 )
             }
         }
+    }
+
+    /**
+     * The width a card's content gets on this display, in dp. It does not depend on what the card
+     * holds, so the content can be planned against it before the card is laid out.
+     */
+    fun cardBodyWidthDp(display: DisplaySpec, tuning: GeometryTuning, mode: IslandPresentation): Float {
+        val probe = layout(display, tuning, LayoutRequest(mode, bodyHeightDp = 1f))
+        return probe.body.width / display.density
     }
 
     private fun bubbles(display: DisplaySpec, cutout: CutoutInfo, pill: RectPx, count: Int): List<RectPx> {

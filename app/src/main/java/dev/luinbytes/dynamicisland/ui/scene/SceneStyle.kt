@@ -1,5 +1,8 @@
 package dev.luinbytes.dynamicisland.ui.scene
 
+import android.content.Context
+import android.os.Build
+import androidx.annotation.RequiresApi
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.text.BasicText
@@ -16,6 +19,8 @@ import androidx.compose.ui.layout.layout
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.DeviceFontFamilyName
+import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.LineHeightStyle
@@ -28,6 +33,7 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.sp
 import dev.luinbytes.dynamicisland.core.IslandPalette
+import dev.luinbytes.dynamicisland.geometry.IslandSizing
 import dev.luinbytes.dynamicisland.geometry.RectPx
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -35,47 +41,105 @@ import kotlin.math.roundToInt
 /** True when the user asked for calmer motion: no overshoot, no blur, no bouncing bars. */
 internal val LocalReduceMotion = staticCompositionLocalOf { false }
 
+/** Ink on the black body. These never change: the body is always black. */
 internal object SceneColors {
     val Ink = Color.White
-    val InkSecondary = Color.White.copy(alpha = 0.6f)
-    val InkTertiary = Color.White.copy(alpha = 0.5f)
-    val Fill = Color.White.copy(alpha = 0.14f)
-    val FillPressed = Color.White.copy(alpha = 0.24f)
-    val Track = Color.White.copy(alpha = 0.2f)
+    val InkSecondary = Color.White.copy(alpha = 0.64f)
+    val InkTertiary = Color.White.copy(alpha = 0.46f)
+
+    /** The hairline that separates the body from a dark wallpaper. */
     val Keyline = Color.White.copy(alpha = 0.1f)
     val Positive = Color(IslandPalette.CALL)
     val Destructive = Color(IslandPalette.DANGER)
 }
 
+/**
+ * The colours of everything that is a surface on the body: buttons, tracks, badges. Neutral
+ * greys by default; on Android 12 and later they can follow the phone's Material You theme, so
+ * a button on the Island is the same colour as a button in the notification shade.
+ */
+internal data class SceneTones(
+    /** A tonal button, and anything else that is a quiet container. */
+    val container: Color,
+    val containerPressed: Color,
+    val onContainer: Color,
+    /** The one emphasised button, or null to tint it with the activity's own accent. */
+    val primary: Color?,
+    val onPrimary: Color,
+    /** The unfilled part of a bar or ring. */
+    val track: Color,
+) {
+    companion object {
+        val Neutral = SceneTones(
+            container = Color(0xFF2A2A2C),
+            containerPressed = Color(0xFF3D3D40),
+            onContainer = Color.White,
+            primary = null,
+            onPrimary = Color.Black,
+            track = Color(0xFF333335),
+        )
+
+        /** Material 3's dark tonal roles, read from the system palette. */
+        @RequiresApi(Build.VERSION_CODES.S)
+        fun ofPhone(context: Context): SceneTones {
+            fun system(id: Int) = Color(context.getColor(id))
+            return SceneTones(
+                container = system(android.R.color.system_accent2_700),
+                containerPressed = system(android.R.color.system_accent2_600),
+                onContainer = system(android.R.color.system_accent2_100),
+                primary = system(android.R.color.system_accent1_200),
+                onPrimary = system(android.R.color.system_accent1_800),
+                track = system(android.R.color.system_neutral2_700),
+            )
+        }
+    }
+}
+
+internal val LocalSceneTones = staticCompositionLocalOf { SceneTones.Neutral }
+
 internal object SceneType {
+    /**
+     * The phone's own typeface: Google Sans on a Pixel, and whatever the system sans is anywhere
+     * else, because a family the device does not have falls through to the default.
+     */
+    private fun deviceFamily(name: String) = FontFamily(
+        Font(DeviceFontFamilyName(name), FontWeight.Normal),
+        Font(DeviceFontFamilyName(name), FontWeight.Medium),
+    )
+
+    private val Display = deviceFamily("google-sans")
+    private val Text = deviceFamily("google-sans-text")
+
     /** Tabular figures everywhere, so a ticking clock never changes the width of its line. */
     fun style(
         size: TextUnit,
         weight: FontWeight = FontWeight.Normal,
         color: Color = SceneColors.Ink,
         lineHeight: TextUnit = size * 1.25f,
-        letterSpacing: TextUnit = TextUnit.Unspecified,
         align: TextAlign = TextAlign.Start,
+        family: FontFamily = Text,
     ) = TextStyle(
         color = color,
         fontSize = size,
         fontWeight = weight,
-        fontFamily = FontFamily.Default,
+        fontFamily = family,
         fontFeatureSettings = "tnum",
-        letterSpacing = letterSpacing,
         lineHeight = lineHeight,
         textAlign = align,
         platformStyle = PlatformTextStyle(includeFontPadding = false),
         lineHeightStyle = LineHeightStyle(LineHeightStyle.Alignment.Center, LineHeightStyle.Trim.None),
     )
 
-    val Title = style(16.sp, FontWeight.SemiBold)
-    val TitleSmall = style(15.sp, FontWeight.SemiBold)
-    val Body = style(13.sp, color = SceneColors.InkSecondary)
-    val Caption = style(11.sp, FontWeight.Medium, SceneColors.InkSecondary)
-    val Overline = style(11.sp, FontWeight.SemiBold, SceneColors.InkTertiary, letterSpacing = 0.8.sp)
-    val Button = style(14.sp, FontWeight.SemiBold)
-    val Compact = style(13.sp, FontWeight.SemiBold)
+    // Sizes and line heights are the ones the card plan reserves room for.
+    val Title = style(IslandSizing.TITLE_SP.sp, FontWeight.Medium, lineHeight = IslandSizing.TITLE_LINE_SP.sp, family = Display)
+    val Body = style(IslandSizing.TEXT_SP.sp, color = SceneColors.InkSecondary, lineHeight = IslandSizing.TEXT_LINE_SP.sp)
+    val Header = style(IslandSizing.HEADER_SP.sp, FontWeight.Medium, SceneColors.InkSecondary, IslandSizing.HEADER_LINE_SP.sp)
+    val Compact = style(IslandSizing.COMPACT_SP.sp, FontWeight.Medium, lineHeight = 18.sp)
+    val Caption = style(11.sp, FontWeight.Medium, SceneColors.InkSecondary, 14.sp)
+    val Button = style(14.sp, FontWeight.Medium, lineHeight = 20.sp)
+
+    /** The large clock of a timer card. */
+    val Hero = style(36.sp, lineHeight = 40.sp, align = TextAlign.End, family = Display)
 }
 
 /**

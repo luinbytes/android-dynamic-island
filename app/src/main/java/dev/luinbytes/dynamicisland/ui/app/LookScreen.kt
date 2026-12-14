@@ -1,5 +1,6 @@
 package dev.luinbytes.dynamicisland.ui.app
 
+import android.os.Build
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -230,10 +231,21 @@ private fun LazyListScope.controls(
             description = "Keep a black pill around the camera even when nothing is happening.",
         )
         SwitchRow(
+            "Match phone colours",
+            settings.matchPhoneColours,
+            { on -> update { it.copy(matchPhoneColours = on) } },
+            description = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                "Buttons and bars take the colours of your wallpaper and theme."
+            } else {
+                "Needs Android 12 or newer. This phone uses neutral greys."
+            },
+            enabled = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S,
+        )
+        SwitchRow(
             "Accent glow",
             settings.accentGlow,
             { on -> update { it.copy(accentGlow = on) } },
-            description = "A soft edge in the colour of the current activity.",
+            description = "A subtle edge in the colour of the current activity, instead of a plain hairline.",
         )
         SwitchRow(
             "Reduce motion",

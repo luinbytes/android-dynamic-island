@@ -14,6 +14,7 @@ object DevicePresets {
         statusBarDp: Float,
         cutouts: List<RectPx> = emptyList(),
         path: RectPx? = null,
+        cornerDp: Float? = null,
     ) = DisplaySpec(
         widthPx = width,
         heightPx = height,
@@ -22,6 +23,7 @@ object DevicePresets {
         cutouts = cutouts,
         cutoutPathBounds = path,
         name = name,
+        cornerRadiusPx = cornerDp?.let { it * density },
     )
 
     /** Round hole in the centre, reported precisely. */
@@ -29,6 +31,7 @@ object DevicePresets {
         "Centre punch hole", 1080, 2400, 2.625f, 34f,
         cutouts = listOf(RectPx(503f, 30f, 577f, 104f)),
         path = RectPx(503f, 30f, 577f, 104f),
+        cornerDp = 40f,
     )
 
     /** Round hole in the centre whose bounding box is stretched up to the display edge. */
@@ -42,6 +45,7 @@ object DevicePresets {
         "Small centre hole", 1440, 3120, 3.5f, 30f,
         cutouts = listOf(RectPx(680f, 28f, 760f, 108f)),
         path = RectPx(684f, 32f, 756f, 104f),
+        cornerDp = 32f,
     )
 
     /** Floating pill-shaped cutout, as on phones with dual front sensors. */
@@ -49,6 +53,7 @@ object DevicePresets {
         "Centre pill", 1179, 2556, 3f, 54f,
         cutouts = listOf(RectPx(402f, 33f, 777f, 144f)),
         path = RectPx(402f, 33f, 777f, 144f),
+        cornerDp = 55f,
     )
 
     /** Hole near the left corner. */
@@ -84,6 +89,7 @@ object DevicePresets {
         "Wide notch", 1170, 2532, 3f, 47f,
         cutouts = listOf(RectPx(267f, 0f, 903f, 96f)),
         path = RectPx(267f, 0f, 903f, 96f),
+        cornerDp = 47f,
     )
 
     /** Tall, very wide notch that leaves little room either side. */
@@ -101,6 +107,7 @@ object DevicePresets {
         "Small phone", 720, 1600, 2f, 24f,
         cutouts = listOf(RectPx(336f, 14f, 384f, 62f)),
         path = RectPx(336f, 14f, 384f, 62f),
+        cornerDp = 24f,
     )
 
     /** Unfolded foldable inner display with a hole off to the right. */

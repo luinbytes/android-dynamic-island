@@ -153,8 +153,8 @@ internal fun ProgressRing(
     size: Dp,
     modifier: Modifier = Modifier,
     stroke: Dp = 2.5.dp,
-    track: Color = SceneColors.Track,
 ) {
+    val track = LocalSceneTones.current.track
     val live by rememberLiveFraction(progress)
     val fraction = live
     val reduceMotion = LocalReduceMotion.current

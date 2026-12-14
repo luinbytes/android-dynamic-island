@@ -1,11 +1,11 @@
 package dev.luinbytes.dynamicisland.ui.scene
 
-import dev.luinbytes.dynamicisland.core.IslandAccessory
 import dev.luinbytes.dynamicisland.core.IslandContent
-import dev.luinbytes.dynamicisland.core.IslandGlyph
-import dev.luinbytes.dynamicisland.core.IslandIcon
 import dev.luinbytes.dynamicisland.core.IslandPresentation
 import dev.luinbytes.dynamicisland.core.IslandSnapshot
+import dev.luinbytes.dynamicisland.core.forDisplay
+import dev.luinbytes.dynamicisland.geometry.CardPlan
+import dev.luinbytes.dynamicisland.geometry.IslandCards
 import dev.luinbytes.dynamicisland.geometry.IslandLayout
 
 internal enum class StageFamily { COMPACT, EXPANDED, ALERT }
@@ -24,6 +24,8 @@ internal data class Stage(
     /** True when [content] had its private details removed for the lock screen. */
     val redacted: Boolean,
     val layout: IslandLayout,
+    /** What a card or pop up shows and in which rows. Null for the compact pill. */
+    val plan: CardPlan? = null,
     /**
      * Other running activities that the pill itself has to count, because no bubble could be
      * placed to carry the "+N". Zero when a bubble shows it, and for cards and pop ups.
@@ -31,6 +33,9 @@ internal data class Stage(
     val uncounted: Int = 0,
 ) {
     val key: String get() = "${family.name}:$id"
+
+    /** A card or pop up with nothing under the camera row: drawn as a widened pill. */
+    val isWing: Boolean get() = family != StageFamily.COMPACT && layout.body.isEmpty
 }
 
 /**
@@ -41,27 +46,9 @@ internal data class Stage(
 internal fun undrawnActivities(snapshot: IslandSnapshot, placedBubbles: Int): Int =
     snapshot.queuedCount + (snapshot.bubbleIds.size - placedBubbles.coerceAtLeast(0)).coerceAtLeast(0)
 
-internal const val PRIVATE_TITLE = "Notification"
-
-/** What may be shown on a locked device: who it is from, and nothing about what it says. */
-internal fun IslandContent.redactedForLock(): IslandContent = copy(
-    title = appLabel?.takeIf { it.isNotBlank() } ?: PRIVATE_TITLE,
-    subtitle = null,
-    // The name is now the title; showing it again as a caption would just repeat it.
-    appLabel = null,
-    artwork = null,
-    actions = emptyList(),
-    progress = null,
-    // A contact photo or a picture preview is as private as the text.
-    icon = if (icon is IslandIcon.Image) IslandIcon.Glyph(IslandGlyph.APP) else icon,
-    accessory = when (accessory) {
-        is IslandAccessory.Waveform, is IslandAccessory.Glyph -> accessory
-        else -> IslandAccessory.None
-    },
-)
-
-internal fun IslandContent.forDisplay(locked: Boolean): IslandContent =
-    if (locked && sensitive) redactedForLock() else this
+/** The plan the layout was sized for: same content, same width, same text scale. */
+private fun planFor(content: IslandContent, redacted: Boolean, mode: IslandPresentation, layout: IslandLayout): CardPlan =
+    IslandCards.plan(content, mode, layout.body.width / layout.density, layout.fontScale, redacted)
 
 internal fun resolveStage(snapshot: IslandSnapshot, target: IslandLayout, locked: Boolean): Stage? {
     if (!target.visible || target.pill.isEmpty) return null
@@ -69,25 +56,31 @@ internal fun resolveStage(snapshot: IslandSnapshot, target: IslandLayout, locked
         IslandPresentation.IDLE -> null
 
         IslandPresentation.ALERT -> snapshot.alert?.let { alert ->
+            val content = alert.content.forDisplay(locked)
+            val redacted = locked && alert.content.sensitive
             Stage(
                 family = StageFamily.ALERT,
                 id = alert.id,
                 sourceId = alert.sourceId,
-                content = alert.content.forDisplay(locked),
-                redacted = locked && alert.content.sensitive,
+                content = content,
+                redacted = redacted,
                 layout = target,
+                plan = planFor(content, redacted, snapshot.presentation, target),
             )
         }
 
         IslandPresentation.COMPACT, IslandPresentation.MULTIPLE, IslandPresentation.EXPANDED -> snapshot.selected?.let { source ->
             val compact = snapshot.presentation != IslandPresentation.EXPANDED
+            val content = source.content.forDisplay(locked)
+            val redacted = locked && source.content.sensitive
             Stage(
                 family = if (compact) StageFamily.COMPACT else StageFamily.EXPANDED,
                 id = source.id,
                 sourceId = source.id,
-                content = source.content.forDisplay(locked),
-                redacted = locked && source.content.sensitive,
+                content = content,
+                redacted = redacted,
                 layout = target,
+                plan = if (compact) null else planFor(content, redacted, snapshot.presentation, target),
                 // With at least one bubble placed, the last bubble wears the count instead.
                 uncounted = if (compact && target.bubbles.isEmpty()) undrawnActivities(snapshot, 0) else 0,
             )

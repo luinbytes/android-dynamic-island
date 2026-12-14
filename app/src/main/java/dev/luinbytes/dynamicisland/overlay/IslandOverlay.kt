@@ -285,7 +285,7 @@ object IslandOverlay {
         }
 
         val snapshot = IslandStateEngine.snapshot
-        val target = IslandLayouts.target(snapshot, display, settings)
+        val target = IslandLayouts.target(snapshot, display, settings, locked)
         val idleReason = if (display.isLandscape && settings.hideInLandscape) {
             "Hidden in landscape"
         } else {

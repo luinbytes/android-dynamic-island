@@ -8,7 +8,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
@@ -17,6 +16,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
@@ -62,13 +62,29 @@ internal fun CompactIcon(content: IslandContent, accent: Color, size: androidx.c
     }
 }
 
+/**
+ * Where content sits in a region beside the camera: against the camera, so the black between
+ * them is always the same, and any spare width ends up at the round end of the pill. Without a
+ * camera beside it, content keeps to the outer ends.
+ */
+private fun hug(region: RectPx, layout: IslandLayout, leading: Boolean): Alignment {
+    val sensor = layout.sensor
+    val beside = sensor != null && region.top < sensor.bottom && region.bottom > sensor.top
+    return when {
+        !beside -> if (leading) Alignment.CenterStart else Alignment.CenterEnd
+        region.centerX < sensor!!.centerX -> Alignment.CenterEnd
+        else -> Alignment.CenterStart
+    }
+}
+
 /** Icon on one side of the camera, live detail on the other. */
 @Composable
 internal fun CompactContent(stage: Stage, origin: Offset) {
     val content = stage.content
+    val layout = stage.layout
     val accent = Color(content.accent)
     Box(Modifier.fillMaxSize()) {
-        FitBox(Modifier.placeAt(stage.layout.leading, origin), Alignment.CenterStart) {
+        FitBox(Modifier.placeAt(layout.leading, origin), hug(layout.leading, layout, leading = true)) {
             Box {
                 CompactIcon(content, accent, IslandSizing.ICON_DP.dp)
                 // No bubble fits beside the pill on this display, so the pill says how many
@@ -76,32 +92,38 @@ internal fun CompactContent(stage: Stage, origin: Offset) {
                 if (stage.uncounted > 0) CountBadge(stage.uncounted, Modifier.align(Alignment.BottomEnd), small = true)
             }
         }
-        if (content.accessory != IslandAccessory.None) {
-            FitBox(Modifier.placeAt(stage.layout.trailing, origin), Alignment.CenterEnd) {
+        if (content.accessory != IslandAccessory.None && !layout.trailing.isEmpty) {
+            FitBox(Modifier.placeAt(layout.trailing, origin), hug(layout.trailing, layout, leading = false)) {
                 AccessoryView(content.accessory, accent)
             }
         }
     }
 }
 
-/** A short banner: what happened, and one detail on the right. */
+/**
+ * A pop up or card with one thing to say: the pill widens at row height, with what happened on
+ * one side of the camera and the detail on the other. Nothing drops below the camera.
+ */
 @Composable
-internal fun AlertContent(stage: Stage, origin: Offset) {
-    val content = stage.content
-    val accent = Color(content.accent)
-    Row(
-        modifier = Modifier.placeAt(stage.layout.body, origin).padding(horizontal = 2.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        IconTile(content.icon, accent, 32.dp)
-        Spacer(Modifier.width(10.dp))
-        Column(Modifier.weight(1f)) {
-            FadingText(content.title, SceneType.TitleSmall)
-            content.subtitle?.takeIf { it.isNotBlank() }?.let { FadingText(it, SceneType.Body) }
+internal fun WingContent(stage: Stage, origin: Offset) {
+    val plan = stage.plan ?: return
+    val layout = stage.layout
+    val accent = Color(stage.content.accent)
+    Box(Modifier.fillMaxSize()) {
+        FitBox(Modifier.placeAt(layout.leading, origin), hug(layout.leading, layout, leading = true)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IslandIconView(plan.icon, accent, IslandSizing.ICON_DP.dp)
+                if (plan.label.isNotBlank()) {
+                    Spacer(Modifier.width(IslandSizing.WING_ICON_GAP_DP.dp))
+                    val widest = IslandSizing.MAX_WING_LABEL_DP * LocalDensity.current.fontScale
+                    FadingText(plan.label, SceneType.Compact, Modifier.widthIn(max = widest.dp))
+                }
+            }
         }
-        if (content.accessory != IslandAccessory.None) {
-            Spacer(Modifier.width(10.dp))
-            AccessoryView(content.accessory, accent, style = SceneType.TitleSmall)
+        if (plan.value != IslandAccessory.None && !layout.trailing.isEmpty) {
+            FitBox(Modifier.placeAt(layout.trailing, origin), hug(layout.trailing, layout, leading = false)) {
+                AccessoryView(plan.value, accent)
+            }
         }
     }
 }
@@ -218,7 +240,7 @@ private fun Bubble(data: BubbleData?, origin: Offset, pillCenterX: Float, onTap:
     ) {
         val progress = shown.content.progress
         if (progress != null && progress != IslandProgress.Indeterminate) {
-            ProgressRing(progress, accent, sizeDp - 5.dp, stroke = 2.dp, track = SceneColors.Fill)
+            ProgressRing(progress, accent, sizeDp - 5.dp, stroke = 2.dp)
         }
         CompactIcon(shown.content, accent, sizeDp * 0.5f)
         if (shown.badge > 0) {
@@ -235,7 +257,7 @@ private fun CountBadge(count: Int, modifier: Modifier = Modifier, small: Boolean
         modifier = modifier
             .defaultMinSize(minWidth = height)
             .height(height)
-            .background(Color(0xFF3A3A3C), CircleShape)
+            .background(LocalSceneTones.current.containerPressed, CircleShape)
             .padding(horizontal = if (small) 2.dp else 3.dp),
         contentAlignment = Alignment.Center,
     ) {
