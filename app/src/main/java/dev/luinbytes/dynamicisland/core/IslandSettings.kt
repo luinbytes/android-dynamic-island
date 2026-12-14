@@ -117,7 +117,9 @@ object IslandSettingsStore {
         if (prefs != null) return
         val store = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         prefs = store
-        settings = if (store.contains(Keys.ENABLED)) read(store) else migrate(context, store)
+        val known = store.contains(Keys.ENABLED)
+        if (!known) IslandLog.log("settings", "no saved settings, starting from the previous version's or the defaults")
+        settings = if (known) read(store) else migrate(context, store)
     }
 
     /** Applies [transform], persists the result and notifies listeners when something changed. */

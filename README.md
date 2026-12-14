@@ -51,7 +51,7 @@ Island reads your display and adapts. Nothing to configure.
 | Your phone has | Island becomes |
 | --- | --- |
 | A punch hole in the middle | A pill centred on the hole |
-| A pill-shaped cutout | A pill around it |
+| A pill shaped cutout | A pill around it |
 | A teardrop or wide notch | A shape that grows out of the notch |
 | A hole in a corner | A pill that starts at the hole and grows inward |
 | No cutout at all | A floating pill under the top edge |
@@ -72,7 +72,7 @@ Installed from a file rather than a store? Recent Android versions hide these pe
 ## Make it yours
 
 - **Activities** tab: switch each kind of activity or pop up on or off, and choose per app whether it may appear, always appears, or never appears.
-- **Look** tab: position, size, a resting pill when nothing is happening, balanced sides (the camera sits in the exact middle of the pill), matching your phone's colours, accent glow, reduced motion, what a tap does, how long a card stays open, haptics, and whether to hide in landscape, in fullscreen apps and from screenshots.
+- **Look** tab: position, size, a resting pill when nothing is happening, balanced sides (the camera sits in the exact middle of the pill), matching your phone's colours, accent glow, reduced motion, what a tap does, how long pop ups stay, how long a card stays open, haptics, and whether to hide in landscape, in fullscreen apps and from screenshots.
 - **Setup** tab: permissions at a glance, the drawing layer, a keep-running option for phones with aggressive battery managers, diagnostics, and a **Copy debug report** button for when something does not show. The report holds states, app package names and numbers, never what a notification says.
 
 ## Privacy

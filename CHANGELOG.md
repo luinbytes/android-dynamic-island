@@ -26,6 +26,7 @@ What's new. The first part of each section is for everyone; "Technical notes" is
 - Swiping something out of the Island no longer hides it for good. It comes back on its own when it changes in a way worth seeing (a new song, music playing again after a pause, a timer finishing, a call being answered) or after the screen goes off and on. Swiping away the only thing showing now takes a longer swipe or a quick flick, and when everything is hidden a tap or pull down on the camera brings it back.
 - The Island now follows your finger. Pull a pill or a pop up down and it grows into its card as you drag, with a light tick at the point where letting go will open it. Push a card or a pop up up to close it, or slide a pop up sideways to send it away. Let go early and it springs back.
 - Touch and hold now always expands, on pills and on pop ups. A message pop up pulled open shows up to four lines of its text and its buttons.
+- New "Keep pop ups for" setting on the Look tab. Pop ups stay for six seconds unless you choose otherwise.
 - Nothing closes, times out or gets replaced while your finger is on the Island. A new pop up waits until you let go.
 - The pill is easier to hit: touches just outside its edge count. A card that has just opened under your finger ignores taps for a moment, so a pull never presses a button by accident.
 - Swiping sideways on an open card now switches to the next activity and keeps the card open. It takes a longer swipe than on a pill, so a finger that slips beside a button changes nothing.
@@ -53,7 +54,7 @@ What's new. The first part of each section is for everyone; "Technical notes" is
 - Progress bars keep the same space underneath whatever they carry, and the start and end pictures of a route are drawn as small round badges on the bar.
 - A pop up whose text is cut short shows a small handle, as a hint that you can pull it open.
 - Cards with very round corners give their content a little more room at the sides.
-- New "Copy debug report" button on the Setup tab, for when something does not show. It never includes what a notification says.
+- New "Copy debug report" button on the Setup tab, for when something does not show. It now records why each thing happened: every gesture, every notification Island let in or left out and the reason, timers, pop ups, and what the screen and the camera cutout look like to Island. It never includes what a notification says, the names of your headphones or timers, or which apps you blocked.
 
 ### Technical notes
 - `IslandStateEngine` keeps a `HiddenMark` per hidden source and lifts it on a title, template or call state change or a priority rise. `IslandSnapshot.hiddenIds` and `idleBecauseHidden` make the hidden set observable.
@@ -64,7 +65,7 @@ What's new. The first part of each section is for everyone; "Technical notes" is
 - `IslandCards.plan` takes `headerWidthDp` (from `IslandGeometry.cardHeaderWidthDp`) and adds a `CardRowKind.LABEL` row when the name does not fit beside the camera. `CardPlan` gained `chip`, `labelInBody`, `postedAtMillis` and `hasMore`; `IslandDetails` gained `postedAtMillis`; `IslandGlyph` gained `LOCK`.
 - `IslandSizing.ALERT_MAX_WIDTH_DP` now equals `CARD_MAX_WIDTH_DP`. A card slides towards a wrapped sensor on displays wider than a card. `IslandSizing.cardPadDp` gives 18 dp side padding when the card radius is above 32 dp.
 - The render gallery now renders every extra state on `foldableInner` and `dualHoles` too.
-- `core/IslandLog` is an in memory ring buffer of engine snapshot and overlay status changes behind the debug report.
+- `core/IslandLog` is an in memory ring buffer (3000 lines, parallel arrays, formatted only when a report is built, consecutive repeats folded into a count) behind the debug report. `IslandLog.log(area, message)` is called at every decision point: gestures, overlay passes and window calls, notification admission, media sessions, timers and alarms, device alerts, soft dismiss, pop up queueing and expiry, service connections and settings changes. Notification keys only appear as a salted hash (`IslandLog.keyHash`, `IslandLog.ref`). The report adds the display spec, the cutout classification and the current layout rectangles. Logcat mirroring is off unless `log.tag.IslandLog` is set to `DEBUG`.
 - New package layout: `core` (models, state engine, settings, interactor), `geometry` (pure layout from display and cutout facts), `sources` (timer, media, device, notification adapters), `overlay` (window hosts, keep alive and accessibility services) and `ui` (scene renderer and app screens).
 - `minSdk` lowered from 30 to 26. `targetSdk` and `compileSdk` stay at 36.
 - Cutouts are classified from `DisplayCutout` bounding rectangles, refined with the cutout path on API 31 and newer.

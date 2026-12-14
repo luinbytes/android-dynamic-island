@@ -98,7 +98,7 @@ object IslandOverlay {
 
     // What the debug log last said, and what the last pass worked from. See [outcome] and [debugLines].
     private var hostLogged = false
-    private var loggedHost: WindowHost? = null
+    private var loggedHostId = 0
     private var loggedResult: String? = null
     private var loggedReason: String? = null
     private var loggedTarget: IslandLayout? = null
@@ -121,7 +121,10 @@ object IslandOverlay {
     private val settleTimedOut = Runnable {
         val current = window ?: return@Runnable
         // A finger on the body holds the window as it is; lifting it starts the wait again.
-        if (!current.settled && !current.reaching) finishTransition(current)
+        if (!current.settled && !current.reaching) {
+            IslandLog.log("overlay", "the scene did not report settling in ${SETTLE_TIMEOUT_MS}ms, finishing anyway")
+            finishTransition(current)
+        }
     }
 
     /**
@@ -285,9 +288,11 @@ object IslandOverlay {
         val wantsSystemLayer = settings.layer == IslandLayer.ACCESSIBILITY
         val host = chooseHost(context, settings)
         val fellBack = wantsSystemLayer && host != null && host.layer == IslandLayer.OVERLAY
-        if (host !== loggedHost || !hostLogged) {
+        // By identity, but without keeping the host: a dead accessibility service must not be held here.
+        val hostId = if (host == null) 0 else System.identityHashCode(host)
+        if (hostId != loggedHostId || !hostLogged) {
             hostLogged = true
-            loggedHost = host
+            loggedHostId = hostId
             IslandLog.log(
                 "overlay",
                 "host chosen ${host?.layer ?: "none"} wanted=${settings.layer} fellBack=$fellBack " +
