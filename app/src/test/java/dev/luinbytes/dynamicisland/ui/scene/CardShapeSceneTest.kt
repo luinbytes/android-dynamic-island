@@ -216,27 +216,41 @@ class CardShapeSceneTest {
         assertEquals("${text.substring(0, text.indexOf(" order"))}…", trimToWord(text, second, text.indexOf("order") + 3))
         assertNull(trimToWord(text, 0, text.length))
 
-        var one: TextLayoutResult? = null
-        var two: TextLayoutResult? = null
+        // Drawn for real, at many widths: wherever the line runs out, what shows ends on a whole word.
+        val widths = (520..900 step 13).toList()
+        val one = ArrayList<TextLayoutResult>()
+        val two = ArrayList<TextLayoutResult>()
         var short: TextLayoutResult? = null
         compose.setContent {
             CompositionLocalProvider(LocalDensity provides Density(2f, 1f)) {
                 val measurer = rememberTextMeasurer()
-                one = measureAtWords(measurer, text, SceneType.Body, 1, 720)
-                two = measureAtWords(measurer, text, SceneType.Body, 2, 500)
+                one.clear()
+                two.clear()
+                for (width in widths) {
+                    one += measureAtWords(measurer, text, SceneType.Body, 1, width)
+                    two += measureAtWords(measurer, text, SceneType.Body, 2, width / 2)
+                }
                 short = measureAtWords(measurer, "On my way", SceneType.Body, 1, 720)
             }
         }
         compose.waitForIdle()
-        for (result in listOf(one!!, two!!)) {
-            val shown = result.layoutInput.text.text
-            assertTrue("\"$shown\" is not cut", shown.endsWith("…") && shown.length < text.length)
-            val kept = shown.dropLast(1)
-            assertTrue("\"$shown\" is cut inside a word", text.startsWith(kept) && text[kept.length] == ' ')
-            assertFalse("\"$shown\" still does not fit", result.isLineEllipsized(result.lineCount - 1))
+        var trimmed = 0
+        for (result in one + two) {
+            val input = result.layoutInput.text.text
+            val last = result.lineCount - 1
+            // What the reader sees before the ellipsis, whoever put it there.
+            val kept = if (result.isLineEllipsized(last)) input.substring(0, result.getLineEnd(last, visibleEnd = true)) else input.dropLast(1)
+            if (input != text) {
+                trimmed++
+                assertTrue("\"$input\" does not end in an ellipsis", input.endsWith("\u2026"))
+                assertFalse("\"$input\" still does not fit", result.isLineEllipsized(last))
+            }
+            assertTrue("\"$kept\" is not the start of the text", text.startsWith(kept) && kept.length < text.length)
+            assertTrue("\"$kept\" is cut inside a word", text[kept.length] == ' ' || kept.endsWith(" "))
         }
-        assertEquals(1, one!!.lineCount)
-        assertEquals(2, two!!.lineCount)
+        assertTrue("no width needed the cut moved: the check proves nothing", trimmed > widths.size / 2)
+        assertTrue(one.all { it.lineCount == 1 })
+        assertTrue(two.all { it.lineCount == 2 })
         assertEquals("text that fits is left alone", "On my way", short!!.layoutInput.text.text)
     }
 
