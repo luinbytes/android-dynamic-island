@@ -419,6 +419,30 @@ class IslandStateEngineTest {
     }
 
     @Test
+    fun cycleCanCarryAnOpenCardOverToTheNextSource() {
+        engine.upsert(source("a", startedAt = 3L))
+        engine.upsert(source("b", startedAt = 2L))
+        assertTrue(engine.setExpanded("a", true))
+        val before = snapshot.version
+
+        assertTrue(engine.cycle(1, keepExpanded = true))
+        assertEquals("b", snapshot.selectedId)
+        assertEquals("b", snapshot.expandedSourceId)
+        assertEquals(IslandPresentation.EXPANDED, snapshot.presentation)
+        assertEquals("one snapshot, never a closed card in between", before + 1L, snapshot.version)
+        assertConsistent()
+
+        assertTrue("without it the card closes, as before", engine.cycle(1))
+        assertEquals("a", snapshot.selectedId)
+        assertNull(snapshot.expandedSourceId)
+
+        assertTrue("and with nothing open nothing is opened", engine.cycle(1, keepExpanded = true))
+        assertEquals("b", snapshot.selectedId)
+        assertNull(snapshot.expandedSourceId)
+        assertConsistent()
+    }
+
+    @Test
     fun cycleWrapsInBothDirections() {
         engine.upsert(source("a", startedAt = 3L))
         engine.upsert(source("b", startedAt = 2L))

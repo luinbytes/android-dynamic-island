@@ -82,6 +82,7 @@ private object LiveActions : IslandSceneActions {
     }
 
     override fun onInteraction(touching: Boolean) = IslandInteractor.touch(touching)
+    override fun onOutside() = IslandInteractor.touchBeside()
     override fun onDragCommit() = IslandInteractor.dragTick()
 }
 

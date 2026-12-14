@@ -2,6 +2,7 @@ package dev.luinbytes.dynamicisland.ui.scene
 
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -21,6 +22,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.Placeable
 import androidx.compose.ui.unit.Constraints
@@ -33,7 +35,12 @@ import dev.luinbytes.dynamicisland.geometry.CardPlan
 import dev.luinbytes.dynamicisland.geometry.CardRow
 import dev.luinbytes.dynamicisland.geometry.CardRowKind
 import dev.luinbytes.dynamicisland.geometry.IslandCards
+import dev.luinbytes.dynamicisland.geometry.IslandLayout
 import dev.luinbytes.dynamicisland.geometry.IslandSizing
+import dev.luinbytes.dynamicisland.geometry.RectPx
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.roundToInt
 
 /** How far a round button's touch target reaches past the circle the eye sees. */
 private val TouchSlack = ((IslandCards.TOUCH_ROW_DP - IslandCards.ROUND_BUTTON_DP) / 2f).dp
@@ -55,16 +62,7 @@ internal fun CardContent(
     val accent = Color(content.accent)
     val layout = stage.layout
     Box(Modifier.fillMaxSize()) {
-        if (!layout.leading.isEmpty) {
-            Box(Modifier.placeAt(layout.leading, origin)) {
-                HeaderLabel(plan, accent, essential = content.appLabel.isNullOrBlank())
-            }
-        }
-        if (plan.value != IslandAccessory.None && !layout.trailing.isEmpty) {
-            FitBox(Modifier.placeAt(layout.trailing, origin), Alignment.CenterEnd) {
-                AccessoryView(plan.value, accent)
-            }
-        }
+        CardHeader(plan, layout, origin, accent, essential = content.appLabel.isNullOrBlank())
         Column(Modifier.placeAt(layout.body, origin)) {
             val bodyWidthDp = layout.body.width / layout.density
             for (row in plan.rows) {
@@ -74,60 +72,160 @@ internal fun CardContent(
                 }
             }
         }
+        if (plan.hasMore) {
+            // There is more to read: the same small handle a sheet has says it can be pulled.
+            val d = layout.density
+            val pill = layout.pill
+            val handle = RectPx(
+                pill.centerX - GrabberWidthDp / 2f * d,
+                pill.bottom - (GrabberRiseDp + GrabberHeightDp) * d,
+                pill.centerX + GrabberWidthDp / 2f * d,
+                pill.bottom - GrabberRiseDp * d,
+            )
+            Box(Modifier.placeAt(handle, origin).background(SceneColors.Ink.copy(alpha = 0.3f), CircleShape))
+        }
     }
 }
+
+private const val GrabberWidthDp = 24f
+private const val GrabberHeightDp = 3f
+private const val GrabberRiseDp = 5f
 
 /** Less room than this and a name is cut to a stub that says nothing, so the icon stands alone. */
 private val MinLabelRoom = 64.dp
 private val MinNoteRoom = 48.dp
-private val HeaderIconGap = 6.dp
+private val HeaderIconGap = IslandCards.HEADER_ICON_GAP_DP.dp
+private val HeaderValueGap = 8.dp
+private val MinValueRoom = 36.dp
+
+/** The one live detail of a card, or how long ago a message came when it has no other. */
+@Composable
+private fun HeaderValue(plan: CardPlan, accent: Color) {
+    val posted = plan.postedAtMillis
+    when {
+        plan.value != IslandAccessory.None -> AccessoryView(plan.value, accent)
+        posted != null -> AgoText(posted, SceneType.Header.copy(color = SceneColors.InkSecondary))
+        else -> Box(Modifier)
+    }
+}
 
 /**
- * The small icon and the name beside it, with the note after the name when there is room. The
- * note gives way first. A name that does not fit beside a wide camera is left out rather than
- * cut to two letters, unless it is [essential]: the only place the card says what it is.
+ * The camera row of a card: the small icon and the app's name at the start, the live detail at
+ * the end, and the note wherever the camera leaves room for it. Everything is sized to the room
+ * that is really free, so nothing is cut short beside an empty stretch of the row:
+ *
+ * - With no camera between the two halves the row is one strip. The detail takes what it needs
+ *   and the name and note share the rest.
+ * - With the camera in the middle, the name stays before it. A note that does not fit there
+ *   moves to the far side of the camera instead of being cut short.
+ *
+ * A name that does not fit beside a wide camera is left out rather than cut to two letters,
+ * unless it is [essential]: the only place the card says what it is. The plan moves a name that
+ * cannot fit at all into the body, see [CardPlan.labelInBody].
  */
 @Composable
-private fun HeaderLabel(plan: CardPlan, accent: Color, essential: Boolean) {
+private fun CardHeader(plan: CardPlan, layout: IslandLayout, origin: Offset, accent: Color, essential: Boolean) {
+    val leading = layout.leading
+    val trailing = layout.trailing
+    if (leading.isEmpty || trailing.isEmpty) return
+    val row = leading.union(trailing)
+    val split = trailing.left - leading.right > (IslandSizing.HEADER_GAP_DP + 1f) * layout.density
+    val holeStart = (leading.right - row.left).roundToInt()
+    val holeEnd = (trailing.left - row.left).roundToInt()
     val quiet = SceneType.Header.copy(color = SceneColors.InkTertiary)
+    val named = !plan.labelInBody
+    val noteText = plan.note?.takeIf { named }
     Layout(
         content = {
-            IslandIconView(plan.icon, accent, IslandSizing.HEADER_ICON_DP.dp)
-            FadingText(plan.label, SceneType.Header)
+            if (named) IslandIconView(plan.icon, accent, IslandSizing.HEADER_ICON_DP.dp) else Box(Modifier)
+            FadingText(if (named) plan.label else "", SceneType.Header)
             SceneText("  \u00B7  ", quiet)
-            SceneText(plan.note.orEmpty(), quiet)
+            SceneText(noteText.orEmpty(), quiet)
+            HeaderValue(plan, accent)
         },
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier.placeAt(row, origin),
     ) { measurables, constraints ->
         val loose = Constraints()
+        val width = constraints.maxWidth
+        val height = constraints.maxHeight
         val icon = measurables[0].measure(loose)
-        val room = constraints.maxWidth - icon.width - HeaderIconGap.roundToPx()
-        val wanted = if (plan.label.isBlank()) 0 else measurables[1].maxIntrinsicWidth(constraints.maxHeight)
+        val value = measurables[4].measure(loose)
+        val valueGap = HeaderValueGap.roundToPx()
+        val iconGap = if (icon.width > 0) HeaderIconGap.roundToPx() else 0
+
+        // The detail first: it is short, and it is the part that changes.
+        val valueRoom = if (split) width - holeEnd else max(MinValueRoom.roundToPx(), (width * 0.45f).roundToInt())
+        val valueWidth = min(value.width, valueRoom)
+        val valueScale = if (value.width > 0) min(1f, min(valueWidth / value.width.toFloat(), height / value.height.toFloat())) else 1f
+        val valueShown = (value.width * valueScale).roundToInt()
+        val valueLeft = width - valueShown
+
+        val startEnd = if (split) holeStart else valueLeft - if (valueShown > 0) valueGap else 0
+        val room = startEnd - icon.width - iconGap
+        val wanted = if (!named || plan.label.isBlank()) 0 else measurables[1].maxIntrinsicWidth(height)
         val label = when {
             wanted == 0 || room <= 0 -> null
             wanted <= room || essential || room >= MinLabelRoom.roundToPx() ->
                 measurables[1].measure(Constraints(maxWidth = room))
             else -> null
         }
-        val separator = if (label != null && plan.note != null) measurables[2].measure(loose) else null
-        val noteRoom = room - (label?.width ?: 0) - (separator?.width ?: 0)
-        val note = if (separator != null && noteRoom >= MinNoteRoom.roundToPx()) {
-            measurables[3].measure(Constraints(maxWidth = noteRoom))
-        } else {
-            null
+
+        var note: Placeable? = null
+        var separator: Placeable? = null
+        var noteX = 0
+        if (noteText != null) {
+            val noteWanted = measurables[3].maxIntrinsicWidth(height)
+            val dot = measurables[2].maxIntrinsicWidth(height)
+            val beside = if (label != null) room - label.width - dot else 0
+            val beyond = if (split) valueLeft - (if (valueShown > 0) valueGap else 0) - holeEnd else 0
+            when {
+                label != null && noteWanted <= beside -> {
+                    separator = measurables[2].measure(loose)
+                    note = measurables[3].measure(Constraints(maxWidth = beside))
+                    noteX = icon.width + iconGap + label.width + separator.width
+                }
+                // Past the camera, where the row is empty, before it is cut short on this side.
+                beyond >= min(noteWanted, MinNoteRoom.roundToPx()) && beyond >= beside -> {
+                    note = measurables[3].measure(Constraints(maxWidth = beyond))
+                    noteX = holeEnd
+                }
+                label != null && beside >= MinNoteRoom.roundToPx() -> {
+                    separator = measurables[2].measure(loose)
+                    note = measurables[3].measure(Constraints(maxWidth = beside))
+                    noteX = icon.width + iconGap + label.width + separator.width
+                }
+            }
         }
-        layout(constraints.maxWidth, constraints.maxHeight) {
-            fun centred(placeable: Placeable) = (constraints.maxHeight - placeable.height) / 2
-            icon.place(0, centred(icon))
-            var x = icon.width + HeaderIconGap.roundToPx()
-            label?.let {
-                it.place(x, centred(it))
-                x += it.width
+        layout(width, height) {
+            fun centred(placeable: Placeable) = (height - placeable.height) / 2
+            if (icon.width > 0) icon.place(0, centred(icon))
+            label?.place(icon.width + iconGap, centred(label))
+            note?.let { placed ->
+                separator?.let { it.place(noteX - it.width, centred(it)) }
+                placed.place(noteX, centred(placed))
             }
-            if (note != null && separator != null) {
-                separator.place(x, centred(separator))
-                note.place(x + separator.width, centred(note))
+            if (valueShown > 0) {
+                value.placeWithLayer(valueLeft, ((height - value.height * valueScale) / 2f).roundToInt()) {
+                    scaleX = valueScale
+                    scaleY = valueScale
+                    transformOrigin = TransformOrigin(0f, 0f)
+                }
             }
+        }
+    }
+}
+
+/** The app's icon and name as the first line of the body, where the camera row has no room for them. */
+@Composable
+private fun LabelRow(plan: CardPlan, accent: Color) {
+    Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
+        IslandIconView(plan.icon, accent, IslandSizing.HEADER_ICON_DP.dp)
+        Spacer(Modifier.width(HeaderIconGap))
+        FadingText(plan.label, SceneType.Header, Modifier.weight(1f, fill = false))
+        plan.note?.let {
+            val quiet = SceneType.Header.copy(color = SceneColors.InkTertiary)
+            SceneText("  \u00B7  ", quiet)
+            SceneText(it, quiet, Modifier.weight(1f, fill = false))
         }
     }
 }
@@ -143,6 +241,7 @@ private fun CardRowContent(
     onSeek: (Long) -> Unit,
 ) {
     when (row.kind) {
+        CardRowKind.LABEL -> LabelRow(plan, accent)
         CardRowKind.MEDIA -> MediaRow(plan, content, accent)
         CardRowKind.SEEK -> (content.progress as? IslandProgress.Playback)?.let { SeekRow(it, onSeek) }
         CardRowKind.TRANSPORT -> TransportRow(content.actions, bodyWidthDp, onAction)
@@ -223,8 +322,8 @@ private fun TimerRow(content: IslandContent, accent: Color, onAction: (String) -
             when {
                 accessory is IslandAccessory.Countdown -> CountdownText(accessory.endElapsedRealtime, style)
                 accessory is IslandAccessory.Stopwatch -> StopwatchText(accessory.startElapsedRealtime, style)
-                // A paused clock is dimmed so it reads as stopped at a glance.
-                accessory is IslandAccessory.Frozen -> SceneText(accessory.text, style.copy(color = accent.copy(alpha = 0.6f)))
+                // A paused clock is grey, here and in the pill, so it reads as stopped at a glance.
+                accessory is IslandAccessory.Frozen -> SceneText(accessory.text, style.copy(color = SceneColors.InkSecondary))
                 accessory is IslandAccessory.Label -> SceneText(accessory.text, style)
                 progress is IslandProgress.Timed -> CountdownText(progress.endElapsedRealtime, style)
                 else -> content.subtitle?.let { SceneText(it, SceneType.Title.copy(color = accent)) }

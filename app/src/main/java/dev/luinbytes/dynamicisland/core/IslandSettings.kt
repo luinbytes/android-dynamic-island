@@ -69,6 +69,8 @@ data class IslandSettings(
     val haptics: Boolean = true,
     /** Seconds before an expanded card collapses on its own. 0 keeps it open. */
     val autoCollapseSeconds: Int = 8,
+    /** Seconds a message pop up stays. Shorter and longer kinds of pop up scale with it. */
+    val popUpSeconds: Int = 6,
     val hideInLandscape: Boolean = true,
     val hideInFullscreen: Boolean = true,
     /** Accessibility layer only. */
@@ -145,6 +147,7 @@ object IslandSettingsStore {
         widthScale = widthScale.coerceIn(0.8f, 1.4f),
         heightScale = heightScale.coerceIn(0.8f, 1.4f),
         autoCollapseSeconds = autoCollapseSeconds.coerceIn(0, 60),
+        popUpSeconds = popUpSeconds.coerceIn(2, 30),
     )
 
     private fun migrate(context: Context, store: SharedPreferences): IslandSettings {
@@ -183,6 +186,7 @@ object IslandSettingsStore {
             tapAction = enumOr(p.getString(Keys.TAP_ACTION, null), d.tapAction),
             haptics = p.getBoolean(Keys.HAPTICS, d.haptics),
             autoCollapseSeconds = p.getInt(Keys.AUTO_COLLAPSE, d.autoCollapseSeconds),
+            popUpSeconds = p.getInt(Keys.POP_UP_SECONDS, d.popUpSeconds),
             hideInLandscape = p.getBoolean(Keys.HIDE_LANDSCAPE, d.hideInLandscape),
             hideInFullscreen = p.getBoolean(Keys.HIDE_FULLSCREEN, d.hideInFullscreen),
             showOnLockScreen = p.getBoolean(Keys.LOCK_SCREEN, d.showOnLockScreen),
@@ -223,6 +227,7 @@ object IslandSettingsStore {
             .putString(Keys.TAP_ACTION, s.tapAction.name)
             .putBoolean(Keys.HAPTICS, s.haptics)
             .putInt(Keys.AUTO_COLLAPSE, s.autoCollapseSeconds)
+            .putInt(Keys.POP_UP_SECONDS, s.popUpSeconds)
             .putBoolean(Keys.HIDE_LANDSCAPE, s.hideInLandscape)
             .putBoolean(Keys.HIDE_FULLSCREEN, s.hideInFullscreen)
             .putBoolean(Keys.LOCK_SCREEN, s.showOnLockScreen)
@@ -267,6 +272,7 @@ object IslandSettingsStore {
         const val TAP_ACTION = "tap_action"
         const val HAPTICS = "haptics"
         const val AUTO_COLLAPSE = "auto_collapse_seconds"
+        const val POP_UP_SECONDS = "pop_up_seconds"
         const val HIDE_LANDSCAPE = "hide_in_landscape"
         const val HIDE_FULLSCREEN = "hide_in_fullscreen"
         const val LOCK_SCREEN = "show_on_lock_screen"

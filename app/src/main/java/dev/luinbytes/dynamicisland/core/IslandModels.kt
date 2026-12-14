@@ -76,6 +76,7 @@ enum class IslandGlyph {
     MESSAGE,
     REPLAY,
     OPEN,
+    LOCK,
 }
 
 /** What identifies an activity at a glance. */
@@ -200,6 +201,8 @@ data class IslandDetails(
      * plain fraction, so a renderer that only draws a plain bar or a ring needs nothing from here.
      */
     val segmentedProgress: IslandSegmentedProgress? = null,
+    /** When the notification was posted, as wall clock time. A message card shows how long ago. */
+    val postedAtMillis: Long? = null,
 )
 
 /** The small element on the trailing side of the compact pill. */

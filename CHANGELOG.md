@@ -28,6 +28,14 @@ What's new. The first part of each section is for everyone; "Technical notes" is
 - Touch and hold now always expands, on pills and on pop ups. A message pop up pulled open shows up to four lines of its text and its buttons.
 - Nothing closes, times out or gets replaced while your finger is on the Island. A new pop up waits until you let go.
 - The pill is easier to hit: touches just outside its edge count. A card that has just opened under your finger ignores taps for a moment, so a pull never presses a button by accident.
+- Swiping sideways on an open card now switches to the next activity and keeps the card open. It takes a longer swipe than on a pill, so a finger that slips beside a button changes nothing.
+- A swipe or tap now always acts on what was under your finger, even when a pop up was waiting for you to let go.
+- A small upward twitch as your finger leaves no longer hides what is showing. A swipe up needs real travel.
+- You can rest a finger on an open card and still swipe it closed, and rest on the camera and still pull hidden things back.
+- Touching outside now also closes a pop up you pulled open, and a touch right beside an open card closes it.
+- The tick at the point of no return is felt once, not over and over when your finger rests there.
+- A card opened with a tap also ignores taps for a moment, so a double tap never presses a button.
+- A drag that the phone interrupts, for example when the screen turns off, now springs back and does nothing.
 - TalkBack offers Expand, Collapse, Hide or Dismiss, Open and Switch activity as actions on the Island.
 - A calmer, more built in look. The coloured rim is gone in favour of a thin plain edge (the glow is still there as a setting), text uses your phone's own font, and buttons take your phone's theme colours on Android 12 and newer.
 - Less empty space. Cards are only as tall as what they hold, the row beside the camera carries the app's icon and name on one side and the key value on the other, and a pop up with one thing to say just widens the pill.

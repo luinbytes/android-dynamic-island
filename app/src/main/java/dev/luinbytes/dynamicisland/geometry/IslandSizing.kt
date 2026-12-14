@@ -24,7 +24,9 @@ object IslandSizing {
     const val SCREEN_MARGIN_DP = 4f
     const val CARD_MARGIN_DP = 10f
     const val CARD_MAX_WIDTH_DP = 400f
-    const val ALERT_MAX_WIDTH_DP = 368f
+
+    /** A pop up is exactly as wide as the card it opens into. */
+    const val ALERT_MAX_WIDTH_DP = CARD_MAX_WIDTH_DP
 
     /** Card corner radius where the display does not report its own corners. */
     const val CARD_RADIUS_DP = 34f
@@ -33,6 +35,17 @@ object IslandSizing {
 
     /** Black either side of the card content. */
     const val CARD_PAD_DP = 14f
+
+    /** The same, in a card whose corners are round enough to crowd content at 14 dp. */
+    const val ROUND_CARD_PAD_DP = 18f
+    const val ROUND_CARD_RADIUS_DP = 32f
+
+    /** Black either side of the content of a card on this display. */
+    fun cardPadDp(display: DisplaySpec): Float =
+        if (cardRadiusDp(display) > ROUND_CARD_RADIUS_DP) ROUND_CARD_PAD_DP else CARD_PAD_DP
+
+    /** Black between a pulled in card and the far side of the camera it reaches out to. */
+    const val CARD_SENSOR_PAD_DP = 8f
 
     /** Black under the last thing drawn in a card. */
     const val CARD_BOTTOM_PAD_DP = 12f
@@ -159,6 +172,13 @@ object IslandSizing {
 
     const val WING_ICON_GAP_DP = 6f
 
+    /** Width of a widened pill's trailing side: the value, then the button when there is one. */
+    fun wingTrailingDp(plan: CardPlan, fontScale: Float = 1f, nowElapsedRealtime: Long? = null): Float {
+        val value = accessoryWidthDp(plan.value, fontScale, nowElapsedRealtime)
+        val chip = plan.chip?.let { IslandCards.chipWidthDp(it, fontScale) } ?: return value
+        return if (value > 0f) value + IslandCards.CHIP_GAP_DP + chip else chip
+    }
+
     /**
      * The layout request for a snapshot's current presentation.
      *
@@ -166,6 +186,8 @@ object IslandSizing {
      * @param bodyWidthDp the width a card's content gets on this display, which decides how its
      * text wraps. See [IslandGeometry.cardBodyWidthDp].
      * @param opened true for a pop up the user pulled open. See [IslandCards.plan].
+     * @param headerWidthDp the room beside the camera for a card's icon and name. See
+     * [IslandGeometry.cardHeaderWidthDp].
      */
     fun request(
         mode: IslandPresentation,
@@ -176,6 +198,7 @@ object IslandSizing {
         redacted: Boolean = false,
         nowElapsedRealtime: Long? = null,
         opened: Boolean = false,
+        headerWidthDp: Float = Float.MAX_VALUE,
     ): LayoutRequest = when (mode) {
         IslandPresentation.IDLE -> LayoutRequest(mode)
         IslandPresentation.COMPACT, IslandPresentation.MULTIPLE -> LayoutRequest(
@@ -185,14 +208,14 @@ object IslandSizing {
             bubbleCount = bubbleCount.coerceIn(0, 2),
         )
         IslandPresentation.EXPANDED, IslandPresentation.ALERT -> {
-            val plan = content?.let { IslandCards.plan(it, mode, bodyWidthDp, fontScale, redacted, opened) }
+            val plan = content?.let { IslandCards.plan(it, mode, bodyWidthDp, fontScale, redacted, opened, headerWidthDp) }
             when {
                 plan == null -> LayoutRequest(mode)
                 // Nothing to put under the camera row: the pill just widens.
                 plan.isWing -> LayoutRequest(
                     mode = mode,
                     leadingDp = wingLeadingDp(plan.label, fontScale),
-                    trailingDp = accessoryWidthDp(plan.value, fontScale, nowElapsedRealtime),
+                    trailingDp = wingTrailingDp(plan, fontScale, nowElapsedRealtime),
                 )
                 else -> LayoutRequest(mode, bodyHeightDp = plan.bodyHeightDp, bottomPadDp = plan.bottomPadDp)
             }

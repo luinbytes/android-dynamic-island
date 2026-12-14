@@ -102,10 +102,14 @@ internal enum class RenderResult {
  * ## Touch target
  *
  * A pill answers touches [GestureRules.HIT_SLOP_DP] past its edge. A tight window at rest is the
- * Island plus [REST_MARGIN_DP], the same distance, so the whole window is touch target and
- * nothing in it is dead. The envelope's region is the pill grown by the same slop. Either way a
- * touch that starts further out never reaches this window, and a drag from the status bar beside
- * the Island still opens the notification shade.
+ * Island plus [REST_MARGIN_DP], the same distance, so around a pill the whole window is touch
+ * target. A card and a bubble answer only inside their own shape, which leaves that margin, and
+ * the gaps between bubbles, inside the window with nothing under them. The scene reports a touch
+ * there as outside ([IslandSceneActions.onOutside]) and it closes an open card exactly as a touch
+ * past the window does. It still cannot reach the app underneath; that is the price of a window
+ * with room for the glow. The envelope's region is the pill grown by the same slop, or the card
+ * with no margin at all. Either way a touch that starts further out never reaches this window,
+ * and a drag from the status bar beside the Island still opens the notification shade.
  *
  * ## Dragging
  *
@@ -139,6 +143,10 @@ internal enum class RenderResult {
  * finger lifts the region returns to the target. Setting it once per drag rather than once per
  * frame is deliberate: each change is a call to the system server, and the first finger is
  * already bound to the window whatever the region says.
+ *
+ * The same goes for a transition. From a new target until [settle] the region is the body the
+ * Island is leaving together with the one it is going to, so a card that is still closing does
+ * not let touches through to the app under it. One extra call per transition.
  */
 internal class IslandWindow(
     val host: WindowHost,
@@ -159,6 +167,9 @@ internal class IslandWindow(
     private var touchRegion: Region? = null
     private var touchable = true
     private var removed = false
+
+    /** The target the body is still on its way from, until [settle]. Part of the envelope's touchable region. */
+    private var leaving: IslandLayout? = null
 
     /** Everything the finger that is down can drag the body over, in display pixels. See [reach]. */
     private var reachBounds: RectPx? = null
@@ -259,12 +270,15 @@ internal class IslandWindow(
 
         val moved = nextRect != rect
         val touchesChanged = touches != touchable
+        val wasTouchable = touchable
         touchable = touches
         rect = nextRect
         frame = next
         scene = Scene(next, Offset(rect.left.toFloat(), rect.top.toFloat()))
         if (targetChanged) {
             settled = false
+            // A body that took no touches where it was has nothing to keep covered on its way out.
+            leaving = previous?.target?.takeIf { !displayChanged && wasTouchable && it.visible }
             if (previous != null && !displayChanged && next.target.bubbles.size < previous.target.bubbles.size) {
                 settleNotBefore = SystemClock.uptimeMillis() + BUBBLE_EXIT_MS
             }
@@ -311,6 +325,7 @@ internal class IslandWindow(
         // Never under a finger. Lifting it starts a settle of its own.
         if (reaching) return true
         settled = true
+        leaving = null
         if (envelope) {
             setTouchRegion(current)
             return true
@@ -410,17 +425,23 @@ internal class IslandWindow(
         val region = Region()
         if (frame.target.visible && touchable) {
             val target = frame.target
-            // A pill, a wing and the resting pill answer a little past their edge; a card does not.
             val density = frame.display.density
-            val slop = if (target.body.isEmpty) GestureRules.HIT_SLOP_DP * density else 0f
-            val tall = max(slop, (GestureRules.MIN_TARGET_DP * density - target.pill.height) / 2f)
-            region.union(target.pill.inset(-slop, -tall).toLocalRect())
+            region.union(target.touchBody(density).toLocalRect())
             target.bubbles.forEach { region.union(it.toLocalRect()) }
+            // Until the body has arrived, where it is coming from is still on screen.
+            leaving?.let { region.union(it.touchBody(density).toLocalRect()) }
             // Wherever the finger that is down can take the body.
             reachBounds?.let { region.union(it.toLocalRect()) }
         }
         touchRegion = region
         applyTouchRegion()
+    }
+
+    /** The body with its touch slop: a pill, a wing and the resting pill answer a little past their edge; a card does not. */
+    private fun IslandLayout.touchBody(density: Float): RectPx {
+        val slop = if (body.isEmpty) GestureRules.HIT_SLOP_DP * density else 0f
+        val tall = max(slop, (GestureRules.MIN_TARGET_DP * density - pill.height) / 2f)
+        return pill.inset(-slop, -tall)
     }
 
     private fun RectPx.toLocalRect() = Rect(
@@ -484,6 +505,7 @@ internal class IslandWindow(
         }
 
         override fun onInteraction(touching: Boolean) = IslandInteractor.touch(touching)
+        override fun onOutside() = IslandInteractor.touchBeside()
         override fun onDragCommit() = IslandInteractor.dragTick()
         override fun onReach(bounds: RectPx?) = this@IslandWindow.onReach(this@IslandWindow, bounds)
     }

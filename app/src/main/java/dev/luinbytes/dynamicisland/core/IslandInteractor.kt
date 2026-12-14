@@ -7,7 +7,9 @@ enum class IslandSwipe { LEFT, RIGHT, UP, DOWN }
 /**
  * Turns gestures into state changes. The overlay and the in-app preview both call this, so a
  * gesture means the same thing everywhere. Targets are resolved at the moment of the gesture, by
- * source ID, never by slot.
+ * source ID, never by slot. A host reports the lift ([touch] with false) after the gesture that
+ * lift completed, so the gesture lands on what was under the finger and not on whatever waited
+ * for it to leave.
  *
  * | Gesture | Pill | Open card | Pop up | Camera, with everything hidden |
  * |---|---|---|---|---|
@@ -15,7 +17,8 @@ enum class IslandSwipe { LEFT, RIGHT, UP, DOWN }
  * | Touch and hold | Expand | | Expand | |
  * | Pull down | Expand | | Expand | Bring it back |
  * | Swipe up | Hide | Collapse | Dismiss | |
- * | Swipe sideways | Next or previous; hide when it is the only one | Next or previous | Dismiss | |
+ * | Swipe sideways | Next or previous; hide when it is the only one | Next or previous, still open | Dismiss | |
+ * | Touch outside | | Collapse | Dismiss, once pulled open to its full text | |
  *
  * A pop up expands into the card of the activity behind it. One without an activity, such as a
  * message, opens in place to its full text and buttons. [IslandSnapshot.pulledOpen] describes the
@@ -90,8 +93,9 @@ object IslandInteractor {
             }
             IslandPresentation.EXPANDED -> when (direction) {
                 IslandSwipe.UP -> IslandStateEngine.collapse()
-                IslandSwipe.LEFT -> IslandStateEngine.cycle(1)
-                IslandSwipe.RIGHT -> IslandStateEngine.cycle(-1)
+                // The card stays open and shows the next activity; with only one there is nothing to do.
+                IslandSwipe.LEFT -> if (IslandStateEngine.cycle(1, keepExpanded = true)) feedback()
+                IslandSwipe.RIGHT -> if (IslandStateEngine.cycle(-1, keepExpanded = true)) feedback()
                 IslandSwipe.DOWN -> Unit
             }
             IslandPresentation.COMPACT, IslandPresentation.MULTIPLE -> when (direction) {
@@ -109,7 +113,9 @@ object IslandInteractor {
      * turns out to be. While it is down nothing times out, closes or is replaced under it.
      */
     fun touch(down: Boolean) {
-        if (down) ticked = false
+        // The tick belongs to one touch. A drag that was armed and then taken back must not
+        // silence the next gesture, which may come from a screen reader with no finger at all.
+        ticked = false
         IslandRuntime.noteTouch(down)
     }
 
@@ -122,11 +128,28 @@ object IslandInteractor {
         ticked = true
     }
 
-    /** A touch landed outside the Island's window. Closes the open card, also one waiting under a pop up. */
+    /**
+     * A touch landed outside the Island's window. Closes the open card, also one waiting under a
+     * pop up, and a pop up that was pulled open to its full text: that is as much an open card
+     * to the person looking at it. A pop up in its short form is left to run its time.
+     */
     fun outsideTouch() {
         // A second finger elsewhere must not close what the first one is holding.
         if (IslandRuntime.touching) return
+        closeOpened()
+    }
+
+    /**
+     * A finger landed inside the Island's window but on nothing: not the body, not a bubble. The
+     * window has to be a little larger than what it shows, and to the user that margin is outside.
+     * The host has already reported this finger with [touch], so being held does not stop it.
+     */
+    fun touchBeside() = closeOpened()
+
+    private fun closeOpened() {
+        val snapshot = IslandStateEngine.snapshot
         IslandStateEngine.collapse()
+        if (snapshot.alertOpened) snapshot.alert?.let { IslandStateEngine.dismissAlert(it.id) }
     }
 
     fun action(sourceId: String, actionId: String): Boolean {

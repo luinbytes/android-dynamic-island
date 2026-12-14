@@ -219,8 +219,10 @@ data class GeometryTuning(
  *   sensor gets the body growing inward from it. No sensor gets a floating pill under the top
  *   edge.
  * - A sensor joined to the top edge gets a body that is also joined to the edge.
- * - Expanded cards and alerts are always centred on the screen and start at the body's top. The
- *   row beside the sensor is their header; their content starts just under the sensor.
+ * - Expanded cards and alerts are one width and start at the body's top. They are centred on
+ *   the screen, except on a display so wide that the sensor would be left outside: there the
+ *   card slides over until the sensor is inside it. The row beside the sensor is their header;
+ *   their content starts just under the sensor.
  * - A card with nothing to put under that row is a wing: the pill widens and stays one row tall.
  */
 object IslandGeometry {
@@ -395,14 +397,24 @@ object IslandGeometry {
             return finish(row.pill, row.leading, row.trailing, bubbleCount = bubbleCount, radius = row.radius)
         }
 
-        val maxWidthDp = if (request.mode == IslandPresentation.ALERT) {
-            IslandSizing.ALERT_MAX_WIDTH_DP
-        } else {
-            IslandSizing.CARD_MAX_WIDTH_DP
-        }
-        val centre = screenW / 2f
-        var half = min(screenW - 2f * IslandSizing.CARD_MARGIN_DP * d, maxWidthDp * d) / 2f
+        // A pop up and the card it opens into are the same width, so nothing jumps sideways.
+        var centre = screenW / 2f
+        var half = min(screenW - 2f * IslandSizing.CARD_MARGIN_DP * d, IslandSizing.CARD_MAX_WIDTH_DP * d) / 2f
         val top = rowTop
+        if (sensor != null) {
+            // On a display wider than a card, a camera away from the middle would be left
+            // outside. The card slides over until the camera is inside it, so the body never
+            // lets go of the camera it grew out of.
+            val cardMargin = IslandSizing.CARD_MARGIN_DP * d
+            val reachPad = IslandSizing.CARD_SENSOR_PAD_DP * d
+            val over = sensor.right + reachPad - (centre + half)
+            val under = centre - half - (sensor.left - reachPad)
+            if (over > 0f) {
+                centre += min(over, max(0f, screenW - cardMargin - (centre + half)))
+            } else if (under > 0f) {
+                centre -= min(under, max(0f, centre - half - cardMargin))
+            }
+        }
         // Centre placement stops the pill from wrapping a corner camera, but a card is wide
         // enough to reach it anyway, so the card still has to know where the lens is.
         val camera = sensor ?: if (tuning.placement == IslandPlacement.CENTER) {
@@ -412,32 +424,25 @@ object IslandGeometry {
         }
         val coversSensor = camera != null && camera.right > centre - half && camera.left < centre + half
         if (coversSensor) {
-            val alert = request.mode == IslandPresentation.ALERT
-            // An alert never outgrows the card it would expand into.
-            val cardHalf = min(screenW - 2f * IslandSizing.CARD_MARGIN_DP * d, IslandSizing.CARD_MAX_WIDTH_DP * d) / 2f
             val reach = max(centre - camera!!.left, camera.right - centre)
             if (reach > half) {
                 // A sensor straddling the card's edge would peek out from under it. Widen the
-                // card, still centred, until the sensor is fully underneath, with a little
-                // black around it where the screen margin allows.
-                var padded = min(reach + 6f * d, centre - margin)
-                if (alert) padded = min(padded, cardHalf)
-                half = min(centre, max(reach, padded))
-            }
-            if (alert) {
-                // Beside a wide camera the narrower pop up would cut the app's name to a stub.
-                val named = reach + (IslandSizing.HEADER_GAP_DP + IslandSizing.HEADER_LABEL_DP + IslandSizing.CARD_PAD_DP) * d
-                half = max(half, min(named, cardHalf))
+                // card until the sensor is fully underneath, with a little black around it
+                // where the screen margin allows.
+                val edge = min(centre, screenW - centre)
+                val padded = min(reach + 6f * d, edge - margin)
+                half = min(edge, max(reach, padded))
             }
         }
         val left = centre - half
         val right = centre + half
-        val pad = IslandSizing.CARD_PAD_DP * d
+        val pad = IslandSizing.cardPadDp(display) * d
         val radius = IslandSizing.cardRadiusDp(display) * d
         val header = cardHeader(
             row = RectPx(left, top, right, top + rowHeight),
             camera = camera.takeIf { coversSensor },
             cornerRadius = if (attached) 0f else radius,
+            pad = pad,
             d = d,
         )
         val bodyHeight = request.bodyHeightDp * d
@@ -456,8 +461,7 @@ object IslandGeometry {
      * long strip, which the halves share. A camera so wide that neither side is usable pushes the
      * header into a short row of its own underneath.
      */
-    private fun cardHeader(row: RectPx, camera: RectPx?, cornerRadius: Float, d: Float): CardHeader {
-        val pad = IslandSizing.CARD_PAD_DP * d
+    private fun cardHeader(row: RectPx, camera: RectPx?, cornerRadius: Float, pad: Float, d: Float): CardHeader {
         val gap = IslandSizing.HEADER_GAP_DP * d
         val inset = min(4f * d, row.height * 0.14f)
         // Line up with the card content, unless the rounded corner cuts in further than that at
@@ -751,6 +755,15 @@ object IslandGeometry {
     fun cardBodyWidthDp(display: DisplaySpec, tuning: GeometryTuning, mode: IslandPresentation): Float {
         val probe = layout(display, tuning, LayoutRequest(mode, bodyHeightDp = 1f))
         return probe.body.width / display.density
+    }
+
+    /**
+     * The room the camera row of a card has for the app's icon and name on this display, in dp.
+     * Like [cardBodyWidthDp] it does not depend on what the card holds.
+     */
+    fun cardHeaderWidthDp(display: DisplaySpec, tuning: GeometryTuning, mode: IslandPresentation): Float {
+        val probe = layout(display, tuning, LayoutRequest(mode, bodyHeightDp = 1f))
+        return probe.leading.width / display.density
     }
 
     private fun bubbles(display: DisplaySpec, cutout: CutoutInfo, pill: RectPx, count: Int): List<RectPx> {

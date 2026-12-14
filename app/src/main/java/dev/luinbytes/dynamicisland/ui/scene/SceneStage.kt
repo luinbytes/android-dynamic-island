@@ -53,7 +53,16 @@ private fun planFor(
     mode: IslandPresentation,
     layout: IslandLayout,
     opened: Boolean = false,
-): CardPlan = IslandCards.plan(content, mode, layout.body.width / layout.density, layout.fontScale, redacted, opened)
+): CardPlan = IslandCards.plan(
+    content,
+    mode,
+    layout.body.width / layout.density,
+    layout.fontScale,
+    redacted,
+    opened,
+    // A wing has no body for a name to move into, so its own leading side never counts.
+    headerWidthDp = if (layout.body.isEmpty) Float.MAX_VALUE else layout.leading.width / layout.density,
+)
 
 internal fun resolveStage(snapshot: IslandSnapshot, target: IslandLayout, locked: Boolean): Stage? {
     if (!target.visible || target.pill.isEmpty) return null

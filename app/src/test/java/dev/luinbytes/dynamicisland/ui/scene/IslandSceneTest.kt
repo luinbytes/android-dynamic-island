@@ -256,6 +256,170 @@ class IslandSceneTest {
     }
 
     @Test
+    fun theLiftIsReportedAfterTheGestureItCompletes() {
+        start(IslandSamples.snapshot(SampleState.COMPACT_TIMER))
+        val body = compose.onNode(state("Compact"))
+        body.performTouchInput { click() }
+        rest(100L)
+        assertEquals("a tap", listOf("down", "tap", "lift"), actions.order)
+
+        actions.order.clear()
+        body.performTouchInput {
+            down(center)
+            moveBy(Offset(dp(0f), dp(40f)))
+            moveBy(Offset(dp(0f), dp(60f)))
+            up()
+        }
+        rest(100L)
+        assertEquals("a pull", listOf("down", "swipe:DOWN", "lift"), actions.order)
+
+        actions.order.clear()
+        body.performTouchInput {
+            down(center)
+            moveBy(Offset(dp(0f), dp(-20f)))
+            moveBy(Offset(dp(0f), dp(-40f)))
+            up()
+        }
+        rest(100L)
+        assertEquals("a swipe up", listOf("down", "swipe:UP", "lift"), actions.order)
+    }
+
+    @Test
+    fun aTouchTakenAwayAfterAnArmedDragCompletesNothing() {
+        start(IslandSamples.snapshot(SampleState.COMPACT_TIMER))
+        val body = compose.onNode(state("Compact"))
+        val resting = heightOf("Compact")
+        body.performTouchInput {
+            down(center)
+            moveBy(Offset(dp(0f), dp(40f)))
+            moveBy(Offset(dp(0f), dp(60f)))
+        }
+        rest(50L)
+        assertEquals("past the commit point", listOf("commit"), actions.events)
+        body.performTouchInput { cancel() }
+        rest()
+        assertEquals("no swipe: the finger never let go", listOf("commit"), actions.events)
+        assertEquals(listOf(true, false), actions.touches)
+        assertEquals("the room is given back", null, actions.reaches.last())
+        assertEquals("and the body springs back", resting, heightOf("Compact"))
+
+        // The same for a swipe up, which would have hidden the activity.
+        actions.events.clear()
+        body.performTouchInput {
+            down(center)
+            moveBy(Offset(dp(0f), dp(-30f)))
+            moveBy(Offset(dp(0f), dp(-40f)))
+        }
+        rest(50L)
+        body.performTouchInput { cancel() }
+        rest()
+        assertEquals(listOf("commit"), actions.events)
+    }
+
+    @Test
+    fun aFingerThatRestsOnAnOpenCardCanStillSwipeItClosed() {
+        start(IslandSamples.snapshot(SampleState.EXPANDED_TIMER))
+        val body = compose.onNode(state("Expanded"))
+        val resting = heightOf("Expanded")
+        body.performTouchInput { down(Offset(centerX, dp(4f))) }
+        rest(1_000L)
+        assertEquals("a hold does nothing here, so it is not reported", emptyList<String>(), actions.events)
+        body.performTouchInput { moveBy(Offset(dp(0f), dp(-30f))) }
+        rest(50L)
+        assertTrue("the card still follows the finger", heightOf("Expanded") < resting)
+        body.performTouchInput {
+            moveBy(Offset(dp(0f), dp(-200f)))
+            up()
+        }
+        rest(100L)
+        assertEquals(listOf("commit", "swipe:UP"), actions.events)
+    }
+
+    @Test
+    fun aFingerThatRestsOnTheHiddenIslandCanStillPullItBack() {
+        settings = IslandSettings(showIdlePill = true)
+        val hidden = Cases.snapshot(IslandPresentation.IDLE, listOf(Cases.message))
+        start(hidden.copy(visibleIds = emptyList(), selectedId = null, hiddenIds = hidden.sourcesById.keys))
+        assertTrue("the case is the one the user is in", snapshot.idleBecauseHidden)
+        val body = compose.onNodeWithContentDescription("Hidden by you")
+        body.performTouchInput { down(center) }
+        rest(1_000L)
+        assertEquals(emptyList<String>(), actions.events)
+        val room = actions.reaches.single()!!
+        val pill = IslandLayouts.target(snapshot, display, settings).pill
+        assertTrue("room for the body to stretch under the finger", room.bottom >= pill.bottom + dp(48f))
+        body.performTouchInput {
+            moveBy(Offset(dp(0f), dp(20f)))
+            moveBy(Offset(dp(0f), dp(30f)))
+            up()
+        }
+        rest(100L)
+        assertEquals(listOf("commit", "swipe:DOWN"), actions.events)
+    }
+
+    @Test
+    fun aTouchBesideAnOpenCardIsOutsideAndOneOnItIsNot() {
+        start(IslandSamples.snapshot(SampleState.EXPANDED_TIMER))
+        val body = compose.onNode(state("Expanded"))
+        body.performTouchInput { click(Offset(-dp(4f), centerY)) }
+        rest(100L)
+        assertEquals(1, actions.outsides)
+        assertEquals("and it is nothing else", emptyList<String>(), actions.events)
+        body.performTouchInput { click(Offset(centerX, height + dp(4f))) }
+        rest(100L)
+        assertEquals(2, actions.outsides)
+
+        body.performTouchInput { click(Offset(centerX, dp(4f))) }
+        rest(100L)
+        assertEquals(2, actions.outsides)
+        assertEquals(listOf("tap"), actions.events)
+    }
+
+    @Test
+    fun aTouchOnABubbleOrInThePillsSlopIsNotOutside() {
+        start(IslandSamples.snapshot(SampleState.MULTIPLE))
+        compose.onNodeWithContentDescription("Pasta").performTouchInput { click() }
+        // Just under the pill, clear of the bubbles on either side of it.
+        compose.onNode(state("Compact")).performTouchInput { click(Offset(centerX, height + dp(4f))) }
+        rest(100L)
+        assertEquals(0, actions.outsides)
+        assertEquals(listOf("bubble:sample:timer", "tap"), actions.events)
+    }
+
+    @Test
+    fun aCardOpenedByATapIgnoresTheSecondTapOfADoubleTap() {
+        start(IslandSamples.snapshot(SampleState.COMPACT_TIMER))
+        compose.onNode(state("Compact")).performTouchInput { click() }
+        rest(50L)
+        assertEquals(listOf("tap"), actions.events)
+        // The host answers the tap with the open card. No pull and no hold was involved.
+        snapshot = IslandSamples.snapshot(SampleState.EXPANDED_TIMER)
+        rest(100L)
+        actions.events.clear()
+
+        val button = compose.onNodeWithContentDescription("Cancel")
+        button.performTouchInput { click() }
+        rest(1_500L)
+        assertEquals("still opening", emptyList<String>(), actions.events)
+        compose.onNode(state("Expanded")).performTouchInput { click(Offset(centerX, dp(4f))) }
+        rest(50L)
+        assertEquals("nor does the card take it for a tap", emptyList<String>(), actions.events)
+
+        ShadowSystemClock.advanceBy(Duration.ofMillis(300L))
+        button.performTouchInput { click() }
+        rest(50L)
+        assertEquals(listOf("action:sample:timer:clear"), actions.events)
+    }
+
+    @Test
+    fun aCardThatWasAlreadyOpenTakesTapsAtOnce() {
+        start(IslandSamples.snapshot(SampleState.EXPANDED_TIMER))
+        compose.onNodeWithContentDescription("Cancel").performTouchInput { click() }
+        rest(50L)
+        assertEquals(listOf("action:sample:timer:clear"), actions.events)
+    }
+
+    @Test
     fun aPopUpSlidesWithTheFingerAndGoesWhenTakenFarEnough() {
         start(IslandSamples.snapshot(SampleState.ALERT))
         val body = compose.onNode(state("Pop up"))

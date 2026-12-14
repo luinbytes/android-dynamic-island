@@ -1,6 +1,14 @@
 package dev.luinbytes.dynamicisland.ui.scene
 
+import dev.luinbytes.dynamicisland.core.IslandContent
+import dev.luinbytes.dynamicisland.core.IslandGlyph
+import dev.luinbytes.dynamicisland.core.IslandIcon
+import dev.luinbytes.dynamicisland.core.IslandPalette
+import dev.luinbytes.dynamicisland.core.IslandSettings
 import dev.luinbytes.dynamicisland.core.IslandSwipe
+import dev.luinbytes.dynamicisland.core.IslandTemplate
+import dev.luinbytes.dynamicisland.geometry.DevicePresets
+import dev.luinbytes.dynamicisland.geometry.IslandLayouts
 import dev.luinbytes.dynamicisland.geometry.RectPx
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -17,7 +25,9 @@ class IslandGestureTest {
         pullTravel: Float = 0f,
         pushTravel: Float = 50f,
         lone: Boolean = false,
-    ) = IslandGesture(rules, GestureContext(surface, pullTravel, pushTravel, lone))
+        // As in the scene: a hold opens what a pull opens.
+        holds: Boolean = pullTravel > 0f,
+    ) = IslandGesture(rules, GestureContext(surface, pullTravel, pushTravel, lone, holds))
 
     private fun pill(lone: Boolean = false) = gesture(GestureSurface.PILL, pullTravel = 100f, lone = lone)
 
@@ -54,6 +64,67 @@ class IslandGestureTest {
         val dragging = pill()
         dragging.onMove(0f, 30f)
         assertFalse(dragging.canHold)
+    }
+
+    @Test
+    fun aHoldIsOnlyAGestureWhereItOpensSomething() {
+        val nowhere = listOf(
+            gesture(GestureSurface.CARD),
+            gesture(GestureSurface.RESTORE),
+            gesture(GestureSurface.POP_UP),
+            gesture(GestureSurface.PILL, pullTravel = 0f),
+            // A card never holds, whatever it is told.
+            gesture(GestureSurface.CARD, holds = true),
+        )
+        for (gesture in nowhere) {
+            assertFalse(gesture.canHold)
+            assertFalse(gesture.onHold())
+        }
+        assertTrue(gesture(GestureSurface.POP_UP, pullTravel = 80f).canHold)
+    }
+
+    @Test
+    fun aFingerThatRestsWhereAHoldDoesNothingCanStillDragOrTap() {
+        val card = gesture(GestureSurface.CARD, pushTravel = 200f)
+        assertFalse("the timeout changes nothing", card.onHold())
+        card.onMove(0f, -100f)
+        assertEquals(DragKind.PUSH, card.drag!!.kind)
+        assertEquals(swipeUp, card.onLift(0f, -100f, 0f, 0f))
+
+        val restore = gesture(GestureSurface.RESTORE)
+        assertFalse(restore.onHold())
+        restore.onMove(0f, 40f)
+        assertEquals(swipeDown, restore.onLift(0f, 40f, 0f, 0f))
+
+        val rested = gesture(GestureSurface.CARD)
+        assertFalse(rested.onHold())
+        assertEquals(GestureEnd.Tap, rested.onLift(1f, 1f, 0f, 0f))
+    }
+
+    @Test
+    fun aTouchTakenAwayCompletesNothingHoweverFarItHadGot() {
+        val pulled = pill()
+        assertTrue(pulled.onMove(0f, 90f).tick)
+        pulled.onCancel()
+        assertNull(pulled.drag)
+        assertEquals(GestureEnd.None, pulled.onLift(0f, 90f, 0f, 2_000f))
+
+        val pushed = gesture(GestureSurface.PILL, pushTravel = 50f)
+        pushed.onMove(0f, -60f)
+        assertTrue(pushed.drag!!.armed)
+        pushed.onCancel()
+        assertEquals(GestureEnd.None, pushed.onLift(0f, -60f, 0f, -2_000f))
+
+        val slid = gesture(GestureSurface.POP_UP)
+        slid.onMove(-80f, 0f)
+        slid.onCancel()
+        assertEquals(GestureEnd.None, slid.onLift(-80f, 0f, -2_000f, 0f))
+
+        val resting = pill()
+        resting.onCancel()
+        assertFalse(resting.canHold)
+        assertEquals("not a tap either", GestureEnd.None, resting.onLift(0f, 0f, 0f, 0f))
+        assertEquals(GestureStep(), resting.onMove(0f, 90f))
     }
 
     // endregion
@@ -98,6 +169,65 @@ class IslandGestureTest {
         assertTrue(gesture.onMove(0f, 60f).tick)
         gesture.onMove(0f, 20f)
         assertEquals(GestureEnd.None, gesture.onLift(0f, 20f, 0f, -50f))
+    }
+
+    @Test
+    fun aFingerRestingAtTheCommitPointTicksOnce() {
+        // Travel 100, slop 8: armed from 48 down, and called off only under 40.
+        val gesture = pill()
+        assertTrue(gesture.onMove(0f, 48f).tick)
+        for (dy in listOf(46f, 49f, 44f, 48f, 41f, 50f, 40f, 48f)) {
+            assertFalse("no second tick at $dy", gesture.onMove(0f, dy).tick)
+            assertTrue("still armed at $dy", gesture.drag!!.armed)
+        }
+        assertEquals("letting go there still opens it", swipeDown, gesture.onLift(0f, 44f, 0f, 0f))
+
+        val retreat = pill()
+        retreat.onMove(0f, 48f)
+        assertFalse(retreat.onMove(0f, 39f).tick)
+        assertFalse("a real retreat calls it off", retreat.drag!!.armed)
+        assertFalse("and coming part of the way back does not arm it", retreat.onMove(0f, 45f).tick)
+        assertFalse(retreat.drag!!.armed)
+        assertTrue("only the commit point does, with a new tick", retreat.onMove(0f, 48f).tick)
+    }
+
+    @Test
+    fun everyKindOfDragHoldsItsCommitThroughASmallRetreat() {
+        // Push travel 200: armed at 88 up, called off under 80.
+        val push = gesture(GestureSurface.CARD, pushTravel = 200f)
+        assertTrue(push.onMove(0f, -88f).tick)
+        assertFalse(push.onMove(0f, -82f).tick)
+        assertTrue(push.drag!!.armed)
+        assertFalse(push.onMove(0f, -90f).tick)
+        push.onMove(0f, -79f)
+        assertFalse(push.drag!!.armed)
+
+        // A slide arms at 56 and is called off under 48.
+        val slide = gesture(GestureSurface.POP_UP)
+        assertTrue(slide.onMove(56f, 0f).tick)
+        assertFalse(slide.onMove(50f, 0f).tick)
+        assertTrue(slide.drag!!.armed)
+        slide.onMove(47f, 0f)
+        assertFalse(slide.drag!!.armed)
+
+        // The hidden Island arms 20 past the slop and is called off under 12 past it.
+        val restore = gesture(GestureSurface.RESTORE)
+        assertTrue(restore.onMove(0f, 28f).tick)
+        assertFalse(restore.onMove(0f, 21f).tick)
+        assertTrue(restore.drag!!.armed)
+        restore.onMove(0f, 19f)
+        assertFalse(restore.drag!!.armed)
+    }
+
+    @Test
+    fun theRetreatThatCallsADragOffIsNeverMoreThanHalfWayBack() {
+        // Travel 20: armed at 8 past the slop. Eight back would be the start; four is the most.
+        val short = gesture(GestureSurface.PILL, pullTravel = 20f)
+        assertTrue(short.onMove(0f, 16f).tick)
+        short.onMove(0f, 13f)
+        assertTrue(short.drag!!.armed)
+        short.onMove(0f, 11f)
+        assertFalse(short.drag!!.armed)
     }
 
     @Test
@@ -183,6 +313,24 @@ class IslandGestureTest {
     }
 
     @Test
+    fun anUpwardTwitchNeverTakesAnythingAway() {
+        // A sloppy tap that drifts up as the finger leaves reads as fast, but it has gone nowhere.
+        for (surface in listOf(GestureSurface.PILL, GestureSurface.POP_UP, GestureSurface.CARD)) {
+            for (dy in listOf(-9f, -15f, -19f)) {
+                val twitch = gesture(surface, pushTravel = 50f)
+                twitch.onMove(0f, dy)
+                assertEquals("$surface $dy", GestureEnd.None, twitch.onLift(0f, dy, 0f, -3_000f))
+            }
+        }
+        val meant = gesture(GestureSurface.PILL, pushTravel = 50f)
+        meant.onMove(0f, -24f)
+        assertEquals("a real flick still does", swipeUp, meant.onLift(0f, -24f, 0f, -900f))
+        val slow = gesture(GestureSurface.PILL, pushTravel = 50f)
+        slow.onMove(0f, -24f)
+        assertEquals("too slow, and short of the commit point", GestureEnd.None, slow.onLift(0f, -24f, 0f, -300f))
+    }
+
+    @Test
     fun aSwipeUpNeverGoesFurtherThanClosed() {
         val gesture = gesture(GestureSurface.PILL, pushTravel = 50f)
         gesture.onMove(0f, -400f)
@@ -207,7 +355,20 @@ class IslandGestureTest {
     fun aShortSidewaysSwipeSwitchesWhenThereIsSomethingToSwitchTo() {
         assertEquals(IslandSwipe.LEFT, pill().onMove(-24f, 2f).swipe)
         assertEquals(IslandSwipe.RIGHT, pill().onMove(30f, 2f).swipe)
-        assertEquals(IslandSwipe.LEFT, gesture(GestureSurface.CARD).onMove(-30f, 2f).swipe)
+    }
+
+    @Test
+    fun switchingFromAnOpenCardTakesADeliberateSwipe() {
+        // A finger that wanders beside the seek bar or between buttons must not change the card.
+        val card = gesture(GestureSurface.CARD)
+        assertNull(card.onMove(-30f, 2f).swipe)
+        assertNull("nothing follows the finger meanwhile", card.drag)
+        assertEquals(IslandSwipe.LEFT, card.onMove(-56f, 2f).swipe)
+        assertEquals(IslandSwipe.RIGHT, gesture(GestureSurface.CARD).onMove(60f, 2f).swipe)
+
+        val wandered = gesture(GestureSurface.CARD)
+        wandered.onMove(-30f, 2f)
+        assertEquals("neither a switch nor a tap", GestureEnd.None, wandered.onLift(-30f, 2f, -2_000f, 0f))
     }
 
     @Test
@@ -297,6 +458,7 @@ class IslandGestureTest {
         val dense = GestureRules.of(3f)
         assertEquals(24f, dense.slop, 0f)
         assertEquals(168f, dense.deliberateX, 0f)
+        assertEquals(24f, dense.hysteresis, 0f)
         assertEquals(0.4f, dense.commitFraction, 0f)
     }
 
@@ -354,6 +516,54 @@ class IslandGestureTest {
         assertFalse(guard.allows(1_400L))
         assertFalse(guard.allows(1_649L))
         assertTrue(guard.allows(1_650L))
+    }
+
+    @Test
+    fun aTouchOnNothingIsOutsideAndOneOnABubbleOrTheWayThereIsNot() {
+        val pill = RectPx(100f, 0f, 200f, 40f)
+        val card = RectPx(20f, 0f, 380f, 240f)
+        val bubble = RectPx(210f, 0f, 250f, 40f)
+        fun place(x: Float, y: Float, body: RectPx = pill, target: RectPx = pill, slop: Float = 8f) =
+            touchPlace(x, y, body, target, listOf(bubble), slop, slop)
+
+        assertEquals(TouchPlace.BODY, place(150f, 20f))
+        assertEquals("within the slop", TouchPlace.BODY, place(94f, 44f))
+        assertEquals(TouchPlace.OUTSIDE, place(80f, 20f))
+        assertEquals(TouchPlace.OTHER, place(230f, 20f))
+        assertEquals("the gap past the bubble", TouchPlace.OUTSIDE, place(256f, 20f))
+
+        // An open card has no slop: its margin is outside.
+        assertEquals(TouchPlace.BODY, place(21f, 239f, body = card, target = card, slop = 0f))
+        assertEquals(TouchPlace.OUTSIDE, place(16f, 100f, body = card, target = card, slop = 0f))
+        assertEquals(TouchPlace.OUTSIDE, place(200f, 244f, body = card, target = card, slop = 0f))
+
+        // A card that is still opening: where it will be is not outside, and not yet the body.
+        assertEquals(TouchPlace.OTHER, place(40f, 200f, body = pill, target = card, slop = 0f))
+        // One that is still closing answers as the body for as long as it is drawn there.
+        assertEquals(TouchPlace.BODY, place(40f, 200f, body = card, target = pill, slop = 0f))
+    }
+
+    @Test
+    fun aCardCountsAsJustOpenedHoweverItWasOpened() {
+        val layout = IslandLayouts.home(DevicePresets.centerHole, IslandSettings())
+        val content = IslandContent(IslandTemplate.STATUS, IslandIcon.Glyph(IslandGlyph.TIMER), IslandPalette.TIMER, "Timer")
+        fun stage(family: StageFamily, id: String = "a") = Stage(family, id, id, content, redacted = false, layout = layout)
+        val pill = stage(StageFamily.COMPACT)
+        val card = stage(StageFamily.EXPANDED)
+        val popUp = stage(StageFamily.ALERT, "x")
+
+        assertTrue("a tap, a pull, a hold or a screen reader", opensIntoCard(pill, false, card, false))
+        assertTrue("from the pop up of its activity", opensIntoCard(popUp, false, card, false))
+        assertTrue("a pop up pulled open to its buttons", opensIntoCard(popUp, false, popUp, true))
+        assertTrue(opensIntoCard(pill, false, popUp, true))
+
+        assertFalse("already open", opensIntoCard(card, false, card, false))
+        assertFalse("switching between open cards", opensIntoCard(card, false, stage(StageFamily.EXPANDED, "b"), false))
+        assertFalse("already pulled open", opensIntoCard(popUp, true, popUp, true))
+        assertFalse("a pop up that merely arrives", opensIntoCard(pill, false, popUp, false))
+        assertFalse("closing", opensIntoCard(card, false, pill, false))
+        assertFalse("nothing was showing before", opensIntoCard(null, false, card, false))
+        assertFalse(opensIntoCard(card, false, null, false))
     }
 
     @Test

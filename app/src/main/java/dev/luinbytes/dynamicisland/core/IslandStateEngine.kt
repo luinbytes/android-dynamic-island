@@ -124,8 +124,12 @@ object IslandStateEngine {
         return true
     }
 
-    /** Selects a currently eligible source manually, or restores automatic selection with null. */
-    fun select(id: String?): Boolean {
+    /**
+     * Selects a currently eligible source manually, or restores automatic selection with null.
+     * An open card closes when the selection moves, unless [keepExpanded], in which case the
+     * newly selected source takes the card over in the same step.
+     */
+    fun select(id: String?, keepExpanded: Boolean = false): Boolean {
         threadGuard()
         val eligibleIds = orderedEligibleSources().map { it.id }
         if (id != null && id !in eligibleIds) return false
@@ -136,19 +140,24 @@ object IslandStateEngine {
 
         selectedSourceId = newId
         selectionOrigin = newOrigin
-        if (expandedSourceId != selectedSourceId) expandedSourceId = null
+        if (expandedSourceId != selectedSourceId) {
+            expandedSourceId = if (keepExpanded && expandedSourceId != null) selectedSourceId else null
+        }
         publish()
         return true
     }
 
-    /** Moves the selection to the next (+1) or previous (-1) eligible source, wrapping around. */
-    fun cycle(direction: Int): Boolean {
+    /**
+     * Moves the selection to the next (+1) or previous (-1) eligible source, wrapping around.
+     * With [keepExpanded] an open card stays open and shows the source that was switched to.
+     */
+    fun cycle(direction: Int, keepExpanded: Boolean = false): Boolean {
         threadGuard()
         val eligibleIds = orderedEligibleSources().map { it.id }
         if (eligibleIds.size < 2) return false
         val index = eligibleIds.indexOf(selectedSourceId).coerceAtLeast(0)
         val next = eligibleIds[Math.floorMod(index + direction, eligibleIds.size)]
-        return select(next)
+        return select(next, keepExpanded)
     }
 
     /** Expands or collapses the selected visible source, keeping expansion bound to its ID. */

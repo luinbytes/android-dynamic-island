@@ -49,6 +49,7 @@ class IslandApplication : Application() {
  * haptics and routing a tap back to the adapter that published a source.
  */
 object IslandRuntime {
+    private const val POP_UP_BASELINE_MS = 4_500L
     private val handler = Handler(Looper.getMainLooper())
     private var initialized = false
     private var shownAlert: IslandAlert? = null
@@ -267,7 +268,14 @@ object IslandRuntime {
             handler.removeCallbacks(expireAlert)
             if (alert != null) {
                 // Pulled open, a pop up is something being read: it stays as long as a card would.
-                val stay = if (opened) IslandSettingsStore.settings.autoCollapseSeconds * 1_000L else alert.durationMillis
+                val settings = IslandSettingsStore.settings
+                val stay = if (opened) {
+                    settings.autoCollapseSeconds * 1_000L
+                } else {
+                    // Sources time their pop ups against a 4.5 second message; the setting moves
+                    // that baseline, so quick status blips stay shorter and calls stay longer.
+                    (alert.durationMillis * settings.popUpSeconds * 1_000L / POP_UP_BASELINE_MS).coerceAtLeast(1_500L)
+                }
                 alertDeadline = if (stay > 0L) now + stay else Long.MAX_VALUE
                 scheduleAlertExpiry()
                 if (arrived) announce(alert)

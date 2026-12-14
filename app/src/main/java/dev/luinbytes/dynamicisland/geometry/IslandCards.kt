@@ -2,6 +2,7 @@ package dev.luinbytes.dynamicisland.geometry
 
 import android.graphics.Bitmap
 import dev.luinbytes.dynamicisland.core.IslandAccessory
+import dev.luinbytes.dynamicisland.core.IslandAction
 import dev.luinbytes.dynamicisland.core.IslandContent
 import dev.luinbytes.dynamicisland.core.IslandGlyph
 import dev.luinbytes.dynamicisland.core.IslandIcon
@@ -14,6 +15,9 @@ import kotlin.math.roundToInt
 
 /** What one row of a card holds. The renderer draws each kind; the plan only sizes it. */
 enum class CardRowKind {
+    /** The app's icon and name, where the camera leaves no room for the name beside it. */
+    LABEL,
+
     /** Artwork with the track and the artist beside it. */
     MEDIA,
 
@@ -72,6 +76,14 @@ data class CardPlan(
     val rows: List<CardRow>,
     /** Black under the last row. Less than the usual padding when that row ends in touch slack. */
     val bottomPadDp: Float,
+    /** The one button of a status with nothing else to say. It rides at the trailing end of a wing. */
+    val chip: IslandAction? = null,
+    /** True when [label] is drawn by a [CardRowKind.LABEL] row and not beside the camera. */
+    val labelInBody: Boolean = false,
+    /** When a message arrived, as wall clock time, for a card with no other live detail. */
+    val postedAtMillis: Long? = null,
+    /** True for a pop up whose text is cut short: pulling it open shows the rest. */
+    val hasMore: Boolean = false,
 ) {
     val isWing: Boolean get() = rows.isEmpty()
 
@@ -93,11 +105,26 @@ object IslandCards {
     const val BAR_DP = 6f
     const val SLIM_BAR_DP = 4f
 
-    /** A bar with a tracker or end icons is as tall as those. */
-    const val ICON_BAR_DP = 24f
+    /** The icons at the two ends of a bar, and so the height of a bar that has them. */
+    const val ICON_BAR_DP = 16f
+
+    /** The icon that rides along a bar, and so the height of a bar that has one. */
+    const val TRACKER_BAR_DP = 14f
 
     /** A bar with points leaves room for the dots, which are wider than the bar. */
-    const val POINT_BAR_DP = 10f
+    const val POINT_BAR_DP = 8f
+
+    /** Between a progress bar and the buttons under it, to the eye. */
+    const val BAR_TO_BUTTONS_DP = 10f
+
+    /** Between the app's name and the first row, where the name sits in the body. */
+    const val LABEL_GAP_DP = 4f
+
+    /** The button at the end of a wing: smaller to the eye than a card's, the row is its target. */
+    const val CHIP_DP = 28f
+    const val CHIP_PAD_DP = 12f
+    const val CHIP_GAP_DP = 8f
+    private const val CHIP_GLYPH_DP = 20f
 
     /** A status this short reads better beside the camera than on a line of its own. */
     private const val MAX_STATUS_VALUE_DP = 92f
@@ -106,17 +133,28 @@ object IslandCards {
     const val OPENED_TEXT_LINES = 4
 
     const val NEW_LABEL = "1 new"
-    const val LOCKED_LABEL = "Locked"
 
     private class Rows(private val bottomPad: Float) {
         val list = ArrayList<CardRow>()
         private var lastSlack = 0f
+        private var firstSlack = 0f
 
-        /** [slackDp] is the part of the height, top and bottom, that only exists for the finger. */
-        fun add(kind: CardRowKind, heightDp: Float, slackDp: Float = 0f) {
-            val gap = if (list.isEmpty()) 0f else max(0f, IslandSizing.ROW_GAP_DP - lastSlack - slackDp)
+        /**
+         * [slackDp] is the part of the height, top and bottom, that only exists for the finger.
+         * [gapDp] is the black the eye sees above the row.
+         */
+        fun add(kind: CardRowKind, heightDp: Float, slackDp: Float = 0f, gapDp: Float = IslandSizing.ROW_GAP_DP) {
+            if (list.isEmpty()) firstSlack = slackDp
+            val gap = if (list.isEmpty()) 0f else max(0f, gapDp - lastSlack - slackDp)
             list += CardRow(kind, heightDp, gap)
             lastSlack = slackDp
+        }
+
+        /** Puts the app's name above everything else. */
+        fun lead(heightDp: Float) {
+            if (list.isEmpty()) return
+            list[0] = list[0].copy(gapBeforeDp = max(0f, LABEL_GAP_DP - firstSlack))
+            list.add(0, CardRow(CardRowKind.LABEL, heightDp, 0f))
         }
 
         val bottomPadDp: Float get() = max(bottomPad / 2f, bottomPad - lastSlack)
@@ -127,6 +165,8 @@ object IslandCards {
      * @param bodyWidthDp the width the rows get, which decides how many lines the text needs
      * @param opened true for a pop up the user pulled open, which gives its text up to
      * [OPENED_TEXT_LINES] lines
+     * @param headerWidthDp the room the camera row has for the app's icon and name. A name that
+     * does not fit there leads the body instead. See [IslandGeometry.cardHeaderWidthDp].
      */
     fun plan(
         content: IslandContent,
@@ -135,12 +175,15 @@ object IslandCards {
         fontScale: Float = 1f,
         redacted: Boolean = false,
         opened: Boolean = false,
+        headerWidthDp: Float = Float.MAX_VALUE,
     ): CardPlan {
         val icon = headerIcon(content)
         if (redacted) {
             // Who it is from, and that there is something to unlock for. Never an empty card.
-            val state = if (mode == IslandPresentation.ALERT) NEW_LABEL else LOCKED_LABEL
-            val value = content.accessory.takeUnless { it == IslandAccessory.None } ?: IslandAccessory.Label(state)
+            // A message is counted; anything else only shows that it is locked.
+            val counted = mode == IslandPresentation.ALERT || content.template == IslandTemplate.MESSAGE
+            val state = if (counted) IslandAccessory.Label(NEW_LABEL) else IslandAccessory.Glyph(IslandGlyph.LOCK)
+            val value = content.accessory.takeUnless { it == IslandAccessory.None } ?: state
             return CardPlan(icon, content.title, null, value, null, null, 0, null, null, emptyList(), 0f)
         }
 
@@ -172,9 +215,13 @@ object IslandCards {
 
         // Nothing is said twice.
         val said = (value as? IslandAccessory.Label)?.text?.trim()
+        // The percentage of the bar belongs beside the camera, so a text that opens with it gives it up.
+        val percent = hasBar && content.accessory is IslandAccessory.Ring
         if (said != null) {
             when {
                 text != null && text.equals(said, ignoreCase = true) -> text = null
+                percent && text != null && text.startsWith(said) ->
+                    text = text.removePrefix(said).trimStart().removePrefix("of ").trimStart(' ', ',', ':', '\u00B7').takeIf { it.isNotEmpty() }
                 listOfNotNull(label, title, text, note).any { it.contains(said, ignoreCase = true) } ->
                     value = IslandAccessory.None
             }
@@ -183,7 +230,8 @@ object IslandCards {
 
         // A one word status under a title that already sits in the header belongs up there too.
         val plain = template == IslandTemplate.STATUS || template == IslandTemplate.MESSAGE || template == IslandTemplate.PROGRESS
-        if (plain && title == null && value == IslandAccessory.None && text != null && longText == null &&
+        val short = (plain && title == null) || template == IslandTemplate.CALL
+        if (short && value == IslandAccessory.None && text != null && longText == null &&
             '\n' !in text && IslandSizing.textWidthDp(text, IslandSizing.COMPACT_SP, scale, medium = true) <= MAX_STATUS_VALUE_DP
         ) {
             value = IslandAccessory.Label(text)
@@ -196,6 +244,9 @@ object IslandCards {
         val picture = details?.largeIcon?.takeIf { plain }
         var textLines = if (text != null) 1 else 0
         val rows = Rows(IslandSizing.CARD_BOTTOM_PAD_DP)
+        // One button and nothing else to say: the button rides in the camera row.
+        val chip = content.actions.singleOrNull()?.takeIf { plain && title == null && text == null && !hasBar }
+        var hasMore = false
 
         when (template) {
             IslandTemplate.MEDIA -> {
@@ -226,15 +277,40 @@ object IslandCards {
                         else -> 1
                     }
                     textLines = if (text != null) linesOf(text, bodyWidthDp - beside, scale, allowed) else 0
+                    hasMore = text != null && mode == IslandPresentation.ALERT && !opened &&
+                        linesOf(text, bodyWidthDp - beside, scale, OPENED_TEXT_LINES) > textLines
                     val lines = (if (title != null) titleLine else 0f) + textLines * textLine
                     rows.add(CardRowKind.TEXT, if (avatar != null || picture != null) max(AVATAR_DP, lines) else lines)
                 }
                 if (hasBar) rows.add(CardRowKind.PROGRESS, barHeightDp(content))
-                if (content.actions.isNotEmpty()) rows.add(CardRowKind.ACTIONS, TOUCH_ROW_DP, (TOUCH_ROW_DP - PILL_BUTTON_DP) / 2f)
+                if (content.actions.isNotEmpty() && chip == null) {
+                    rows.add(
+                        CardRowKind.ACTIONS,
+                        TOUCH_ROW_DP,
+                        (TOUCH_ROW_DP - PILL_BUTTON_DP) / 2f,
+                        if (hasBar) BAR_TO_BUTTONS_DP else IslandSizing.ROW_GAP_DP,
+                    )
+                }
             }
         }
-        return CardPlan(icon, label, note, value, title, text, textLines, avatar, picture, rows.list, rows.bottomPadDp)
+        // The same rule for every card: a name the camera leaves no room for leads the body.
+        val labelWidth = IslandSizing.HEADER_ICON_DP + HEADER_ICON_GAP_DP +
+            IslandSizing.textWidthDp(label, IslandSizing.HEADER_SP, scale, medium = true)
+        val labelInBody = label.isNotBlank() && rows.list.isNotEmpty() && labelWidth > headerWidthDp
+        if (labelInBody) rows.lead(IslandSizing.HEADER_LINE_SP * scale)
+        val posted = details?.postedAtMillis?.takeIf { template == IslandTemplate.MESSAGE && value == IslandAccessory.None && it > 0L }
+        return CardPlan(
+            icon, label, note, value, title, text, textLines, avatar, picture, rows.list, rows.bottomPadDp,
+            chip = chip, labelInBody = labelInBody, postedAtMillis = posted, hasMore = hasMore,
+        )
     }
+
+    const val HEADER_ICON_GAP_DP = 6f
+
+    /** Width of the button at the end of a wing. */
+    fun chipWidthDp(action: IslandAction, fontScale: Float = 1f): Float =
+        2f * CHIP_PAD_DP + (if (action.glyph != null) CHIP_GLYPH_DP else 0f) +
+            IslandSizing.textWidthDp(action.label, IslandSizing.COMPACT_SP, fontScale, medium = true) + 1f
 
     /** The percentage a determinate progress stands at, as the header shows it. */
     fun percentLabel(fraction: Float): String =
@@ -257,10 +333,13 @@ object IslandCards {
         val accessory = content.accessory
         return when {
             content.template == IslandTemplate.TIMER -> IslandAccessory.None
-            // The bar under the text already draws the ring's progress; the number is what is left to say.
-            accessory is IslandAccessory.Ring && hasBar ->
-                (accessory.progress as? IslandProgress.Fraction)?.let { IslandAccessory.Label(percentLabel(it.value)) }
-                    ?: IslandAccessory.None
+            // The bar under the text already draws the ring's progress; the number is what is left
+            // to say. An unknown amount has no number, so it keeps its spinner.
+            accessory is IslandAccessory.Ring && hasBar -> when (val progress = accessory.progress) {
+                is IslandProgress.Fraction -> IslandAccessory.Label(percentLabel(progress.value))
+                IslandProgress.Indeterminate -> accessory
+                else -> IslandAccessory.None
+            }
             accessory is IslandAccessory.Glyph && (content.icon as? IslandIcon.Glyph)?.glyph == accessory.glyph ->
                 IslandAccessory.None
             accessory == IslandAccessory.None -> content.details?.chronometer?.let {
@@ -273,7 +352,8 @@ object IslandCards {
     private fun barHeightDp(content: IslandContent): Float {
         val bar = content.details?.segmentedProgress ?: return BAR_DP
         return when {
-            bar.trackerIcon != null || bar.startIcon != null || bar.endIcon != null -> ICON_BAR_DP
+            bar.startIcon != null || bar.endIcon != null -> ICON_BAR_DP
+            bar.trackerIcon != null -> TRACKER_BAR_DP
             bar.points.isNotEmpty() -> POINT_BAR_DP
             else -> BAR_DP
         }

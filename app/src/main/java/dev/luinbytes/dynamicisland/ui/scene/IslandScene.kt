@@ -94,10 +94,17 @@ interface IslandSceneActions {
 
     /**
      * A finger went down anywhere on the scene ([touching] true) or the last one lifted or was
-     * cancelled (false), whatever gesture it becomes. Reported before the gesture's own callback,
-     * so a host can keep what is showing from closing or changing while it is dragged or held.
+     * cancelled (false), whatever gesture it becomes. The landing is reported before anything
+     * else, and the lift after the tap, swipe or button press it completed, so a host can keep
+     * what is showing from closing or changing until the gesture has landed on it.
      */
     fun onInteraction(touching: Boolean) {}
+
+    /**
+     * A finger landed inside the scene but on nothing: not the body, not a bubble. A host whose
+     * window is larger than what it shows treats this as a touch outside the Island.
+     */
+    fun onOutside() {}
 
     /** The finger dragged the body past the point where letting go completes the gesture: time for a tick. */
     fun onDragCommit() {}
@@ -191,7 +198,14 @@ private class GestureModel(
     val hitSlop: Offset,
     /** Everything [opened] and [closed] cover, bubbles included. */
     val reach: RectPx,
+    /** Where the body comes to rest. It can still be on its way there when a finger lands. */
+    val target: RectPx,
+    /** The bubbles beside the body, which answer their own taps. */
+    val bubbles: List<RectPx>,
 )
+
+/** What the body showed at the last composition, to tell a card that has just opened from one that was there. */
+private class ShownBefore(var stage: Stage? = null, var opened: Boolean = false)
 
 @Composable
 private fun SceneRoot(
@@ -233,6 +247,17 @@ private fun SceneRoot(
         currentOnSettled(target)
     }
 
+    // A card that opens by any route, a tap or a screen reader included, is guarded like one that
+    // was pulled open: the second tap of a double tap must not land on the button that arrives
+    // under the finger. This runs before the effect above gets to report the body at rest.
+    val opened = snapshot.alertOpened
+    val before = remember { ShownBefore() }
+    SideEffect {
+        if (opensIntoCard(before.stage, before.opened, stage, opened)) guard.onExpanding(SystemClock.uptimeMillis())
+        before.stage = stage
+        before.opened = opened
+    }
+
     // What a drag is turning the body into, shown from the moment letting go would complete it.
     val preview = remember { mutableStateOf<DragKind?>(null) }
     LaunchedEffect(stage?.key, stage?.layout) { preview.value = null }
@@ -259,7 +284,10 @@ private fun SceneRoot(
             closed = BodyShape.of(target),
             leaving = false,
             hitSlop = hitSlop(target.pill, rules, target.density),
-            reach = target.bounds,
+            // Nothing opens, so the body only stretches: room for the band under it.
+            reach = target.bounds.copy(bottom = target.bounds.bottom + rules.band),
+            target = target.pill,
+            bubbles = target.bubbles,
         )
         else -> null
     }
@@ -413,6 +441,8 @@ private fun gestureModel(
             pullTravel = pullTravel,
             pushTravel = pushTravel,
             loneActivity = surface == GestureSurface.PILL && snapshot.eligibleCount <= 1,
+            // A hold opens what a pull opens. Where a pull leads nowhere, so does a hold.
+            holdOpens = opened != null && surface != GestureSurface.CARD,
         ),
         opened = opened?.let(BodyShape::of),
         closed = BodyShape.of(closed),
@@ -420,6 +450,8 @@ private fun gestureModel(
         hitSlop = if (card) Offset.Zero else hitSlop(target.pill, rules, density),
         reach = bounds.let { if (surface == GestureSurface.POP_UP) it.inset(-rules.maxSlide, 0f) else it }
             .let { it.copy(bottom = it.bottom + rules.band) },
+        target = target.pill,
+        bubbles = target.bubbles,
     )
 }
 
@@ -512,6 +544,11 @@ private inline fun DrawScope.clipBelow(top: Float, block: DrawScope.() -> Unit) 
 /**
  * Watches every touch on its way down to the body, the buttons, the seek bar and the bubbles,
  * without consuming anything, and reports when the first finger lands and the last one leaves.
+ *
+ * The landing is reported on the way down, before anything has seen the touch. The lift is
+ * reported on the final pass of the same event, after the body, the buttons and the bubbles
+ * have acted on it: the host lets waiting things through when it hears the lift, and the tap or
+ * swipe that the lift completes has to land on what was under the finger, not on those.
  */
 private fun Modifier.touchReports(actions: State<IslandSceneActions>): Modifier = pointerInput(Unit) {
     var touching = false
@@ -520,10 +557,11 @@ private fun Modifier.touchReports(actions: State<IslandSceneActions>): Modifier 
             while (true) {
                 val event = awaitPointerEvent(PointerEventPass.Initial)
                 val down = event.changes.any { it.pressed }
-                if (down != touching) {
-                    touching = down
-                    actions.value.onInteraction(down)
-                }
+                if (down == touching) continue
+                // The same event again, once everything else has had it.
+                if (!down) awaitPointerEvent(PointerEventPass.Final)
+                touching = down
+                actions.value.onInteraction(down)
             }
         }
     } finally {
@@ -541,7 +579,8 @@ private fun Modifier.touchReports(actions: State<IslandSceneActions>): Modifier 
  * - a drag may start on a button. Buttons see the touch first and keep their taps, but a finger
  *   that travels takes the whole card with it, and consuming the movement cancels the button's
  *   press. A touch a button owns is never a tap, a hold or a sideways swipe of the card itself;
- * - a touch that lands outside the body, slop included, is left alone.
+ * - a touch that lands outside the body, slop included, is left alone. One that lands on
+ *   nothing at all, neither a bubble nor where the body is heading, is reported as outside.
  *
  * Positions are taken on the display ([origin] plus the position in the window), because the
  * host may move or grow its window while the finger is down.
@@ -561,7 +600,11 @@ private fun Modifier.islandGestures(
         val touched = model.value ?: return@awaitEachGesture
         val downAt = down.position + origin.value()
         val from = motion.shape()
-        if (!from.rect.inset(-touched.hitSlop.x, -touched.hitSlop.y).contains(downAt.x, downAt.y)) return@awaitEachGesture
+        val place = touchPlace(downAt.x, downAt.y, from.rect, touched.target, touched.bubbles, touched.hitSlop.x, touched.hitSlop.y)
+        if (place != TouchPlace.BODY) {
+            if (place == TouchPlace.OUTSIDE) actions.value.onOutside()
+            return@awaitEachGesture
+        }
         // Something above, a button or the seek bar, has taken the press for itself.
         val owned = !down.isConsumed
         val gesture = IslandGesture(rules, touched.context)
@@ -601,6 +644,13 @@ private fun Modifier.islandGestures(
                 velocity.addPosition(change.uptimeMillis, at)
                 val dx = at.x - downAt.x
                 val dy = at.y - downAt.y
+                // A lift that arrives already consumed is no lift: the system took the touch
+                // away (screen off, a system gesture, the window made untouchable). A drag that
+                // was past its commit point springs back like any other; nothing is completed.
+                if (!change.pressed && change.isConsumed) {
+                    gesture.onCancel()
+                    break
+                }
                 if (!change.pressed) {
                     val speed = velocity.calculateVelocity()
                     when (val end = gesture.onLift(dx, dy, speed.x, speed.y)) {

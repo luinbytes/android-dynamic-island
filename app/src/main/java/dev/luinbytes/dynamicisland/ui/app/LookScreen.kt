@@ -53,6 +53,7 @@ import kotlin.math.roundToInt
 private val PlacementOptions = listOf(IslandPlacement.AUTO to "Auto", IslandPlacement.CENTER to "Centre")
 private val TapOptions = listOf(IslandTapAction.EXPAND to "Expand", IslandTapAction.OPEN_APP to "Open app")
 private val CollapseOptions = listOf(0 to "Off", 4 to "4 s", 8 to "8 s", 15 to "15 s", 30 to "30 s")
+private val PopUpOptions = listOf(3 to "3 s", 6 to "6 s", 10 to "10 s", 15 to "15 s", 30 to "30 s")
 
 private fun update(transform: (IslandSettings) -> IslandSettings) = IslandSettingsStore.update(transform)
 
@@ -276,6 +277,20 @@ private fun LazyListScope.controls(
                 IslandTapAction.EXPAND -> "Pulling it down or holding it expands it too. Tap the open card to open the app."
                 IslandTapAction.OPEN_APP -> "Pull it down or hold it to expand it instead."
             },
+            style = Type.Small,
+            color = Ink.Muted,
+            modifier = Modifier.gutter().padding(top = 8.dp),
+        )
+        Text("Keep pop ups for", style = Type.Row, color = Ink.Text, modifier = Modifier.gutter().padding(top = 24.dp, bottom = 10.dp))
+        Segmented(
+            PopUpOptions,
+            PopUpOptions.minBy { kotlin.math.abs(it.first - settings.popUpSeconds) }.first,
+            { choice -> update { it.copy(popUpSeconds = choice) } },
+            Modifier.gutter(),
+        )
+        Text(
+            "How long a message preview stays. Quick ones like charging are a little shorter, calls longer. " +
+                "A pop up never leaves while you are touching it.",
             style = Type.Small,
             color = Ink.Muted,
             modifier = Modifier.gutter().padding(top = 8.dp),

@@ -79,10 +79,10 @@ internal fun SceneRule.registered(): RuleChain = RuleChain.outerRule(object : Ex
 
 internal class RecordingActions : IslandSceneActions {
     val events = ArrayList<String>()
-    override fun onTap() { events += "tap" }
-    override fun onLongPress() { events += "longPress" }
+    override fun onTap() { events += "tap"; order += "tap" }
+    override fun onLongPress() { events += "longPress"; order += "longPress" }
     override fun onBubbleTap(sourceId: String) { events += "bubble:$sourceId" }
-    override fun onSwipe(direction: IslandSwipe) { events += "swipe:$direction" }
+    override fun onSwipe(direction: IslandSwipe) { events += "swipe:$direction"; order += "swipe:$direction" }
     override fun onAction(sourceId: String, actionId: String) { events += "action:$sourceId:$actionId" }
     override fun onSeek(sourceId: String, positionMs: Long) { events += "seek:$sourceId" }
 
@@ -91,7 +91,17 @@ internal class RecordingActions : IslandSceneActions {
 
     /** Finger down and finger up reports, kept apart from the gestures they belong to. */
     val touches = ArrayList<Boolean>()
-    override fun onInteraction(touching: Boolean) { touches += touching }
+    override fun onInteraction(touching: Boolean) {
+        touches += touching
+        order += if (touching) "down" else "lift"
+    }
+
+    /** Touches that landed in the scene but on nothing. */
+    var outsides = 0
+    override fun onOutside() { outsides++ }
+
+    /** Gestures and finger reports in the order they arrived, to check which came first. */
+    val order = ArrayList<String>()
 
     /** The room asked for when a finger lands on the body, and the null that gives it back. */
     val reaches = ArrayList<RectPx?>()
