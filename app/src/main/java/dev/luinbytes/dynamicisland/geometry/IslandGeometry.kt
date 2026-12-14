@@ -183,6 +183,12 @@ data class GeometryTuning(
     val heightScale: Float = 1f,
     val showIdlePill: Boolean = false,
     /**
+     * Around a centred sensor, both sides of a pill or wing reach as far as the wider one, so
+     * the sensor sits in the exact middle of the body. The content still hugs the sensor. Has
+     * no effect on a corner sensor, and gives way where the wider body would cost a bubble.
+     */
+    val balancedSides: Boolean = true,
+    /**
      * Hides the Island on a phone turned on its side. Follows [DisplaySpec.isLandscape], so it has
      * no effect on tablets and unfolded foldables.
      */
@@ -196,6 +202,7 @@ data class GeometryTuning(
             widthScale = settings.widthScale,
             heightScale = settings.heightScale,
             showIdlePill = settings.showIdlePill,
+            balancedSides = settings.balancedSides,
             hideInLandscape = settings.hideInLandscape,
         )
     }
@@ -207,9 +214,10 @@ data class GeometryTuning(
  *
  * The rules, in short:
  * - The body always keeps the sensor covered and never moves it.
- * - A centred sensor gets content on both sides, each side exactly as wide as what it shows. A
- *   corner sensor gets the body growing inward from it. No sensor gets a floating pill under the
- *   top edge.
+ * - A centred sensor gets content on both sides, hugging it. Each side is as wide as what it
+ *   shows, or as wide as the wider of the two with [GeometryTuning.balancedSides]. A corner
+ *   sensor gets the body growing inward from it. No sensor gets a floating pill under the top
+ *   edge.
  * - A sensor joined to the top edge gets a body that is also joined to the edge.
  * - Expanded cards and alerts are always centred on the screen and start at the body's top. The
  *   row beside the sensor is their header; their content starts just under the sensor.
@@ -594,7 +602,8 @@ object IslandGeometry {
 
     /**
      * The one row pill of a compact activity or a wing. Each side of the sensor is exactly as
-     * wide as its own content, so the body is never wider than what it shows.
+     * wide as its own content, so the body is never wider than what it shows, unless
+     * [GeometryTuning.balancedSides] evens the two sides out around a centred sensor.
      */
     private fun compactRow(
         display: DisplaySpec,
@@ -649,8 +658,16 @@ object IslandGeometry {
         // The sensor leaves no usable room beside it: hang the content row underneath.
         fun underRow(): CompactRow {
             val rowH = IslandSizing.MIN_PILL_HEIGHT_DP * d
-            val (lead, trail) = fit(leadW, trailW, span.width - 2f * endPad - between, floor)
-            val width = min(span.width, max(sensor.width, endPad + lead + between + trail + endPad))
+            // Balanced, the row reaches no further on one side of the sensor than the screen
+            // lets it reach on the other.
+            val balanced = tuning.balancedSides && cutout.side == CutoutSide.CENTER
+            val widest = if (balanced) {
+                max(sensor.width, 2f * min(sensor.centerX - span.left, span.right - sensor.centerX))
+            } else {
+                span.width
+            }
+            val (lead, trail) = fit(leadW, trailW, widest - 2f * endPad - between, floor)
+            val width = min(widest, max(sensor.width, endPad + lead + between + trail + endPad))
             val left = (sensor.centerX - width / 2f).coerceIn(span.left, max(span.left, span.right - width))
             val top = sensor.bottom
             val pill = RectPx(min(left, sensor.left), rowTop, max(left + width, sensor.right), top + rowH)
@@ -676,12 +693,18 @@ object IslandGeometry {
                 if (request.isWing && room < min(max(leadW, trailW), WING_MIN_ROOM_DP * d)) return underRow()
                 val lead = min(leadW, room)
                 val trail = min(trailW, room)
-                val right = if (trail > 0f) sensor.right + gap + trail + endPad else sensor.right + bare
-                val pill = RectPx(sensor.left - gap - lead - endPad, rowTop, right, rowTop + rowHeight)
+                val before = gap + lead + endPad
+                val after = if (trail > 0f) gap + trail + endPad else bare
+                val hugging = RectPx(sensor.left - before, rowTop, sensor.right + after, rowTop + rowHeight)
+                val even = max(before, after)
+                val balanced = RectPx(sensor.left - even, rowTop, sensor.right + even, rowTop + rowHeight)
+                // Showing that something else is running matters more than symmetry.
+                val wanted = if (request.isWing) 0 else request.bubbleCount
+                val costsABubble = bubbles(display, cutout, balanced, wanted).size < bubbles(display, cutout, hugging, wanted).size
                 return CompactRow(
-                    pill,
-                    RectPx(pill.left + endPad, cTop, pill.left + endPad + lead, cBottom),
-                    trailing(if (trail > 0f) sensor.right + gap else right, trail),
+                    if (tuning.balancedSides && !costsABubble) balanced else hugging,
+                    RectPx(sensor.left - gap - lead, cTop, sensor.left - gap, cBottom),
+                    trailing(if (trail > 0f) sensor.right + gap else sensor.right + after, trail),
                 )
             }
 

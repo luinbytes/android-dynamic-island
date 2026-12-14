@@ -23,6 +23,8 @@ internal object GeometryFixtures {
         GeometryTuning(widthScale = 0.8f, heightScale = 1.4f, showIdlePill = true),
         GeometryTuning(widthScale = 1.4f, heightScale = 0.8f, hideInLandscape = false),
         GeometryTuning(placement = IslandPlacement.CENTER, widthScale = 1.4f, heightScale = 1.4f, showIdlePill = true),
+        GeometryTuning(balancedSides = false),
+        GeometryTuning(balancedSides = false, widthScale = 1.4f, showIdlePill = true),
     )
 
     /** The fine adjustment, at its limits and in between. The user moved the body on purpose. */

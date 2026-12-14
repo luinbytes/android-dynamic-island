@@ -50,6 +50,11 @@ data class IslandSettings(
     val heightScale: Float = 1f,
     /** Draw a resting black pill around the cutout when nothing is active. */
     val showIdlePill: Boolean = false,
+    /**
+     * Around a centred camera, both sides of the pill reach equally far, so the camera sits in
+     * the exact middle. Off lets each side end where its own content does.
+     */
+    val balancedSides: Boolean = true,
     /** A subtle accent-coloured edge around the pill. Without it the edge is a plain hairline. */
     val accentGlow: Boolean = false,
     /**
@@ -171,6 +176,7 @@ object IslandSettingsStore {
             widthScale = p.getFloat(Keys.WIDTH_SCALE, d.widthScale),
             heightScale = p.getFloat(Keys.HEIGHT_SCALE, d.heightScale),
             showIdlePill = p.getBoolean(Keys.IDLE_PILL, d.showIdlePill),
+            balancedSides = p.getBoolean(Keys.BALANCED_SIDES, d.balancedSides),
             accentGlow = p.getBoolean(Keys.GLOW, d.accentGlow),
             matchPhoneColours = p.getBoolean(Keys.MATCH_PHONE_COLOURS, d.matchPhoneColours),
             reduceMotion = p.getBoolean(Keys.REDUCE_MOTION, d.reduceMotion),
@@ -210,6 +216,7 @@ object IslandSettingsStore {
             .putFloat(Keys.WIDTH_SCALE, s.widthScale)
             .putFloat(Keys.HEIGHT_SCALE, s.heightScale)
             .putBoolean(Keys.IDLE_PILL, s.showIdlePill)
+            .putBoolean(Keys.BALANCED_SIDES, s.balancedSides)
             .putBoolean(Keys.GLOW, s.accentGlow)
             .putBoolean(Keys.MATCH_PHONE_COLOURS, s.matchPhoneColours)
             .putBoolean(Keys.REDUCE_MOTION, s.reduceMotion)
@@ -253,6 +260,7 @@ object IslandSettingsStore {
         const val IDLE_PILL = "idle_pill"
         // Not "accent_glow": that key holds the old default of on for every earlier install, and
         // the glow is now something to opt in to.
+        const val BALANCED_SIDES = "balanced_sides"
         const val GLOW = "subtle_glow"
         const val MATCH_PHONE_COLOURS = "match_phone_colours"
         const val REDUCE_MOTION = "reduce_motion"

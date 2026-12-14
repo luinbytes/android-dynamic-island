@@ -222,8 +222,9 @@ class IslandGeometryPropertyTest {
     fun thePillIsNeverWiderThanItsContentNeeds() {
         // Each side of a centred sensor is its content, 4 dp of black to the sensor and 8 dp to the
         // end of the pill. With nothing to show on a side, the sensor keeps only its own rim.
+        // That is the hugging body; "Balanced sides" is checked on its own below.
         val requests = GeometryFixtures.requests.filter { it.isRow() }
-        forEachLayout(portrait, listOf(GeometryTuning()), requests) { display, _, request, layout, describe ->
+        forEachLayout(portrait, listOf(GeometryTuning(balancedSides = false)), requests) { display, _, request, layout, describe ->
             val d = display.density
             val sensor = layout.sensor
             val pill = layout.pill
@@ -250,6 +251,58 @@ class IslandGeometryPropertyTest {
                 val rim = max(IslandSizing.SENSOR_PAD_DP * d, (pill.height - min(sensor.width, sensor.height)) / 2f)
                 expect(abs(pill.right - sensor.right - rim) <= EPS) { "bare side is not just the sensor's rim: ${describe()}" }
             }
+        }
+    }
+
+    @Test
+    fun balancedSidesPutACentredSensorInTheMiddleOfTheBody() {
+        // Pills and wings on their own: nothing beside them can argue with the symmetry.
+        val requests = GeometryFixtures.requests.filter { it.isRow() && it.bubbleCount == 0 }
+        val tunings = GeometryFixtures.unshiftedTunings.filter { it.balancedSides }
+        var centred = 0
+        forEachLayout(portrait, tunings, requests) { display, _, request, layout, describe ->
+            if (layout.cutout.side != CutoutSide.CENTER) return@forEachLayout
+            val sensor = layout.sensor
+            val pill = layout.pill
+            val middle = sensor?.centerX ?: (display.widthPx / 2f)
+            centred++
+            expect(abs(pill.centerX - middle) < 1f) { "body is not centred on the camera: ${describe()}" }
+            if (sensor == null || layout.leading.top >= sensor.bottom - EPS) return@forEachLayout
+            // The content stays against the camera; the spare black goes to the ends.
+            val d = display.density
+            expect(abs(sensor.left - layout.leading.right - IslandSizing.SENSOR_GAP_DP * d) <= EPS) { "leading does not hug the sensor: ${describe()}" }
+            if (request.trailingDp > 0f) {
+                expect(abs(layout.trailing.left - sensor.right - IslandSizing.SENSOR_GAP_DP * d) <= EPS) { "trailing does not hug the sensor: ${describe()}" }
+            }
+            // No wider than twice the wider side.
+            val widerSide = max(sensor.left - layout.leading.left, layout.trailing.right - sensor.right) + IslandSizing.END_PAD_DP * d
+            val rim = max(IslandSizing.SENSOR_PAD_DP * d, (pill.height - min(sensor.width, sensor.height)) / 2f)
+            expect(pill.width <= sensor.width + 2f * max(widerSide, rim) + EPS) { "body wider than its wider side needs: ${describe()}" }
+        }
+        assertTrue("no centred display was checked", centred > 0)
+    }
+
+    @Test
+    fun balancedSidesChangeNothingBesideACornerSensor() {
+        val requests = GeometryFixtures.requests.filter { it.isRow() }
+        forEachLayout(portrait, listOf(GeometryTuning()), requests) { display, _, request, layout, describe ->
+            if (layout.cutout.side == CutoutSide.CENTER) return@forEachLayout
+            val hugging = IslandGeometry.layout(display, GeometryTuning(balancedSides = false), request)
+            expect(layout == hugging) { "the setting moved a corner body: ${describe()}" }
+        }
+    }
+
+    @Test
+    fun balancedSidesKeepTheBubblesOfTheHuggingBody() {
+        val multiple = GeometryFixtures.requests.filter { it.mode == IslandPresentation.MULTIPLE }
+        forEachLayout(portrait, listOf(GeometryTuning(), GeometryTuning(widthScale = 1.4f)), multiple) { display, tuning, request, layout, describe ->
+            val hugging = IslandGeometry.layout(display, tuning.copy(balancedSides = false), request)
+            expect(layout.bubbles.size >= hugging.bubbles.size) { "balancing cost a bubble: ${describe()}" }
+        }
+        // On the common phone the row of several activities is balanced too.
+        for (request in multiple) {
+            val layout = IslandGeometry.layout(DevicePresets.centerHole, GeometryTuning(), request)
+            assertEquals(layout.sensor!!.centerX, layout.pill.centerX, 1f)
         }
     }
 

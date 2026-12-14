@@ -40,6 +40,7 @@ import dev.luinbytes.dynamicisland.core.IslandSettingsStore
 import dev.luinbytes.dynamicisland.core.IslandTapAction
 import dev.luinbytes.dynamicisland.core.IslandPresentation
 import dev.luinbytes.dynamicisland.geometry.CutoutKind
+import dev.luinbytes.dynamicisland.geometry.CutoutSide
 import dev.luinbytes.dynamicisland.geometry.DevicePresets
 import dev.luinbytes.dynamicisland.geometry.DisplaySpec
 import dev.luinbytes.dynamicisland.geometry.GeometryTuning
@@ -231,6 +232,17 @@ private fun LazyListScope.controls(
             description = "Keep a black pill around the camera even when nothing is happening.",
         )
         SwitchRow(
+            "Balanced sides",
+            settings.balancedSides,
+            { on -> update { it.copy(balancedSides = on) } },
+            description = if (centredCamera(display, settings)) {
+                "Both sides of the pill reach equally far, so the camera sits in the exact middle."
+            } else {
+                "For a camera in the middle of the screen. Here the Island grows from the corner."
+            },
+            enabled = centredCamera(display, settings),
+        )
+        SwitchRow(
             "Match phone colours",
             settings.matchPhoneColours,
             { on -> update { it.copy(matchPhoneColours = on) } },
@@ -368,6 +380,10 @@ private fun heightAtFloor(display: DisplaySpec, settings: IslandSettings): Boole
 }
 
 private const val HEIGHT_SCALE_MIN = 0.8f
+
+/** Whether the Island sits around the middle of [display], where its two sides can be evened out. */
+private fun centredCamera(display: DisplaySpec, settings: IslandSettings): Boolean =
+    IslandGeometry.classify(display, settings.placement).side == CutoutSide.CENTER
 
 private fun signed(value: Int): String = when {
     value > 0 -> "+$value dp"
