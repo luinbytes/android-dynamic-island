@@ -253,10 +253,127 @@ class CutoutClassificationTest {
         assertEquals(IslandSizing.TEXT_LINE_SP, twoLines.bodyHeightDp, 0f)
         assertEquals(IslandSizing.CARD_BOTTOM_PAD_DP, twoLines.bottomPadDp, 0f)
 
-        // Buttons always need a card.
-        val actions = IslandSizing.request(IslandPresentation.ALERT, content(IslandTemplate.STATUS, actions = true), 0)
+        // One button and nothing else to say: the button rides at the end of the wing.
+        val oneButton = content(IslandTemplate.STATUS, IslandAccessory.Label("On"), actions = true)
+        val chip = IslandSizing.request(IslandPresentation.ALERT, oneButton, 0)
+        assertTrue(chip.isWing)
+        assertEquals(
+            IslandSizing.accessoryWidthDp(IslandAccessory.Label("On")) + IslandCards.CHIP_GAP_DP + IslandCards.chipWidthDp(oneButton.actions.single()),
+            chip.trailingDp,
+            0.01f,
+        )
+        assertEquals(oneButton.actions.single(), IslandCards.plan(oneButton, IslandPresentation.ALERT, 300f).chip)
+        val bare = IslandSizing.request(IslandPresentation.ALERT, content(IslandTemplate.STATUS, actions = true), 0)
+        assertTrue(bare.isWing)
+        assertEquals(IslandCards.chipWidthDp(oneButton.actions.single()), bare.trailingDp, 0.01f)
+
+        // Several buttons, or a button under a line of text, always need a card.
+        val two = oneButton.copy(actions = listOf(IslandAction("a", "Action"), IslandAction("b", "Other")))
+        val actions = IslandSizing.request(IslandPresentation.ALERT, two, 0)
         assertFalse(actions.isWing)
         assertEquals(IslandCards.TOUCH_ROW_DP, actions.bodyHeightDp, 0f)
+        assertNull(IslandCards.plan(two, IslandPresentation.ALERT, 300f).chip)
+        val underText = IslandCards.plan(
+            content(IslandTemplate.STATUS, subtitle = "Plug in soon to keep going", actions = true),
+            IslandPresentation.ALERT,
+            300f,
+        )
+        assertNull(underText.chip)
+        assertEquals(listOf(CardRowKind.TEXT, CardRowKind.ACTIONS), underText.rows.map { it.kind })
+    }
+
+    @Test
+    fun aNameTheCameraLeavesNoRoomForLeadsTheBody() {
+        val message = content(IslandTemplate.MESSAGE, subtitle = "Running ten minutes late, save me a seat").copy(appLabel = "Messages")
+        val roomy = IslandCards.plan(message, IslandPresentation.EXPANDED, 300f, headerWidthDp = 120f)
+        assertFalse(roomy.labelInBody)
+        assertEquals(listOf(CardRowKind.TEXT), roomy.rows.map { it.kind })
+
+        // Beside a wide notch: the name is never dropped, it becomes the first line.
+        val tight = IslandCards.plan(message, IslandPresentation.EXPANDED, 300f, headerWidthDp = 40f)
+        assertTrue(tight.labelInBody)
+        assertEquals("Messages", tight.label)
+        assertEquals(listOf(CardRowKind.LABEL, CardRowKind.TEXT), tight.rows.map { it.kind })
+        assertEquals(IslandSizing.HEADER_LINE_SP, tight.rows[0].heightDp, 0f)
+        assertEquals(IslandCards.LABEL_GAP_DP, tight.rows[1].gapBeforeDp, 0f)
+        assertEquals(roomy.bodyHeightDp + IslandSizing.HEADER_LINE_SP + IslandCards.LABEL_GAP_DP, tight.bodyHeightDp, 0.01f)
+
+        // The same rule for every kind of card, and a row of buttons keeps its touch slack in mind.
+        val timer = content(IslandTemplate.TIMER, IslandAccessory.Countdown(0L)).copy(title = "Sourdough starter", actions = listOf(IslandAction("a", "Pause")))
+        val timerPlan = IslandCards.plan(timer, IslandPresentation.EXPANDED, 300f, headerWidthDp = 40f)
+        assertEquals(listOf(CardRowKind.LABEL, CardRowKind.TIMER), timerPlan.rows.map { it.kind })
+        assertEquals(0f, timerPlan.rows[1].gapBeforeDp, 0f)
+
+        // A wing has no body to move the name into.
+        val wing = IslandCards.plan(content(IslandTemplate.STATUS, IslandAccessory.Label("54%")), IslandPresentation.ALERT, 300f, headerWidthDp = 10f)
+        assertTrue(wing.isWing)
+        assertFalse(wing.labelInBody)
+    }
+
+    @Test
+    fun theCameraRowAlwaysCarriesTheLiveDetail() {
+        // An incoming call says so beside the camera, not under the name.
+        val call = IslandCards.plan(content(IslandTemplate.CALL, subtitle = "Incoming call"), IslandPresentation.EXPANDED, 300f)
+        assertEquals(IslandAccessory.Label("Incoming call"), call.value)
+        assertNull(call.text)
+        assertEquals("Title", call.title)
+        // Beside a wide notch it would be shrunk to nothing, so there it stays under the name.
+        val notched = IslandCards.plan(content(IslandTemplate.CALL, subtitle = "Incoming call"), IslandPresentation.EXPANDED, 300f, headerValueWidthDp = 40f)
+        assertEquals(IslandAccessory.None, notched.value)
+        assertEquals("Incoming call", notched.text)
+
+        // An amount that is not known keeps its spinner.
+        val unknown = IslandCards.plan(
+            content(IslandTemplate.PROGRESS, IslandAccessory.Ring(IslandProgress.Indeterminate), progress = IslandProgress.Indeterminate, subtitle = "This can take a minute or two"),
+            IslandPresentation.EXPANDED,
+            300f,
+        )
+        assertEquals(IslandAccessory.Ring(IslandProgress.Indeterminate), unknown.value)
+
+        // A message with nothing else to show says when it came.
+        val message = content(IslandTemplate.MESSAGE, subtitle = "Running ten minutes late, save me a seat")
+        assertNull(IslandCards.plan(message, IslandPresentation.EXPANDED, 300f).postedAtMillis)
+        val dated = message.copy(details = dev.luinbytes.dynamicisland.core.IslandDetails(postedAtMillis = 1_000L))
+        assertEquals(1_000L, IslandCards.plan(dated, IslandPresentation.EXPANDED, 300f).postedAtMillis)
+        assertNull(
+            "a value of its own comes first",
+            IslandCards.plan(dated.copy(accessory = IslandAccessory.Label("3 new")), IslandPresentation.EXPANDED, 300f).postedAtMillis,
+        )
+
+        assertEquals("now", IslandCards.agoLabel(-5L))
+        assertEquals("now", IslandCards.agoLabel(59_999L))
+        assertEquals("1m", IslandCards.agoLabel(60_000L))
+        assertEquals("59m", IslandCards.agoLabel(59 * 60_000L + 59_000L))
+        assertEquals("1h", IslandCards.agoLabel(60 * 60_000L))
+        assertEquals("23h", IslandCards.agoLabel(24 * 60 * 60_000L - 1L))
+        assertEquals("2d", IslandCards.agoLabel(2 * 24 * 60 * 60_000L))
+    }
+
+    @Test
+    fun aPopUpCutShortSaysItCanBePulledOpen() {
+        val long = content(IslandTemplate.MESSAGE, subtitle = "Running ten minutes late, save me a seat near the window if you can. ".repeat(3))
+        assertTrue(IslandCards.plan(long, IslandPresentation.ALERT, 300f).hasMore)
+        assertFalse("pulled open, there is no more to pull", IslandCards.plan(long, IslandPresentation.ALERT, 300f, opened = true).hasMore)
+        assertFalse("a card is not pulled", IslandCards.plan(long, IslandPresentation.EXPANDED, 300f).hasMore)
+        val short = content(IslandTemplate.MESSAGE, subtitle = "On my way, see you there soon")
+        assertFalse(IslandCards.plan(short, IslandPresentation.ALERT, 300f).hasMore)
+    }
+
+    @Test
+    fun rowsKeepTheSameBlackAroundABar() {
+        val bar = content(IslandTemplate.PROGRESS, progress = IslandProgress.Fraction(0.5f), subtitle = "Almost there, hold on a little longer")
+        val plain = IslandCards.plan(bar, IslandPresentation.EXPANDED, 300f)
+        assertEquals(listOf(CardRowKind.TEXT, CardRowKind.PROGRESS), plain.rows.map { it.kind })
+        assertEquals(IslandSizing.CARD_BOTTOM_PAD_DP, plain.bottomPadDp, 0f)
+
+        // Buttons under a bar sit 10 dp below it to the eye: part of that is their touch slack.
+        val buttons = IslandCards.plan(
+            bar.copy(actions = listOf(IslandAction("a", "Pause"), IslandAction("b", "Cancel"))),
+            IslandPresentation.EXPANDED,
+            300f,
+        )
+        val slack = (IslandCards.TOUCH_ROW_DP - IslandCards.PILL_BUTTON_DP) / 2f
+        assertEquals(IslandCards.BAR_TO_BUTTONS_DP, buttons.rows.last().gapBeforeDp + slack, 0f)
     }
 
     @Test
@@ -303,9 +420,19 @@ class CutoutClassificationTest {
             assertNull(locked.title)
             assertNull(locked.text)
             assertTrue(IslandSizing.request(mode, private.forDisplay(locked = true), 0, redacted = true).isWing)
+            // One wording wherever a locked message shows: how many, never the word "Locked".
+            assertEquals("$mode", IslandAccessory.Label(IslandCards.NEW_LABEL), locked.value)
         }
-        val popUp = IslandCards.plan(private.forDisplay(locked = true), IslandPresentation.ALERT, 300f, redacted = true)
-        assertEquals(IslandAccessory.Label(IslandCards.NEW_LABEL), popUp.value)
+        // Anything that is not a message has no count to give, so it shows a lock.
+        val download = private.copy(template = IslandTemplate.PROGRESS).forDisplay(locked = true)
+        assertEquals(
+            IslandAccessory.Glyph(IslandGlyph.LOCK),
+            IslandCards.plan(download, IslandPresentation.EXPANDED, 300f, redacted = true).value,
+        )
+        assertEquals(
+            IslandAccessory.Label(IslandCards.NEW_LABEL),
+            IslandCards.plan(download, IslandPresentation.ALERT, 300f, redacted = true).value,
+        )
     }
 
     @Test
@@ -320,9 +447,11 @@ class CutoutClassificationTest {
         assertNull("the header already carries the title", torch.title)
         assertNull("the header already carries the value", torch.text)
         assertEquals(IslandAccessory.Label("On"), torch.value)
-        assertEquals(listOf(CardRowKind.ACTIONS), torch.rows.map { it.kind })
+        // With nothing left for the body, its one button joins the camera row as well.
+        assertTrue(torch.rows.isEmpty())
+        assertEquals("a", torch.chip?.id)
 
-        // A percentage the text spells out is not repeated beside the camera.
+        // The percentage sits beside the camera, so a text that opens with it gives it up.
         val download = IslandCards.plan(
             content(
                 IslandTemplate.PROGRESS,
@@ -333,8 +462,23 @@ class CutoutClassificationTest {
             IslandPresentation.EXPANDED,
             bodyWidthDp = 300f,
         )
-        assertEquals(IslandAccessory.None, download.value)
+        assertEquals(IslandAccessory.Label("62%"), download.value)
+        assertEquals("1.4 GB, about two minutes left", download.text)
         assertEquals(listOf(CardRowKind.TEXT, CardRowKind.PROGRESS), download.rows.map { it.kind })
+
+        // Spelt out anywhere else in the text, the percentage is not repeated beside the camera.
+        val spelt = IslandCards.plan(
+            content(
+                IslandTemplate.PROGRESS,
+                IslandAccessory.Ring(IslandProgress.Fraction(0.62f)),
+                progress = IslandProgress.Fraction(0.62f),
+                subtitle = "Now at 62% of 1.4 GB",
+            ),
+            IslandPresentation.EXPANDED,
+            bodyWidthDp = 300f,
+        )
+        assertEquals(IslandAccessory.None, spelt.value)
+        assertEquals("Now at 62% of 1.4 GB", spelt.text)
     }
 
     @Test

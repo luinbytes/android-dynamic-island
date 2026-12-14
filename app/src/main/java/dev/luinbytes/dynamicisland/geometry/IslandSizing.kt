@@ -199,6 +199,7 @@ object IslandSizing {
         nowElapsedRealtime: Long? = null,
         opened: Boolean = false,
         headerWidthDp: Float = Float.MAX_VALUE,
+        headerValueWidthDp: Float = Float.MAX_VALUE,
     ): LayoutRequest = when (mode) {
         IslandPresentation.IDLE -> LayoutRequest(mode)
         IslandPresentation.COMPACT, IslandPresentation.MULTIPLE -> LayoutRequest(
@@ -208,7 +209,7 @@ object IslandSizing {
             bubbleCount = bubbleCount.coerceIn(0, 2),
         )
         IslandPresentation.EXPANDED, IslandPresentation.ALERT -> {
-            val plan = content?.let { IslandCards.plan(it, mode, bodyWidthDp, fontScale, redacted, opened, headerWidthDp) }
+            val plan = content?.let { IslandCards.plan(it, mode, bodyWidthDp, fontScale, redacted, opened, headerWidthDp, headerValueWidthDp) }
             when {
                 plan == null -> LayoutRequest(mode)
                 // Nothing to put under the camera row: the pill just widens.

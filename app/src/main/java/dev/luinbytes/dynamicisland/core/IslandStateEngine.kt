@@ -62,12 +62,17 @@ object IslandStateEngine {
         threadGuard()
         validate(source)
 
-        if (source.id in terminalIds) return false
+        if (source.id in terminalIds) return refused("upsert", source.id, "already ended")
         val previous = sourceRecords[source.id]
         if (previous != null) {
-            if (source.revision <= previous.revision) return false
+            if (source.revision <= previous.revision) {
+                return refused("upsert", source.id, "revision ${source.revision} is not newer than ${previous.revision}")
+            }
             // An ID cannot silently change owners mid-lifecycle.
-            if (source.publisherId != previous.publisherId) return false
+            if (source.publisherId != previous.publisherId) return refused("upsert", source.id, "publisher changed")
+        }
+        if (previous == null) {
+            IslandLog.log("engine", "new source ${IslandLog.ref(source.id)} kind=${source.kind} by=${source.publisherId}")
         }
 
         if (source.lifecycle.isTerminal()) {
@@ -89,14 +94,19 @@ object IslandStateEngine {
         require(id.isNotBlank()) { "Source ID must not be blank" }
         require(revision >= 0L) { "Source revision must be non-negative" }
 
-        if (id in terminalIds) return false
+        if (id in terminalIds) return refused("transition", id, "already ended")
         val previous = sourceRecords[id] ?: return if (lifecycle.isTerminal()) {
             terminalize(id, revision, lifecycle)
         } else {
-            false
+            refused("transition", id, "unknown source")
         }
-        if (revision <= previous.revision) return false
-        if (previous.lifecycle == IslandLifecycle.UNAVAILABLE && !lifecycle.isTerminal()) return false
+        if (revision <= previous.revision) {
+            return refused("transition", id, "revision $revision is not newer than ${previous.revision}")
+        }
+        if (previous.lifecycle == IslandLifecycle.UNAVAILABLE && !lifecycle.isTerminal()) {
+            return refused("transition", id, "unavailable sources need a fresh upsert")
+        }
+        IslandLog.log("engine", "transition ${IslandLog.ref(id)} ${previous.lifecycle} to $lifecycle")
 
         if (lifecycle.isTerminal()) return terminalize(id, revision, lifecycle)
 
@@ -120,6 +130,7 @@ object IslandStateEngine {
         // An alert that opens this activity must not outlive it, or its tap would lead nowhere.
         val alerted = alertQueue.removeAll { it.sourceId == id }
         if (!known && !tombstoned && !alerted) return false
+        IslandLog.log("engine", "discard ${IslandLog.ref(id)} known=$known tombstoned=$tombstoned alerts=$alerted")
         publish()
         return true
     }
@@ -138,6 +149,10 @@ object IslandStateEngine {
         val newOrigin = if (id == null) IslandSelectionOrigin.AUTOMATIC else IslandSelectionOrigin.USER
         if (selectedSourceId == newId && selectionOrigin == newOrigin) return false
 
+        IslandLog.log(
+            "engine",
+            "select ${IslandLog.ref(newId)} origin=$newOrigin was=${IslandLog.ref(selectedSourceId)} keepExpanded=$keepExpanded",
+        )
         selectedSourceId = newId
         selectionOrigin = newOrigin
         if (expandedSourceId != selectedSourceId) {
@@ -169,6 +184,11 @@ object IslandStateEngine {
         val nextExpandedId = if (expanded) sourceId else null
         if (expandedSourceId == nextExpandedId) return false
         expandedSourceId = nextExpandedId
+        IslandLog.log(
+            "engine",
+            "expanded=$expanded ${IslandLog.ref(sourceId)}" +
+                if (expanded && alertQueue.isNotEmpty()) " clearing ${alertQueue.size} pop ups" else "",
+        )
         if (expanded) alertQueue.clear()
         publish()
         return true
@@ -178,6 +198,7 @@ object IslandStateEngine {
     fun collapse(): Boolean {
         threadGuard()
         if (expandedSourceId == null) return false
+        IslandLog.log("engine", "collapse ${IslandLog.ref(expandedSourceId)}")
         expandedSourceId = null
         publish()
         return true
@@ -201,6 +222,11 @@ object IslandStateEngine {
             hiddenIds.remove(sourceId) != null
         }
         if (!changed) return false
+        IslandLog.log(
+            "engine",
+            (if (hidden) "soft dismiss " else "restore ") + IslandLog.ref(sourceId) +
+                " kind=${source.kind} prio=${source.priority} hiddenNow=${hiddenIds.size}",
+        )
         publish()
         return true
     }
@@ -209,6 +235,7 @@ object IslandStateEngine {
     fun restoreHidden(): Boolean {
         threadGuard()
         if (hiddenIds.isEmpty()) return false
+        IslandLog.log("engine", "restore all hidden count=${hiddenIds.size}")
         hiddenIds.clear()
         publish()
         return true
@@ -233,9 +260,18 @@ object IslandStateEngine {
         val index = alertQueue.indexOfFirst { it.id == alert.id }
         if (index >= 0) {
             alertQueue[index] = alert
+            IslandLog.log("alert", "replaced ${IslandLog.ref(alert.id)} at=$index of ${alertQueue.size} ms=${alert.durationMillis}")
         } else {
             alertQueue.addLast(alert)
-            while (alertQueue.size > MAX_QUEUED_ALERTS + 1) alertQueue.removeAt(1)
+            IslandLog.log(
+                "alert",
+                "queued ${IslandLog.ref(alert.id)} for=${IslandLog.ref(alert.sourceId)} ms=${alert.durationMillis} " +
+                    "haptic=${alert.haptic} detail=${alert.detail != null} position=${alertQueue.size - 1} held=$held",
+            )
+            while (alertQueue.size > MAX_QUEUED_ALERTS + 1) {
+                val dropped = alertQueue.removeAt(1)
+                IslandLog.log("alert", "dropped ${IslandLog.ref(dropped.id)}: queue full")
+            }
         }
         publish()
     }
@@ -249,6 +285,7 @@ object IslandStateEngine {
         val shown = snapshot.alert ?: return false
         if (shown.id != id || shown.detail == null || openedAlertId == id) return false
         openedAlertId = id
+        IslandLog.log("alert", "opened ${IslandLog.ref(id)} to its detail")
         publish()
         return true
     }
@@ -265,6 +302,7 @@ object IslandStateEngine {
         if (this.held == held) return false
         this.held = held
         heldAlertId = if (held) snapshot.alert?.id else null
+        IslandLog.log("engine", "held=$held alert=${IslandLog.ref(heldAlertId)} waiting=${alertQueue.size}")
         // Landing changes nothing by itself; lifting lets whatever waited through.
         if (!held) publish()
         return true
@@ -274,6 +312,7 @@ object IslandStateEngine {
     fun dismissAlert(id: String): Boolean {
         threadGuard()
         if (!alertQueue.removeAll { it.id == id }) return false
+        IslandLog.log("alert", "dismissed ${IslandLog.ref(id)} left=${alertQueue.size}")
         publish()
         return true
     }
@@ -282,6 +321,7 @@ object IslandStateEngine {
     fun dismissAlertsFor(sourceId: String): Boolean {
         threadGuard()
         if (!alertQueue.removeAll { it.sourceId == sourceId }) return false
+        IslandLog.log("alert", "dismissed all for ${IslandLog.ref(sourceId)} left=${alertQueue.size}")
         publish()
         return true
     }
@@ -289,7 +329,9 @@ object IslandStateEngine {
     /** Ends every alert that [predicate] picks out, showing or queued. */
     fun dismissAlerts(predicate: (IslandAlert) -> Boolean): Boolean {
         threadGuard()
+        val before = alertQueue.size
         if (!alertQueue.removeAll(predicate)) return false
+        IslandLog.log("alert", "dismissed ${before - alertQueue.size} by rule, left=${alertQueue.size}")
         publish()
         return true
     }
@@ -297,6 +339,7 @@ object IslandStateEngine {
     fun clearAlerts(): Boolean {
         threadGuard()
         if (alertQueue.isEmpty()) return false
+        IslandLog.log("alert", "cleared ${alertQueue.size}")
         alertQueue.clear()
         publish()
         return true
@@ -323,6 +366,7 @@ object IslandStateEngine {
         if (id in terminalIds) return false
         if (previous != null && revision <= previous.revision) return false
 
+        IslandLog.log("engine", "ended ${IslandLog.ref(id)} as $lifecycle known=${previous != null}")
         terminalIds += id
         hiddenIds -= id
         alertQueue.removeAll { it.sourceId == id }
@@ -340,6 +384,7 @@ object IslandStateEngine {
         if (!source.lifecycle.isEligible()) return
         if (mark.isOutdatedBy(source)) {
             hiddenIds.remove(source.id)
+            IslandLog.log("engine", "restore ${IslandLog.ref(source.id)}: ${mark.changeIn(source)}")
         } else {
             hiddenIds[source.id] = mark.lowered(source.priority)
         }
@@ -408,6 +453,11 @@ object IslandStateEngine {
         )
         .toList()
 
+    private fun refused(what: String, id: String, why: String): Boolean {
+        IslandLog.log("engine", "$what refused for ${IslandLog.ref(id)}: $why")
+        return false
+    }
+
     private fun validate(source: IslandSource) {
         require(source.id.isNotBlank()) { "Source ID must not be blank" }
         require(source.publisherId.isNotBlank()) { "Publisher ID must not be blank" }
@@ -452,6 +502,14 @@ object IslandStateEngine {
                 source.content.title != title ||
                 source.priority > floorPriority ||
                 callStateOf(source) != callState
+
+        /** Which of the rules above brought it back. Names the rule, never the words. */
+        fun changeIn(source: IslandSource): String = when {
+            source.content.template != template -> "template changed to ${source.content.template}"
+            source.content.title != title -> "title changed"
+            source.priority > floorPriority -> "priority rose from $floorPriority to ${source.priority}"
+            else -> "call state changed"
+        }
 
         fun lowered(priority: Int): HiddenMark =
             if (priority < floorPriority) copy(floorPriority = priority) else this

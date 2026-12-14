@@ -69,8 +69,16 @@ object IslandRuntime {
     /** True while a finger is down on the Island; nothing closes or times out under it. */
     var touching = false
         private set
-    private val expireAlert = Runnable { shownAlert?.let { IslandStateEngine.dismissAlert(it.id) } }
-    private val autoCollapse = Runnable { IslandStateEngine.collapse() }
+    private val expireAlert = Runnable {
+        shownAlert?.let {
+            IslandLog.log("alert", "expired ${IslandLog.ref(it.id)} opened=$shownAlertOpened")
+            IslandStateEngine.dismissAlert(it.id)
+        }
+    }
+    private val autoCollapse = Runnable {
+        IslandLog.log("timing", "auto collapse fired for ${IslandLog.ref(expandedId)}")
+        IslandStateEngine.collapse()
+    }
 
     lateinit var appContext: Context
         private set
@@ -96,6 +104,7 @@ object IslandRuntime {
         initialized = true
         appContext = context.applicationContext
         IslandSettingsStore.initialize(appContext)
+        IslandLog.log("settings", "loaded ${IslandLog.describe(IslandSettingsStore.settings)}")
         IslandAppRegistry.initialize(appContext)
 
         appContext.registerReceiver(
@@ -127,7 +136,10 @@ object IslandRuntime {
     fun performAction(sourceId: String, actionId: String): Boolean {
         val snapshot = IslandStateEngine.snapshot
         // A pop up that was pulled open has buttons too, and nothing but its owner knows it.
-        if (sourceId !in snapshot.sourcesById && snapshot.alert?.sourceId != sourceId) return false
+        if (sourceId !in snapshot.sourcesById && snapshot.alert?.sourceId != sourceId) {
+            IslandLog.log("route", "action $actionId refused: ${IslandLog.ref(sourceId)} is not showing")
+            return false
+        }
         return guarded { ownerOf(sourceId)?.performAction(sourceId, actionId) } == true
     }
 
@@ -135,7 +147,12 @@ object IslandRuntime {
      * Opens a source's destination. The owner validates the ID itself, because an alert can point
      * at something that is not an activity, such as the notification behind a pop up.
      */
-    fun open(sourceId: String): Boolean = guarded { ownerOf(sourceId)?.open(sourceId) } == true
+    fun open(sourceId: String): Boolean {
+        val owner = ownerOf(sourceId)
+        val opened = guarded { owner?.open(sourceId) } == true
+        IslandLog.log("route", "open ${IslandLog.ref(sourceId)} owner=${owner?.idPrefix} opened=$opened")
+        return opened
+    }
 
     fun seek(sourceId: String, positionMs: Long): Boolean {
         if (sourceId !in IslandStateEngine.snapshot.sourcesById) return false
@@ -147,6 +164,7 @@ object IslandRuntime {
     // region Listener and lifecycle
 
     fun onListenerConnection(connected: Boolean, service: NotificationListenerService?) {
+        IslandLog.log("listener", "notification listener connected=$connected service=${service != null}")
         listenerConnected = connected
         adapters.forEach { adapter ->
             guarded {
@@ -157,6 +175,7 @@ object IslandRuntime {
 
     /** Called when the app's own screen is resumed. */
     fun onForeground() {
+        IslandLog.log("app", "app screen resumed")
         refreshLockState(screenOff = false)
         adapters.forEach { adapter -> guarded { adapter.onForeground() } }
         IslandKeepAliveService.sync(appContext)
@@ -171,8 +190,12 @@ object IslandRuntime {
         val power = appContext.getSystemService(PowerManager::class.java)
         val keyguard = appContext.getSystemService(KeyguardManager::class.java)
         val wasOn = screenOn
+        val wasLocked = deviceLocked
         screenOn = !screenOff && power?.isInteractive != false
         deviceLocked = keyguard?.isKeyguardLocked == true
+        if (screenOn != wasOn || deviceLocked != wasLocked) {
+            IslandLog.log("screen", "screenOn $wasOn to $screenOn, locked $wasLocked to $deviceLocked")
+        }
         // A screen that went dark took the finger with it, whether or not its lift was seen.
         if (!screenOn) noteTouch(false)
         if (!screenOn || deviceLocked) IslandStateEngine.collapse()
@@ -198,6 +221,7 @@ object IslandRuntime {
         val overdue = shownAlert ?: return
         val now = SystemClock.elapsedRealtime()
         if (now < alertDeadline) return
+        IslandLog.log("alert", "dropping stale pop ups: ${IslandLog.ref(overdue.id)} is ${now - alertDeadline}ms past its time")
         IslandStateEngine.dismissAlerts { alert ->
             alert === overdue || now - (alertPostedAt[alert] ?: now) >= STALE_ALERT_MS
         }
@@ -210,6 +234,7 @@ object IslandRuntime {
     fun reconcileTimerAlarms() = TimerSource.reconcileAlarms()
 
     fun onTimerAlarm(context: Context, timerId: String) {
+        IslandLog.log("timer", "alarm fired for timer:$timerId")
         TimerSource.onAlarm(context, timerId)
         // An exact alarm is one of the few moments Android lets a background app start a
         // foreground service, so use it to bring the keep-alive service back if it was lost.
@@ -242,6 +267,7 @@ object IslandRuntime {
     fun noteTouch(down: Boolean) {
         if (touching == down) return
         touching = down
+        IslandLog.log("gesture", if (down) "finger down, timers held" else "finger up")
         if (down) {
             handler.removeCallbacks(autoCollapse)
             handler.removeCallbacks(expireAlert)
@@ -277,6 +303,11 @@ object IslandRuntime {
                     (alert.durationMillis * settings.popUpSeconds * 1_000L / POP_UP_BASELINE_MS).coerceAtLeast(1_500L)
                 }
                 alertDeadline = if (stay > 0L) now + stay else Long.MAX_VALUE
+                IslandLog.log(
+                    "alert",
+                    "showing ${IslandLog.ref(alert.id)} arrived=$arrived opened=$opened " +
+                        "stays=${if (stay > 0L) "${stay}ms" else "until closed"} touching=$touching",
+                )
                 scheduleAlertExpiry()
                 if (arrived) announce(alert)
             }
@@ -286,6 +317,15 @@ object IslandRuntime {
         val expanded = snapshot.expandedSourceId.takeIf { alert == null }
         if (expanded != expandedId) {
             expandedId = expanded
+            IslandLog.log(
+                "timing",
+                if (expanded != null) {
+                    "auto collapse armed for ${IslandLog.ref(expanded)} in ${IslandSettingsStore.settings.autoCollapseSeconds}s" +
+                        (if (touching) ", held by a finger" else "")
+                } else {
+                    "auto collapse cancelled: no card on screen"
+                },
+            )
             if (expanded != null) scheduleAutoCollapse() else handler.removeCallbacks(autoCollapse)
         }
     }
@@ -297,7 +337,9 @@ object IslandRuntime {
      */
     private fun announce(alert: IslandAlert) {
         if (alert.haptic == IslandHaptic.NONE) return
-        if (IslandOverlay.wouldShow()) {
+        val visible = IslandOverlay.wouldShow()
+        IslandLog.log("alert", "announce ${IslandLog.ref(alert.id)} haptic=${alert.haptic} wouldShow=$visible")
+        if (visible) {
             haptic(alert.haptic)
         } else if (alert.id.startsWith(TIMER_FINISHED_PREFIX) &&
             guarded { TimerAlarmScheduler.completionNotificationSounds(appContext) } != true
@@ -312,6 +354,7 @@ object IslandRuntime {
         if (touching || alertDeadline == Long.MAX_VALUE) return
         val now = SystemClock.elapsedRealtime()
         alertDeadline = maxOf(alertDeadline, now + atLeast)
+        if (atLeast > 0L) IslandLog.log("alert", "expiry in ${alertDeadline - now}ms after the finger lifted")
         handler.postDelayed(expireAlert, alertDeadline - now)
     }
 
@@ -323,6 +366,7 @@ object IslandRuntime {
     }
 
     private fun onSettingsChanged(previous: IslandSettings, current: IslandSettings) {
+        IslandLog.log("settings", "changed: ${IslandLog.describeChange(previous, current)}")
         adapters.forEach { adapter -> guarded { adapter.onSettingsChanged(previous, current) } }
         if (previous.persistentService != current.persistentService || previous.enabled != current.enabled) {
             IslandKeepAliveService.sync(appContext)
@@ -387,6 +431,7 @@ object IslandRuntime {
         block()
     } catch (error: RuntimeException) {
         android.util.Log.w("Island", "Adapter call failed", error)
+        IslandLog.log("route", "adapter call failed: ${error.javaClass.simpleName}")
         null
     }
 }

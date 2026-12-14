@@ -551,6 +551,17 @@ class IslandSceneTest {
     }
 
     @Test
+    fun theOneButtonOfAStatusRidesInTheWingAndReportsItsAction() {
+        val snapshot = Cases.snapshot(IslandPresentation.EXPANDED, listOf(Cases.torchWithActions))
+        start(snapshot)
+        val layout = IslandLayouts.target(snapshot, display, settings)
+        assertTrue("a status with one button stays one row tall", layout.body.isEmpty)
+        compose.onNodeWithContentDescription("Turn off").performTouchInput { click() }
+        rest(100L)
+        assertEquals(listOf("action:case:0:off"), actions.events)
+    }
+
+    @Test
     fun buttonsReportTheirActionAndNeverATap() {
         start(IslandSamples.snapshot(SampleState.EXPANDED_MEDIA))
         compose.onNodeWithContentDescription("Pause").performTouchInput { click() }

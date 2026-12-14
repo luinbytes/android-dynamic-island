@@ -48,6 +48,7 @@ object IslandLayouts {
             nowElapsedRealtime = nowElapsedRealtime,
             opened = snapshot.alertOpened,
             headerWidthDp = if (card) IslandGeometry.cardHeaderWidthDp(display, tuning, mode) else Float.MAX_VALUE,
+            headerValueWidthDp = if (card) IslandGeometry.cardHeaderValueWidthDp(display, tuning, mode) else Float.MAX_VALUE,
         )
         return IslandGeometry.layout(display, tuning, request)
     }

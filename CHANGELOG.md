@@ -41,6 +41,18 @@ What's new. The first part of each section is for everyone; "Technical notes" is
 - Less empty space. Cards are only as tall as what they hold, the row beside the camera carries the app's icon and name on one side and the key value on the other, and a pop up with one thing to say just widens the pill.
 - Live updates and progress notifications look like the ones in your notification shade: the app's icon, its short status or a running clock in the pill, and its staged progress bar in the card.
 - New "Balanced sides" setting, on by default: with a camera in the middle of the screen, the pill reaches equally far on both sides, so it no longer looks lopsided.
+- The row beside the camera is used properly now. Downloads show their percentage there, messages show how long ago they came, an incoming call says so, and an account name that does not fit before the camera moves to the far side of it and is no longer cut short.
+- On phones with a wide notch a card no longer loses the app's name. When there is no room beside the notch, the icon and name become the first line of the card.
+- On foldables and tablets a card slides over to keep the camera inside it, so it no longer opens beside the camera.
+- Pop ups are now exactly as wide as the cards they open into.
+- A status with a single button, such as the torch, stays one row tall with the button at its end.
+- Locked messages always say how many are new. Anything else that is locked shows a small lock.
+- A paused timer is grey in the pill and in its card, and a running one keeps its colour.
+- Stop and cancel buttons use the same button colour as their neighbours, with a red label.
+- The small circles for other activities are lighter, show a ring only when there is progress to show, and keep the "+N" count inside the circle.
+- Progress bars keep the same space underneath whatever they carry, and the start and end pictures of a route are drawn as small round badges on the bar.
+- A pop up whose text is cut short shows a small handle, as a hint that you can pull it open.
+- Cards with very round corners give their content a little more room at the sides.
 - New "Copy debug report" button on the Setup tab, for when something does not show. It never includes what a notification says.
 
 ### Technical notes
@@ -49,6 +61,9 @@ What's new. The first part of each section is for everyone; "Technical notes" is
 - `IslandStateEngine.setHeld` freezes the selection and the showing pop up under a finger; `openAlert` opens a pop up to `IslandAlert.detail`.
 - A tight overlay window grows to the drag's reach when the finger lands and shrinks on settle; the envelope widens its touchable region instead. See the "Dragging" section of `IslandWindow`.
 - `GeometryTuning.balancedSides` (setting `balanced_sides`) widens the shorter side of a compact row or wing around a centred sensor; content regions still hug the sensor. It gives way where the wider body would cost a bubble, and corner sensors ignore it.
+- `IslandCards.plan` takes `headerWidthDp` (from `IslandGeometry.cardHeaderWidthDp`) and adds a `CardRowKind.LABEL` row when the name does not fit beside the camera. `CardPlan` gained `chip`, `labelInBody`, `postedAtMillis` and `hasMore`; `IslandDetails` gained `postedAtMillis`; `IslandGlyph` gained `LOCK`.
+- `IslandSizing.ALERT_MAX_WIDTH_DP` now equals `CARD_MAX_WIDTH_DP`. A card slides towards a wrapped sensor on displays wider than a card. `IslandSizing.cardPadDp` gives 18 dp side padding when the card radius is above 32 dp.
+- The render gallery now renders every extra state on `foldableInner` and `dualHoles` too.
 - `core/IslandLog` is an in memory ring buffer of engine snapshot and overlay status changes behind the debug report.
 - New package layout: `core` (models, state engine, settings, interactor), `geometry` (pure layout from display and cutout facts), `sources` (timer, media, device, notification adapters), `overlay` (window hosts, keep alive and accessibility services) and `ui` (scene renderer and app screens).
 - `minSdk` lowered from 30 to 26. `targetSdk` and `compileSdk` stay at 36.

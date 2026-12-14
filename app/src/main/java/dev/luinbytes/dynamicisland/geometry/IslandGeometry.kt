@@ -401,18 +401,23 @@ object IslandGeometry {
         var centre = screenW / 2f
         var half = min(screenW - 2f * IslandSizing.CARD_MARGIN_DP * d, IslandSizing.CARD_MAX_WIDTH_DP * d) / 2f
         val top = rowTop
-        if (sensor != null) {
-            // On a display wider than a card, a camera away from the middle would be left
-            // outside. The card slides over until the camera is inside it, so the body never
-            // lets go of the camera it grew out of.
-            val cardMargin = IslandSizing.CARD_MARGIN_DP * d
-            val reachPad = IslandSizing.CARD_SENSOR_PAD_DP * d
+        val cardMargin = IslandSizing.CARD_MARGIN_DP * d
+        val reachPad = IslandSizing.CARD_SENSOR_PAD_DP * d
+        // On a display wider than a card, a camera away from the middle would be left outside.
+        // The card slides over until the camera is inside it, so the body never lets go of the
+        // camera it grew out of. A phone's card already spans the screen and stays centred, and
+        // so does a card under a camera wider than itself: both widen instead, below.
+        val roomToSlide = screenW - 2f * cardMargin > 2f * half + 0.5f
+        if (sensor != null && roomToSlide && sensor.width + 2f * reachPad <= 2f * half) {
             val over = sensor.right + reachPad - (centre + half)
             val under = centre - half - (sensor.left - reachPad)
             if (over > 0f) {
-                centre += min(over, max(0f, screenW - cardMargin - (centre + half)))
+                // Up to the usual margin, or as far as a camera inside that margin needs.
+                val limit = max(screenW - cardMargin, min(screenW, sensor.right))
+                centre += min(over, max(0f, limit - (centre + half)))
             } else if (under > 0f) {
-                centre -= min(under, max(0f, centre - half - cardMargin))
+                val limit = min(cardMargin, max(0f, sensor.left))
+                centre -= min(under, max(0f, centre - half - limit))
             }
         }
         // Centre placement stops the pill from wrapping a corner camera, but a card is wide
@@ -425,7 +430,7 @@ object IslandGeometry {
         val coversSensor = camera != null && camera.right > centre - half && camera.left < centre + half
         if (coversSensor) {
             val reach = max(centre - camera!!.left, camera.right - centre)
-            if (reach > half) {
+            if (reach > half + 0.5f) {
                 // A sensor straddling the card's edge would peek out from under it. Widen the
                 // card until the sensor is fully underneath, with a little black around it
                 // where the screen margin allows.
@@ -764,6 +769,12 @@ object IslandGeometry {
     fun cardHeaderWidthDp(display: DisplaySpec, tuning: GeometryTuning, mode: IslandPresentation): Float {
         val probe = layout(display, tuning, LayoutRequest(mode, bodyHeightDp = 1f))
         return probe.leading.width / display.density
+    }
+
+    /** The room the camera row of a card has for its live detail on this display, in dp. */
+    fun cardHeaderValueWidthDp(display: DisplaySpec, tuning: GeometryTuning, mode: IslandPresentation): Float {
+        val probe = layout(display, tuning, LayoutRequest(mode, bodyHeightDp = 1f))
+        return probe.trailing.width / display.density
     }
 
     private fun bubbles(display: DisplaySpec, cutout: CutoutInfo, pill: RectPx, count: Int): List<RectPx> {

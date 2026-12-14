@@ -395,6 +395,34 @@ class IslandGeometryPropertyTest {
     }
 
     @Test
+    fun aCardOnAWideDisplaySlidesOverToKeepTheCameraInside() {
+        val display = DevicePresets.foldableInner
+        val d = display.density
+        for (mode in listOf(IslandPresentation.EXPANDED, IslandPresentation.ALERT)) {
+            val layout = IslandGeometry.layout(display, GeometryTuning(), LayoutRequest(mode, bodyHeightDp = 80f))
+            val sensor = layout.sensor!!
+            assertTrue("$mode: the camera is outside the card", layout.pill.containsRect(sensor))
+            assertEquals("$mode", IslandSizing.CARD_MAX_WIDTH_DP * d, layout.pill.width, EPS)
+            assertEquals("$mode", sensor.right + IslandSizing.CARD_SENSOR_PAD_DP * d, layout.pill.right, EPS)
+            assertTrue("$mode: the header is not beside the camera", layout.leading.right <= sensor.left && layout.trailing.right <= sensor.left)
+            // The card grows out of the pill: it reaches towards the middle of the screen from it.
+            val pill = IslandGeometry.layout(display, GeometryTuning(), LayoutRequest(IslandPresentation.COMPACT)).pill
+            assertTrue("$mode", layout.pill.left <= pill.left && layout.pill.right >= pill.right - EPS)
+        }
+    }
+
+    @Test
+    fun aPopUpIsExactlyAsWideAsTheCardItOpensInto() {
+        for (display in GeometryFixtures.portraitPresets) {
+            val card = IslandGeometry.layout(display, GeometryTuning(), LayoutRequest(IslandPresentation.EXPANDED, bodyHeightDp = 80f))
+            val popUp = IslandGeometry.layout(display, GeometryTuning(), LayoutRequest(IslandPresentation.ALERT, bodyHeightDp = 40f))
+            assertEquals(display.name, card.pill.left, popUp.pill.left, EPS)
+            assertEquals(display.name, card.pill.right, popUp.pill.right, EPS)
+            assertEquals(display.name, card.body.width, popUp.body.width, EPS)
+        }
+    }
+
+    @Test
     fun cardsAreCentredWithTheBodyBelowTheSensor() {
         val cardRequests = GeometryFixtures.requests.filter { it.isCard() }
         forEachLayout(portrait + landscape, GeometryFixtures.allTunings, cardRequests) { display, tuning, request, layout, describe ->
@@ -403,12 +431,20 @@ class IslandGeometryPropertyTest {
             val body = layout.body
             val shifted = tuning.offsetXDp != 0 || tuning.offsetYDp != 0
 
-            expect(abs(pill.centerX - display.widthPx / 2f) <= EPS) { "card is not centred: ${describe()}" }
+            // Centred, except where the display is wider than a card and the card had to slide
+            // over to keep the camera inside it.
+            val wrapped = layout.sensor
+            val slid = wrapped != null && pill.left <= wrapped.left + EPS && pill.right >= wrapped.right - EPS && pill.width <= IslandSizing.CARD_MAX_WIDTH_DP * d + EPS &&
+                (wrapped.right > display.widthPx / 2f + pill.width / 2f - IslandSizing.CARD_SENSOR_PAD_DP * d - EPS ||
+                    wrapped.left < display.widthPx / 2f - pill.width / 2f + IslandSizing.CARD_SENSOR_PAD_DP * d + EPS)
+            expect(abs(pill.centerX - display.widthPx / 2f) <= EPS || slid) { "card is not centred: ${describe()}" }
+            expect(pill.left >= -EPS && pill.right <= display.widthPx + EPS) { "card off the screen: ${describe()}" }
             expect(!body.isEmpty && pill.containsRect(body)) { "card body outside the card: ${describe()}" }
             expect(abs(body.centerX - pill.centerX) <= EPS) { "card body is not centred: ${describe()}" }
             expect(abs(body.height - request.bodyHeightDp * d) <= EPS) { "card body has the wrong height: ${describe()}" }
             expect(body.width >= 240f * d - EPS) { "card body narrower than 240 dp: ${describe()}" }
-            expect(abs(body.left - pill.left - IslandSizing.CARD_PAD_DP * d) <= EPS) { "card side padding is not 14 dp: ${describe()}" }
+            // 14 dp, or 18 dp where the card's corners are round enough to crowd the content.
+            expect(abs(body.left - pill.left - IslandSizing.cardPadDp(display) * d) <= EPS) { "card side padding is off: ${describe()}" }
             // Height hugs content: exactly the padding the content asked for, and not a pixel more.
             expect(abs(pill.bottom - body.bottom - request.bottomPadDp * d) <= EPS) { "card bottom padding is off: ${describe()}" }
             expect(layout.bubbles.isEmpty()) { "card has bubbles: ${describe()}" }

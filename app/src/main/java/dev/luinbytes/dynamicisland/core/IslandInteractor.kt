@@ -32,6 +32,7 @@ object IslandInteractor {
     fun tap() {
         val snapshot = IslandStateEngine.snapshot
         IslandRuntime.noteInteraction()
+        note("tap", snapshot, "tapAction=${IslandSettingsStore.settings.tapAction}")
         when (snapshot.presentation) {
             IslandPresentation.ALERT, IslandPresentation.EXPANDED -> open()
             IslandPresentation.COMPACT, IslandPresentation.MULTIPLE -> {
@@ -46,7 +47,10 @@ object IslandInteractor {
     }
 
     /** Touch and hold expands a pill or a pop up, whatever a tap is set to do. */
-    fun longPress() = pullOpen()
+    fun longPress() {
+        note("long press", IslandStateEngine.snapshot)
+        pullOpen()
+    }
 
     /**
      * Opens the app behind whatever is showing. A tap on a card or a pop up does this, and so
@@ -54,7 +58,12 @@ object IslandInteractor {
      * nothing to open.
      */
     fun open(): Boolean {
-        val snapshot = IslandStateEngine.snapshot
+        val opened = openNow(IslandStateEngine.snapshot)
+        IslandLog.log("gesture", "open app result=$opened")
+        return opened
+    }
+
+    private fun openNow(snapshot: IslandSnapshot): Boolean {
         IslandRuntime.noteInteraction()
         return when (snapshot.presentation) {
             IslandPresentation.ALERT -> {
@@ -80,12 +89,15 @@ object IslandInteractor {
     /** A tap on a detached bubble brings that activity into the pill. */
     fun tapBubble(sourceId: String) {
         IslandRuntime.noteInteraction()
-        if (IslandStateEngine.select(sourceId)) feedback()
+        val selected = IslandStateEngine.select(sourceId)
+        IslandLog.log("gesture", "bubble tap ${IslandLog.ref(sourceId)} selected=$selected")
+        if (selected) feedback()
     }
 
     fun swipe(direction: IslandSwipe) {
         val snapshot = IslandStateEngine.snapshot
         IslandRuntime.noteInteraction()
+        note("swipe $direction", snapshot)
         when (snapshot.presentation) {
             IslandPresentation.ALERT -> when (direction) {
                 IslandSwipe.DOWN -> pullOpen()
@@ -124,6 +136,7 @@ object IslandInteractor {
      * tick is felt here, at that point, and not a second time when the gesture then lands.
      */
     fun dragTick() {
+        IslandLog.log("gesture", "drag passed the point where letting go commits")
         IslandRuntime.haptic(IslandHaptic.LIGHT)
         ticked = true
     }
@@ -135,8 +148,11 @@ object IslandInteractor {
      */
     fun outsideTouch() {
         // A second finger elsewhere must not close what the first one is holding.
-        if (IslandRuntime.touching) return
-        closeOpened()
+        if (IslandRuntime.touching) {
+            IslandLog.log("gesture", "outside touch ignored: a finger is on the Island")
+            return
+        }
+        closeOpened("outside touch")
     }
 
     /**
@@ -144,10 +160,12 @@ object IslandInteractor {
      * window has to be a little larger than what it shows, and to the user that margin is outside.
      * The host has already reported this finger with [touch], so being held does not stop it.
      */
-    fun touchBeside() = closeOpened()
+    fun touchBeside() = closeOpened("touch beside the body")
 
-    private fun closeOpened() {
+    private fun closeOpened(why: String) {
         val snapshot = IslandStateEngine.snapshot
+        // A touch anywhere else on the screen arrives here too, so only one that closes something is a line.
+        if (snapshot.expandedSourceId != null || snapshot.alertOpened) note(why, snapshot, "closing")
         IslandStateEngine.collapse()
         if (snapshot.alertOpened) snapshot.alert?.let { IslandStateEngine.dismissAlert(it.id) }
     }
@@ -155,13 +173,16 @@ object IslandInteractor {
     fun action(sourceId: String, actionId: String): Boolean {
         IslandRuntime.noteInteraction()
         val performed = IslandRuntime.performAction(sourceId, actionId)
+        IslandLog.log("gesture", "button $actionId on ${IslandLog.ref(sourceId)} performed=$performed")
         IslandRuntime.haptic(if (performed) IslandHaptic.CONFIRM else IslandHaptic.NONE)
         return performed
     }
 
     fun seek(sourceId: String, positionMs: Long): Boolean {
         IslandRuntime.noteInteraction()
-        return IslandRuntime.seek(sourceId, positionMs)
+        val sought = IslandRuntime.seek(sourceId, positionMs)
+        IslandLog.log("gesture", "seek ${IslandLog.ref(sourceId)} to ${positionMs}ms done=$sought")
+        return sought
     }
 
     /** Opens the pill or the pop up that is showing to its fuller form. */
@@ -169,13 +190,22 @@ object IslandInteractor {
         val snapshot = IslandStateEngine.snapshot
         IslandRuntime.noteInteraction()
         // The renderer was shown this outcome; anything it was not shown must not happen.
-        val goal = snapshot.pulledOpen(IslandRuntime.deviceLocked) ?: return
+        val goal = snapshot.pulledOpen(IslandRuntime.deviceLocked)
+        if (goal == null) {
+            IslandLog.log("gesture", "pull open: nothing to open from ${snapshot.presentation} locked=${IslandRuntime.deviceLocked}")
+            return
+        }
         val alert = snapshot.alert
         val opened = when {
             alert == null -> goal.expandedSourceId?.let { IslandStateEngine.setExpanded(it, true) } == true
             goal.alert != null -> IslandStateEngine.openAlert(alert.id)
             else -> goal.expandedSourceId?.let(::expandFromPopUp) == true
         }
+        IslandLog.log(
+            "gesture",
+            "pull open to ${goal.presentation} expanded=${IslandLog.ref(goal.expandedSourceId)} " +
+                "alert=${IslandLog.ref(goal.alert?.id)} done=$opened",
+        )
         if (opened) feedback()
     }
 
@@ -190,13 +220,26 @@ object IslandInteractor {
 
     /** A tap or pull down on the camera area, while everything is hidden, brings it all back. */
     private fun restoreHidden(snapshot: IslandSnapshot) {
-        if (!snapshot.idleBecauseHidden) return
+        if (!snapshot.idleBecauseHidden) {
+            IslandLog.log("gesture", "restore: nothing is hidden")
+            return
+        }
         if (IslandStateEngine.restoreHidden()) feedback()
     }
 
     private fun hideSelected(snapshot: IslandSnapshot) {
         val id = snapshot.selectedId ?: return
         if (IslandStateEngine.setHidden(id, true)) feedback()
+    }
+
+    /** What the gesture found when it arrived: IDs and state only. */
+    private fun note(what: String, snapshot: IslandSnapshot, extra: String = "") {
+        IslandLog.log(
+            "gesture",
+            "$what on ${snapshot.presentation} selected=${IslandLog.ref(snapshot.selectedId)} " +
+                "alert=${IslandLog.ref(snapshot.alert?.id)} visible=${snapshot.visibleIds.size} " +
+                "hidden=${snapshot.hiddenIds.size} $extra".trimEnd(),
+        )
     }
 
     /** The light tick for a gesture that did something, unless [dragTick] already played it. */

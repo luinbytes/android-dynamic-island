@@ -167,6 +167,8 @@ object IslandCards {
      * [OPENED_TEXT_LINES] lines
      * @param headerWidthDp the room the camera row has for the app's icon and name. A name that
      * does not fit there leads the body instead. See [IslandGeometry.cardHeaderWidthDp].
+     * @param headerValueWidthDp the room the camera row has for the live detail. See
+     * [IslandGeometry.cardHeaderValueWidthDp].
      */
     fun plan(
         content: IslandContent,
@@ -176,6 +178,7 @@ object IslandCards {
         redacted: Boolean = false,
         opened: Boolean = false,
         headerWidthDp: Float = Float.MAX_VALUE,
+        headerValueWidthDp: Float = Float.MAX_VALUE,
     ): CardPlan {
         val icon = headerIcon(content)
         if (redacted) {
@@ -230,9 +233,11 @@ object IslandCards {
 
         // A one word status under a title that already sits in the header belongs up there too.
         val plain = template == IslandTemplate.STATUS || template == IslandTemplate.MESSAGE || template == IslandTemplate.PROGRESS
-        val short = (plain && title == null) || template == IslandTemplate.CALL
-        if (short && value == IslandAccessory.None && text != null && longText == null &&
-            '\n' !in text && IslandSizing.textWidthDp(text, IslandSizing.COMPACT_SP, scale, medium = true) <= MAX_STATUS_VALUE_DP
+        // So does the state of a call, where the camera leaves room for it: the caller is the card.
+        val call = template == IslandTemplate.CALL
+        val statusWidth = text?.let { IslandSizing.textWidthDp(it, IslandSizing.COMPACT_SP, scale, medium = true) } ?: 0f
+        if (((plain && title == null) || (call && statusWidth <= headerValueWidthDp)) &&
+            value == IslandAccessory.None && text != null && longText == null && '\n' !in text && statusWidth <= MAX_STATUS_VALUE_DP
         ) {
             value = IslandAccessory.Label(text)
             text = null

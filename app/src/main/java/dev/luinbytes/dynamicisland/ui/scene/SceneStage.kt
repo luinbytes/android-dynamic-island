@@ -62,6 +62,7 @@ private fun planFor(
     opened,
     // A wing has no body for a name to move into, so its own leading side never counts.
     headerWidthDp = if (layout.body.isEmpty) Float.MAX_VALUE else layout.leading.width / layout.density,
+    headerValueWidthDp = if (layout.body.isEmpty) Float.MAX_VALUE else layout.trailing.width / layout.density,
 )
 
 internal fun resolveStage(snapshot: IslandSnapshot, target: IslandLayout, locked: Boolean): Stage? {
