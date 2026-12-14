@@ -75,6 +75,8 @@ private object LiveActions : IslandSceneActions {
     override fun onSeek(sourceId: String, positionMs: Long) {
         IslandInteractor.seek(sourceId, positionMs)
     }
+
+    override fun onInteraction(touching: Boolean) = IslandInteractor.touch(touching)
 }
 
 /** Sample previews must never reach the engine: their IDs belong to nothing. */

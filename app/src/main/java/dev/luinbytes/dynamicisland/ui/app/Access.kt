@@ -21,7 +21,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import dev.luinbytes.dynamicisland.IslandNotificationListener
 import dev.luinbytes.dynamicisland.core.IslandLayer
+import dev.luinbytes.dynamicisland.core.IslandSettingsStore
 import dev.luinbytes.dynamicisland.overlay.IslandAccessibilityService
+import dev.luinbytes.dynamicisland.overlay.OverlayPermission
 import dev.luinbytes.dynamicisland.sources.TimerSource
 
 /** What Android currently lets Island do. Re-read every time the app comes forward. */
@@ -98,7 +100,7 @@ object AppAccess {
     private fun read(context: Context): Access {
         val notifications = context.getSystemService(NotificationManager::class.java)
         return Access(
-            overlay = guarded(false) { Settings.canDrawOverlays(context) },
+            overlay = OverlayPermission.isGranted(context),
             accessibility = guarded(false) { accessibilityEnabled(context) },
             listener = guarded(false) { listenerEnabled(context, notifications) },
             notifications = guarded(false) { notifications?.areNotificationsEnabled() == true },
@@ -200,6 +202,19 @@ class AccessActions(
         val needsRuntimeGrant = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         if (needsRuntimeGrant) requestNotificationPermission() else openAppNotifications()
+    }
+
+    /**
+     * Turns the keep-alive service on or off. Its whole point is a notification the user can see,
+     * and from Android 13 that needs a permission nothing else may have asked for yet.
+     */
+    fun setKeepRunning(enabled: Boolean) {
+        IslandSettingsStore.update { it.copy(persistentService = enabled) }
+        if (!enabled || AppAccess.state.notifications) return
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
+        val needsRuntimeGrant =
+            context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        if (needsRuntimeGrant) requestNotificationPermission()
     }
 
     /** The runtime prompt answered. When Android no longer shows it, the app's own settings are the way in. */

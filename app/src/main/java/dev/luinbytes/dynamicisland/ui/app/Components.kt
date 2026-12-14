@@ -331,12 +331,14 @@ fun TuneRow(
     valueText: String,
     onChange: (Float) -> Unit,
     modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    note: String? = null,
 ) {
     fun snapped(raw: Float): Float = ((raw / step).roundToInt() * step).coerceIn(range.start, range.endInclusive)
     Column(modifier.fillMaxWidth().padding(top = 10.dp)) {
         Row(Modifier.fillMaxWidth().gutter().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(title, style = Type.Row, color = Ink.Text, modifier = Modifier.weight(1f))
-            if (snapped(value) != snapped(default)) {
+            Text(title, style = Type.Row, color = if (enabled) Ink.Text else Ink.Muted, modifier = Modifier.weight(1f))
+            if (enabled && snapped(value) != snapped(default)) {
                 ActionButton("Reset", onClick = { onChange(default) }, kind = ButtonKind.QUIET)
             }
             Text(
@@ -348,11 +350,12 @@ fun TuneRow(
             )
         }
         Row(Modifier.fillMaxWidth().padding(horizontal = Gutter - 12.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconAction(R.drawable.ic_remove, "Decrease $title", onClick = { onChange(snapped(value - step)) }, enabled = value > range.start)
+            IconAction(R.drawable.ic_remove, "Decrease $title", onClick = { onChange(snapped(value - step)) }, enabled = enabled && value > range.start)
             Slider(
                 value = value.coerceIn(range.start, range.endInclusive),
                 onValueChange = { onChange(snapped(it)) },
                 valueRange = range,
+                enabled = enabled,
                 modifier = Modifier.weight(1f).semantics {
                     contentDescription = title
                     stateDescription = valueText
@@ -363,7 +366,10 @@ fun TuneRow(
                     inactiveTrackColor = Ink.Line,
                 ),
             )
-            IconAction(R.drawable.ic_add, "Increase $title", onClick = { onChange(snapped(value + step)) }, enabled = value < range.endInclusive)
+            IconAction(R.drawable.ic_add, "Increase $title", onClick = { onChange(snapped(value + step)) }, enabled = enabled && value < range.endInclusive)
+        }
+        if (note != null) {
+            Text(note, style = Type.Small, color = Ink.Muted, modifier = Modifier.gutter().padding(bottom = 4.dp))
         }
     }
 }

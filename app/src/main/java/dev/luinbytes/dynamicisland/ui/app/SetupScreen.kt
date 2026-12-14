@@ -23,6 +23,7 @@ import dev.luinbytes.dynamicisland.core.IslandLayer
 import dev.luinbytes.dynamicisland.core.IslandSettingsStore
 import dev.luinbytes.dynamicisland.core.IslandStateEngine
 import dev.luinbytes.dynamicisland.geometry.IslandGeometry
+import dev.luinbytes.dynamicisland.overlay.IslandKeepAliveService
 import dev.luinbytes.dynamicisland.overlay.IslandOverlay
 import dev.luinbytes.dynamicisland.sources.TimerSource
 
@@ -44,6 +45,7 @@ fun SetupScreen() {
     val alarmState = TimerSource.alarmState
     val listenerConnected = IslandRuntime.listenerConnected
     val timerAlertsOn = access.notifications && alarmState?.alertsEnabled == true
+    val keepAliveRunning = IslandKeepAliveService.running
     val version = remember { versionName(context) }
 
     // Adapter diagnostics are plain values, so re-read them whenever something they report on moves.
@@ -51,7 +53,8 @@ fun SetupScreen() {
     val adapterLines = remember(AppAccess.generation, snapshotVersion, listenerConnected, alarmState, settings) {
         IslandRuntime.diagnostics()
     }
-    val cutout = remember(display, settings.placement) { IslandGeometry.classify(display, settings.placement) }
+    // The display itself, whatever the placement: a corner camera is still there under Centre.
+    val cutout = remember(display) { IslandGeometry.classify(display) }
 
     ScreenList {
         item(key = "title") { ScreenTitle("Setup", subtitle = "What Android needs to allow, and how Island is doing.") }
@@ -132,8 +135,30 @@ fun SetupScreen() {
             SwitchRow(
                 "Keep running in the background",
                 settings.persistentService,
-                { on -> IslandSettingsStore.update { it.copy(persistentService = on) } },
-                description = "Shows a small permanent notification so battery savers leave Island alone.",
+                actions::setKeepRunning,
+                description = "Shows a small permanent notification so battery savers leave Island alone. " +
+                    "If Island still stops, choose not to optimise it under Battery optimisation above.",
+                footer = when {
+                    !settings.persistentService -> null
+                    !access.notifications -> {
+                        {
+                            InlineNote(
+                                "Android is not allowing notifications from Island, so this notification is hidden. " +
+                                    "Island still keeps running.",
+                                onClick = actions::openAppNotifications,
+                            )
+                        }
+                    }
+                    settings.enabled && !keepAliveRunning -> {
+                        {
+                            InlineNote(
+                                "Android has not let this start yet. Open Island again, or choose not to optimise it " +
+                                    "under Battery optimisation above.",
+                            )
+                        }
+                    }
+                    else -> null
+                },
             )
         }
 
@@ -143,6 +168,15 @@ fun SetupScreen() {
             if (overlayStatus.geometry.isNotBlank()) DiagnosticRow(DiagnosticLine("Position", overlayStatus.geometry))
             DiagnosticRow(DiagnosticLine("Drawn with", layerName(settings.layer), access.layerGranted(settings.layer)))
             DiagnosticRow(DiagnosticLine("Camera cutout", describeCutout(cutout)))
+            if (settings.enabled && settings.persistentService) {
+                DiagnosticRow(
+                    DiagnosticLine(
+                        "Background",
+                        if (keepAliveRunning) "Kept running" else "Android has not let it start yet",
+                        keepAliveRunning,
+                    ),
+                )
+            }
             DiagnosticRow(
                 DiagnosticLine(
                     "Screen",
