@@ -118,7 +118,7 @@ internal fun WingContent(stage: Stage, origin: Offset, onAction: (String) -> Uni
                 IslandIconView(plan.icon, accent, IslandSizing.ICON_DP.dp)
                 if (plan.label.isNotBlank()) {
                     Spacer(Modifier.width(IslandSizing.WING_ICON_GAP_DP.dp))
-                    FadingText(plan.label, SceneType.Compact, Modifier.weight(1f, fill = false))
+                    FadingText(plan.label, SceneType.Compact, Modifier.weight(1f, fill = false), words = true)
                 }
             }
         }
@@ -126,8 +126,7 @@ internal fun WingContent(stage: Stage, origin: Offset, onAction: (String) -> Uni
         if (chip != null && !layout.trailing.isEmpty) {
             // The button takes the whole height of its row for the finger, not just the content
             // band, and a little more where the row is shorter than a finger needs.
-            val reach = min(4f * layout.density, (layout.pill.bottom - layout.trailing.bottom).coerceAtLeast(0f))
-            val row = layout.trailing.height + 2f * reach
+            val row = IslandCards.chipRowPx(layout)
             val touch = max(row, IslandCards.CHIP_TOUCH_DP * layout.density)
             val slot = layout.trailing.let { RectPx(it.left, it.centerY - touch / 2f, it.right, it.centerY + touch / 2f) }
             FitBox(Modifier.placeAt(slot, origin), hug(layout.trailing, layout, leading = false)) {
@@ -260,7 +259,8 @@ private fun Bubble(data: BubbleData?, origin: Offset, pillCenterX: Float, onTap:
         // A ring only where there is an amount to show. Music gets the glyph and the hairline.
         val progress = shown.content.progress
         val badge = bubbleBadge(shown.badge, sizeDp.value)
-        if (progress is IslandProgress.Fraction || progress is IslandProgress.Timed) {
+        if (bubbleHasRing(progress, badge)) {
+            progress!!
             val track = SceneColors.Ink.copy(alpha = 0.12f)
             if (badge == BubbleBadge.CORNER) {
                 // The ring opens where the badge sits, so the badge never hides how far it has got.
@@ -300,6 +300,13 @@ internal fun bubbleBadge(count: Int, sizeDp: Float): BubbleBadge = when {
     sizeDp < BUBBLE_BADGE_MIN_DP -> BubbleBadge.CONTENT
     else -> BubbleBadge.CORNER
 }
+
+/**
+ * Whether a bubble draws a progress ring. One that shows a count never does: a ring around a
+ * number reads as the progress of the number.
+ */
+internal fun bubbleHasRing(progress: IslandProgress?, badge: BubbleBadge): Boolean =
+    badge != BubbleBadge.CONTENT && (progress is IslandProgress.Fraction || progress is IslandProgress.Timed)
 
 /** The part of a bubble's ring that is left open for the badge in its bottom corner, in degrees. */
 private const val BadgeGap = 104f

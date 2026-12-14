@@ -7,6 +7,7 @@ import dev.luinbytes.dynamicisland.core.forDisplay
 import dev.luinbytes.dynamicisland.geometry.CardPlan
 import dev.luinbytes.dynamicisland.geometry.IslandCards
 import dev.luinbytes.dynamicisland.geometry.IslandLayout
+import dev.luinbytes.dynamicisland.geometry.PlatformTextWidth
 
 internal enum class StageFamily { COMPACT, EXPANDED, ALERT }
 
@@ -63,6 +64,8 @@ private fun planFor(
     // A wing has no body for a name to move into, so its own leading side never counts.
     headerWidthDp = if (layout.body.isEmpty) Float.MAX_VALUE else layout.leading.width / layout.density,
     headerValueWidthDp = if (layout.body.isEmpty) Float.MAX_VALUE else layout.trailing.width / layout.density,
+    // The same measure the layout was sized with, see IslandLayouts.target.
+    measure = PlatformTextWidth.at(layout.density),
 )
 
 internal fun resolveStage(snapshot: IslandSnapshot, target: IslandLayout, locked: Boolean): Stage? {

@@ -214,8 +214,9 @@ internal fun RoundActionButton(
 
 /**
  * A row of equal width tonal buttons in the order the app gave them: 36 dp tall to the eye,
- * 48 dp tall to the finger. A button on its own hugs its label at the trailing end, and is
- * tonal: the filled style is for the one affirmative button among several.
+ * 48 dp tall to the finger. A button on its own hugs its label and starts at the left edge the
+ * text above it starts at. It is tonal: the filled style is for the one affirmative button
+ * among several.
  */
 @Composable
 internal fun PillButtonRow(
@@ -226,7 +227,7 @@ internal fun PillButtonRow(
 ) {
     Row(
         modifier = modifier.fillMaxWidth().height(TouchTarget),
-        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.Start),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         val shown = actions.take(3)
@@ -236,7 +237,8 @@ internal fun PillButtonRow(
 
 /**
  * The one button of a status, at the end of a wing. To the eye it is a pill as tall as the [row]
- * allows, up to [IslandCards.CHIP_DP]. To the finger it is [touch] tall: the whole row, and at
+ * allows with [IslandCards.CHIP_CLEAR_DP] of black above and below it, up to [IslandCards.CHIP_DP].
+ * To the finger it is [touch] tall: the whole row, and at
  * least [IslandCards.CHIP_TOUCH_DP] even where the row itself is shorter.
  */
 @Composable
@@ -259,7 +261,7 @@ internal fun WingChip(action: IslandAction, row: Dp, touch: Dp, onClick: () -> U
     ) {
         Row(
             modifier = Modifier
-                .height(chipHeightDp(row.value).dp)
+                .height(IslandCards.chipHeightDp(row.value).dp)
                 .background(fill, CircleShape)
                 .padding(horizontal = IslandCards.CHIP_PAD_DP.dp),
             horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -270,9 +272,6 @@ internal fun WingChip(action: IslandAction, row: Dp, touch: Dp, onClick: () -> U
         }
     }
 }
-
-/** How tall the button of a wing is to the eye in a row [rowDp] tall: a hair of black above and below it. */
-internal fun chipHeightDp(rowDp: Float): Float = min(IslandCards.CHIP_DP, rowDp - 2f)
 
 @Composable
 private fun RowScope.PillButton(action: IslandAction, accent: Color, alone: Boolean, onClick: () -> Unit) {
@@ -293,10 +292,10 @@ private fun RowScope.PillButton(action: IslandAction, accent: Color, alone: Bool
         contentAlignment = Alignment.Center,
     ) {
         Row(
-            modifier = (if (alone) Modifier.widthIn(min = 96.dp) else Modifier.fillMaxWidth())
+            modifier = (if (alone) Modifier.widthIn(min = IslandCards.LONE_BUTTON_MIN_DP.dp) else Modifier.fillMaxWidth())
                 .requiredHeight(PillButtonHeight)
                 .background(fill, CircleShape)
-                .padding(horizontal = if (alone) 24.dp else 12.dp),
+                .padding(horizontal = if (alone) IslandCards.LONE_BUTTON_PAD_DP.dp else 12.dp),
             horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
             verticalAlignment = Alignment.CenterVertically,
         ) {

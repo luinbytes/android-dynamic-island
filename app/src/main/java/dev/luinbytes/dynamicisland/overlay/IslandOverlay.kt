@@ -49,11 +49,13 @@ data class OverlayStatus(
  * and makes the windows match. Nothing else adds, moves or removes a window, so the order in
  * which events arrive does not matter.
  *
- * There are at most two windows, always on the same host (the app's own window manager for
- * "display over other apps", or the accessibility service's for the system layer):
+ * There are at most two windows. The Island window is on the chosen host (the app's own window
+ * manager for "display over other apps", or the accessibility service's for the system layer):
  * - the Island window ([IslandWindow]), present only while something is drawn;
  * - the probe ([ProbeWindow]), a 1 x 1 px invisible, untouchable window that reports whether
- *   the status bar is hidden, since the Island window is gone exactly when that matters.
+ *   the status bar is hidden, since the Island window is gone exactly when that matters. It is
+ *   on "display over other apps" whenever the app may draw there, also while the Island is on
+ *   the system layer, because only a window under the status bar is told about it.
  *
  * | Event | What the next pass does |
  * |---|---|
@@ -95,6 +97,9 @@ object IslandOverlay {
     private var accessibilityHost: WindowHost? = null
     private var window: IslandWindow? = null
     private var probe: ProbeWindow? = null
+
+    /** The overlay host, once it has refused the probe while the Island was on another layer. */
+    private var probeRefusedBy: WindowHost? = null
 
     // What the debug log last said, and what the last pass worked from. See [outcome] and [debugLines].
     private var hostLogged = false
@@ -153,7 +158,9 @@ object IslandOverlay {
                     override fun onDisplayAdded(displayId: Int) = Unit
                     override fun onDisplayRemoved(displayId: Int) = Unit
                     override fun onDisplayChanged(displayId: Int) {
-                        if (displayId == Display.DEFAULT_DISPLAY) sync()
+                        if (displayId != Display.DEFAULT_DISPLAY) return
+                        probe?.recheck("display")
+                        sync()
                     }
                 },
                 handler,
@@ -163,7 +170,10 @@ object IslandOverlay {
         }
 
         app.registerComponentCallbacks(object : ComponentCallbacks {
-            override fun onConfigurationChanged(newConfig: Configuration) = sync()
+            override fun onConfigurationChanged(newConfig: Configuration) {
+                probe?.recheck("configuration")
+                sync()
+            }
 
             @Deprecated("Deprecated in Java")
             override fun onLowMemory() = Unit
@@ -305,13 +315,22 @@ object IslandOverlay {
             IslandLog.log("overlay", "window is on the old host, removing it first")
             removeWindow()
         }
-        if (probe != null && probe?.host !== host) removeProbe()
+        // The probe has its own host: under the status bar whenever the app may draw there.
+        val probeHost = host?.let { probeHost(context, it) }
+        if (probe != null && probe?.host !== probeHost) removeProbe()
 
         val active = settings.enabled && host != null && screenOn
-        if (active && host != null && needsProbe(settings)) {
+        if (active && probeHost != null && needsProbe(settings)) {
             if (probe == null) {
-                val created = ProbeWindow(host, ::sync)
-                if (created.add()) probe = created
+                val created = ProbeWindow(probeHost, ::sync)
+                if (created.add()) {
+                    probe = created
+                } else if (probeHost !== host) {
+                    // The overlay layer would not take it: the Island's own layer from now on.
+                    probeRefusedBy = probeHost
+                    val own = ProbeWindow(host, ::sync)
+                    if (own.add()) probe = own
+                }
             }
         } else {
             removeProbe()
@@ -511,6 +530,14 @@ object IslandOverlay {
     /** API 28 has no other way to read the cutout than through a window at the display origin. */
     private fun needsProbe(settings: IslandSettings): Boolean =
         settings.hideInFullscreen || Build.VERSION.SDK_INT == Build.VERSION_CODES.P
+
+    /** Where the probe goes while the Island is on [island]: see [ProbeRule.probeLayer]. */
+    private fun probeHost(context: Context, island: WindowHost): WindowHost {
+        if (island.layer == IslandLayer.OVERLAY) return island
+        val layer = ProbeRule.probeLayer(island.layer, OverlayPermission.isGranted(context))
+        val overlay = if (layer == IslandLayer.OVERLAY) overlayHost(context) else null
+        return if (overlay == null || overlay === probeRefusedBy) island else overlay
+    }
 
     private fun overlayHost(context: Context): WindowHost? {
         overlayHost?.let { return it }

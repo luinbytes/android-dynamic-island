@@ -217,20 +217,25 @@ internal fun measureAtWords(measurer: TextMeasurer, text: String, style: TextSty
 }
 
 /** A cut this far back would throw away too much of the line for the sake of a whole word. */
-private const val MIN_LINE_KEPT = 0.6f
+private const val MIN_LINE_KEPT = 0.5f
+
+/** Where a line may be cut: at a space, and after the hyphen or the slash that joins two words. */
+private fun joinsWords(char: Char): Boolean = char.isWhitespace() || char in "-\u2010\u2013\u2014/"
 
 /**
- * [text] cut at the last space before [cut], with an ellipsis, where [cut] is the place a line
- * that starts at [lineStart] ran out of room. Null when the cut already falls between two words,
- * or when the line is one long word and has no better place to cut.
+ * [text] cut at the last space or hyphen before [cut], with an ellipsis, where [cut] is the
+ * place a line that starts at [lineStart] ran out of room: "Alexandria Montgomery…" and never
+ * "Alexandria Montgomery-Whit…". Null when the cut already falls between two words, or when
+ * the line is one long word and has no better place to cut.
  */
 internal fun trimToWord(text: String, lineStart: Int, cut: Int): String? {
     if (cut <= lineStart || cut >= text.length) return null
     if (text[cut].isWhitespace() || text[cut - 1].isWhitespace()) return null
+    // A cut right after a hyphen gives the hyphen up: "Montgomery\u2026" and not "Montgomery-\u2026".
     var space = cut - 1
-    while (space > lineStart && !text[space].isWhitespace()) space--
+    while (space > lineStart && !joinsWords(text[space])) space--
     if (space <= lineStart || space - lineStart < (cut - lineStart) * MIN_LINE_KEPT) return null
-    val kept = text.substring(0, space).trimEnd { it.isWhitespace() || it in ",;:.\u2013\u2014-" }
+    val kept = text.substring(0, space).trimEnd { it.isWhitespace() || it in ",;:.\u2010\u2013\u2014-/" }
     if (kept.length <= lineStart) return null
     return "$kept\u2026"
 }

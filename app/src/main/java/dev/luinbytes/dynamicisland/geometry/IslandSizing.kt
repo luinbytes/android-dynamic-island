@@ -37,8 +37,11 @@ object IslandSizing {
     const val CARD_RADIUS_DP = MAX_CARD_RADIUS_DP
     const val MIN_CARD_RADIUS_DP = 24f
 
-    /** A card's corners never take more than this share of its height. Only a pill is a stadium. */
-    const val CARD_RADIUS_HEIGHT_SHARE = 0.4f
+    /**
+     * A card's corners never take more than this share of its height, so a third of each end
+     * stays straight and a two row pop up reads as a small card. Only a pill is a stadium.
+     */
+    const val CARD_RADIUS_HEIGHT_SHARE = 0.34f
 
     /** The least black either side of the card content. */
     const val CARD_PAD_DP = 16f
@@ -57,6 +60,12 @@ object IslandSizing {
 
     /** Black under the last thing drawn in a card: the side padding less 2 dp, which reads as the same. */
     const val CARD_BOTTOM_PAD_DP = CARD_PAD_DP - 2f
+
+    /**
+     * Black above the header of a card on a display with no camera in the row. Nothing sets the
+     * header's line there, so the top follows the same rhythm as the bottom.
+     */
+    const val CARD_TOP_PAD_DP = CARD_BOTTOM_PAD_DP
 
     /** The least black between the sensor and the card content under it. */
     const val BODY_DROP_DP = 2f
@@ -230,7 +239,9 @@ object IslandSizing {
             bubbleCount = bubbleCount.coerceIn(0, 2),
         )
         IslandPresentation.EXPANDED, IslandPresentation.ALERT -> {
-            val plan = content?.let { IslandCards.plan(it, mode, bodyWidthDp, fontScale, redacted, opened, headerWidthDp, headerValueWidthDp) }
+            val plan = content?.let {
+                IslandCards.plan(it, mode, bodyWidthDp, fontScale, redacted, opened, headerWidthDp, headerValueWidthDp, measure)
+            }
             when {
                 plan == null -> LayoutRequest(mode)
                 // Nothing to put under the camera row: the pill just widens.
@@ -238,6 +249,8 @@ object IslandSizing {
                     mode = mode,
                     leadingDp = wingLeadingDp(plan.label, fontScale),
                     trailingDp = wingTrailingDp(plan, fontScale, nowElapsedRealtime),
+                    // A button needs black above and below it; a row too short for that grows.
+                    minRowDp = if (plan.chip != null) IslandCards.CHIP_ROW_DP else 0f,
                 )
                 else -> {
                     // A pop up is a glance: only as wide as its longest line. Pulled open it is a card.

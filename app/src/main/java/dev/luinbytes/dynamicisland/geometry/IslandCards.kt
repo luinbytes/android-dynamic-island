@@ -82,6 +82,11 @@ data class CardPlan(
     val labelInBody: Boolean = false,
     /** When a message arrived, as wall clock time, for a card with no other live detail. */
     val postedAtMillis: Long? = null,
+    /**
+     * True when the trailing end of the header says how long ago this arrived, because the card
+     * has no other live detail to put there. Without a [postedAtMillis] it arrived just now.
+     */
+    val ago: Boolean = false,
     /** True for a pop up whose text is cut short: pulling it open shows the rest. */
     val hasMore: Boolean = false,
 ) {
@@ -144,10 +149,43 @@ object IslandCards {
      * finger it is the whole row, and never less than [CHIP_TOUCH_DP].
      */
     const val CHIP_DP = 32f
+
+    /** The shortest that button gets to the eye. */
+    const val CHIP_MIN_DP = 24f
+
+    /** The least black above and below that button, so it never looks as if it touches the rim. */
+    const val CHIP_CLEAR_DP = 4f
+
+    /** How tall a row has to be to carry that button: a shorter one grows to this. */
+    const val CHIP_ROW_DP = CHIP_MIN_DP + 2f * CHIP_CLEAR_DP
     const val CHIP_TOUCH_DP = 40f
     const val CHIP_PAD_DP = 12f
     const val CHIP_GAP_DP = 8f
     private const val CHIP_GLYPH_DP = 20f
+
+    /**
+     * How tall the button of a wing is to the eye in a row [rowDp] tall: [CHIP_CLEAR_DP] of black
+     * above and below it, between [CHIP_MIN_DP] and [CHIP_DP].
+     */
+    fun chipHeightDp(rowDp: Float): Float = (rowDp - 2f * CHIP_CLEAR_DP).coerceIn(CHIP_MIN_DP, CHIP_DP)
+
+    /**
+     * The height of the row the button of a wing sits in, in pixels: the band its content is
+     * centred in and the black between that band and the rim.
+     */
+    fun chipRowPx(layout: IslandLayout): Float {
+        val reach = kotlin.math.min(CHIP_CLEAR_DP * layout.density, (layout.pill.bottom - layout.trailing.bottom).coerceAtLeast(0f))
+        return layout.trailing.height + 2f * reach
+    }
+
+    /** A button on its own under the text hugs its label, and is never narrower than this. */
+    const val LONE_BUTTON_MIN_DP = 72f
+
+    /** Black either side of the label of a button on its own. */
+    const val LONE_BUTTON_PAD_DP = 24f
+
+    /** Between the name in a [CardRowKind.LABEL] row and the live detail at the end of it. */
+    const val LABEL_VALUE_GAP_DP = 8f
 
     /** A status this short reads better beside the camera than on a line of its own. */
     private const val MAX_STATUS_VALUE_DP = 92f
@@ -192,6 +230,8 @@ object IslandCards {
      * does not fit there leads the body instead. See [IslandGeometry.cardHeaderWidthDp].
      * @param headerValueWidthDp the room the camera row has for the live detail. See
      * [IslandGeometry.cardHeaderValueWidthDp].
+     * @param measure how wide a line of text really is. It decides how many lines a text needs
+     * and whether the name fits beside the camera, so it has to be the measure [hug] is given.
      */
     fun plan(
         content: IslandContent,
@@ -202,6 +242,7 @@ object IslandCards {
         opened: Boolean = false,
         headerWidthDp: Float = Float.MAX_VALUE,
         headerValueWidthDp: Float = Float.MAX_VALUE,
+        measure: TextWidth = TextWidth.Estimate,
     ): CardPlan {
         val icon = headerIcon(content)
         if (redacted) {
@@ -304,9 +345,9 @@ object IslandCards {
                         template == IslandTemplate.MESSAGE && mode == IslandPresentation.EXPANDED -> 2
                         else -> 1
                     }
-                    textLines = if (text != null) linesOf(text, bodyWidthDp - beside, scale, allowed) else 0
+                    textLines = if (text != null) linesOf(text, bodyWidthDp - beside, scale, allowed, measure) else 0
                     hasMore = text != null && mode == IslandPresentation.ALERT && !opened &&
-                        linesOf(text, bodyWidthDp - beside, scale, OPENED_TEXT_LINES) > textLines
+                        linesOf(text, bodyWidthDp - beside, scale, OPENED_TEXT_LINES, measure) > textLines
                     val lines = (if (title != null) titleLine else 0f) + textLines * textLine
                     rows.add(CardRowKind.TEXT, if (avatar != null || picture != null) max(AVATAR_DP, lines) else lines)
                 }
@@ -323,13 +364,17 @@ object IslandCards {
         }
         // The same rule for every card: a name the camera leaves no room for leads the body.
         val labelWidth = IslandSizing.HEADER_ICON_DP + HEADER_ICON_GAP_DP +
-            IslandSizing.textWidthDp(label, IslandSizing.HEADER_SP, scale, medium = true)
+            measure.widthDp(label, IslandSizing.HEADER_SP, scale, true, false)
         val labelInBody = label.isNotBlank() && rows.list.isNotEmpty() && labelWidth > headerWidthDp
         if (labelInBody) rows.lead(IslandSizing.HEADER_LINE_SP * scale)
-        val posted = details?.postedAtMillis?.takeIf { template == IslandTemplate.MESSAGE && value == IslandAccessory.None && it > 0L }
+        // The far side of the camera is never left empty on a pop up: with nothing else to say
+        // there, it says how long ago this arrived, the way a notification does.
+        val known = details?.postedAtMillis?.takeIf { it > 0L }
+        val popUp = plain && mode == IslandPresentation.ALERT && rows.list.isNotEmpty()
+        val ago = value == IslandAccessory.None && (popUp || (template == IslandTemplate.MESSAGE && known != null))
         return CardPlan(
             icon, label, note, value, title, text, textLines, avatar, picture, rows.list, rows.bottomPadDp,
-            chip = chip, labelInBody = labelInBody, postedAtMillis = posted, hasMore = hasMore,
+            chip = chip, labelInBody = labelInBody, postedAtMillis = known.takeIf { ago }, ago = ago, hasMore = hasMore,
         )
     }
 
@@ -341,17 +386,17 @@ object IslandCards {
     /** [linesOf] lets a line run this far over before it counts as two. */
     private const val LINE_SLACK = 1.04f
 
-    /** How far ago a message came, at its widest: "now". */
-    private const val AGO_DP = 28f
+    /** How long ago a message came, at its widest: "now", "59m". */
+    const val AGO_DP = 24f
 
     /**
      * How narrow a pop up showing [plan] can be: the width its longest row needs, and what the
      * two halves of its header need beside the camera. Null when it needs the whole card: a text
      * that wraps or is cut short, or a row that has no width of its own.
      *
-     * Text is measured with [measure] and never taken as narrower than [linesOf] and the header
-     * rule of [plan] assume, so the plan comes out the same when it is made again for the
-     * narrower card.
+     * Text is measured with [measure], which has to be the measure [plan] was given: the plan
+     * then comes out the same when it is made again for the narrower card, and the card ends
+     * the same distance after its longest line as it starts before it.
      */
     fun hug(
         plan: CardPlan,
@@ -362,10 +407,8 @@ object IslandCards {
     ): CardHug? {
         if (plan.isWing || plan.hasMore || plan.textLines > 1 || plan.text?.contains('\n') == true) return null
         val scale = IslandSizing.fontScale(fontScale)
-        fun measured(text: String, sizeSp: Float, medium: Boolean, display: Boolean = false, slack: Float = 1f): Float = max(
-            measure.widthDp(text, sizeSp, scale, medium, display),
-            IslandSizing.textWidthDp(text, sizeSp, scale, medium) / slack,
-        ) + 1f
+        fun measured(text: String, sizeSp: Float, medium: Boolean, display: Boolean = false): Float =
+            measure.widthDp(text, sizeSp, scale, medium, display) + MEASURE_SLACK_DP
 
         val name = if (plan.label.isBlank()) {
             IslandSizing.HEADER_ICON_DP
@@ -374,15 +417,21 @@ object IslandCards {
         }
         val named = name + (plan.note?.let { measured("  \u00B7  $it", IslandSizing.HEADER_SP, medium = true) } ?: 0f)
 
+        val value = when {
+            plan.value != IslandAccessory.None -> IslandSizing.accessoryWidthDp(plan.value, fontScale, nowElapsedRealtime)
+            plan.ago -> AGO_DP * scale
+            else -> 0f
+        }
         var body = 0f
         for (row in plan.rows) {
             val width = when (row.kind) {
-                CardRowKind.LABEL -> named
+                // The live detail rides at the end of the name's own row.
+                CardRowKind.LABEL -> named + if (value > 0f) LABEL_VALUE_GAP_DP + value else 0f
                 CardRowKind.TEXT -> {
                     val beside = (if (plan.avatar != null) AVATAR_DP + AVATAR_GAP_DP else 0f) +
                         (if (plan.picture != null) AVATAR_DP + AVATAR_GAP_DP else 0f)
                     val title = plan.title?.let { measured(it, IslandSizing.TITLE_SP, medium = true, display = true) } ?: 0f
-                    val text = plan.text?.let { measured(it, IslandSizing.TEXT_SP, medium = false, slack = LINE_SLACK) } ?: 0f
+                    val text = plan.text?.let { measured(it, IslandSizing.TEXT_SP, medium = false) } ?: 0f
                     beside + max(title, text)
                 }
                 CardRowKind.PROGRESS -> MIN_BAR_DP
@@ -391,7 +440,7 @@ object IslandCards {
                     fun label(action: IslandAction) = (if (action.glyph != null) 24f else 0f) + measured(action.label, BUTTON_SP, medium = true)
                     when (shown.size) {
                         0 -> 0f
-                        1 -> max(96f, label(shown[0]) + 48f)
+                        1 -> max(LONE_BUTTON_MIN_DP, label(shown[0]) + 2f * LONE_BUTTON_PAD_DP)
                         else -> shown.size * (shown.maxOf(::label) + 24f) + (shown.size - 1) * 8f
                     }
                 }
@@ -400,13 +449,12 @@ object IslandCards {
             }
             body = max(body, width)
         }
-        val value = when {
-            plan.value != IslandAccessory.None -> IslandSizing.accessoryWidthDp(plan.value, fontScale, nowElapsedRealtime)
-            plan.postedAtMillis != null -> AGO_DP * scale
-            else -> 0f
-        }
-        return CardHug(bodyDp = body, leadingDp = if (plan.labelInBody) 0f else named, trailingDp = value)
+        // A name that leads the body takes the live detail with it: the camera row holds nothing.
+        return if (plan.labelInBody) CardHug(body, 0f, 0f) else CardHug(bodyDp = body, leadingDp = named, trailingDp = value)
     }
+
+    /** Added to every measured line, so a width rounded to whole pixels still holds it. */
+    const val MEASURE_SLACK_DP = 1f
 
     /** The size of a button's label, in sp. */
     const val BUTTON_SP = 14f
@@ -478,12 +526,12 @@ object IslandCards {
      * How many of the [allowed] lines the text needs. In doubt it takes fewer: a few letters cut
      * short are better than an empty line under the text.
      */
-    private fun linesOf(text: String, widthDp: Float, fontScale: Float, allowed: Int): Int {
+    private fun linesOf(text: String, widthDp: Float, fontScale: Float, allowed: Int, measure: TextWidth): Int {
         if (allowed <= 1) return allowed.coerceAtLeast(0)
         var lines = 0
         for (paragraph in text.split('\n')) {
-            val width = IslandSizing.textWidthDp(paragraph, IslandSizing.TEXT_SP, fontScale)
-            lines += if (width > widthDp * 1.04f && widthDp > 0f) ceil(width / widthDp).toInt().coerceAtMost(allowed) else 1
+            val width = measure.widthDp(paragraph, IslandSizing.TEXT_SP, fontScale, false, false)
+            lines += if (width > widthDp * LINE_SLACK && widthDp > 0f) ceil(width / widthDp).toInt().coerceAtMost(allowed) else 1
             if (lines >= allowed) return allowed
         }
         return lines

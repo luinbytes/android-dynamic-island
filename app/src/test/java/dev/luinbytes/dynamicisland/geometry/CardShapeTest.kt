@@ -3,6 +3,7 @@ package dev.luinbytes.dynamicisland.geometry
 import dev.luinbytes.dynamicisland.core.IslandAccessory
 import dev.luinbytes.dynamicisland.core.IslandAction
 import dev.luinbytes.dynamicisland.core.IslandContent
+import dev.luinbytes.dynamicisland.core.IslandDetails
 import dev.luinbytes.dynamicisland.core.IslandGlyph
 import dev.luinbytes.dynamicisland.core.IslandIcon
 import dev.luinbytes.dynamicisland.core.IslandPalette
@@ -13,6 +14,7 @@ import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -106,7 +108,7 @@ class CardShapeTest {
         }
 
     @Test
-    fun aCardIsNeverRounderThan28DpOrTwoFifthsOfItsHeight() {
+    fun aCardIsNeverRounderThan28DpOrAboutAThirdOfItsHeight() {
         forEachLayout(cardRequests + hugRequests, GeometryFixtures.allTunings) { display, _, _, layout, describe ->
             val d = display.density
             val limit = min(IslandSizing.MAX_CARD_RADIUS_DP * d, IslandSizing.CARD_RADIUS_HEIGHT_SHARE * layout.pill.height)
@@ -115,7 +117,8 @@ class CardShapeTest {
             expect(layout.bottomRadiusPx > 0f) { "card has square corners: ${describe()}" }
         }
         assertEquals(28f, IslandSizing.MAX_CARD_RADIUS_DP, 0f)
-        assertEquals(0.4f, IslandSizing.CARD_RADIUS_HEIGHT_SHARE, 0f)
+        // The rule changed: two fifths of the height still read as a stadium on a two row pop up.
+        assertEquals(0.34f, IslandSizing.CARD_RADIUS_HEIGHT_SHARE, 0f)
     }
 
     @Test
@@ -126,9 +129,12 @@ class CardShapeTest {
         val d = pixel.density
         assertEquals(28f, IslandSizing.cardRadiusDp(pixel), 0f)
         assertTrue("the pop up is shorter than 70 dp", layout.pill.height < 70f * d)
-        assertEquals(0.4f * layout.pill.height, layout.bottomRadiusPx, EPS)
+        assertEquals(0.34f * layout.pill.height, layout.bottomRadiusPx, EPS)
         assertEquals(layout.bottomRadiusPx, layout.topRadiusPx, 0f)
-        assertTrue("the ends are half circles", layout.bottomRadiusPx < layout.pill.height / 2f - 6f * d)
+        assertTrue("the ends are half circles", layout.bottomRadiusPx < layout.pill.height / 2f - 10f * d)
+        // A small card: 22 to 24 dp corners, and close to a third of each end is a straight line.
+        assertTrue("radius ${layout.bottomRadiusPx / d} dp", layout.bottomRadiusPx in 22f * d..24f * d)
+        assertTrue("straight end", layout.pill.height - 2f * layout.bottomRadiusPx >= 0.3f * layout.pill.height)
 
         // A taller card gets the full 28 dp and no more.
         val card = IslandGeometry.layout(pixel, GeometryTuning(), LayoutRequest(IslandPresentation.EXPANDED, bodyHeightDp = 84f))
@@ -170,6 +176,8 @@ class CardShapeTest {
             val body = layout.body
             expect(abs(body.left - layout.pill.left - pad) <= EPS) { "body does not start at the padding: ${describe()}" }
             expect(abs(layout.pill.right - body.right - pad) <= EPS) { "body does not end at the padding: ${describe()}" }
+            // A pop up whose name leads the body has nothing in the camera row to line up.
+            if (layout.leading.isEmpty && layout.trailing.isEmpty) return@forEachLayout
             val camera = camera(display, layout)
             // The header starts where the body starts, unless the camera itself sits there.
             val cameraAtStart = camera != null && layout.leading.left >= camera.right - EPS
@@ -239,7 +247,6 @@ class CardShapeTest {
         val d = pixel.density
         val sensor = popUp.sensor!!
         assertTrue("narrower than the card: ${popUp.pill.width} against ${card.pill.width}", popUp.pill.width < card.pill.width - 80f * d)
-        assertEquals("centred on the camera", sensor.centerX, popUp.pill.centerX, EPS)
         assertEquals("the same top, the same height", card.pill.top, popUp.pill.top, 0f)
         assertEquals(card.pill.height, popUp.pill.height, EPS)
         // Its one line of text fits, with the padding either side.
@@ -250,18 +257,32 @@ class CardShapeTest {
         assertTrue(popUp.leading.width >= name)
         assertTrue(popUp.leading.right <= sensor.left && popUp.trailing.left >= sensor.right)
 
-        // Never narrower than the pill that says the same in one row, balanced around the camera.
-        val wing = IslandGeometry.layout(pixel, tuning, LayoutRequest(IslandPresentation.ALERT, leadingDp = IslandSizing.wingLeadingDp("Test pop up"), trailingDp = 0f))
-        assertEquals(sensor.centerX, wing.pill.centerX, EPS)
-        assertTrue("narrower than the balanced pill", popUp.pill.width >= wing.pill.width - EPS)
+        // The far side of the camera carries how long ago it arrived, at the shared right edge.
+        assertEquals(IslandCards.AGO_DP, request.trailingDp, 0f)
+        assertEquals(popUp.body.right, popUp.trailing.right, EPS)
+        assertTrue(popUp.trailing.width >= IslandCards.AGO_DP * d)
 
-        // With Balanced sides off each side of the camera is only as wide as what it holds.
+        // The rule changed: centred on the camera this pop up would be 56 dp wider than its
+        // content, more than the slack allows. It hugs instead, the same with Balanced sides on and off.
         val hugging = IslandGeometry.layout(pixel, GeometryTuning(balancedSides = false), request)
-        assertTrue("hugging is no narrower than balanced", hugging.pill.width < popUp.pill.width - 20f * d)
-        assertEquals("the name keeps its place and its left edge", popUp.pill.left, hugging.pill.left, EPS)
-        assertEquals(popUp.leading, hugging.leading)
-        assertTrue(hugging.pill.left <= sensor.left && hugging.pill.right >= sensor.right)
-        assertEquals("the line of text ends at the padding", request.hugWidthDp * d, hugging.body.width, EPS)
+        assertEquals(hugging.pill, popUp.pill)
+        assertEquals(hugging.leading, popUp.leading)
+        assertTrue(popUp.pill.left <= sensor.left && popUp.pill.right >= sensor.right)
+        assertEquals("the line of text ends at the padding", request.hugWidthDp * d, popUp.body.width, EPS)
+        val centredWidth = 2f * (sensor.centerX - popUp.pill.left)
+        assertTrue(centredWidth - popUp.pill.width > IslandGeometry.BALANCE_SLACK_DP * d)
+
+        // A line long enough to reach the far side keeps the pop up centred, where Balanced sides is on.
+        val longer = request.copy(hugWidthDp = (centredWidth - 20f * d) / d - 2f * IslandSizing.cardPadDp(pixel))
+        val centred = IslandGeometry.layout(pixel, tuning, longer)
+        assertEquals("centred on the camera", sensor.centerX, centred.pill.centerX, EPS)
+        assertEquals(centredWidth, centred.pill.width, EPS)
+        assertEquals(popUp.pill.left, centred.pill.left, EPS)
+        val longerHugging = IslandGeometry.layout(pixel, GeometryTuning(balancedSides = false), longer)
+        assertEquals(centredWidth - 20f * d, longerHugging.pill.width, EPS)
+        // Never more than the slack: one dp past it the pop up hugs again.
+        val atLimit = request.copy(hugWidthDp = (centredWidth - (IslandGeometry.BALANCE_SLACK_DP + 1f) * d) / d - 2f * IslandSizing.cardPadDp(pixel))
+        assertTrue(IslandGeometry.layout(pixel, tuning, atLimit).pill.width < centredWidth - 1f)
     }
 
     @Test
@@ -293,16 +314,20 @@ class CardShapeTest {
         val text = IslandSizing.textWidthDp("On my way", IslandSizing.TEXT_SP)
         assertTrue("the body is as wide as the wider of title and text", hug.bodyDp >= max(title, text / 1.04f) && hug.bodyDp <= max(title, text) + 2f)
         val name = IslandSizing.HEADER_ICON_DP + IslandCards.HEADER_ICON_GAP_DP + IslandSizing.textWidthDp("Messages", IslandSizing.HEADER_SP, medium = true)
-        assertEquals(name + 1f, hug.leadingDp, 0.001f)
-        assertEquals(0f, hug.trailingDp, 0f)
+        assertEquals(name + IslandCards.MEASURE_SLACK_DP, hug.leadingDp, 0.001f)
+        // The rule changed: a pop up with no live detail says how long ago it arrived, and needs room for that.
+        assertTrue(plan.ago)
+        assertEquals(IslandCards.AGO_DP, hug.trailingDp, 0f)
 
         // A measure that finds the text wider than the estimate is believed.
         val wide = TextWidth { string, sizeSp, fontScale, medium, _ -> IslandSizing.textWidthDp(string, sizeSp, fontScale, medium) * 1.2f }
         val wider = IslandCards.hug(plan, shortMessage, measure = wide)!!
         assertEquals(max(title, text) * 1.2f + 1f, wider.bodyDp, 0.01f)
-        // One that finds it narrower is not trusted below what the plan itself assumes.
-        val narrow = TextWidth { _, _, _, _, _ -> 1f }
-        assertEquals(max(title, text / 1.04f) + 1f, IslandCards.hug(plan, shortMessage, measure = narrow)!!.bodyDp, 0.001f)
+        // The rule changed: one that finds it narrower is believed too. The estimate used to win,
+        // which left a pop up wider on the right than its text. The plan is made with the same measure.
+        val narrow = TextWidth { string, sizeSp, fontScale, medium, _ -> IslandSizing.textWidthDp(string, sizeSp, fontScale, medium) * 0.9f }
+        val narrowPlan = IslandCards.plan(shortMessage, IslandPresentation.ALERT, 300f, measure = narrow)
+        assertEquals(max(title, text) * 0.9f + 1f, IslandCards.hug(narrowPlan, shortMessage, measure = narrow)!!.bodyDp, 0.01f)
 
         // Buttons count: three of them need more than the two words above them.
         val actions = shortMessage.copy(actions = listOf(IslandAction("a", "Open"), IslandAction("b", "Reply"), IslandAction("c", "Mute")))
@@ -350,7 +375,16 @@ class CardShapeTest {
             expect(layout.body.width >= wanted - EPS) { "body narrower than asked: ${describe()}" }
             expect(layout.leading.width >= min(request.leadingDp * d, full.leading.width) - EPS) { "header name lost its room: ${describe()}" }
             expect(layout.trailing.width >= min(request.trailingDp * d, full.trailing.width) - EPS) { "header value lost its room: ${describe()}" }
-            expect(layout.leading.width >= 36f * d - EPS && layout.trailing.width >= 36f * d - EPS) { "header half under 36 dp: ${describe()}" }
+            // A header beside the camera keeps room for an icon and a clock. A pop up that asks
+            // nothing of the camera row gets none: its name and detail lead the body.
+            val bare = layout.leading.isEmpty && layout.trailing.isEmpty
+            expect(!bare || (request.leadingDp <= 0f && request.trailingDp <= 0f)) { "header given up although it was asked for: ${describe()}" }
+            val sides = layout.sensor?.let { layout.leading.right <= it.left + EPS && layout.trailing.left >= it.right - EPS } ?: false
+            if (sides && !bare) {
+                expect(layout.leading.width >= 36f * d - EPS && layout.trailing.width >= 36f * d - EPS) { "header half under 36 dp: ${describe()}" }
+            } else if (!bare) {
+                expect(layout.trailing.width >= IslandSizing.MIN_REGION_DP * d - EPS) { "header value under 20 dp: ${describe()}" }
+            }
             expect(layout.leading.width <= full.leading.width + EPS) { "header name has more room than in the card: ${describe()}" }
             expect(layout.leading.right <= layout.trailing.left + EPS) { "header halves overlap: ${describe()}" }
             expect(layout.leading.bottom <= layout.body.top + EPS) { "header runs into the body: ${describe()}" }
@@ -366,13 +400,18 @@ class CardShapeTest {
                 }
                 expect(layout.body.top >= camera.bottom - EPS) { "body over the camera: ${describe()}" }
             }
-            // Around a centred camera it stays centred, until it is as wide as the card on one side.
+            // Around a centred camera it is centred or it hugs: centred never costs more than the
+            // slack in empty width, and off centre it is exactly as wide as what it holds.
             val sensor = layout.sensor
             val split = sensor != null && layout.leading.right <= sensor.left + EPS && layout.trailing.left >= sensor.right - EPS &&
                 layout.leading.top < sensor.bottom
-            if (sensor != null && layout.cutout.side == CutoutSide.CENTER && split && tuning.balancedSides && !moved) {
+            if (sensor != null && layout.cutout.side == CutoutSide.CENTER && split && !bare && !moved) {
+                val hugging = IslandGeometry.layout(display, tuning.copy(balancedSides = false), request).pill
                 val free = pill.left > full.pill.left + EPS && pill.right < full.pill.right - EPS
-                expect(!free || abs(pill.centerX - sensor.centerX) <= EPS) { "pop up is not centred on the camera: ${describe()}" }
+                val centred = abs(pill.centerX - sensor.centerX) <= EPS
+                expect(pill.width <= hugging.width + IslandGeometry.BALANCE_SLACK_DP * d + EPS) { "pop up is wider than its content by more than the slack: ${describe()}" }
+                if (free && !centred) expect(pill == hugging) { "pop up is neither centred nor hugging: ${describe()}" }
+                if (!tuning.balancedSides) expect(pill == hugging) { "pop up is balanced although the setting is off: ${describe()}" }
             }
         }
     }
@@ -414,6 +453,211 @@ class CardShapeTest {
             }
         }
         assertTrue("no pop up was narrowed", narrowed > 0)
+    }
+
+    @Test
+    fun aPopUpWithNoLiveDetailSaysHowLongAgoItArrived() {
+        // The in app test pop up: nothing says when it was posted, so it arrived just now.
+        val test = IslandCards.plan(testPopUp, IslandPresentation.ALERT, 300f)
+        assertTrue(test.ago)
+        assertNull(test.postedAtMillis)
+        assertEquals("now", IslandCards.agoLabel(0L))
+        assertEquals("2m", IslandCards.agoLabel(2 * 60_000L))
+
+        // A notification brings the time it was posted.
+        val dated = shortMessage.copy(details = IslandDetails(postedAtMillis = 5_000L))
+        val message = IslandCards.plan(dated, IslandPresentation.ALERT, 300f)
+        assertTrue(message.ago)
+        assertEquals(5_000L, message.postedAtMillis)
+        val status = IslandCards.plan(testPopUp.copy(details = IslandDetails(postedAtMillis = 7_000L)), IslandPresentation.ALERT, 300f)
+        assertEquals(7_000L, status.postedAtMillis)
+
+        // Any other trailing value keeps the place: there is one live detail, not two.
+        val valued = IslandCards.plan(dated.copy(accessory = IslandAccessory.Label("12 min")), IslandPresentation.ALERT, 300f)
+        assertFalse(valued.ago)
+        assertNull(valued.postedAtMillis)
+        assertEquals(IslandAccessory.Label("12 min"), valued.value)
+
+        // A wing has no header to fill, and a locked pop up says "1 new" there.
+        val wing = IslandCards.plan(testPopUp.copy(subtitle = null), IslandPresentation.ALERT, 300f)
+        assertTrue(wing.isWing)
+        assertFalse(wing.ago)
+        assertFalse(IslandCards.plan(dated, IslandPresentation.ALERT, 300f, redacted = true).ago)
+
+        // A card is not a pop up: it says when only where a message brought the time, as before.
+        assertFalse(IslandCards.plan(testPopUp, IslandPresentation.EXPANDED, 300f).ago)
+        assertFalse(IslandCards.plan(shortMessage, IslandPresentation.EXPANDED, 300f).ago)
+        assertTrue(IslandCards.plan(dated, IslandPresentation.EXPANDED, 300f).ago)
+
+        // The width a pop up asks for has room for it, on the far side of the camera.
+        assertEquals(IslandCards.AGO_DP, IslandCards.hug(test, testPopUp)!!.trailingDp, 0f)
+        for (display in listOf(pixel, DevicePresets.centerHole, DevicePresets.centerPill)) {
+            val layout = IslandGeometry.layout(display, GeometryTuning(), IslandSizing.request(IslandPresentation.ALERT, testPopUp, 0))
+            val sensor = layout.sensor!!
+            assertTrue(display.name, layout.trailing.left >= sensor.right && layout.trailing.width >= IslandCards.AGO_DP * display.density)
+            assertEquals("${display.name}: the time ends at the shared right edge", layout.body.right, layout.trailing.right, EPS)
+        }
+    }
+
+    @Test
+    fun aButtonOnItsOwnHugsItsLabelAndIsNeverUnder72Dp() {
+        assertEquals(72f, IslandCards.LONE_BUTTON_MIN_DP, 0f)
+        val reply = shortMessage.copy(title = "A", subtitle = "B", appLabel = "C", actions = listOf(IslandAction("reply", "Reply to all of them")))
+        val label = IslandSizing.textWidthDp("Reply to all of them", IslandCards.BUTTON_SP, medium = true) + IslandCards.MEASURE_SLACK_DP
+        val hug = IslandCards.hug(IslandCards.plan(reply, IslandPresentation.ALERT, 300f), reply)!!
+        assertEquals("the label and 24 dp either side of it", label + 2f * IslandCards.LONE_BUTTON_PAD_DP, hug.bodyDp, 0.001f)
+
+        val ok = reply.copy(actions = listOf(IslandAction("ok", "OK")))
+        assertEquals("a short label still gets a button", 72f, IslandCards.hug(IslandCards.plan(ok, IslandPresentation.ALERT, 300f), ok)!!.bodyDp, 0.001f)
+
+        // The rule changed: a lone button used to be 96 dp at least, and sat at the far right.
+        val short = shortMessage.copy(actions = listOf(IslandAction("reply", "Reply")))
+        val needed = IslandSizing.textWidthDp("Reply", IslandCards.BUTTON_SP, medium = true) + IslandCards.MEASURE_SLACK_DP + 48f
+        assertTrue(needed < 96f)
+        val text = IslandSizing.textWidthDp("On my way", IslandSizing.TEXT_SP) + IslandCards.MEASURE_SLACK_DP
+        assertEquals(max(needed, text), IslandCards.hug(IslandCards.plan(short, IslandPresentation.ALERT, 300f), short)!!.bodyDp, 0.001f)
+    }
+
+    @Test
+    fun aPopUpUnderAWideNotchHugsItsContentAndDoesNotMirrorAroundTheNotch() {
+        val mode = IslandPresentation.ALERT
+        val contents = listOf(testPopUp, shortMessage, shortMessage.copy(actions = listOf(IslandAction("reply", "Reply"))))
+        for (display in listOf(DevicePresets.wideNotch, DevicePresets.tallNotch)) {
+            for (tuning in listOf(GeometryTuning(), GeometryTuning(balancedSides = false))) {
+                for (content in contents) {
+                    val name = "${display.name}: ${content.title}"
+                    val d = display.density
+                    val bodyWidth = IslandGeometry.cardBodyWidthDp(display, tuning, mode)
+                    val headerWidth = IslandGeometry.cardHeaderWidthDp(display, tuning, mode)
+                    val valueWidth = IslandGeometry.cardHeaderValueWidthDp(display, tuning, mode)
+                    val plan = IslandCards.plan(content, mode, bodyWidth, headerWidthDp = headerWidth, headerValueWidthDp = valueWidth)
+                    // The name has no room beside the notch, so the whole header hangs under it.
+                    assertTrue(name, plan.labelInBody)
+                    assertEquals(name, CardRowKind.LABEL, plan.rows.first().kind)
+                    val request = IslandSizing.request(mode, content, 0, bodyWidth, headerWidthDp = headerWidth, headerValueWidthDp = valueWidth)
+                    assertEquals("$name: nothing is asked of the camera row", 0f, request.leadingDp + request.trailingDp, 0f)
+                    // The row of the name is as wide as the name and the time after it.
+                    val named = IslandSizing.HEADER_ICON_DP + IslandCards.HEADER_ICON_GAP_DP +
+                        IslandSizing.textWidthDp(plan.label, IslandSizing.HEADER_SP, medium = true) + IslandCards.MEASURE_SLACK_DP
+                    assertTrue(name, request.hugWidthDp >= named + IslandCards.LABEL_VALUE_GAP_DP + IslandCards.AGO_DP - 0.001f)
+
+                    val layout = IslandGeometry.layout(display, tuning, request)
+                    val full = IslandGeometry.layout(display, tuning, request.copy(hugWidthDp = 0f))
+                    val sensor = layout.sensor!!
+                    val pad = IslandSizing.cardPadDp(display) * d
+                    // Width is content, and not less than the notch with 8 dp of black either side of it.
+                    val wanted = max(request.hugWidthDp * d + 2f * pad, sensor.width + 16f * d)
+                    assertEquals(name, wanted, layout.pill.width, EPS)
+                    assertEquals("$name: centred under the notch", sensor.centerX, layout.pill.centerX, EPS)
+                    assertTrue("$name: ${layout.pill.width / d} dp against the card's ${full.pill.width / d} dp", layout.pill.width < full.pill.width - 60f * d)
+                    assertTrue("$name: the camera row holds nothing", layout.leading.isEmpty && layout.trailing.isEmpty)
+                    assertEquals(name, full.body.top, layout.body.top, EPS)
+                    // Planned again for the narrow layout, as the scene does, it is the same pop up.
+                    val again = IslandCards.plan(
+                        content, mode, layout.body.width / d,
+                        headerWidthDp = layout.leading.width / d, headerValueWidthDp = layout.trailing.width / d,
+                    )
+                    assertEquals(name, plan, again)
+                }
+            }
+        }
+        // What the review measured: 334 dp and 362 dp for every content.
+        fun width(display: DisplaySpec): Float {
+            val tuning = GeometryTuning()
+            val request = IslandSizing.request(
+                mode, shortMessage, 0, IslandGeometry.cardBodyWidthDp(display, tuning, mode),
+                headerWidthDp = IslandGeometry.cardHeaderWidthDp(display, tuning, mode),
+                headerValueWidthDp = IslandGeometry.cardHeaderValueWidthDp(display, tuning, mode),
+            )
+            return IslandGeometry.layout(display, tuning, request).pill.width / display.density
+        }
+        assertEquals(212f + 16f, width(DevicePresets.wideNotch), 0.5f)
+        assertEquals(240f + 16f, width(DevicePresets.tallNotch), 0.5f)
+    }
+
+    @Test
+    fun withNoCameraAPopUpHugsItsContentAndItsHeaderSitsAsFarFromTheTopAsFromTheSides() {
+        assertEquals(14f, IslandSizing.CARD_TOP_PAD_DP, 0f)
+        assertEquals(IslandSizing.CARD_BOTTOM_PAD_DP, IslandSizing.CARD_TOP_PAD_DP, 0f)
+        val display = DevicePresets.noCutout
+        val d = display.density
+        val mode = IslandPresentation.ALERT
+        val tuning = GeometryTuning()
+        for (content in listOf(testPopUp, shortMessage, shortMessage.copy(actions = listOf(IslandAction("reply", "Reply"))))) {
+            val request = IslandSizing.request(
+                mode, content, 0, IslandGeometry.cardBodyWidthDp(display, tuning, mode),
+                headerWidthDp = IslandGeometry.cardHeaderWidthDp(display, tuning, mode),
+                headerValueWidthDp = IslandGeometry.cardHeaderValueWidthDp(display, tuning, mode),
+            )
+            val layout = IslandGeometry.layout(display, tuning, request)
+            val pad = IslandSizing.cardPadDp(display) * d
+            // As wide as its widest row, or as the name, 8 dp and the time: whichever is more.
+            val header = request.leadingDp + IslandSizing.HEADER_GAP_DP + max(request.trailingDp, IslandSizing.MIN_REGION_DP)
+            assertEquals(content.title, max(request.hugWidthDp, header) * d + 2f * pad, layout.pill.width, EPS)
+            assertEquals(content.title, display.widthPx / 2f, layout.pill.centerX, EPS)
+            assertEquals(layout.body.left, layout.leading.left, EPS)
+            assertEquals(layout.body.right, layout.trailing.right, EPS)
+            // The header's 16 dp icon starts 14 dp under the top, and the first line follows 4 dp under the header.
+            val line = (layout.leading.top + layout.leading.bottom) / 2f
+            assertEquals(content.title, layout.pill.top + (14f + 8f) * d, line, EPS)
+            assertEquals(content.title, line + (8f + 4f) * d, layout.body.top, EPS)
+            assertTrue("the header leaves the card", layout.leading.top >= layout.pill.top && layout.leading.bottom <= layout.body.top + EPS)
+        }
+        // What the review measured: 171 dp for 90 dp of content.
+        val short = IslandGeometry.layout(display, tuning, IslandSizing.request(mode, shortMessage, 0)).pill.width / d
+        assertTrue("$short dp", short < 150f)
+        // A card with no camera keeps the same top, so a pop up pulled open does not jump.
+        val card = IslandGeometry.layout(display, tuning, LayoutRequest(IslandPresentation.EXPANDED, bodyHeightDp = 84f))
+        val popUp = IslandGeometry.layout(display, tuning, IslandSizing.request(mode, shortMessage, 0))
+        assertEquals(card.body.top, popUp.body.top, EPS)
+        assertEquals(card.leading.top, popUp.leading.top, EPS)
+    }
+
+    @Test
+    fun theRowOfAWingGrowsUntilItsButtonHasFourDpOfBlackAboveAndBelow() {
+        assertEquals(24f, IslandCards.CHIP_MIN_DP, 0f)
+        assertEquals(4f, IslandCards.CHIP_CLEAR_DP, 0f)
+        assertEquals(32f, IslandCards.CHIP_ROW_DP, 0f)
+        val wing = LayoutRequest(IslandPresentation.ALERT, leadingDp = 64f, trailingDp = 110f, minRowDp = IslandCards.CHIP_ROW_DP)
+        val report = Report()
+        for (display in displays) {
+            for (tuning in listOf(GeometryTuning(), GeometryTuning(balancedSides = false), GeometryTuning(heightScale = 0.8f))) {
+                val layout = IslandGeometry.layout(display, tuning, wing)
+                val plain = IslandGeometry.layout(display, tuning, wing.copy(minRowDp = 0f))
+                val d = display.density
+                val describe = { "${GeometryFixtures.describe(display, tuning, wing)}\n   -> pill=${layout.pill} trailing=${layout.trailing} sensor=${layout.sensor}" }
+                // The button as the scene draws it: centred in the trailing band.
+                val chip = IslandCards.chipHeightDp(IslandCards.chipRowPx(layout) / d) * d
+                val centre = layout.trailing.centerY
+                report.expect(chip >= IslandCards.CHIP_MIN_DP * d - EPS && chip <= IslandCards.CHIP_DP * d + EPS) { "button ${chip / d} dp tall: ${describe()}" }
+                report.expect(layout.pill.bottom - (centre + chip / 2f) >= IslandCards.CHIP_CLEAR_DP * d - EPS) { "under 4 dp below the button: ${describe()}" }
+                // Above a body joined to the edge there is no rim, only more black.
+                if (!layout.cutout.attachedToTop) {
+                    report.expect(centre - chip / 2f - layout.pill.top >= IslandCards.CHIP_CLEAR_DP * d - EPS) { "under 4 dp above the button: ${describe()}" }
+                }
+                report.expect(layout.pill.height >= plain.pill.height - EPS) { "the row shrank: ${describe()}" }
+                // A row that was tall enough is left as it was.
+                if (IslandCards.chipRowPx(plain) >= IslandCards.CHIP_ROW_DP * d) report.expect(layout.pill == plain.pill) { "a tall row changed: ${describe()}" }
+                layout.sensor?.let { sensor ->
+                    report.expect(!layout.trailing.intersects(sensor) && !layout.leading.intersects(sensor)) { "content over the camera: ${describe()}" }
+                    if (tuning.heightScale == 1f) {
+                        report.expect(sensor.top >= layout.pill.top - EPS && sensor.bottom <= layout.pill.bottom + EPS) { "camera left the row: ${describe()}" }
+                    }
+                }
+            }
+        }
+        report.assertClean()
+        // The rows the review measured at about 1 dp: no cutout, the two wide notches, the teardrop, the foldable.
+        for (display in listOf(DevicePresets.noCutout, DevicePresets.wideNotch, DevicePresets.tallNotch, DevicePresets.teardrop, DevicePresets.foldableInner)) {
+            val layout = IslandGeometry.layout(display, GeometryTuning(), wing)
+            val row = IslandCards.chipRowPx(layout) / display.density
+            assertTrue("${display.name}: row $row dp", row >= 32f - 0.01f)
+            assertTrue("${display.name}: ${(row - IslandCards.chipHeightDp(row)) / 2f} dp around the button", (row - IslandCards.chipHeightDp(row)) / 2f >= 4f - 0.01f)
+        }
+        // Only a wing with a button asks for the taller row.
+        val oneButton = testPopUp.copy(subtitle = null, actions = listOf(IslandAction("off", "Turn off")))
+        assertEquals(IslandCards.CHIP_ROW_DP, IslandSizing.request(IslandPresentation.ALERT, oneButton, 0).minRowDp, 0f)
+        assertEquals(0f, IslandSizing.request(IslandPresentation.ALERT, testPopUp.copy(subtitle = null), 0).minRowDp, 0f)
     }
 
     @Test

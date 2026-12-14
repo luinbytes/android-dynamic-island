@@ -142,7 +142,10 @@ class CardShapeSceneTest {
         val layout = IslandLayouts.target(testPopUp, pixel, IslandSettings())
         val card = IslandLayouts.target(Cases.snapshot(IslandPresentation.EXPANDED, listOf(Cases.message)), pixel, IslandSettings())
         assertTrue("as wide as a card", layout.pill.width < card.pill.width * 0.75f)
-        assertEquals(layout.sensor!!.centerX, layout.pill.centerX, 0.5f)
+        // The rule changed: centred on the camera it had a dead right third, so it hugs its line
+        // instead, with Balanced sides on as with it off.
+        assertEquals(IslandLayouts.target(testPopUp, pixel, IslandSettings(balancedSides = false)).pill, layout.pill)
+        assertTrue(layout.pill.left < layout.sensor!!.left && layout.pill.right > layout.sensor!!.right)
 
         // A longer line decides the width by itself, and the pop up is cut close to it.
         val longer = Cases.shortAlert.copy(content = Cases.shortAlert.content.copy(subtitle = "Running ten minutes late, save me a seat"))
@@ -166,6 +169,187 @@ class CardShapeSceneTest {
     }
 
     @Test
+    fun aHuggedPopUpEndsAsFarAfterItsLineAsItStartsBeforeIt() {
+        // The review measured 25.7 dp right against 16.6 dp left beside a side camera. Both sides are the padding now.
+        val presets = listOf(DevicePresets.leftHole, DevicePresets.foldableInner, DevicePresets.rightHole, DevicePresets.pixel9ProXl, DevicePresets.centerHole, DevicePresets.noCutout)
+        val drawn = HashMap<String, TextLayoutResult>()
+        compose.setContent {
+            for (preset in presets) {
+                CompositionLocalProvider(LocalDensity provides Density(preset.density, 1f)) {
+                    val measurer = rememberTextMeasurer()
+                    val body = IslandLayouts.target(testPopUp, preset, IslandSettings()).body
+                    drawn[preset.name] = measureAtWords(measurer, "This is how new alerts appear", SceneType.Body, 1, body.width.roundToInt())
+                }
+            }
+        }
+        compose.waitForIdle()
+        for (preset in presets) {
+            val layout = IslandLayouts.target(testPopUp, preset, IslandSettings())
+            val d = preset.density
+            val line = drawn.getValue(preset.name)
+            assertFalse("${preset.name}: the line is cut short", line.isLineEllipsized(0))
+            val left = layout.body.left - layout.pill.left
+            val right = layout.pill.right - layout.body.left - line.size.width
+            assertEquals("${preset.name}: 16 dp before the line", 16f * d, left, 0.5f)
+            assertTrue("${preset.name}: ${right / d} dp after the line against ${left / d} dp before it", right - left in 0f..2.5f * d)
+        }
+    }
+
+    /** True where the frame shows something brighter than the black body and its hairline. */
+    private fun lit(bitmap: Bitmap, x: Int, y: Int): Boolean {
+        if (x !in 0 until bitmap.width || y !in 0 until bitmap.height) return false
+        val pixel = bitmap.getPixel(x, y)
+        return max(pixel shr 16 and 0xFF, max(pixel shr 8 and 0xFF, pixel and 0xFF)) > 48
+    }
+
+    /** The columns between [from] and [to] with something drawn in them between [top] and [bottom]. */
+    private fun inkColumns(bitmap: Bitmap, from: Float, to: Float, top: Float, bottom: Float): List<Int> =
+        (from.roundToInt()..to.roundToInt()).filter { x -> (top.roundToInt()..bottom.roundToInt()).any { y -> lit(bitmap, x, y) } }
+
+    @Test
+    fun theFarSideOfTheCameraSaysNowOnTheTestPopUp() {
+        start(testPopUp, DevicePresets.pixel9ProXl)
+        for (preset in listOf(DevicePresets.pixel9ProXl, DevicePresets.centerHole, DevicePresets.centerPill)) {
+            show(testPopUp, on = preset)
+            val layout = IslandLayouts.target(testPopUp, preset, IslandSettings())
+            val stage = resolveStage(testPopUp, layout, locked = false)!!
+            assertTrue("${preset.name}: nothing to say on the far side", stage.plan!!.ago)
+            val d = preset.density
+            val sensor = layout.sensor!!
+            val bitmap = capture()
+            val ink = inkColumns(bitmap, sensor.right + 2f * d, layout.pill.right - 2f * d, layout.trailing.top, layout.trailing.bottom)
+            bitmap.recycle()
+            assertTrue("${preset.name}: the row after the camera is empty", ink.isNotEmpty())
+            // "now" in 12 sp: right aligned on the edge every row under it ends at.
+            assertTrue("${preset.name}: ${(layout.body.right - ink.last()) / d} dp short of the right edge", layout.body.right - ink.last() in -1f..2.5f * d)
+            assertTrue("${preset.name}: ${(ink.last() - ink.first()) / d} dp of ink", (ink.last() - ink.first()) / d in 12f..IslandCards.AGO_DP)
+        }
+    }
+
+    @Test
+    fun aNotePastTheCameraEndsWhereTheTimeStartsOnTheRightEdge() {
+        // The review measured "lena@studio.example" ending 61 dp short of the edge.
+        val rich = Cases.snapshot(IslandPresentation.ALERT, emptyList(), alert = dev.luinbytes.dynamicisland.core.IslandAlert("case:rich", Cases.richNotification()))
+        val preset = DevicePresets.pixel9ProXl
+        start(rich, preset)
+        val layout = IslandLayouts.target(rich, preset, IslandSettings())
+        val d = preset.density
+        val sensor = layout.sensor!!
+        val bitmap = capture()
+        val ink = inkColumns(bitmap, sensor.right + 2f * d, layout.pill.right - 2f * d, layout.trailing.top, layout.trailing.bottom)
+        bitmap.recycle()
+        assertTrue("nothing after the camera", ink.isNotEmpty())
+        assertTrue("${(layout.body.right - ink.last()) / d} dp short of the right edge", layout.body.right - ink.last() in -1f..2.5f * d)
+        // The note, the dot and the time are one run of text: no stretch of black wider than the dot's own spacing.
+        val widest = ink.zipWithNext { a, b -> b - a }.max()
+        assertTrue("a gap of ${widest / d} dp inside the trailing header", widest <= 10f * d)
+        assertTrue("the note is not there: ${(ink.last() - ink.first()) / d} dp of ink", ink.last() - ink.first() >= 100f * d)
+        assertTrue("the header runs into the camera", ink.first() >= sensor.right + IslandSizing.HEADER_GAP_DP * d - 1f)
+    }
+
+    @Test
+    fun aButtonOnItsOwnStartsAtTheSharedLeftEdgeAndHugsItsLabel() {
+        val oneButton = Cases.snapshot(IslandPresentation.ALERT, emptyList(), alert = Cases.shortAlertWithButton)
+        start(oneButton, DevicePresets.pixel9ProXl)
+        val presets = listOf(
+            DevicePresets.pixel9ProXl, DevicePresets.centerHole, DevicePresets.centerPill, DevicePresets.wideNotch,
+            DevicePresets.tallNotch, DevicePresets.leftHole, DevicePresets.noCutout, DevicePresets.foldableInner,
+        )
+        for (preset in presets) {
+            show(oneButton, on = preset)
+            val layout = IslandLayouts.target(oneButton, preset, IslandSettings())
+            val d = preset.density
+            val y = layout.body.bottom - IslandCards.TOUCH_ROW_DP * d / 2f
+            val bitmap = capture()
+            val ink = inkColumns(bitmap, layout.pill.left + 2f * d, layout.pill.right - 2f * d, y - 1f, y + 1f)
+            bitmap.recycle()
+            assertTrue("${preset.name}: no button", ink.isNotEmpty())
+            assertEquals("${preset.name}: the button does not start where the text starts", layout.body.left, ink.first().toFloat(), 1.5f * d)
+            val width = (ink.last() - ink.first() + 1) / d
+            assertTrue("${preset.name}: the button is $width dp wide", width >= IslandCards.LONE_BUTTON_MIN_DP - 1f && width <= 92f)
+            assertTrue("${preset.name}: one unbroken button", ink.last() - ink.first() + 1 == ink.size)
+            // Where the card is wider than the button, the button does not float at its far end.
+            if (layout.body.width > 130f * d) assertTrue(preset.name, ink.last() < layout.body.right - 30f * d)
+            // The finger still gets the whole 48 dp row.
+            val node = compose.onNodeWithContentDescription("Reply").fetchSemanticsNode()
+            assertTrue("${preset.name}: touch target ${node.size.height}px tall", node.size.height >= IslandCards.TOUCH_ROW_DP * d - 1f)
+        }
+    }
+
+    @Test
+    fun theButtonOfAWingKeepsFourDpOfBlackAboveAndBelowIt() {
+        val wing = Cases.snapshot(IslandPresentation.EXPANDED, listOf(Cases.torchWithActions))
+        start(wing, DevicePresets.centerHole)
+        val presets = listOf(
+            DevicePresets.noCutout, DevicePresets.wideNotch, DevicePresets.tallNotch, DevicePresets.teardrop,
+            DevicePresets.foldableInner, DevicePresets.pixel9ProXl, DevicePresets.centerHole, DevicePresets.leftHole, DevicePresets.compactPhone,
+        )
+        for (preset in presets) {
+            show(wing, on = preset)
+            val layout = IslandLayouts.target(wing, preset, IslandSettings())
+            val d = preset.density
+            val pill = layout.pill
+            // A column through the button, 14 dp in from the end of the row it sits at.
+            val x = (layout.trailing.right - 14f * d).roundToInt()
+            val bitmap = capture()
+            val rows = ((pill.top + 1.5f * d).roundToInt()..(pill.bottom - 1.5f * d).roundToInt()).filter { y -> lit(bitmap, x, y) }
+            bitmap.recycle()
+            assertTrue("${preset.name}: no button in the column", rows.isNotEmpty())
+            val height = (rows.last() - rows.first() + 1) / d
+            val below = (pill.bottom - rows.last() - 1) / d
+            val above = (rows.first() - pill.top) / d
+            assertTrue("${preset.name}: the button is $height dp tall", height >= IslandCards.CHIP_MIN_DP - 0.75f && height <= IslandCards.CHIP_DP + 0.75f)
+            assertTrue("${preset.name}: $below dp of black under the button", below >= IslandCards.CHIP_CLEAR_DP - 0.75f)
+            // A body joined to the top edge has no rim above the button, only the black of the notch.
+            if (!layout.cutout.attachedToTop) assertTrue("${preset.name}: $above dp of black over the button", above >= IslandCards.CHIP_CLEAR_DP - 0.75f)
+        }
+    }
+
+    @Test
+    fun aBubbleThatShowsACountHasNoProgressRing() {
+        val amount = dev.luinbytes.dynamicisland.core.IslandProgress.Fraction(0.4f)
+        assertFalse(bubbleHasRing(amount, BubbleBadge.CONTENT))
+        assertTrue(bubbleHasRing(amount, BubbleBadge.CORNER))
+        assertTrue(bubbleHasRing(amount, BubbleBadge.NONE))
+        assertFalse("music has no amount to show", bubbleHasRing(null, BubbleBadge.NONE))
+        assertFalse(bubbleHasRing(dev.luinbytes.dynamicisland.core.IslandProgress.Indeterminate, BubbleBadge.CORNER))
+
+        // The same state on every display: the download is the last bubble and carries the count.
+        val several = Cases.snapshot(
+            IslandPresentation.MULTIPLE,
+            listOf(IslandSamples.call(), IslandSamples.media(), IslandSamples.download()),
+            queued = 2,
+        )
+        start(several, DevicePresets.noCutout)
+        var counted = 0
+        for (preset in listOf(DevicePresets.noCutout, DevicePresets.wideNotch, DevicePresets.tallNotch, DevicePresets.teardrop, DevicePresets.compactPhone)) {
+            show(several, on = preset)
+            val layout = IslandLayouts.target(several, preset, IslandSettings())
+            val placed = minOf(several.bubbleIds.size, layout.bubbles.size)
+            if (placed == 0) continue
+            val bubble = layout.bubbles[placed - 1]
+            if (bubbleBadge(undrawnActivities(several, placed), bubble.width / layout.density) != BubbleBadge.CONTENT) continue
+            counted++
+            val bitmap = capture()
+            // Walk the circle a ring would be drawn on: nothing in the download's blue is there.
+            val radius = (bubble.width - 6f * layout.density) / 2f - layout.density
+            var blue = 0
+            for (step in 0 until 360 step 4) {
+                val x = (bubble.centerX + radius * Math.cos(Math.toRadians(step.toDouble()))).roundToInt()
+                val y = (bubble.centerY + radius * Math.sin(Math.toRadians(step.toDouble()))).roundToInt()
+                val pixel = bitmap.getPixel(x, y)
+                if ((pixel and 0xFF) > 150 && (pixel and 0xFF) - (pixel shr 16 and 0xFF) > 70) blue++
+            }
+            // And the count itself is drawn.
+            val ink = inkColumns(bitmap, bubble.left + 4f * layout.density, bubble.right - 4f * layout.density, bubble.centerY - 2f, bubble.centerY + 2f)
+            bitmap.recycle()
+            assertEquals("${preset.name}: a ring around the count", 0, blue)
+            assertTrue("${preset.name}: no count in the bubble", ink.isNotEmpty())
+        }
+        assertTrue("no display showed a count bubble: the check proves nothing", counted >= 2)
+    }
+
+    @Test
     fun textIsMeasuredTheWayItIsDrawn() {
         val strings = listOf(
             "This is how new alerts appear",
@@ -174,14 +358,18 @@ class CardShapeSceneTest {
             "870 MB of 1.4 GB",
             "Marco is two stops from you",
         )
-        val presets = listOf(DevicePresets.pixel9ProXl, DevicePresets.centerHole, DevicePresets.compactPhone)
+        val presets = listOf(DevicePresets.pixel9ProXl, DevicePresets.centerHole, DevicePresets.compactPhone, DevicePresets.wideNotch)
+        // The text scales the Island follows: a pop up is cut to its text at every one of them.
+        val scales = listOf(IslandSizing.MIN_FONT_SCALE, 1f, IslandSizing.MAX_FONT_SCALE)
         val widths = HashMap<String, Int>()
         compose.setContent {
             for (preset in presets) {
-                CompositionLocalProvider(LocalDensity provides Density(preset.density, 1f)) {
-                    val measurer = rememberTextMeasurer()
-                    for (string in strings) {
-                        widths[preset.name + string] = measurer.measure(string, SceneType.Body, maxLines = 1, constraints = Constraints()).size.width
+                for (scale in scales) {
+                    CompositionLocalProvider(LocalDensity provides Density(preset.density, scale)) {
+                        val measurer = rememberTextMeasurer()
+                        for (string in strings) {
+                            widths[preset.name + scale + string] = measurer.measure(string, SceneType.Body, maxLines = 1, constraints = Constraints()).size.width
+                        }
                     }
                 }
             }
@@ -189,10 +377,14 @@ class CardShapeSceneTest {
         compose.waitForIdle()
         for (preset in presets) {
             val measure = PlatformTextWidth.at(preset.density)
-            for (string in strings) {
-                val drawn = widths.getValue(preset.name + string) / preset.density
-                val measured = measure.widthDp(string, IslandSizing.TEXT_SP, 1f, medium = false, display = false)
-                assertTrue("${preset.name}: \"$string\" is drawn $drawn dp wide and measured $measured", abs(drawn - measured) <= 1f)
+            for (scale in scales) {
+                for (string in strings) {
+                    val drawn = widths.getValue(preset.name + scale + string) / preset.density
+                    val measured = measure.widthDp(string, IslandSizing.TEXT_SP, scale, medium = false, display = false)
+                    assertTrue("${preset.name} at $scale: \"$string\" is drawn $drawn dp wide and measured $measured", abs(drawn - measured) <= 1f)
+                    // What a pop up reserves for the line is never less than the line.
+                    assertTrue("${preset.name} at $scale: \"$string\" does not fit in what is reserved", drawn <= measured + IslandCards.MEASURE_SLACK_DP)
+                }
             }
         }
     }
@@ -208,6 +400,12 @@ class CardShapeSceneTest {
         // Already between two words: the platform's own ellipsis is right.
         assertNull(trimToWord(text, 0, text.indexOf(" you")))
         assertNull(trimToWord(text, 0, text.indexOf("you")))
+        // A hyphen joins two words: the cut goes back to it, and the hyphen goes with the cut.
+        val caller = "Alexandria Montgomery-Whitfield"
+        assertEquals("Alexandria Montgomery\u2026", trimToWord(caller, 0, caller.indexOf("Whitfield") + 4))
+        assertEquals("Alexandria Montgomery\u2026", trimToWord(caller, 0, caller.indexOf("Whitfield")))
+        assertEquals("Alexandria\u2026", trimToWord(caller, 0, caller.indexOf("Montgomery") + 8))
+        assertEquals("North/South\u2026", trimToWord("North/South/Eastbound", 0, 15))
         // One long word, or a word that is most of the line: nothing better to offer.
         assertNull(trimToWord("Supercalifragilistic", 0, 9))
         assertNull(trimToWord("An extraordinarily long word", 0, 16))
@@ -256,9 +454,12 @@ class CardShapeSceneTest {
 
     @Test
     fun theButtonOfAWingIsAsTallAsItsRowAllowsAndAtLeast40DpToTheFinger() {
-        assertEquals("a 38 dp row", 32f, chipHeightDp(38f), 0f)
-        assertEquals("a row taller than the button needs", 32f, chipHeightDp(44f), 0f)
-        assertEquals("a 30 dp row", 28f, chipHeightDp(30f), 0f)
+        // The rule changed: the button keeps 4 dp of black above and below it, where it used to keep 1 dp.
+        assertEquals("a 40 dp row", 32f, IslandCards.chipHeightDp(40f), 0f)
+        assertEquals("a 38 dp row", 30f, IslandCards.chipHeightDp(38f), 0f)
+        assertEquals("a row taller than the button needs", 32f, IslandCards.chipHeightDp(44f), 0f)
+        assertEquals("the shortest row that carries a button", 24f, IslandCards.chipHeightDp(IslandCards.CHIP_ROW_DP), 0f)
+        assertEquals("never under 24 dp: a shorter row grows instead", 24f, IslandCards.chipHeightDp(30f), 0f)
         assertEquals(40f, IslandCards.CHIP_TOUCH_DP, 0f)
 
         val wing = Cases.snapshot(IslandPresentation.EXPANDED, listOf(Cases.torchWithActions))

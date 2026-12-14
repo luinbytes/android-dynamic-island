@@ -24,6 +24,7 @@ import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeLeft
 import dev.luinbytes.dynamicisland.core.IslandPresentation
+import dev.luinbytes.dynamicisland.core.IslandSwipe
 import dev.luinbytes.dynamicisland.core.IslandSettings
 import dev.luinbytes.dynamicisland.core.IslandSnapshot
 import dev.luinbytes.dynamicisland.geometry.DevicePresets
@@ -486,6 +487,92 @@ class IslandSceneTest {
         compose.onNode(state("Compact")).performTouchInput { click() }
         rest(100L)
         assertEquals(listOf("tap"), actions.events)
+    }
+
+    @Test
+    fun aStillFingerOnAPillThatIsReplacedGivesTheDragRoomBackAtOnce() {
+        start(IslandSamples.snapshot(SampleState.COMPACT_TIMER))
+        compose.onNode(state("Compact")).performTouchInput { down(center) }
+        rest(50L)
+        assertEquals(1, actions.reaches.size)
+        assertTrue(actions.reaches.single() != null)
+
+        // The timer ends under a finger that does not move: no pointer event will come.
+        snapshot = IslandSamples.snapshot(SampleState.COMPACT_MEDIA)
+        rest(100L)
+        assertEquals("given back with the finger still down", 2, actions.reaches.size)
+        assertEquals(null, actions.reaches.last())
+        assertEquals(listOf(true), actions.touches)
+
+        compose.onRoot().performTouchInput { up() }
+        rest(100L)
+        assertEquals("and only once", 2, actions.reaches.size)
+        assertEquals(emptyList<String>(), actions.events)
+        assertEquals(listOf(true, false), actions.touches)
+    }
+
+    @Test
+    fun aDragOnAPillThatIsReplacedGivesTheDragRoomBackBeforeTheFingerMovesAgain() {
+        start(IslandSamples.snapshot(SampleState.COMPACT_TIMER))
+        compose.onNode(state("Compact")).performTouchInput {
+            down(center)
+            moveBy(Offset(dp(0f), dp(40f)))
+        }
+        rest(50L)
+        assertEquals(1, actions.reaches.size)
+        snapshot = IslandSamples.snapshot(SampleState.COMPACT_MEDIA)
+        rest(100L)
+        assertEquals(listOf(actions.reaches.first(), null), actions.reaches)
+        compose.onRoot().performTouchInput {
+            moveBy(Offset(dp(0f), dp(30f)))
+            up()
+        }
+        rest()
+        assertEquals("the touch that is still going asks for no more room", 2, actions.reaches.size)
+    }
+
+    @Test
+    fun aPullTheHostDropsSpringsBackAtOnceAndShowsNoPreview() {
+        // The lift commits a pull, and the host finds that what the finger landed on has gone.
+        start(Cases.snapshot(IslandPresentation.ALERT, emptyList(), alert = Cases.messageAlertWithMore))
+        val resting = heightOf("Pop up")
+        val body = compose.onNode(state("Pop up"))
+        body.performTouchInput {
+            down(Offset(centerX, dp(4f)))
+            moveBy(Offset(dp(0f), dp(40f)))
+            moveBy(Offset(dp(0f), dp(60f)))
+        }
+        rest(600L)
+        compose.onNodeWithContentDescription("Reply").assertExists()
+        val pulled = heightOf("Pop up")
+        assertTrue(pulled > resting)
+        settled.clear()
+
+        actions.takesSwipes = false
+        body.performTouchInput { up() }
+        rest(50L)
+        assertEquals(listOf(IslandSwipe.DOWN), actions.droppedSwipes)
+        assertEquals(listOf("commit"), actions.events)
+        compose.onAllNodes(hasContentDescription("Reply")).assertCountEquals(0)
+        rest(150L)
+        val soon = heightOf("Pop up")
+        assertTrue("already on its way back, not waiting for a goal: $pulled to $soon", soon < pulled)
+        rest()
+        assertEquals(resting, heightOf("Pop up"))
+        assertEquals("and it settles once", 1, settled.size)
+        assertEquals(null, actions.reaches.last())
+
+        // A host that takes the next one gets it, and the body waits for it as before.
+        actions.takesSwipes = true
+        body.performTouchInput {
+            down(Offset(centerX, dp(4f)))
+            moveBy(Offset(dp(0f), dp(40f)))
+            moveBy(Offset(dp(0f), dp(60f)))
+            up()
+        }
+        rest(50L)
+        assertEquals("swipe:DOWN", actions.events.last())
+        compose.onNodeWithContentDescription("Reply").assertExists()
     }
 
     @Test

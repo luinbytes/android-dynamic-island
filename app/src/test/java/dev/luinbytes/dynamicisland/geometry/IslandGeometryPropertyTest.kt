@@ -498,11 +498,22 @@ class IslandGeometryPropertyTest {
             val under = sensor != null && pill.inset(EPS, 0f).overlapsHorizontally(sensor)
             val hangs = leading.top >= home.bottom - EPS
             if (!under) expect(!hangs) { "header left the camera row for no reason: ${describe()}" }
-            val rowEnd = max(home.bottom + d, if (under) sensor!!.bottom + IslandSizing.BODY_DROP_DP * d else 0f)
+            // The rule changed for a card with no camera in its row: nothing sets the header's line
+            // there, so it sits as far under the top as the last row sits over the bottom, and no
+            // longer 9 dp from the top against 16 dp sides.
+            val headerLine = IslandSizing.HEADER_LINE_SP * layout.fontScale * d
+            val open = pill.top + IslandSizing.CARD_TOP_PAD_DP * d + headerLine + IslandSizing.HEADER_TO_BODY_DP * d
+            val rowEnd = if (under) max(home.bottom + d, sensor!!.bottom + IslandSizing.BODY_DROP_DP * d) else open
             val allowed = if (hangs) max(home.bottom, sensor!!.bottom + 4f * d) + (IslandSizing.HANGING_HEADER_DP + 2f) * d else rowEnd
             expect(body.top <= allowed + EPS) { "empty band above the card body (allowed $allowed): ${describe()}" }
-            if (!hangs) {
+            if (!hangs && under) {
                 expect(leading.top >= home.top - EPS && leading.bottom <= home.bottom + EPS) { "header is not in the camera row: ${describe()}" }
+            } else if (!hangs) {
+                val line = (leading.top + leading.bottom) / 2f
+                expect(abs(line - (pill.top + IslandSizing.CARD_TOP_PAD_DP * d + headerLine / 2f)) <= EPS) {
+                    "header is not 14 dp under the top of a card with no camera: ${describe()}"
+                }
+                expect(abs(body.top - open) <= EPS) { "body does not follow the header: ${describe()}" }
             }
         }
     }

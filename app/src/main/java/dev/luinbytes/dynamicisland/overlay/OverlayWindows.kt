@@ -5,6 +5,8 @@ import android.content.Context
 import android.graphics.PixelFormat
 import android.graphics.Rect
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.util.Log
 import android.view.Gravity
 import android.view.View
@@ -125,21 +127,48 @@ internal fun RectPx.toWindowRect(marginPx: Float, display: DisplaySpec): Rect {
  *
  * It answers two questions the Island window cannot answer for itself:
  * - Is the status bar hidden (immersive video, games)? The Island window is removed while it is
- *   hidden, so something else has to notice the bars coming back. Any window receives the
- *   display's inset state: API 30+ reports it as `WindowInsets.isVisible(statusBars())`, older
- *   versions through the system UI visibility flags.
+ *   hidden, so something else has to notice the bars coming back. See [ProbeRule] for how the
+ *   answer is put together.
  * - Where is the cutout on API 28? There it is only reachable through a window's insets, and
  *   only a window at the display origin reports it in display coordinates.
+ *
+ * Two signals feed the fullscreen answer, and neither reads what is on the screen:
+ * - The display's own insets, `WindowManager.currentWindowMetrics.windowInsets`, on API 31 and
+ *   newer. They are the same for every window type, so they are the first word. They are asked
+ *   for, never pushed, so something has to say when to ask.
+ * - This window's insets. They arrive by themselves whenever they change, which makes them the
+ *   trigger for asking the display, and the only signal before API 31. A window only hears about
+ *   bars that sit above it, and the accessibility layer sits above the status bar, so a probe
+ *   there can be blind. That is why the probe goes on the "display over other apps" layer
+ *   whenever the app may use it ([ProbeRule.probeLayer]), whatever layer the Island is on.
+ *
+ * A probe that is blind anyway (accessibility layer only, no overlay permission) has nothing to
+ * wake it, so while that lasts the display is asked on a slow timer ([ProbeRule.polls]).
  *
  * Alpha 0 plus FLAG_NOT_TOUCHABLE makes Android 12+ treat it as invisible for touch-occlusion
  * purposes, so it never interferes with the pixel under it.
  */
 internal class ProbeWindow(val host: WindowHost, private val onChange: () -> Unit) {
     private val view = View(host.context)
+    private val handler = Handler(Looper.getMainLooper())
     private var added = false
     private var insetsSeen = false
     private var seenVisible = false
     private var lastState = ""
+
+    /** What this window's last inset pass said, or null before the first one. */
+    private var window: ProbeRule.Bar? = null
+
+    /** The display's last answer and the window reading it was asked for. */
+    private var display: ProbeRule.Bar? = null
+    private var askedFor: ProbeRule.Bar? = null
+    private var asked = false
+    private var polling = false
+    private var displayFailure = ""
+    private val poll = Runnable {
+        polling = false
+        recheck("timer")
+    }
 
     var statusBarHidden = false
         private set
@@ -152,19 +181,8 @@ internal class ProbeWindow(val host: WindowHost, private val onChange: () -> Uni
         if (added) return true
         view.setOnApplyWindowInsetsListener { v, insets ->
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                val visible = insets.isVisible(WindowInsets.Type.statusBars())
-                val barHeight = insets.getInsetsIgnoringVisibility(WindowInsets.Type.statusBars()).top
-                // Asked only when this window says hidden, which is rare: it is a call to the system.
-                val display = if (visible) null else displaySaysVisible()
-                val verdict = ProbeRule.judge(visible, barHeight, seenVisible, display)
-                seenVisible = verdict.seenVisible
-                val state = "statusBarVisible=$visible barHeight=$barHeight seenVisible=$seenVisible " +
-                    "displaySaysVisible=${display ?: "not asked"} verdict=${verdict.reason} layer=${host.layer}"
-                if (state != lastState) {
-                    lastState = state
-                    IslandLog.log("probe", state)
-                }
-                report(verdict.hidden)
+                window = read(insets)
+                evaluate("insets", askAgain = false)
             } else {
                 report(statusBarHidden)
             }
@@ -176,6 +194,7 @@ internal class ProbeWindow(val host: WindowHost, private val onChange: () -> Uni
                 report(visibility and View.SYSTEM_UI_FLAG_FULLSCREEN != 0)
             }
         }
+        view.addOnLayoutChangeListener(layoutListener)
         val params = WindowOps.baseParams(
             host,
             Rect(0, 0, 1, 1),
@@ -192,6 +211,9 @@ internal class ProbeWindow(val host: WindowHost, private val onChange: () -> Uni
         if (!added) return
         added = false
         IslandLog.log("probe", "removed from ${host.layer}")
+        handler.removeCallbacks(poll)
+        polling = false
+        view.removeOnLayoutChangeListener(layoutListener)
         view.setOnApplyWindowInsetsListener(null)
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
             @Suppress("DEPRECATION")
@@ -201,16 +223,76 @@ internal class ProbeWindow(val host: WindowHost, private val onChange: () -> Uni
     }
 
     /**
-     * The status bar's visibility as the display itself has it, asked through the window manager
-     * and not through this window's own insets. Null where it cannot be asked: before API 31,
-     * where the answer was put together differently, or when the call fails.
+     * Something outside this window's insets says the bars may have changed: the display, the
+     * configuration, this window's own layout, or the slow timer of a blind probe. The display
+     * is asked again even when this window reads as it did. Nothing happens before the first
+     * inset pass, or before API 30.
      */
-    private fun displaySaysVisible(): Boolean? {
+    fun recheck(why: String) {
+        if (!added || Build.VERSION.SDK_INT < Build.VERSION_CODES.R || window == null) return
+        evaluate(why, askAgain = true)
+    }
+
+    private val layoutListener = View.OnLayoutChangeListener { _, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom ->
+        if (left != oldLeft || top != oldTop || right != oldRight || bottom != oldBottom) recheck("layout")
+    }
+
+    private fun read(insets: WindowInsets): ProbeRule.Bar = ProbeRule.Bar(
+        visible = insets.isVisible(WindowInsets.Type.statusBars()),
+        height = insets.getInsetsIgnoringVisibility(WindowInsets.Type.statusBars()).top,
+    )
+
+    private fun evaluate(why: String, askAgain: Boolean) {
+        val window = window ?: return
+        val canAsk = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+        // A call to the system, so it is made only when the answer can matter, and then once
+        // for each reading of this window unless something else says the bars may have moved.
+        val wanted = ProbeRule.asksDisplay(canAsk, window)
+        if (!wanted) {
+            display = null
+            asked = false
+            askedFor = null
+        } else if (askAgain || !asked || askedFor != window) {
+            display = displayBar()
+            asked = true
+            askedFor = window
+        }
+        val verdict = ProbeRule.judge(window.visible, window.height, seenVisible, display?.visible, display?.height ?: 0)
+        val keepAsking = ProbeRule.polls(canAsk, window, seenVisible, display)
+        seenVisible = verdict.seenVisible
+        val state = "window statusBarVisible=${window.visible} barHeight=${window.height} seenVisible=$seenVisible " +
+            "display=${display?.let { "statusBarVisible=${it.visible} barHeight=${it.height}" } ?: if (wanted) "no answer" else "not asked"} " +
+            "hidden=${verdict.hidden} verdict=${verdict.reason} polling=$keepAsking api=${Build.VERSION.SDK_INT} layer=${host.layer}"
+        if (state != lastState) {
+            lastState = state
+            IslandLog.log("probe", "$state on=$why")
+        }
+        if (keepAsking && !polling) {
+            polling = true
+            handler.postDelayed(poll, ProbeRule.POLL_MS)
+        } else if (!keepAsking && polling) {
+            polling = false
+            handler.removeCallbacks(poll)
+        }
+        report(verdict.hidden)
+    }
+
+    /**
+     * The status bar as the display itself has it, asked through the window manager and not
+     * through this window's own insets. Null where it cannot be asked: before API 31, where the
+     * answer was put together differently, or when the call fails.
+     */
+    private fun displayBar(): ProbeRule.Bar? {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return null
         return try {
-            host.windowManager.currentWindowMetrics.windowInsets.isVisible(WindowInsets.Type.statusBars())
+            read(host.windowManager.currentWindowMetrics.windowInsets).also { displayFailure = "" }
         } catch (error: RuntimeException) {
-            IslandLog.log("probe", "display could not be asked: ${IslandLog.failure(error)}")
+            // Said once for each different failure: a blind probe asks again every second.
+            val failure = IslandLog.failure(error)
+            if (failure != displayFailure) {
+                displayFailure = failure
+                IslandLog.log("probe", "display could not be asked: $failure")
+            }
             null
         }
     }
@@ -228,41 +310,103 @@ internal class ProbeWindow(val host: WindowHost, private val onChange: () -> Uni
 }
 
 /**
- * Decides, from one inset pass of the probe window, whether the status bar is hidden. Kept apart
- * from the window so it can be checked without one.
+ * Decides whether the status bar is hidden, from what the probe window and the display say.
+ * Kept apart from the window so it can be checked without one.
  *
  * Calling a visible bar hidden takes the Island off the screen, perhaps for good, and is the
- * worse mistake by far: missing a fullscreen app only leaves the Island over a video. So the bar
- * counts as hidden only when everything agrees:
- * - This window says it is not visible.
- * - This window is told about the status bar at all (a bar height above zero). Some windows are
- *   not, and to them every bar reads as not visible.
- * - This window has watched the bar being visible, with a height, before. One that reads hidden
- *   from its first real pass was never shown the bar's state (seen on Android 17 through the
- *   accessibility layer). The pass a new window gets before the system has told it anything
- *   reads "visible" with no height, and does not count as having watched.
- * - The display, where it can be asked, does not say the bar is visible. A window whose own
- *   view of the bar went stale after one good pass is caught here.
+ * worse mistake by far: missing a fullscreen app only leaves the Island over a video.
+ *
+ * Where the display can be asked (API 31 and newer) its answer comes first:
+ * - The display says visible: not hidden, whatever this window says. A window whose own view of
+ *   the bar went stale is caught here.
+ * - The display says not visible: hidden, as long as somebody knows there is a status bar at
+ *   all (a bar height above zero from the display or from this window) and this window does not
+ *   itself see the bar, visible and with a height, in the same moment. This holds for a window
+ *   that has never seen the bar, so a probe added while a fullscreen app is already up, and one
+ *   on a layer that is never told about the bar, both work.
+ *
+ * Where the display cannot be asked, or gives no answer, this window decides alone, and then
+ * only when everything agrees:
+ * - It says the bar is not visible.
+ * - It is told about the status bar at all (a bar height above zero). Some windows are not, and
+ *   to them every bar reads as not visible.
+ * - It has watched the bar being visible, with a height, before. One that reads hidden from its
+ *   first real pass was never shown the bar's state. The pass a new window gets before the
+ *   system has told it anything reads "visible" with no height, and does not count.
  */
 internal object ProbeRule {
+    /** One reading of the status bar: whether it shows, and its height whether it shows or not. */
+    data class Bar(val visible: Boolean, val height: Int)
+
     data class Verdict(val hidden: Boolean, val seenVisible: Boolean, val reason: String)
 
+    /** How often a probe that nothing wakes asks the display. */
+    const val POLL_MS = 1_000L
+
     /**
-     * @param visible whether this pass says the status bar is visible
+     * @param visible whether this window's pass says the status bar is visible
      * @param barHeight the bar's height in this pass whatever its visibility, zero when the
      * window is not told about the bar
      * @param seenVisible what the last verdict returned, false for the first pass
      * @param displaySaysVisible the display's own answer, or null when it was not or could not be asked
+     * @param displayBarHeight the bar's height as the display has it, zero when unknown
      */
-    fun judge(visible: Boolean, barHeight: Int, seenVisible: Boolean, displaySaysVisible: Boolean?): Verdict {
+    fun judge(
+        visible: Boolean,
+        barHeight: Int,
+        seenVisible: Boolean,
+        displaySaysVisible: Boolean?,
+        displayBarHeight: Int = 0,
+    ): Verdict {
         val told = barHeight > 0
         val seen = seenVisible || (visible && told)
-        return when {
-            visible -> Verdict(false, seen, if (told) "visible" else "visible, but this window is not told about the bar")
-            !told -> Verdict(false, seen, "not hidden: this window is not told about the bar")
-            !seen -> Verdict(false, seen, "not hidden: this window never saw the bar visible")
-            displaySaysVisible == true -> Verdict(false, seen, "not hidden: the display says the bar is visible")
-            else -> Verdict(true, seen, if (displaySaysVisible == null) "hidden, display not asked" else "hidden, display agrees")
+        return when (displaySaysVisible) {
+            true -> Verdict(
+                false,
+                seen,
+                if (visible) "visible, the display says so" else "not hidden: the display says the bar is visible",
+            )
+            false -> when {
+                visible && told -> Verdict(false, seen, "not hidden: this window sees the bar, though the display says it is gone")
+                !told && displayBarHeight <= 0 -> Verdict(false, seen, "not hidden: nobody is told about a status bar")
+                !visible && told -> Verdict(true, seen, "hidden, the display and this window agree")
+                else -> Verdict(true, seen, "hidden, the display says so and this window is not told about the bar")
+            }
+            null -> when {
+                visible -> Verdict(false, seen, if (told) "visible" else "visible, but this window is not told about the bar")
+                !told -> Verdict(false, seen, "not hidden: this window is not told about the bar")
+                !seen -> Verdict(false, seen, "not hidden: this window never saw the bar visible")
+                else -> Verdict(true, seen, "hidden, display not asked")
+            }
         }
     }
+
+    /**
+     * Whether the display's answer can change the verdict for this reading of the [window]. A
+     * window that sees the bar, visible and with a height, has settled it already.
+     */
+    fun asksDisplay(canAsk: Boolean, window: Bar): Boolean = canAsk && !(window.visible && window.height > 0)
+
+    /**
+     * Whether to keep asking the display on a timer, because nothing else will say when the
+     * bars change. True while this window has never seen the bar (it may be blind, so its insets
+     * may never change), and while it says hidden and the display says visible (one of them is
+     * behind). False as soon as the window is a witness that reports changes by itself.
+     *
+     * @param seenVisible as it was before this reading
+     * @param display the display's answer for this reading, null when not asked or no answer
+     */
+    fun polls(canAsk: Boolean, window: Bar, seenVisible: Boolean, display: Bar?): Boolean {
+        if (!asksDisplay(canAsk, window)) return false
+        if (!seenVisible) return true
+        return display?.visible == true
+    }
+
+    /**
+     * The layer the probe goes on. "Display over other apps" windows sit under the status bar
+     * and are told about it; accessibility windows sit above it and may not be. So the overlay
+     * layer is used whenever the app may, whatever layer the Island itself is on.
+     */
+    fun probeLayer(islandLayer: IslandLayer, canDrawOverlays: Boolean): IslandLayer =
+        if (canDrawOverlays) IslandLayer.OVERLAY else islandLayer
 }

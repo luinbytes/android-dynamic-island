@@ -85,8 +85,11 @@ interface IslandSceneActions {
     /**
      * A swipe that is complete. Down and up arrive when the finger lifts after a drag the body
      * followed; sideways on a pill or a card arrives as soon as the finger has gone far enough.
+     *
+     * Returns false when the host dropped the swipe, because what the finger landed on is no
+     * longer what is showing. The body then springs back at once and waits for nothing.
      */
-    fun onSwipe(direction: IslandSwipe)
+    fun onSwipe(direction: IslandSwipe): Boolean
     fun onAction(sourceId: String, actionId: String)
     fun onSeek(sourceId: String, positionMs: Long)
 
@@ -304,11 +307,15 @@ private fun SceneRoot(
     val currentModel = rememberUpdatedState(model)
     val currentOrigin = rememberUpdatedState(touchOrigin ?: { origin })
     val pressed = remember { mutableStateOf(false) }
+    val room = remember { DragRoom() }
     // The thing under a finger ended or was replaced: a call hung up, a timer was cancelled. The
     // drag was for what is gone, so the body lets go of the finger at once and springs to where
-    // the new thing rests. The touch itself hears of it at its next event and completes nothing.
+    // the new thing rests, and the room the host made for the drag is given back in the same
+    // moment, even under a finger that never moves again. The touch itself hears of it at its
+    // next event and completes nothing.
     LaunchedEffect(model?.key) {
         pressed.value = false
+        room.giveBack(currentActions.value)
         if (motion.dragging) {
             IslandLog.log("gesture", "drag let go: what was under the finger changed")
             preview.value = null
@@ -337,7 +344,7 @@ private fun SceneRoot(
         modifier
             .fillMaxSize()
             .touchReports(currentActions)
-            .islandGestures(rules, motion, guard, pressed, preview, currentModel, currentActions, currentOrigin),
+            .islandGestures(rules, motion, guard, pressed, preview, room, currentModel, currentActions, currentOrigin),
     ) {
         Box(
             modifier = Modifier
@@ -613,6 +620,7 @@ private fun Modifier.islandGestures(
     guard: TapGuard,
     pressed: MutableState<Boolean>,
     preview: MutableState<DragKind?>,
+    room: DragRoom,
     model: State<GestureModel?>,
     actions: State<IslandSceneActions>,
     origin: State<() -> Offset>,
@@ -657,7 +665,7 @@ private fun Modifier.islandGestures(
         fun reach() {
             if (reaching) return
             reaching = true
-            actions.value.onReach(from.rect.union(touched.reach))
+            room.ask(actions.value, from.rect.union(touched.reach))
         }
         pressed.value = owned
         if (owned) reach()
@@ -729,12 +737,15 @@ private fun Modifier.islandGestures(
                         }
                         is GestureEnd.Swipe -> {
                             change.consume()
-                            committed = true
-                            if (end.direction == IslandSwipe.DOWN && touched.opened != null) {
+                            // A swipe the host drops changes nothing: no goal is on its way,
+                            // so the body is not left waiting for one behind a preview.
+                            committed = actions.value.onSwipe(end.direction)
+                            if (!committed) {
+                                IslandLog.log("gesture", "swipe ${end.direction} dropped by the host, springing back")
+                            } else if (end.direction == IslandSwipe.DOWN && touched.opened != null) {
                                 guard.onExpanding(SystemClock.uptimeMillis())
                                 preview.value = DragKind.PULL
                             }
-                            actions.value.onSwipe(end.direction)
                         }
                         GestureEnd.None -> if (motion.dragging) change.consume()
                     }
@@ -771,8 +782,27 @@ private fun Modifier.islandGestures(
             if (!committed) preview.value = null
             motion.release(committed)
             logEnd()
-            if (reaching) actions.value.onReach(null)
+            room.giveBack(actions.value)
         }
+    }
+}
+
+/**
+ * The room a host made for a drag, asked for when a finger lands on the body. It is given back
+ * exactly once, by whichever comes first: the touch ending, or the thing under it going away.
+ */
+private class DragRoom {
+    private var held = false
+
+    fun ask(actions: IslandSceneActions, bounds: RectPx) {
+        held = true
+        actions.onReach(bounds)
+    }
+
+    fun giveBack(actions: IslandSceneActions) {
+        if (!held) return
+        held = false
+        actions.onReach(null)
     }
 }
 

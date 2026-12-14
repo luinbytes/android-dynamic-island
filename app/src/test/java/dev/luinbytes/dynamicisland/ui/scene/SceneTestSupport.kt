@@ -82,7 +82,18 @@ internal class RecordingActions : IslandSceneActions {
     override fun onTap() { events += "tap"; order += "tap" }
     override fun onLongPress() { events += "longPress"; order += "longPress" }
     override fun onBubbleTap(sourceId: String) { events += "bubble:$sourceId" }
-    override fun onSwipe(direction: IslandSwipe) { events += "swipe:$direction"; order += "swipe:$direction" }
+    /** False plays a host that drops swipes: what the finger landed on is gone by the time they arrive. */
+    var takesSwipes = true
+    val droppedSwipes = ArrayList<IslandSwipe>()
+    override fun onSwipe(direction: IslandSwipe): Boolean {
+        if (!takesSwipes) {
+            droppedSwipes += direction
+            return false
+        }
+        events += "swipe:$direction"
+        order += "swipe:$direction"
+        return true
+    }
     override fun onAction(sourceId: String, actionId: String) { events += "action:$sourceId:$actionId" }
     override fun onSeek(sourceId: String, positionMs: Long) { events += "seek:$sourceId" }
 

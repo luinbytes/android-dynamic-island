@@ -64,6 +64,17 @@ class IslandInteractorTest {
     }
 
     @Test
+    fun aSwipeThatLandsOnWhatTheFingerTouchedSaysItWasTaken() {
+        start("case:a")
+        IslandInteractor.touch(true)
+        assertTrue(IslandInteractor.swipe(IslandSwipe.DOWN))
+        IslandInteractor.touch(false)
+        assertEquals("case:a", snapshot.expandedSourceId)
+        // Without a finger down, as from a screen reader, there is nothing to have been replaced.
+        assertTrue(IslandInteractor.swipe(IslandSwipe.UP))
+    }
+
+    @Test
     fun aHoldExpandsEvenWhenATapIsSetToOpenTheApp() {
         IslandSettingsStore.setForTest(IslandSettings(haptics = false, tapAction = IslandTapAction.OPEN_APP))
         start("case:a")
@@ -291,7 +302,7 @@ class IslandInteractorTest {
             engine.dismissAlert("call")
             assertEquals("the music is there now", IslandPresentation.COMPACT, snapshot.presentation)
 
-            IslandInteractor.swipe(direction)
+            assertFalse("$direction: the scene is told the swipe was dropped", IslandInteractor.swipe(direction))
             IslandInteractor.touch(false)
             assertTrue("$direction: nothing was hidden", snapshot.hiddenIds.isEmpty())
             assertNull("$direction: nothing was opened", snapshot.expandedSourceId)

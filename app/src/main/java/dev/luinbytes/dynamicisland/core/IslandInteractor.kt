@@ -132,9 +132,9 @@ object IslandInteractor {
         if (selected) feedback()
     }
 
-    fun swipe(direction: IslandSwipe) {
+    fun swipe(direction: IslandSwipe): Boolean {
         val snapshot = IslandStateEngine.snapshot
-        if (!stillUnderFinger("swipe $direction", snapshot)) return
+        if (!stillUnderFinger("swipe $direction", snapshot)) return false
         IslandRuntime.noteInteraction()
         note("swipe $direction", snapshot)
         when (snapshot.presentation) {
@@ -157,6 +157,7 @@ object IslandInteractor {
             }
             IslandPresentation.IDLE -> if (direction == IslandSwipe.DOWN) restoreHidden(snapshot)
         }
+        return true
     }
 
     /**

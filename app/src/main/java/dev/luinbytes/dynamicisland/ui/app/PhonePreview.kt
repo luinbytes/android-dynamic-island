@@ -91,7 +91,7 @@ private object InertActions : IslandSceneActions {
     override fun onTap() = Unit
     override fun onLongPress() = Unit
     override fun onBubbleTap(sourceId: String) = Unit
-    override fun onSwipe(direction: IslandSwipe) = Unit
+    override fun onSwipe(direction: IslandSwipe) = true
     override fun onAction(sourceId: String, actionId: String) = Unit
     override fun onSeek(sourceId: String, positionMs: Long) = Unit
 }

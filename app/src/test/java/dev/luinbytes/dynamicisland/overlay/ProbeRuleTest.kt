@@ -1,5 +1,6 @@
 package dev.luinbytes.dynamicisland.overlay
 
+import dev.luinbytes.dynamicisland.core.IslandLayer
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -11,13 +12,13 @@ import org.junit.Test
  */
 class ProbeRuleTest {
     /** One inset pass: what this window says, the bar height it reports, and what the display says. */
-    private class Pass(val visible: Boolean, val barHeight: Int, val display: Boolean? = null)
+    private class Pass(val visible: Boolean, val barHeight: Int, val display: Boolean? = null, val displayHeight: Int = 0)
 
     /** Runs the passes in order, as the window would, and gives the verdict after each. */
     private fun run(vararg passes: Pass): List<Boolean> {
         var seen = false
         return passes.map { pass ->
-            val verdict = ProbeRule.judge(pass.visible, pass.barHeight, seen, pass.display)
+            val verdict = ProbeRule.judge(pass.visible, pass.barHeight, seen, pass.display, pass.displayHeight)
             seen = verdict.seenVisible
             verdict.hidden
         }
@@ -34,10 +35,139 @@ class ProbeRuleTest {
     }
 
     @Test
-    fun aWindowThatReadsHiddenFromItsFirstPassIsNeverBelieved() {
+    fun aWindowThatReadsHiddenFromItsFirstPassIsNotBelievedOnItsOwn() {
         // Seen on Android 17 through the accessibility layer: hidden from the start, for good.
         assertEquals(listOf(false, false, false), run(Pass(false, 96), Pass(false, 96), Pass(false, 96)))
-        assertEquals(listOf(false, false), run(Pass(false, 96, display = false), Pass(false, 96, display = false)))
+        // With the display saying the bar is there, it is never believed either.
+        assertEquals(listOf(false, false), run(Pass(false, 96, display = true), Pass(false, 96, display = true)))
+    }
+
+    @Test
+    fun aProbeAddedWhileTheBarIsAlreadyHiddenReportsHiddenWhenTheDisplayAgrees() {
+        // The rule changed here. This used to pin "not hidden" for a window that had never seen
+        // the bar, even with the display agreeing, which left the Island over a video that was
+        // already playing when the probe was added. The display's own "not visible" now stands
+        // in for having seen the bar.
+        assertEquals(listOf(true, true), run(Pass(false, 96, display = false), Pass(false, 96, display = false)))
+        // After the pass a new window gets before the system has told it anything, too.
+        assertEquals(listOf(false, true), run(Pass(true, 0), Pass(false, 96, display = false, displayHeight = 96)))
+        // And the bar coming back is seen as usual.
+        assertEquals(listOf(true, false, true), run(Pass(false, 96, display = false), Pass(true, 96), Pass(false, 96, display = false)))
+    }
+
+    @Test
+    fun aBlindWindowFollowsTheDisplay() {
+        // Android 17, accessibility layer: this window is not told about the bar, or always
+        // reads it as hidden. The display knows the bar and its height.
+        assertEquals(
+            listOf(false, true, false),
+            run(
+                Pass(true, 0, display = true, displayHeight = 96),
+                Pass(true, 0, display = false, displayHeight = 96),
+                Pass(true, 0, display = true, displayHeight = 96),
+            ),
+        )
+        assertEquals(
+            listOf(false, true, false),
+            run(
+                Pass(false, 96, display = true, displayHeight = 96),
+                Pass(false, 96, display = false, displayHeight = 96),
+                Pass(false, 96, display = true, displayHeight = 96),
+            ),
+        )
+        // A display with no status bar at all is never a fullscreen app.
+        assertEquals(listOf(false, false), run(Pass(true, 0, display = false), Pass(false, 0, display = false)))
+    }
+
+    @Test
+    fun aWindowThatSeesTheBarOverrulesADisplayThatSaysItIsGone() {
+        // Hidden is the dangerous answer, so one witness of a visible bar is enough to refuse it.
+        assertEquals(listOf(false), run(Pass(true, 96, display = false, displayHeight = 96)))
+    }
+
+    /**
+     * Every combination of inputs. The rows that come out hidden are listed by hand: all the
+     * others must not.
+     */
+    @Test
+    fun theWholeTruthTable() {
+        data class Row(val visible: Boolean, val height: Int, val seen: Boolean, val display: Boolean?, val displayHeight: Int)
+        val hidden = setOf(
+            // No display answer: this window alone, and only once it has watched the bar.
+            Row(false, 96, true, null, 0),
+            Row(false, 96, true, null, 96),
+            // The display says gone and knows the bar: hidden unless this window sees the bar.
+            Row(false, 96, false, false, 96),
+            Row(false, 96, true, false, 96),
+            Row(false, 0, false, false, 96),
+            Row(false, 0, true, false, 96),
+            Row(true, 0, false, false, 96),
+            Row(true, 0, true, false, 96),
+            // The display says gone without a height, and this window knows the bar.
+            Row(false, 96, false, false, 0),
+            Row(false, 96, true, false, 0),
+        )
+        var rows = 0
+        for (visible in listOf(true, false)) for (height in listOf(0, 96)) for (seen in listOf(true, false)) {
+            for (display in listOf(null, true, false)) for (displayHeight in listOf(0, 96)) {
+                rows++
+                val row = Row(visible, height, seen, display, displayHeight)
+                val verdict = ProbeRule.judge(visible, height, seen, display, displayHeight)
+                assertEquals("$row: ${verdict.reason}", row in hidden, verdict.hidden)
+                assertEquals("$row remembers having seen the bar", seen || (visible && height > 0), verdict.seenVisible)
+                assertTrue(verdict.reason.isNotBlank())
+                if (display == true) assertFalse("$row: a display that says visible always wins", verdict.hidden)
+                if (visible && height > 0) assertFalse("$row: a window that sees the bar always wins", verdict.hidden)
+            }
+        }
+        assertEquals(48, rows)
+    }
+
+    @Test
+    fun theDisplayIsAskedOnlyWhenItsAnswerCanMatter() {
+        val sees = ProbeRule.Bar(visible = true, height = 96)
+        val gone = ProbeRule.Bar(visible = false, height = 96)
+        val blind = ProbeRule.Bar(visible = true, height = 0)
+        val blindGone = ProbeRule.Bar(visible = false, height = 0)
+        assertFalse("a window that sees the bar has settled it", ProbeRule.asksDisplay(canAsk = true, window = sees))
+        for (window in listOf(gone, blind, blindGone)) {
+            assertTrue("$window", ProbeRule.asksDisplay(canAsk = true, window = window))
+            assertFalse("never before API 31: $window", ProbeRule.asksDisplay(canAsk = false, window = window))
+        }
+    }
+
+    @Test
+    fun onlyAProbeThatNothingWakesAsksOnATimer() {
+        val sees = ProbeRule.Bar(visible = true, height = 96)
+        val gone = ProbeRule.Bar(visible = false, height = 96)
+        val blind = ProbeRule.Bar(visible = true, height = 0)
+        val shown = ProbeRule.Bar(visible = true, height = 96)
+        val hidden = ProbeRule.Bar(visible = false, height = 96)
+        // A window that sees the bar reports changes by itself.
+        assertFalse(ProbeRule.polls(true, sees, seenVisible = true, display = null))
+        assertFalse(ProbeRule.polls(true, sees, seenVisible = false, display = null))
+        // One that has never seen it may be blind: nothing else will say when the bars change,
+        // in either direction, and a failed call is tried again.
+        for (display in listOf(shown, hidden, null)) {
+            assertTrue(ProbeRule.polls(true, blind, seenVisible = false, display = display))
+            assertTrue(ProbeRule.polls(true, gone, seenVisible = false, display = display))
+        }
+        // A witness that says hidden while the display says visible: one of them is behind.
+        assertTrue(ProbeRule.polls(true, gone, seenVisible = true, display = shown))
+        // Both agree it is hidden: the window will say when the bar is back.
+        assertFalse(ProbeRule.polls(true, gone, seenVisible = true, display = hidden))
+        assertFalse(ProbeRule.polls(true, gone, seenVisible = true, display = null))
+        // Never where the display cannot be asked.
+        assertFalse(ProbeRule.polls(false, blind, seenVisible = false, display = null))
+        assertFalse(ProbeRule.polls(false, gone, seenVisible = true, display = null))
+    }
+
+    @Test
+    fun theProbeGoesUnderTheStatusBarWheneverTheAppMayDrawThere() {
+        assertEquals(IslandLayer.OVERLAY, ProbeRule.probeLayer(IslandLayer.ACCESSIBILITY, canDrawOverlays = true))
+        assertEquals(IslandLayer.ACCESSIBILITY, ProbeRule.probeLayer(IslandLayer.ACCESSIBILITY, canDrawOverlays = false))
+        assertEquals(IslandLayer.OVERLAY, ProbeRule.probeLayer(IslandLayer.OVERLAY, canDrawOverlays = true))
+        assertEquals(IslandLayer.OVERLAY, ProbeRule.probeLayer(IslandLayer.OVERLAY, canDrawOverlays = false))
     }
 
     @Test
@@ -78,6 +208,10 @@ class ProbeRuleTest {
             ProbeRule.judge(false, 96, true, true),
             ProbeRule.judge(false, 96, true, false),
             ProbeRule.judge(false, 96, true, null),
+            ProbeRule.judge(true, 96, true, true),
+            ProbeRule.judge(true, 96, true, false, 96),
+            ProbeRule.judge(true, 0, true, false, 0),
+            ProbeRule.judge(true, 0, true, false, 96),
         ).map { it.reason }
         assertEquals("each case reads differently", reasons.size, reasons.toSet().size)
         assertTrue(reasons.all { it.isNotBlank() })
