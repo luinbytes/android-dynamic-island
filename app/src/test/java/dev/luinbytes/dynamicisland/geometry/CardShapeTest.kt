@@ -262,27 +262,74 @@ class CardShapeTest {
         assertEquals(popUp.body.right, popUp.trailing.right, EPS)
         assertTrue(popUp.trailing.width >= IslandCards.AGO_DP * d)
 
-        // The rule changed: centred on the camera this pop up would be 56 dp wider than its
-        // content, more than the slack allows. It hugs instead, the same with Balanced sides on and off.
+        // The rule changed again: with Balanced sides on, a pop up around a centred camera is
+        // always centred on it, however much wider than its content that makes it. The 24 dp
+        // limit that let it hug instead is gone. With the setting off it hugs as before.
         val hugging = IslandGeometry.layout(pixel, GeometryTuning(balancedSides = false), request)
-        assertEquals(hugging.pill, popUp.pill)
+        assertEquals("the line of text ends at the padding", request.hugWidthDp * d, hugging.body.width, EPS)
+        assertTrue(hugging.pill.left <= sensor.left && hugging.pill.right >= sensor.right)
+        val reach = max(sensor.centerX - hugging.pill.left, hugging.pill.right - sensor.centerX)
+        assertTrue("hugging, this pop up is lopsided", abs(hugging.pill.centerX - sensor.centerX) > 12f * d)
+        assertEquals("centred on the camera", sensor.centerX, popUp.pill.centerX, EPS)
+        assertEquals("as wide on both sides as its wider side", 2f * reach, popUp.pill.width, EPS)
+        assertEquals("the rows keep their left edge", hugging.body.left, popUp.body.left, EPS)
         assertEquals(hugging.leading, popUp.leading)
-        assertTrue(popUp.pill.left <= sensor.left && popUp.pill.right >= sensor.right)
-        assertEquals("the line of text ends at the padding", request.hugWidthDp * d, popUp.body.width, EPS)
-        val centredWidth = 2f * (sensor.centerX - popUp.pill.left)
-        assertTrue(centredWidth - popUp.pill.width > IslandGeometry.BALANCE_SLACK_DP * d)
+        // The far half is not dead: the value sits at its right edge, the padding in from the body's.
+        assertEquals(popUp.pill.right - IslandSizing.cardPadDp(pixel) * d, popUp.trailing.right, EPS)
+        assertEquals(sensor.left - popUp.leading.left, popUp.trailing.right - sensor.right, EPS)
 
-        // A line long enough to reach the far side keeps the pop up centred, where Balanced sides is on.
-        val longer = request.copy(hugWidthDp = (centredWidth - 20f * d) / d - 2f * IslandSizing.cardPadDp(pixel))
-        val centred = IslandGeometry.layout(pixel, tuning, longer)
-        assertEquals("centred on the camera", sensor.centerX, centred.pill.centerX, EPS)
-        assertEquals(centredWidth, centred.pill.width, EPS)
-        assertEquals(popUp.pill.left, centred.pill.left, EPS)
-        val longerHugging = IslandGeometry.layout(pixel, GeometryTuning(balancedSides = false), longer)
-        assertEquals(centredWidth - 20f * d, longerHugging.pill.width, EPS)
-        // Never more than the slack: one dp past it the pop up hugs again.
-        val atLimit = request.copy(hugWidthDp = (centredWidth - (IslandGeometry.BALANCE_SLACK_DP + 1f) * d) / d - 2f * IslandSizing.cardPadDp(pixel))
-        assertTrue(IslandGeometry.layout(pixel, tuning, atLimit).pill.width < centredWidth - 1f)
+        // It stays centred whatever the line needs: longer and shorter lines only change the width.
+        for (extra in listOf(-60f, -25f, -1f, 0f, 1f, 20f, 60f)) {
+            val other = request.copy(hugWidthDp = request.hugWidthDp + extra)
+            val centred = IslandGeometry.layout(pixel, tuning, other)
+            assertEquals("centred on the camera at $extra dp", sensor.centerX, centred.pill.centerX, EPS)
+            assertTrue(centred.body.width >= other.hugWidthDp * d - EPS)
+            val off = IslandGeometry.layout(pixel, GeometryTuning(balancedSides = false), other)
+            assertTrue(off.pill.width <= centred.pill.width + EPS)
+            assertTrue("the rows start no further right than when hugging", centred.body.left <= off.body.left + EPS)
+        }
+    }
+
+    @Test
+    fun withBalancedSidesEveryPopUpAndCardIsCentredOnACentredCamera() {
+        // The owner's rule: with Balanced sides on, the body is the same width on both sides of a
+        // centred camera, whatever it holds. Every preset, every card and pop up, to the pixel.
+        val tunings = GeometryFixtures.unshiftedTunings.filter { it.balancedSides }
+        val report = Report()
+        var presets = 0
+        var centredOnCamera = 0
+        val offCentre = ArrayList<String>()
+        for (display in GeometryFixtures.portraitPresets) {
+            val cutout = IslandGeometry.classify(display)
+            val camera = cutout.sensor ?: continue
+            if (cutout.side != CutoutSide.CENTER) continue
+            presets++
+            if (abs(camera.centerX - display.widthPx / 2f) > 1f) offCentre += display.name
+            for (tuning in tunings) {
+                for (request in cardRequests + hugRequests) {
+                    val pill = IslandGeometry.layout(display, tuning, request).pill
+                    val card = IslandGeometry.layout(display, tuning, request.copy(hugWidthDp = 0f)).pill
+                    // A body cut to its content is centred on the camera. A whole card is as wide
+                    // as the screen allows and centred on the screen, so it is centred on the
+                    // camera exactly where the camera is in the middle of the screen. One preset
+                    // (two holes side by side) has its camera 5.5 dp to the left of that.
+                    val whole = pill.width >= card.width - EPS
+                    val middle = if (whole) display.widthPx / 2f else camera.centerX
+                    if (!whole || abs(camera.centerX - display.widthPx / 2f) <= 1f) centredOnCamera++
+                    report.expect(abs(pill.centerX - middle) <= 1f) {
+                        "body is ${camera.centerX - pill.left}px left and ${pill.right - camera.centerX}px right of the camera: " +
+                            GeometryFixtures.describe(display, tuning, request)
+                    }
+                    report.expect(pill.left <= camera.left + EPS && pill.right >= camera.right - EPS) {
+                        "body let go of the camera: " + GeometryFixtures.describe(display, tuning, request)
+                    }
+                }
+            }
+        }
+        assertTrue("no preset with a centred camera was checked", presets >= 3)
+        assertTrue("nothing was held to the camera itself", centredOnCamera > 1000)
+        assertEquals("presets whose centred camera is not in the middle of the screen", listOf(DevicePresets.dualHoles.name), offCentre)
+        report.assertClean()
     }
 
     @Test
@@ -400,17 +447,20 @@ class CardShapeTest {
                 }
                 expect(layout.body.top >= camera.bottom - EPS) { "body over the camera: ${describe()}" }
             }
-            // Around a centred camera it is centred or it hugs: centred never costs more than the
-            // slack in empty width, and off centre it is exactly as wide as what it holds.
+            // The rule changed: around a centred camera with Balanced sides on it is always
+            // centred, no wider than twice its wider side. With the setting off it hugs.
             val sensor = layout.sensor
             val split = sensor != null && layout.leading.right <= sensor.left + EPS && layout.trailing.left >= sensor.right - EPS &&
                 layout.leading.top < sensor.bottom
             if (sensor != null && layout.cutout.side == CutoutSide.CENTER && split && !bare && !moved) {
                 val hugging = IslandGeometry.layout(display, tuning.copy(balancedSides = false), request).pill
-                val free = pill.left > full.pill.left + EPS && pill.right < full.pill.right - EPS
-                val centred = abs(pill.centerX - sensor.centerX) <= EPS
-                expect(pill.width <= hugging.width + IslandGeometry.BALANCE_SLACK_DP * d + EPS) { "pop up is wider than its content by more than the slack: ${describe()}" }
-                if (free && !centred) expect(pill == hugging) { "pop up is neither centred nor hugging: ${describe()}" }
+                val cut = pill.width < full.pill.width - EPS
+                val widerSide = max(sensor.centerX - hugging.left, hugging.right - sensor.centerX)
+                // Cut to its content it is centred; the only other thing it may be is the whole card.
+                if (tuning.balancedSides && cut) {
+                    expect(abs(pill.centerX - sensor.centerX) <= EPS) { "pop up is not centred on the camera: ${describe()}" }
+                    expect(pill.width <= 2f * widerSide + EPS) { "pop up is wider than twice its wider side: ${describe()}" }
+                }
                 if (!tuning.balancedSides) expect(pill == hugging) { "pop up is balanced although the setting is off: ${describe()}" }
             }
         }

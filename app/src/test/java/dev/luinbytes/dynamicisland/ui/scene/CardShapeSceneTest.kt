@@ -19,12 +19,15 @@ import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Density
+import dev.luinbytes.dynamicisland.core.IslandAlert
 import dev.luinbytes.dynamicisland.core.IslandPresentation
 import dev.luinbytes.dynamicisland.core.IslandSettings
 import dev.luinbytes.dynamicisland.core.IslandSnapshot
+import dev.luinbytes.dynamicisland.geometry.CutoutSide
 import dev.luinbytes.dynamicisland.geometry.DevicePresets
 import dev.luinbytes.dynamicisland.geometry.DisplaySpec
 import dev.luinbytes.dynamicisland.geometry.IslandCards
+import dev.luinbytes.dynamicisland.geometry.IslandGeometry
 import dev.luinbytes.dynamicisland.geometry.IslandLayouts
 import dev.luinbytes.dynamicisland.geometry.IslandSizing
 import dev.luinbytes.dynamicisland.geometry.PlatformTextWidth
@@ -142,9 +145,13 @@ class CardShapeSceneTest {
         val layout = IslandLayouts.target(testPopUp, pixel, IslandSettings())
         val card = IslandLayouts.target(Cases.snapshot(IslandPresentation.EXPANDED, listOf(Cases.message)), pixel, IslandSettings())
         assertTrue("as wide as a card", layout.pill.width < card.pill.width * 0.75f)
-        // The rule changed: centred on the camera it had a dead right third, so it hugs its line
-        // instead, with Balanced sides on as with it off.
-        assertEquals(IslandLayouts.target(testPopUp, pixel, IslandSettings(balancedSides = false)).pill, layout.pill)
+        // The rule changed again: with Balanced sides on it is always centred on the camera, and
+        // the value at its right edge keeps the far half in use. With the setting off it hugs its line.
+        val hugging = IslandLayouts.target(testPopUp, pixel, IslandSettings(balancedSides = false))
+        assertEquals(layout.sensor!!.centerX, layout.pill.centerX, 0.5f)
+        assertEquals(hugging.pill.left, layout.pill.left, 0.5f)
+        assertTrue(hugging.pill.width < layout.pill.width)
+        assertEquals(layout.body.right, layout.trailing.right, 0.5f)
         assertTrue(layout.pill.left < layout.sensor!!.left && layout.pill.right > layout.sensor!!.right)
 
         // A longer line decides the width by itself, and the pop up is cut close to it.
@@ -165,26 +172,82 @@ class CardShapeSceneTest {
         assertFalse("the pop up cuts its own text short", bodyText!!.isLineEllipsized(0))
         val line = longerText!!
         assertFalse("the pop up cuts its own text short", line.isLineEllipsized(0))
-        assertTrue("slack after the text: ${wide.body.width - line.size.width}px", wide.body.width - line.size.width <= 4f * pixel.density)
+        // The rule changed: centred on the camera, the body is as wide on the right as on the left,
+        // so the line may end before the padding. Hugging, it still ends there.
+        assertEquals(wide.sensor!!.centerX, wide.pill.centerX, 0.5f)
+        val wideHugging = IslandLayouts.target(Cases.snapshot(IslandPresentation.ALERT, emptyList(), alert = longer), pixel, IslandSettings(balancedSides = false))
+        assertTrue(wideHugging.body.width <= wide.body.width + 0.5f)
+        assertTrue("slack after the text: ${wideHugging.body.width - line.size.width}px", wideHugging.body.width - line.size.width <= 4f * pixel.density)
+    }
+
+    @Test
+    fun withBalancedSidesEveryPopUpAndCardStateIsCentredOnACentredCamera() {
+        // Every state the app can show as a pop up or a card, with the content it really has.
+        val alerts = listOf(
+            IslandSamples.testPopUp(),
+            Cases.shortAlert,
+            Cases.shortAlertWithButton,
+            Cases.messageAlert,
+            Cases.messageAlertWithMore,
+            IslandAlert("case:rich", Cases.richNotification()),
+            IslandAlert("case:torch", Cases.torch),
+        )
+        val cards = listOf(Cases.message, Cases.messageWithActions, Cases.downloadWithActions, Cases.torch, Cases.pausedTimer, Cases.richNotification())
+        val states = SampleState.entries.map { IslandSamples.snapshot(it) } +
+            alerts.map { Cases.snapshot(IslandPresentation.ALERT, emptyList(), alert = it) } +
+            alerts.map { Cases.snapshot(IslandPresentation.ALERT, emptyList(), alert = it).copy(alertOpened = true) } +
+            cards.map { Cases.snapshot(IslandPresentation.EXPANDED, listOf(it)) }
+        val failures = ArrayList<String>()
+        var checked = 0
+        var cut = 0
+        val card = Cases.snapshot(IslandPresentation.EXPANDED, listOf(Cases.message))
+        for (preset in DevicePresets.all) {
+            val cutout = IslandGeometry.classify(preset)
+            val camera = cutout.sensor ?: continue
+            if (cutout.side != CutoutSide.CENTER) continue
+            for (fontScale in listOf(0.85f, 1f, 1.5f)) {
+                val display = preset.copy(fontScale = fontScale)
+                for (state in states) {
+                    if (state.presentation != IslandPresentation.ALERT && state.presentation != IslandPresentation.EXPANDED) continue
+                    val pill = IslandLayouts.target(state, display, IslandSettings()).pill
+                    // A whole card is centred on the screen, which is where the camera is on every
+                    // preset but the one with two holes side by side: its camera is 5.5 dp to the left.
+                    val whole = pill.width >= IslandLayouts.target(card, display, IslandSettings()).pill.width - 0.5f
+                    val middle = if (whole) display.widthPx / 2f else camera.centerX
+                    if (!whole) cut++
+                    checked++
+                    if (abs(pill.centerX - middle) > 1f) {
+                        failures += "${preset.name} at $fontScale, ${state.presentation} ${state.alert?.content?.title ?: state.sourcesById.values.firstOrNull()?.content?.title}: " +
+                            "${camera.centerX - pill.left}px left and ${pill.right - camera.centerX}px right of the camera"
+                    }
+                }
+            }
+        }
+        assertTrue("nothing was checked", checked > 100)
+        assertTrue("no pop up cut to its content was checked", cut > 50)
+        assertTrue("${failures.size} of $checked bodies are lopsided:\n" + failures.take(12).joinToString("\n"), failures.isEmpty())
     }
 
     @Test
     fun aHuggedPopUpEndsAsFarAfterItsLineAsItStartsBeforeIt() {
         // The review measured 25.7 dp right against 16.6 dp left beside a side camera. Both sides are the padding now.
+        // The rule changed for a centred camera: with Balanced sides on the pop up is centred on it
+        // instead, so this is held with the setting off, where every pop up still hugs.
+        val hugging = IslandSettings(balancedSides = false)
         val presets = listOf(DevicePresets.leftHole, DevicePresets.foldableInner, DevicePresets.rightHole, DevicePresets.pixel9ProXl, DevicePresets.centerHole, DevicePresets.noCutout)
         val drawn = HashMap<String, TextLayoutResult>()
         compose.setContent {
             for (preset in presets) {
                 CompositionLocalProvider(LocalDensity provides Density(preset.density, 1f)) {
                     val measurer = rememberTextMeasurer()
-                    val body = IslandLayouts.target(testPopUp, preset, IslandSettings()).body
+                    val body = IslandLayouts.target(testPopUp, preset, hugging).body
                     drawn[preset.name] = measureAtWords(measurer, "This is how new alerts appear", SceneType.Body, 1, body.width.roundToInt())
                 }
             }
         }
         compose.waitForIdle()
         for (preset in presets) {
-            val layout = IslandLayouts.target(testPopUp, preset, IslandSettings())
+            val layout = IslandLayouts.target(testPopUp, preset, hugging)
             val d = preset.density
             val line = drawn.getValue(preset.name)
             assertFalse("${preset.name}: the line is cut short", line.isLineEllipsized(0))
@@ -192,6 +255,10 @@ class CardShapeSceneTest {
             val right = layout.pill.right - layout.body.left - line.size.width
             assertEquals("${preset.name}: 16 dp before the line", 16f * d, left, 0.5f)
             assertTrue("${preset.name}: ${right / d} dp after the line against ${left / d} dp before it", right - left in 0f..2.5f * d)
+            // Balanced, the line starts at the same 16 dp and the body ends no sooner after it.
+            val balanced = IslandLayouts.target(testPopUp, preset, IslandSettings())
+            assertEquals("${preset.name}: 16 dp before the line, balanced", 16f * d, balanced.body.left - balanced.pill.left, 0.5f)
+            assertTrue("${preset.name}: the balanced body cuts the line", balanced.body.width >= layout.body.width - 0.5f)
         }
     }
 

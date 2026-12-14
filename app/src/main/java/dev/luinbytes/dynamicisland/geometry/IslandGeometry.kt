@@ -232,9 +232,11 @@ data class GeometryTuning(
  *   over until the sensor is inside it. The row beside the sensor is their header; their
  *   content starts just under the sensor.
  * - A pop up is a card that is only as wide as its longest line needs
- *   ([LayoutRequest.hugWidthDp]). With [GeometryTuning.balancedSides] it stays centred on a
- *   centred sensor while that costs no more than [BALANCE_SLACK_DP] of empty width. It keeps
- *   hold of a corner sensor from the side the card would. Where its name leads the body, the
+ *   ([LayoutRequest.hugWidthDp]). With [GeometryTuning.balancedSides] and a split header it is
+ *   always centred on a centred sensor, as wide on one side as on the other, or it is the
+ *   whole card where that has no room; with the setting off each side is as wide as what it
+ *   holds. It keeps hold of a corner sensor from the side
+ *   the card would. Where its name leads the body, the
  *   camera row holds nothing and the pop up is as narrow as the camera and its rows allow.
  * - A card's corners are [IslandSizing.cardRadiusDp] and never more than
  *   [IslandSizing.CARD_RADIUS_HEIGHT_SHARE] of its height. Its header and every row under it
@@ -548,12 +550,6 @@ object IslandGeometry {
     /** The share of a one strip header that the name gets; the value gets the rest. */
     private const val STRIP_NAME_SHARE = 0.62f
 
-    /**
-     * The most empty width a pop up takes on to stay centred on the camera. Past that it hugs
-     * its content: an even outline is not worth a dead half.
-     */
-    const val BALANCE_SLACK_DP = 24f
-
     /** Black either side of a camera that a pop up cut to its content keeps, so the camera never shows at its edge. */
     private const val BARE_AROUND_DP = 8f
 
@@ -663,10 +659,13 @@ object IslandGeometry {
      * The narrowest span inside [full] that still gives a pop up what it asked for: its widest
      * row, and both halves of its header beside the [camera]. Null when that is the whole card.
      *
-     * [centred] keeps the span centred on the camera, so the pop up wraps it as evenly as the
-     * balanced pill it grew out of, as long as that adds no more than [BALANCE_SLACK_DP] of
-     * empty width. Otherwise each side of the camera is as wide as what it holds. A camera at one end of the card keeps that end where it is and the span gives up
-     * the far end, towards the middle of the screen.
+     * [centred] keeps the span centred on the camera whatever it holds, so the pop up wraps it
+     * as evenly as the balanced pill it grew out of: both sides are as wide as the wider one
+     * needs. The header's value still ends at the right edge and the rows still start at the
+     * left one, so neither half is left empty. Without it each side of the camera is as wide as
+     * what it holds. A centred span that the card has no room for on both sides is given up for
+     * the whole card. A camera at one end of the card keeps that end where it is and the span
+     * gives up the far end, towards the middle of the screen.
      */
     private fun huggedSpan(
         request: LayoutRequest,
@@ -707,13 +706,13 @@ object IslandGeometry {
                 left = camera.left - gap - lead - pad
                 right = max(camera.right + gap + trail + pad, left + body)
                 if (centred) {
-                    // Centred on the camera like the pill it grew out of, unless that would
-                    // leave one side of the card visibly empty.
+                    // Centred on the camera like the pill it grew out of, always: the wider
+                    // side sets the reach of both. Where the card has no room for that on both
+                    // sides, the pop up is the whole card and never a lopsided cut of it.
                     val reach = max(camera.centerX - left, right - camera.centerX)
-                    if (2f * reach - (right - left) <= BALANCE_SLACK_DP * d) {
-                        left = camera.centerX - reach
-                        right = camera.centerX + reach
-                    }
+                    if (reach > min(camera.centerX - full.left, full.right - camera.centerX) + 0.5f) return null
+                    left = camera.centerX - reach
+                    right = camera.centerX + reach
                 }
             }
             kind == HeaderKind.AFTER -> {

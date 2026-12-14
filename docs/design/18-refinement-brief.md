@@ -104,6 +104,15 @@ It gives way in one case: where the wider body would leave no room for a bubble 
 - Corner and off centre cameras ignore the setting (there is no symmetric option there).
 - Add gallery states for balanced on and off, and geometry tests: with the setting on and a centred sensor,
   |pill.centerX - sensor.centerX| is under one pixel for every compact and wing request.
+- Pop ups and cards follow the same rule (owner, after the test pop up came out 125 dp left and 78 dp right
+  of the camera): with the setting ON and a centred camera, a pop up or card whose header is split by the
+  camera is ALWAYS centred on the camera. Each side is as wide as the wider side needs. There is no limit
+  on the empty width this may cost. The header's value ("now") sits at the right edge of the centred body,
+  so the right half is in use, and the text rows keep the shared left edge. OFF hugs the content.
+- Two cases where a centred pop up is not possible: where the card has no room for the wider side on both
+  sides of the camera, the pop up is the whole card. And a whole card is centred on the screen, so on the
+  one preset whose centred camera is not in the middle of the screen (two holes side by side, 5.5 dp to
+  the left) a whole card is 5.5 dp off the camera.
 
 ## Debug report (owner asked: a button that copies verbose debug logs to the clipboard)
 LATE ADDITION for the polish step. The base exists: core/IslandLog.kt (in memory ring buffer, started from
@@ -139,14 +148,15 @@ What is wrong in that screenshot, and the rules that replace it:
 - The rim is tinted with the accent although Accent glow is off. RULE: with glow off the rim is a neutral
   hairline (white at 10 percent), never accent coloured.
 - The pop up is wide but uses a third of its width. RULE: a pop up card is only as wide as its longest
-  line and its header need (plus padding), with a maximum of the normal card width. It stays centred on
-  a centred camera only while that adds no more than 24 dp of empty width. Past that it hugs its content.
+  line and its header need (plus padding), with a maximum of the normal card width. With "Balanced sides"
+  on it is always centred on a centred camera (see "Balanced sides" above). With it off it hugs its content.
 - Add a gallery state reproducing exactly this: title "Test pop up", text "This is how new alerts appear",
   on a 1344 x 2992 at 3.0x centre punch hole display (add that device as a preset, "pixel9ProXl").
 Status: built. Decisions taken while building it:
-- The pop up stays centred on a centred camera only while "Balanced sides" is on and centring adds no
-  more than 24 dp of empty width. Otherwise it keeps its left edge and is as wide as the header and the
-  longest line need. The test pop up on the Pixel 9 Pro XL hugs: centred it was 56 dp wider than its text.
+- REPLACED: an earlier build centred the pop up only while that added no more than 24 dp of empty width.
+  That left the test pop up on the Pixel 9 Pro XL lopsided and let pop ups drift from side to side with
+  their content. Now, with "Balanced sides" on, the pop up is always centred on a centred camera. With it
+  off the pop up keeps its left edge and is as wide as the header and the longest line need.
 - Body text never starts less than 2 dp under the camera, even when 4 dp under the header would allow it.
 - When the camera sits at the left or right end of a card, the header starts beside it. The rows under it
   still share the card's left and right edge.

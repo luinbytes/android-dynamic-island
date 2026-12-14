@@ -17,6 +17,7 @@ import dev.luinbytes.dynamicisland.core.IslandLayer
 import dev.luinbytes.dynamicisland.core.IslandLog
 import dev.luinbytes.dynamicisland.geometry.DisplaySpec
 import dev.luinbytes.dynamicisland.geometry.RectPx
+import java.lang.ref.WeakReference
 import kotlin.math.ceil
 import kotlin.math.floor
 import kotlin.math.max
@@ -149,12 +150,18 @@ internal fun RectPx.toWindowRect(marginPx: Float, display: DisplaySpec): Rect {
  * Alpha 0 plus FLAG_NOT_TOUCHABLE makes Android 12+ treat it as invisible for touch-occlusion
  * purposes, so it never interferes with the pixel under it.
  */
-internal class ProbeWindow(val host: WindowHost, private val onChange: () -> Unit) {
+internal class ProbeWindow(
+    val host: WindowHost,
+    private val memory: ProbeMemory<WindowHost> = ProbeMemory(),
+    private val onChange: () -> Unit,
+) {
     private val view = View(host.context)
     private val handler = Handler(Looper.getMainLooper())
     private var added = false
     private var insetsSeen = false
-    private var seenVisible = false
+
+    /** Carried over from the probe before this one on the same host: see [ProbeMemory]. */
+    private var seenVisible = memory.seenVisibleOn(host)
     private var lastState = ""
 
     /** What this window's last inset pass said, or null before the first one. */
@@ -262,6 +269,7 @@ internal class ProbeWindow(val host: WindowHost, private val onChange: () -> Uni
         val verdict = ProbeRule.judge(window.visible, window.height, seenVisible, display?.visible, display?.height ?: 0)
         val keepAsking = ProbeRule.polls(canAsk, window, seenVisible, display)
         seenVisible = verdict.seenVisible
+        memory.remember(host, seenVisible)
         val state = "window statusBarVisible=${window.visible} barHeight=${window.height} seenVisible=$seenVisible " +
             "display=${display?.let { "statusBarVisible=${it.visible} barHeight=${it.height}" } ?: if (wanted) "no answer" else "not asked"} " +
             "hidden=${verdict.hidden} verdict=${verdict.reason} polling=$keepAsking api=${Build.VERSION.SDK_INT} layer=${host.layer}"
@@ -312,6 +320,65 @@ internal class ProbeWindow(val host: WindowHost, private val onChange: () -> Uni
 }
 
 /**
+ * What outlives one probe window. The overlay removes the probe when the screen goes off and
+ * adds a new one when it comes back on, and where the display cannot be asked (API 30) a new
+ * window is not believed until it has watched the bar being visible. Screen on over a
+ * fullscreen app would then leave the Island up until the bar had been shown once. So what the
+ * last probe learned is kept here, for as long as the probe stays on the same host.
+ *
+ * It also remembers a host that refused the probe, so the overlay does not ask it again on
+ * every pass. That is forgotten when the overlay permission changes or a host is rebuilt: both
+ * are reasons for the same host, or its replacement, to answer differently.
+ *
+ * Hosts are compared by identity and held weakly: a host that went away, such as a dead
+ * accessibility service, must not be kept alive from here.
+ *
+ * @param H the host type; a plain class in tests
+ */
+internal class ProbeMemory<H : Any> {
+    private var seenOn: WeakReference<H>? = null
+    private var seen = false
+    private var refused: WeakReference<H>? = null
+    private var permission: Boolean? = null
+
+    /** Whether a probe on [host] has watched the status bar being visible. A different host starts from nothing. */
+    fun seenVisibleOn(host: H): Boolean = seen && seenOn?.get() === host
+
+    /** A probe on [host] gave a verdict; [seenVisible] is what it returned. */
+    fun remember(host: H, seenVisible: Boolean) {
+        if (seenOn?.get() !== host) seenOn = WeakReference(host)
+        seen = seenVisible
+    }
+
+    /** The probe is going on [host], or on nothing: what was seen on another host no longer counts. */
+    fun probeOn(host: H?) {
+        if (seenOn?.get() !== host) {
+            seenOn = null
+            seen = false
+        }
+    }
+
+    /** [host] would not take the probe. */
+    fun refusedBy(host: H) {
+        refused = WeakReference(host)
+    }
+
+    /** True while [host] is the one that refused the probe and nothing has changed since. */
+    fun hasRefused(host: H): Boolean = refused?.get() === host
+
+    /** Called every pass with the overlay permission as it is now. A change forgets the refusal. */
+    fun permissionIs(granted: Boolean) {
+        if (permission != null && permission != granted) refused = null
+        permission = granted
+    }
+
+    /** A host was built anew or went away: the refusal is forgotten. */
+    fun hostRebuilt() {
+        refused = null
+    }
+}
+
+/**
  * Decides whether the status bar is hidden, from what the probe window and the display say.
  * Kept apart from the window so it can be checked without one.
  *
@@ -332,8 +399,9 @@ internal class ProbeWindow(val host: WindowHost, private val onChange: () -> Uni
  * - It says the bar is not visible.
  * - It is told about the status bar at all (a bar height above zero). Some windows are not, and
  *   to them every bar reads as not visible.
- * - It has watched the bar being visible, with a height, before. One that reads hidden from its
- *   first real pass was never shown the bar's state. The pass a new window gets before the
+ * - It, or the probe before it on the same host ([ProbeMemory]), has watched the bar being
+ *   visible, with a height, before. One that reads hidden from its first real pass with nothing
+ *   remembered was never shown the bar's state. The pass a new window gets before the
  *   system has told it anything reads "visible" with no height, and does not count.
  */
 internal object ProbeRule {

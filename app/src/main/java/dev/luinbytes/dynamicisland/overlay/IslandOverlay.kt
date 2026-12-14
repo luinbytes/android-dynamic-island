@@ -98,8 +98,11 @@ object IslandOverlay {
     private var window: IslandWindow? = null
     private var probe: ProbeWindow? = null
 
-    /** The overlay host, once it has refused the probe while the Island was on another layer. */
-    private var probeRefusedBy: WindowHost? = null
+    /**
+     * What outlives one probe: whether the bar was seen on the probe's host, and the overlay host
+     * once it has refused the probe while the Island was on another layer.
+     */
+    private val probeMemory = ProbeMemory<WindowHost>()
 
     // What the debug log last said, and what the last pass worked from. See [outcome] and [debugLines].
     private var hostLogged = false
@@ -230,6 +233,8 @@ object IslandOverlay {
             if (window?.host === previous) removeWindow()
             if (probe?.host === previous) removeProbe()
         }
+        // A new or lost host changes where the probe may go, so a refused layer gets another try.
+        if (previous != null || service != null) probeMemory.hostRebuilt()
         if (service != null) {
             val manager = try {
                 service.getSystemService(WindowManager::class.java)
@@ -316,19 +321,23 @@ object IslandOverlay {
             removeWindow()
         }
         // The probe has its own host: under the status bar whenever the app may draw there.
+        probeMemory.permissionIs(OverlayPermission.isGranted(context))
         val probeHost = host?.let { probeHost(context, it) }
         if (probe != null && probe?.host !== probeHost) removeProbe()
+        // What a probe saw of the status bar carries over to the next one on the same host only.
+        if (probeHost != null) probeMemory.probeOn(probeHost)
 
         val active = settings.enabled && host != null && screenOn
         if (active && probeHost != null && needsProbe(settings)) {
             if (probe == null) {
-                val created = ProbeWindow(probeHost, ::sync)
+                val created = ProbeWindow(probeHost, probeMemory, ::sync)
                 if (created.add()) {
                     probe = created
                 } else if (probeHost !== host) {
                     // The overlay layer would not take it: the Island's own layer from now on.
-                    probeRefusedBy = probeHost
-                    val own = ProbeWindow(host, ::sync)
+                    probeMemory.refusedBy(probeHost)
+                    probeMemory.probeOn(host)
+                    val own = ProbeWindow(host, probeMemory, ::sync)
                     if (own.add()) probe = own
                 }
             }
@@ -536,7 +545,7 @@ object IslandOverlay {
         if (island.layer == IslandLayer.OVERLAY) return island
         val layer = ProbeRule.probeLayer(island.layer, OverlayPermission.isGranted(context))
         val overlay = if (layer == IslandLayer.OVERLAY) overlayHost(context) else null
-        return if (overlay == null || overlay === probeRefusedBy) island else overlay
+        return if (overlay == null || probeMemory.hasRefused(overlay)) island else overlay
     }
 
     private fun overlayHost(context: Context): WindowHost? {

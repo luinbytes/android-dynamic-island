@@ -219,4 +219,84 @@ class ProbeRuleTest {
         assertTrue(ProbeRule.judge(false, 0, true, null).seenVisible)
         assertTrue(ProbeRule.judge(false, 96, true, true).seenVisible)
     }
+
+    /** Stands in for a window host: only its identity matters. */
+    private class Host
+
+    @Test
+    fun aProbeRecreatedOnTheSameHostStillKnowsTheBarWasSeen() {
+        // API 30, where the display cannot be asked. Screen off removes the probe, screen on over
+        // a fullscreen app adds a new one. Without the memory it would not be believed until the
+        // bar had been shown once more.
+        val memory = ProbeMemory<Host>()
+        val host = Host()
+        memory.probeOn(host)
+        assertFalse("nothing was seen yet", memory.seenVisibleOn(host))
+        val first = ProbeRule.judge(visible = true, barHeight = 96, seenVisible = memory.seenVisibleOn(host), displaySaysVisible = null)
+        memory.remember(host, first.seenVisible)
+
+        // The new probe, on the same host.
+        memory.probeOn(host)
+        val start = memory.seenVisibleOn(host)
+        assertTrue(start)
+        val early = ProbeRule.judge(visible = true, barHeight = 0, seenVisible = start, displaySaysVisible = null)
+        assertFalse("the pass before the system has said anything is still not hidden", early.hidden)
+        val real = ProbeRule.judge(visible = false, barHeight = 96, seenVisible = early.seenVisible, displaySaysVisible = null)
+        assertTrue("hidden from the new probe's first real pass", real.hidden)
+        // The same passes with nothing remembered are refused, as before.
+        assertFalse(ProbeRule.judge(visible = false, barHeight = 96, seenVisible = false, displaySaysVisible = null).hidden)
+    }
+
+    @Test
+    fun whatAProbeSawDoesNotCarryOverToAnotherHost() {
+        val memory = ProbeMemory<Host>()
+        val overlay = Host()
+        val accessibility = Host()
+        memory.probeOn(overlay)
+        memory.remember(overlay, true)
+        assertFalse("another host starts from nothing", memory.seenVisibleOn(accessibility))
+        memory.probeOn(accessibility)
+        assertFalse(memory.seenVisibleOn(accessibility))
+        assertFalse("and going back does not bring it back", memory.seenVisibleOn(overlay))
+        // No probe for a while (screen off) keeps it; that is the case the memory is for.
+        memory.probeOn(overlay)
+        memory.remember(overlay, true)
+        memory.probeOn(overlay)
+        assertTrue(memory.seenVisibleOn(overlay))
+        // A verdict that has not seen the bar is remembered as such.
+        memory.remember(accessibility, false)
+        assertFalse(memory.seenVisibleOn(accessibility))
+        assertFalse(memory.seenVisibleOn(overlay))
+    }
+
+    @Test
+    fun aRefusedHostIsAskedAgainOnceThePermissionChangesOrAHostIsRebuilt() {
+        val memory = ProbeMemory<Host>()
+        val overlay = Host()
+        memory.permissionIs(true)
+        assertFalse(memory.hasRefused(overlay))
+        memory.refusedBy(overlay)
+        assertTrue(memory.hasRefused(overlay))
+        assertFalse("only the host that refused", memory.hasRefused(Host()))
+        // The same answer pass after pass changes nothing.
+        memory.permissionIs(true)
+        memory.permissionIs(true)
+        assertTrue(memory.hasRefused(overlay))
+        // Taken away and given back: each change clears it.
+        memory.permissionIs(false)
+        assertFalse(memory.hasRefused(overlay))
+        memory.refusedBy(overlay)
+        memory.permissionIs(true)
+        assertFalse(memory.hasRefused(overlay))
+        // A host built anew clears it too.
+        memory.refusedBy(overlay)
+        memory.hostRebuilt()
+        assertFalse(memory.hasRefused(overlay))
+        // Forgetting a refusal does not forget what was seen.
+        memory.probeOn(overlay)
+        memory.remember(overlay, true)
+        memory.refusedBy(overlay)
+        memory.hostRebuilt()
+        assertTrue(memory.seenVisibleOn(overlay))
+    }
 }
