@@ -1,29 +1,366 @@
 package dev.luinbytes.dynamicisland.overlay
 
 import android.accessibilityservice.AccessibilityService
+import android.annotation.SuppressLint
+import android.app.AppOpsManager
+import android.content.ComponentCallbacks
 import android.content.Context
+import android.content.res.Configuration
+import android.hardware.display.DisplayManager
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.provider.Settings
+import android.util.Log
+import android.view.Display
+import android.view.WindowManager
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import dev.luinbytes.dynamicisland.IslandRuntime
+import dev.luinbytes.dynamicisland.core.IslandLayer
+import dev.luinbytes.dynamicisland.core.IslandSettings
+import dev.luinbytes.dynamicisland.core.IslandSettingsStore
+import dev.luinbytes.dynamicisland.core.IslandStateEngine
+import dev.luinbytes.dynamicisland.geometry.CutoutKind
+import dev.luinbytes.dynamicisland.geometry.CutoutSide
+import dev.luinbytes.dynamicisland.geometry.DisplayProbe
+import dev.luinbytes.dynamicisland.geometry.DisplaySpec
+import dev.luinbytes.dynamicisland.geometry.IslandLayout
+import dev.luinbytes.dynamicisland.geometry.IslandLayouts
+import kotlin.math.roundToInt
 
 /** What the overlay is doing right now, for the app's status and diagnostics screens. */
 data class OverlayStatus(
     val showing: Boolean = false,
-    /** A short human-readable reason, such as "Showing", "Waiting for an activity" or "Overlay permission is off". */
+    /** A short human-readable reason, such as "Showing", "Waiting for something to show" or "Allow display over other apps". */
     val reason: String = "Not started",
     val geometry: String = "",
 )
 
-/** Placeholder: replaced by the overlay work package. */
+/**
+ * The window host. Puts the scene on screen over every app and keeps it correct through
+ * rotation, lock, fullscreen, permission loss and service death.
+ *
+ * Everything funnels into one coalesced main-thread [pass] that looks at the whole world again
+ * and makes the windows match. Nothing else adds, moves or removes a window, so the order in
+ * which events arrive does not matter.
+ *
+ * There are at most two windows, always on the same host (the app's own window manager for
+ * "display over other apps", or the accessibility service's for the system layer):
+ * - the Island window ([IslandWindow]), present only while something is drawn;
+ * - the probe ([ProbeWindow]), a 1 x 1 px invisible, untouchable window that reports whether
+ *   the status bar is hidden, since the Island window is gone exactly when that matters.
+ *
+ * | Event | What the next pass does |
+ * |---|---|
+ * | Island turned on | Picks a host; adds the probe; adds the Island window if there is something to show. |
+ * | Island turned off | Removes both windows at once. Status: "Turn on Island to start". |
+ * | Activity appears | Adds the window sized to the home and target rectangles; the scene grows out of home; the window shrinks to the target when the scene settles. |
+ * | Target changes (expand, collapse, pop up, bubbles) | Grows the window to cover old and new, hands the scene the new target and origin together, shrinks on settle. On the envelope strategy only the touchable region changes. |
+ * | Last activity ends, or landscape with "hide in landscape" | Hands the scene the invisible target so it can play its exit, then removes the window on settle (or after a timeout). |
+ * | Screen off | Removes both windows. |
+ * | Locked | Overlay layer: removes the Island window. System layer: keeps it when "show on lock screen" is on. |
+ * | Unlocked, screen on | Re-adds whatever the rules above allow. |
+ * | Status bar hidden (fullscreen) | The probe reports it; the Island window is removed at once. The probe stays and brings it back when the bars return. |
+ * | Rotation, fold, density change | Display and layouts are read again; the window is re-placed from scratch for the new geometry. |
+ * | Overlay permission revoked | Removes both windows. Status: "Allow display over other apps". |
+ * | Accessibility service connects | Windows on the overlay host are removed first, then re-added on the service. Never two Island windows. |
+ * | Accessibility service unbinds or dies | Its windows died with it: references are dropped, and the pass falls back to the overlay layer when that permission exists, saying so in the status. |
+ * | Layer setting switched | Same as the two rows above: remove from the old host, then add on the new one. |
+ * | Any window call throws | The window is discarded and the status says so; the next event tries again. |
+ *
+ * The hosts and windows held here are the application context, or an accessibility service whose
+ * references are dropped the moment it unbinds, so the static references cannot outlive them.
+ */
+@SuppressLint("StaticFieldLeak")
 object IslandOverlay {
+    /** The scene's exit or settle report is a courtesy; never wait for it longer than this. */
+    private const val SETTLE_TIMEOUT_MS = 1_500L
+
+    private val handler = Handler(Looper.getMainLooper())
+
+    private var appContext: Context? = null
+    private var overlayHost: WindowHost? = null
+    private var accessibilityHost: WindowHost? = null
+    private var window: IslandWindow? = null
+    private var probe: ProbeWindow? = null
+
+    private var passPosted = false
+    private val passRunnable = Runnable {
+        passPosted = false
+        pass()
+    }
+
+    /** The layout the scene last reported as settled, checked against the live target before acting. */
+    private var reportedSettled: IslandLayout? = null
+    private val settleReported = Runnable {
+        val current = window ?: return@Runnable
+        if (!current.settled && current.frame?.target == reportedSettled) finishTransition(current)
+    }
+    private val settleTimedOut = Runnable {
+        val current = window ?: return@Runnable
+        if (!current.settled) finishTransition(current)
+    }
+
     var status by mutableStateOf(OverlayStatus())
         private set
 
-    fun initialize(context: Context) = Unit
+    fun initialize(context: Context) {
+        if (appContext != null) return
+        val app = context.applicationContext
+        appContext = app
+
+        IslandStateEngine.addListener { sync() }
+
+        try {
+            app.getSystemService(DisplayManager::class.java)?.registerDisplayListener(
+                object : DisplayManager.DisplayListener {
+                    override fun onDisplayAdded(displayId: Int) = Unit
+                    override fun onDisplayRemoved(displayId: Int) = Unit
+                    override fun onDisplayChanged(displayId: Int) {
+                        if (displayId == Display.DEFAULT_DISPLAY) sync()
+                    }
+                },
+                handler,
+            )
+        } catch (error: RuntimeException) {
+            Log.w(TAG, "Display changes are not being watched", error)
+        }
+
+        app.registerComponentCallbacks(object : ComponentCallbacks {
+            override fun onConfigurationChanged(newConfig: Configuration) = sync()
+
+            @Deprecated("Deprecated in Java")
+            override fun onLowMemory() = Unit
+        })
+
+        // Nothing broadcasts a revoked "display over other apps" permission, and nothing else
+        // may happen for a long time after it, so watch the app op itself.
+        try {
+            app.getSystemService(AppOpsManager::class.java)?.startWatchingMode(
+                AppOpsManager.OPSTR_SYSTEM_ALERT_WINDOW,
+                app.packageName,
+            ) { _, _ -> sync() }
+        } catch (error: RuntimeException) {
+            Log.w(TAG, "Overlay permission changes are not being watched", error)
+        }
+
+        sync()
+    }
 
     /** Re-evaluates whether the window should exist and where; safe to call at any time. */
-    fun sync() = Unit
+    fun sync() {
+        if (appContext == null) return
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            handler.post { sync() }
+            return
+        }
+        // Callers include state listeners in the middle of their own updates, so never act
+        // inline: one posted pass sees the final state of however many changes came together.
+        if (passPosted) return
+        passPosted = true
+        handler.post(passRunnable)
+    }
 
     /** The accessibility service connected (non-null) or went away (null). */
-    fun onAccessibilityService(service: AccessibilityService?) = Unit
+    fun onAccessibilityService(service: AccessibilityService?) {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            handler.post { onAccessibilityService(service) }
+            return
+        }
+        val previous = accessibilityHost
+        if (service != null && previous?.context === service) return
+        if (previous != null) {
+            // Its windows are already gone or about to be; removal is best effort, but the
+            // compositions and references must go now.
+            accessibilityHost = null
+            if (window?.host === previous) removeWindow()
+            if (probe?.host === previous) removeProbe()
+        }
+        if (service != null) {
+            val manager = try {
+                service.getSystemService(WindowManager::class.java)
+            } catch (error: RuntimeException) {
+                Log.w(TAG, "Accessibility service has no window manager", error)
+                null
+            }
+            if (manager != null) accessibilityHost = WindowHost(IslandLayer.ACCESSIBILITY, service, manager)
+        }
+        sync()
+    }
+
+    /** True when [service] is the one the overlay currently adds windows through. */
+    internal fun isHostedBy(service: AccessibilityService): Boolean = accessibilityHost?.context === service
+
+    // region The pass
+
+    private fun pass() {
+        val context = appContext ?: return
+        val settings = IslandSettingsStore.settings
+        val screenOn = IslandRuntime.screenOn
+        val locked = IslandRuntime.deviceLocked
+
+        val wantsSystemLayer = settings.layer == IslandLayer.ACCESSIBILITY
+        val host = when {
+            wantsSystemLayer && accessibilityHost != null -> accessibilityHost
+            canDrawOverlays(context) -> overlayHost(context)
+            else -> null
+        }
+        val fellBack = wantsSystemLayer && host != null && host.layer == IslandLayer.OVERLAY
+
+        // Old host first, so there are never two Island windows, even for a moment.
+        if (window != null && window?.host !== host) removeWindow()
+        if (probe != null && probe?.host !== host) removeProbe()
+
+        val active = settings.enabled && host != null && screenOn
+        if (active && host != null && needsProbe(settings)) {
+            if (probe == null) {
+                val created = ProbeWindow(host, ::sync)
+                if (created.add()) probe = created
+            }
+        } else {
+            removeProbe()
+        }
+
+        val display = DisplayProbe.read(context, probe?.attachedView)
+        val home = IslandLayouts.home(display, settings)
+        val geometry = describe(display, home)
+
+        val blocked = when {
+            !settings.enabled -> "Turn on Island to start"
+            host == null -> if (wantsSystemLayer) {
+                "Turn on the Island system layer in Accessibility settings"
+            } else {
+                "Allow display over other apps"
+            }
+            !screenOn -> "Hidden while the screen is off"
+            locked && (host.layer == IslandLayer.OVERLAY || !settings.showOnLockScreen) ->
+                "Hidden while the screen is locked"
+            settings.hideInFullscreen && probe?.statusBarHidden == true -> "Hidden in fullscreen"
+            else -> null
+        }
+        if (blocked != null || host == null) {
+            removeWindow()
+            publish(false, blocked.orEmpty(), geometry)
+            return
+        }
+
+        val snapshot = IslandStateEngine.snapshot
+        val target = IslandLayouts.target(snapshot, display, settings)
+        val idleReason = if (display.isLandscape && settings.hideInLandscape) {
+            "Hidden in landscape"
+        } else {
+            "Waiting for something to show"
+        }
+
+        var current = window
+        if (current == null) {
+            // Nothing drawn means no window at all, not an empty one.
+            if (!target.visible) {
+                publish(false, idleReason, geometry)
+                return
+            }
+            current = IslandWindow(host, ::onSceneSettled, ::sync)
+            window = current
+        }
+
+        when (current.render(IslandFrame(snapshot, settings, display, target, home, locked))) {
+            RenderResult.FAILED -> {
+                removeWindow()
+                publish(false, "Android would not let Island show. Turn Island off and on again", geometry)
+                return
+            }
+            RenderResult.MOVING -> {
+                handler.removeCallbacks(settleTimedOut)
+                handler.postDelayed(settleTimedOut, SETTLE_TIMEOUT_MS)
+            }
+            RenderResult.STEADY -> Unit
+        }
+
+        val reason = when {
+            !target.visible -> idleReason
+            fellBack -> "Showing over apps. Turn on the Island system layer in Accessibility settings to show above the status bar"
+            else -> "Showing"
+        }
+        publish(target.visible, reason, geometry)
+    }
+
+    /** Called by the scene, possibly from inside composition, so the work is posted. */
+    private fun onSceneSettled(layout: IslandLayout) {
+        reportedSettled = layout
+        handler.removeCallbacks(settleReported)
+        handler.post(settleReported)
+    }
+
+    private fun finishTransition(current: IslandWindow) {
+        handler.removeCallbacks(settleTimedOut)
+        val visible = current.frame?.target?.visible == true
+        // An invisible target was an exit: the window has nothing left to draw.
+        if (!visible || !current.settle()) {
+            removeWindow()
+            if (visible) sync()
+        }
+    }
+
+    private fun removeWindow() {
+        handler.removeCallbacks(settleTimedOut)
+        handler.removeCallbacks(settleReported)
+        reportedSettled = null
+        window?.remove()
+        window = null
+    }
+
+    private fun removeProbe() {
+        probe?.remove()
+        probe = null
+    }
+
+    private fun publish(showing: Boolean, reason: String, geometry: String) {
+        val next = OverlayStatus(showing, reason, geometry)
+        if (next != status) status = next
+    }
+
+    // endregion
+
+    // region Helpers
+
+    /** API 28 has no other way to read the cutout than through a window at the display origin. */
+    private fun needsProbe(settings: IslandSettings): Boolean =
+        settings.hideInFullscreen || Build.VERSION.SDK_INT == Build.VERSION_CODES.P
+
+    private fun overlayHost(context: Context): WindowHost? {
+        overlayHost?.let { return it }
+        val manager = try {
+            context.getSystemService(WindowManager::class.java)
+        } catch (error: RuntimeException) {
+            Log.w(TAG, "No window manager", error)
+            null
+        } ?: return null
+        return WindowHost(IslandLayer.OVERLAY, context, manager).also { overlayHost = it }
+    }
+
+    private fun canDrawOverlays(context: Context): Boolean = try {
+        Settings.canDrawOverlays(context)
+    } catch (_: RuntimeException) {
+        false
+    }
+
+    private fun describe(display: DisplaySpec, home: IslandLayout): String {
+        val cutout = home.cutout
+        val shape = when (cutout.kind) {
+            CutoutKind.NONE -> "No camera cutout"
+            CutoutKind.CENTER_HOLE -> "Centre punch hole"
+            CutoutKind.CENTER_PILL -> "Centre pill cutout"
+            CutoutKind.NOTCH -> "Notch"
+            CutoutKind.WIDE_NOTCH -> "Wide notch"
+            CutoutKind.CORNER_HOLE -> if (cutout.side == CutoutSide.LEFT) "Left corner punch hole" else "Right corner punch hole"
+        }
+        val density = display.density.takeIf { it > 0f } ?: 1f
+        val width = (home.pill.width / density).roundToInt()
+        val height = (home.pill.height / density).roundToInt()
+        return "$shape, ${display.widthPx} x ${display.heightPx}, pill $width x $height dp"
+    }
+
+    // endregion
 }
