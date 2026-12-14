@@ -1,12 +1,539 @@
 package dev.luinbytes.dynamicisland.sources
 
+import android.annotation.SuppressLint
+import android.app.KeyguardManager
+import android.app.Notification
 import android.content.Context
+import android.content.pm.ApplicationInfo
+import android.graphics.Bitmap
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import android.service.notification.NotificationListenerService
+import android.service.notification.StatusBarNotification
+import dev.luinbytes.dynamicisland.core.DiagnosticLine
 import dev.luinbytes.dynamicisland.core.IslandAdapter
+import dev.luinbytes.dynamicisland.core.IslandAlert
+import dev.luinbytes.dynamicisland.core.IslandAppRegistry
+import dev.luinbytes.dynamicisland.core.IslandContent
+import dev.luinbytes.dynamicisland.core.IslandHaptic
+import dev.luinbytes.dynamicisland.core.IslandIntents
+import dev.luinbytes.dynamicisland.core.IslandLifecycle
+import dev.luinbytes.dynamicisland.core.IslandPriority
+import dev.luinbytes.dynamicisland.core.IslandSettings
+import dev.luinbytes.dynamicisland.core.IslandSettingsStore
+import dev.luinbytes.dynamicisland.core.IslandSource
+import dev.luinbytes.dynamicisland.core.IslandSourceKind
+import dev.luinbytes.dynamicisland.core.IslandStateEngine
+import dev.luinbytes.dynamicisland.sources.notification.ExtractedNotification
+import dev.luinbytes.dynamicisland.sources.notification.LargeIconLoader
+import dev.luinbytes.dynamicisland.sources.notification.NotificationAdmission
+import dev.luinbytes.dynamicisland.sources.notification.NotificationAdmission.Decision
+import dev.luinbytes.dynamicisland.sources.notification.NotificationCards
+import dev.luinbytes.dynamicisland.sources.notification.NotificationExtractor
+import dev.luinbytes.dynamicisland.sources.notification.NotificationFacts
+import dev.luinbytes.dynamicisland.sources.notification.NotificationParts
+import dev.luinbytes.dynamicisland.sources.notification.PublishPacer
+import dev.luinbytes.dynamicisland.sources.notification.RankingFacts
 
-/** Placeholder: replaced by the notification work package. */
+/**
+ * Other apps' notifications as Island activities and pop ups: calls, navigation, downloads,
+ * rides and deliveries, Live Updates and third-party timers, plus a short pop up for a message.
+ *
+ * Everything here lives in memory for exactly as long as its notification exists. Nothing is
+ * written to disk or to the log, and when the listener goes away it all goes with it.
+ *
+ * The listener service is referenced only between its connect and disconnect callbacks, and the
+ * other context held here is the application's.
+ */
+@SuppressLint("StaticFieldLeak")
 object NotificationSource : IslandAdapter {
     override val idPrefix = "notif"
-    override fun start(context: Context) = Unit
-    override fun performAction(sourceId: String, actionId: String) = false
-    override fun open(sourceId: String) = false
+
+    private const val SOURCE_PREFIX = "notif:"
+    private const val ALERT_PREFIX = "notif-alert:"
+    private const val MESSAGE_POP_UP_MS = 4_500L
+    private const val CALL_POP_UP_MS = 8_000L
+    private const val POP_UP_GAP_MS = 2_000L
+    private const val MAX_POP_UPS = 32
+    private const val MAX_SEEN = 256
+    private const val MAX_LABELS = 200
+    private const val MAX_REASONS = 6
+
+    /** One activity backed by one live notification. */
+    private class Record(val key: String, val packageName: String, val startedAtMillis: Long) {
+        lateinit var facts: NotificationFacts
+        lateinit var parts: NotificationParts
+        lateinit var decision: Decision.Activity
+        lateinit var content: IslandContent
+        var image: Bitmap? = null
+        var ringing = false
+        var revision = 0L
+        var published: IslandContent? = null
+        var publishedKind: IslandSourceKind? = null
+        val pacer = PublishPacer()
+        var flushQueued = false
+        val flush = Runnable {
+            flushQueued = false
+            if (records[key] === this) publish(this)
+        }
+
+        // The chronometer is converted to a monotonic instant once per `when`, so repeated posts
+        // of the same notification do not each produce a slightly different, republished time.
+        var chronometerWhen = Long.MIN_VALUE
+        var chronometerBase: Long? = null
+    }
+
+    /** What a tap on a pop up needs. No text is kept. */
+    private class PopUp(val packageName: String, var facts: NotificationFacts, var parts: NotificationParts) {
+        var lastShownAt = Long.MIN_VALUE
+    }
+
+    private val handler = Handler(Looper.getMainLooper())
+    private var appContext: Context? = null
+    private var service: NotificationListenerService? = null
+    private var icons: LargeIconLoader? = null
+
+    private val records = HashMap<String, Record>()
+    private val popUps = LinkedHashMap<String, PopUp>()
+
+    /** Key to alert signature for live notifications, so only real news raises a pop up. */
+    private val seen = LinkedHashMap<String, Int>()
+    private val labels = HashMap<String, String>()
+    private val ignoreReasons = ArrayDeque<String>()
+    private var seenCount = 0L
+    private var shownCount = 0L
+
+    override fun start(context: Context) {
+        appContext = context.applicationContext
+    }
+
+    // region Listener
+
+    override fun onListenerConnected(service: NotificationListenerService) {
+        if (appContext == null) appContext = service.applicationContext
+        this.service = service
+        reconcile()
+    }
+
+    override fun onListenerDisconnected() {
+        service = null
+        records.keys.toList().forEach(::endActivity)
+        popUps.keys.toList().forEach(::endPopUp)
+        seen.clear()
+        icons?.cancelAll()
+    }
+
+    fun onNotificationPosted(sbn: StatusBarNotification, rankingMap: NotificationListenerService.RankingMap?) {
+        if (service == null) return
+        process(sbn, NotificationExtractor.ranking(rankingMap, sbn.key), fromSnapshot = false)
+    }
+
+    fun onNotificationRemoved(
+        sbn: StatusBarNotification,
+        @Suppress("UNUSED_PARAMETER") rankingMap: NotificationListenerService.RankingMap?,
+        @Suppress("UNUSED_PARAMETER") reason: Int,
+    ) = forget(sbn.key)
+
+    /** Importance, Do Not Disturb and app suspension can change under a notification we show. */
+    fun onNotificationRankingUpdate(rankingMap: NotificationListenerService.RankingMap) {
+        if (service == null) return
+        val settings = IslandSettingsStore.settings
+        val own = ownPackage()
+        for (record in records.values.toList()) {
+            val facts = record.facts.withRanking(NotificationExtractor.ranking(rankingMap, record.key))
+            if (facts == record.facts) continue
+            when (val decision = NotificationAdmission.decide(facts, settings, isNewPost = false, ownPackage = own)) {
+                is Decision.Activity -> show(record, facts, record.parts, decision)
+                is Decision.Ignore -> {
+                    endActivity(record.key)
+                    noteIgnored(record.packageName, decision.reason)
+                }
+                Decision.PopUp -> endActivity(record.key)
+            }
+        }
+        for ((key, popUp) in popUps.entries.toList()) {
+            if (NotificationExtractor.ranking(rankingMap, key).isSuspended) {
+                endPopUp(key)
+                noteIgnored(popUp.packageName, "app is paused")
+            }
+        }
+    }
+
+    override fun onSettingsChanged(previous: IslandSettings, current: IslandSettings) {
+        val relevant = previous.callsEnabled != current.callsEnabled ||
+            previous.liveNotificationsEnabled != current.liveNotificationsEnabled ||
+            previous.notificationAlertsEnabled != current.notificationAlertsEnabled ||
+            previous.blockedPackages != current.blockedPackages ||
+            previous.alwaysShowPackages != current.alwaysShowPackages
+        if (relevant) reconcile()
+    }
+
+    /**
+     * Rebuilds everything from what the system says is posted right now. Used on connection and
+     * when a setting changes; it never raises a pop up, because none of it is news.
+     */
+    private fun reconcile() {
+        val listener = service ?: return
+        val active = try {
+            listener.activeNotifications?.filterNotNull().orEmpty()
+        } catch (_: RuntimeException) {
+            // Access was revoked between the callback and the query, or the system is busy.
+            emptyList()
+        }
+        val ranking = try {
+            listener.currentRanking
+        } catch (_: RuntimeException) {
+            null
+        }
+        val activeKeys = active.mapTo(HashSet()) { it.key }
+        records.keys.filterNot(activeKeys::contains).forEach(::endActivity)
+        seen.keys.retainAll(activeKeys)
+
+        val settings = IslandSettingsStore.settings
+        for ((key, popUp) in popUps.entries.toList()) {
+            val allowed = key in activeKeys && settings.notificationAlertsEnabled && !settings.isBlocked(popUp.packageName)
+            if (!allowed) endPopUp(key)
+        }
+        for (sbn in active) process(sbn, NotificationExtractor.ranking(ranking, sbn.key), fromSnapshot = true)
+    }
+
+    // endregion
+
+    // region Admission
+
+    private fun process(sbn: StatusBarNotification, ranking: RankingFacts, fromSnapshot: Boolean) {
+        val key = sbn.key ?: return
+        val packageName = sbn.packageName ?: return
+        if (!fromSnapshot) seenCount++
+        val extracted = NotificationExtractor.extract(sbn, ranking)
+        if (extracted == null) {
+            endActivity(key)
+            noteIgnored(packageName, "could not be read")
+            return
+        }
+        val facts = extracted.facts
+        val isNewPost = NotificationAdmission.isNewPost(seen[key], facts, fromSnapshot)
+        remember(key, facts.alertSignature)
+        popUps[key]?.let { known ->
+            // Keep the tap target current even when the update itself is not announced.
+            known.facts = facts.withoutText()
+            known.parts = extracted.parts
+        }
+
+        val settings = IslandSettingsStore.settings
+        when (val decision = NotificationAdmission.decide(facts, settings, isNewPost, ownPackage())) {
+            is Decision.Activity -> {
+                val record = records[key] ?: Record(key, packageName, sbn.postTime).also {
+                    records[key] = it
+                    shownCount++
+                    IslandAppRegistry.record(packageName)
+                }
+                show(record, facts, extracted.parts, decision)
+            }
+            Decision.PopUp -> {
+                endActivity(key)
+                raisePopUp(extracted)
+            }
+            is Decision.Ignore -> {
+                endActivity(key)
+                noteIgnored(packageName, decision.reason)
+            }
+        }
+    }
+
+    private fun show(record: Record, facts: NotificationFacts, parts: NotificationParts, decision: Decision.Activity) {
+        record.facts = facts
+        record.parts = parts
+        record.decision = decision
+        if (!facts.hasChronometer) {
+            record.chronometerWhen = Long.MIN_VALUE
+            record.chronometerBase = null
+        } else if (record.chronometerWhen != facts.whenMillis) {
+            record.chronometerWhen = facts.whenMillis
+            record.chronometerBase = SystemClock.elapsedRealtime() - (System.currentTimeMillis() - facts.whenMillis)
+        }
+        rebuild(record)
+        requestImage(record)
+        requestPublish(record)
+
+        val alertId = ALERT_PREFIX + record.key
+        if (decision.popUp) {
+            IslandStateEngine.postAlert(
+                IslandAlert(
+                    id = alertId,
+                    content = record.content,
+                    durationMillis = CALL_POP_UP_MS,
+                    // The phone is already ringing and vibrating.
+                    haptic = IslandHaptic.NONE,
+                    sourceId = SOURCE_PREFIX + record.key,
+                ),
+            )
+        } else if (record.ringing && !facts.isRinging) {
+            // Answered or handed off: the "incoming call" banner is no longer true.
+            IslandStateEngine.dismissAlert(alertId)
+        }
+        record.ringing = facts.isRinging
+    }
+
+    private fun rebuild(record: Record) {
+        record.content = NotificationCards.activity(
+            decision = record.decision,
+            facts = record.facts,
+            parts = record.parts,
+            appLabel = appLabel(record.packageName, record.parts.appInfo),
+            image = record.image,
+            chronometerBase = record.chronometerBase,
+        )
+    }
+
+    /** A contact photo for a call, or the turn arrow a navigation app puts in the large icon. */
+    private fun requestImage(record: Record) {
+        val icon = when (record.decision.kind) {
+            IslandSourceKind.CALL -> record.parts.personIcon ?: record.parts.largeIcon
+            IslandSourceKind.NAVIGATION -> record.parts.largeIcon
+            else -> null
+        }
+        val loader = iconLoader()
+        if (icon == null || loader == null) {
+            icons?.cancel(record.key)
+            if (record.image != null) {
+                record.image = null
+                rebuild(record)
+            }
+            return
+        }
+        loader.load(record.key, icon) { bitmap ->
+            if (records[record.key] !== record) return@load
+            val current = record.image
+            // Every post carries a fresh copy of the same picture; only a different one is news.
+            val unchanged = if (bitmap == null || current == null) bitmap == current else current.sameAs(bitmap)
+            if (!unchanged) {
+                record.image = bitmap
+                rebuild(record)
+                requestPublish(record)
+            }
+        }
+    }
+
+    /**
+     * Publishes now, or once the pacing gap has passed. The delayed publish reads the record
+     * when it fires, so however fast a download ticks, its final state is what ends up shown.
+     */
+    private fun requestPublish(record: Record) {
+        if (record.content == record.published && record.decision.kind == record.publishedKind) return
+        val wait = record.pacer.delayBefore(SystemClock.uptimeMillis())
+        if (wait <= 0L) {
+            publish(record)
+        } else if (!record.flushQueued) {
+            record.flushQueued = true
+            handler.postDelayed(record.flush, wait)
+        }
+    }
+
+    private fun publish(record: Record) {
+        val kind = record.decision.kind
+        if (record.content == record.published && kind == record.publishedKind) return
+        record.revision++
+        record.published = record.content
+        record.publishedKind = kind
+        record.pacer.published(SystemClock.uptimeMillis())
+        IslandStateEngine.upsert(
+            IslandSource(
+                id = SOURCE_PREFIX + record.key,
+                kind = kind,
+                lifecycle = IslandLifecycle.ACTIVE,
+                revision = record.revision,
+                publisherId = record.packageName,
+                startedAtMillis = record.startedAtMillis,
+                updatedAtMillis = System.currentTimeMillis(),
+                content = record.content,
+                priority = IslandPriority.forKind(kind),
+            ),
+        )
+    }
+
+    private fun raisePopUp(extracted: ExtractedNotification) {
+        val facts = extracted.facts
+        val key = facts.key
+        val now = SystemClock.uptimeMillis()
+        val entry = popUps[key] ?: PopUp(facts.packageName, facts.withoutText(), extracted.parts).also {
+            popUps[key] = it
+            // Old pop ups lose their tap target first; their notifications are still in the shade.
+            while (popUps.size > MAX_POP_UPS) popUps.remove(popUps.keys.first())
+        }
+        if (entry.lastShownAt != Long.MIN_VALUE && now - entry.lastShownAt < POP_UP_GAP_MS) return
+        entry.lastShownAt = now
+        IslandAppRegistry.record(facts.packageName)
+        shownCount++
+
+        val parts = extracted.parts
+        val label = appLabel(facts.packageName, parts.appInfo)
+        val post = { image: Bitmap? ->
+            IslandStateEngine.postAlert(
+                IslandAlert(
+                    id = ALERT_PREFIX + key,
+                    content = NotificationCards.popUp(facts, parts, label, image),
+                    durationMillis = MESSAGE_POP_UP_MS,
+                    // The system has already buzzed for this notification.
+                    haptic = IslandHaptic.NONE,
+                    sourceId = SOURCE_PREFIX + key,
+                ),
+            )
+        }
+        val photo = parts.largeIcon.takeIf { facts.isConversation || facts.isMessagingStyle }
+        val loader = iconLoader()
+        if (photo == null || loader == null) {
+            post(null)
+        } else {
+            // Waiting a few milliseconds for the photo beats showing the banner and swapping its icon.
+            loader.load(ALERT_PREFIX + key, photo) { image -> if (popUps[key] === entry) post(image) }
+        }
+    }
+
+    // endregion
+
+    // region Endings
+
+    private fun forget(key: String) {
+        endActivity(key)
+        endPopUp(key)
+        seen.remove(key)
+    }
+
+    /** Notification keys are reused, so the activity is discarded outright, not tombstoned. */
+    private fun endActivity(key: String) {
+        val record = records.remove(key) ?: return
+        handler.removeCallbacks(record.flush)
+        icons?.cancel(key)
+        if (record.ringing) IslandStateEngine.dismissAlert(ALERT_PREFIX + key)
+        IslandStateEngine.discard(SOURCE_PREFIX + key)
+    }
+
+    private fun endPopUp(key: String) {
+        popUps.remove(key)
+        icons?.cancel(ALERT_PREFIX + key)
+        IslandStateEngine.dismissAlert(ALERT_PREFIX + key)
+    }
+
+    // endregion
+
+    // region Taps
+
+    override fun performAction(sourceId: String, actionId: String): Boolean {
+        val record = records[sourceId.removePrefix(SOURCE_PREFIX)] ?: return false
+        // Only a button that is on the card right now can be pressed.
+        if (record.content.actions.none { it.id == actionId && it.enabled }) return false
+        val context = service ?: appContext ?: return false
+        val parts = record.parts
+        val intent = when (actionId) {
+            NotificationCards.ACTION_ANSWER -> parts.answerIntent
+            NotificationCards.ACTION_DECLINE -> parts.declineIntent
+            NotificationCards.ACTION_HANG_UP -> parts.hangUpIntent
+            else -> {
+                val index = actionId.removePrefix(NotificationCards.ACTION_PREFIX).toIntOrNull() ?: return false
+                val action = parts.actions.getOrNull(index) ?: return false
+                if (needsUnlock(action) && isLocked(context)) return false
+                action.actionIntent
+            }
+        }
+        return IslandIntents.send(context, intent)
+    }
+
+    override fun open(sourceId: String): Boolean {
+        val key = sourceId.removePrefix(SOURCE_PREFIX)
+        val record = records[key]
+        val popUp = popUps[key]
+        val packageName = record?.packageName ?: popUp?.packageName ?: return false
+        val parts = record?.parts ?: popUp?.parts
+        val flags = record?.facts?.flags ?: popUp?.facts?.flags ?: 0
+        val context = service ?: appContext ?: return false
+
+        val opened = IslandIntents.send(context, parts?.contentIntent) || IslandIntents.launchPackage(context, packageName)
+        if (opened) {
+            IslandStateEngine.dismissAlert(ALERT_PREFIX + key)
+            if (flags and Notification.FLAG_AUTO_CANCEL != 0) cancelAfterTap(key)
+        }
+        return opened
+    }
+
+    /**
+     * Tapping an auto-cancel notification in the shade clears it. A tap here stands in for that
+     * tap, and it is the only time this app removes anything.
+     */
+    private fun cancelAfterTap(key: String) {
+        try {
+            service?.cancelNotification(key)
+        } catch (_: RuntimeException) {
+            // The listener was unbound in the meantime; the notification simply stays.
+        }
+    }
+
+    private fun needsUnlock(action: Notification.Action): Boolean =
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && action.isAuthenticationRequired
+
+    private fun isLocked(context: Context): Boolean = try {
+        context.getSystemService(KeyguardManager::class.java)?.isKeyguardLocked == true
+    } catch (_: RuntimeException) {
+        true
+    }
+
+    // endregion
+
+    // region Bookkeeping
+
+    override fun diagnostics(): List<DiagnosticLine> = buildList {
+        val connected = service != null
+        add(DiagnosticLine("Notification access", if (connected) "connected" else "not connected", connected))
+        add(DiagnosticLine("Notifications seen", seenCount.toString()))
+        add(DiagnosticLine("Activities and pop ups shown", "$shownCount (${records.size} now)"))
+        ignoreReasons.forEach { add(DiagnosticLine("Skipped", it)) }
+    }
+
+    private fun remember(key: String, signature: Int) {
+        seen.remove(key)
+        seen[key] = signature
+        while (seen.size > MAX_SEEN) seen.remove(seen.keys.first())
+    }
+
+    /** Package and reason only. Notification text never reaches the diagnostics screen. */
+    private fun noteIgnored(packageName: String, reason: String) {
+        val line = "$packageName: $reason"
+        ignoreReasons.remove(line)
+        ignoreReasons.addLast(line)
+        while (ignoreReasons.size > MAX_REASONS) ignoreReasons.removeFirst()
+    }
+
+    private fun ownPackage(): String = appContext?.packageName.orEmpty()
+
+    private fun iconLoader(): LargeIconLoader? =
+        icons ?: appContext?.let { context -> LargeIconLoader(context, handler).also { icons = it } }
+
+    private fun appLabel(packageName: String, info: ApplicationInfo?): String? {
+        labels[packageName]?.let { return it }
+        val manager = appContext?.packageManager ?: return null
+        val label = try {
+            (info ?: manager.getApplicationInfo(packageName, 0)).loadLabel(manager).toString().trim()
+        } catch (_: Exception) {
+            // Not visible to this app, or removed a moment ago. The card works without a label.
+            return null
+        }
+        if (label.isEmpty()) return null
+        if (labels.size >= MAX_LABELS) labels.clear()
+        labels[packageName] = label
+        return label
+    }
+
+    /** A pop up keeps its flags for the tap, and none of its words. */
+    private fun NotificationFacts.withoutText(): NotificationFacts = copy(
+        title = null,
+        text = null,
+        subText = null,
+        conversationTitle = null,
+        latestMessage = null,
+        shortCriticalText = null,
+    )
+
+    // endregion
 }
