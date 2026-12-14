@@ -47,7 +47,7 @@ Activities stay until they end. Pop ups show for a few seconds and never take a 
 
 | Shown | Kind | Signal |
 | --- | --- | --- |
-| Timers made in the app | Activity | The app's own timer store |
+| Timers and stopwatches from the clock app and other apps | Activity | The ongoing notification that app posts, with its running clock |
 | Music and other media | Activity | Media sessions, through notification access |
 | Calls | Activity, with a pop up while ringing | The dialer's or calling app's call notification |
 | Navigation, downloads, rides, deliveries, workouts, stopwatches | Activity | Ongoing notifications that carry progress, a running clock, a live category, or Android 16 Live Update promotion |
@@ -64,6 +64,7 @@ Departures from the research defaults, and why:
 - **Ongoing notifications are admitted by rule, not by a per-app adapter.** The research asks for one tested adapter per publisher. That cannot scale to "every phone, every app". Instead a notification must be ongoing and carry a concrete live signal. A plain "running in the background" notice has none and is never shown. The user can block any app or force one to always show.
 - **Pop ups for new notifications are on by default.** They are the feature people expect first. They mirror what Android would already show as a heads-up, respect Do Not Disturb, and can be turned off in one switch or per app.
 - **Media is allowed for every app by default**, with a per-app block, rather than requiring each player to be approved first.
+- **Island has no timers of its own.** An earlier build let you start timers inside the Island app. The owner removed that on 14 December 2026: the phone already has a clock app, and a second place to start timers meant alarms, a boot receiver, two notification categories and a sound of its own for something Island is not for. Island now only shows the timers other apps run, and it has no way to start, pause or end one except through the buttons that app puts on its notification. With the timers went the exact alarm permission, the start at boot permission, both receivers, the "Timers" and "Timer finished" notification categories, the timer chime and its setting, and the stored timer list. The only notification Island still posts is the quiet one for "Keep running in the background". Older research notes in `docs/verification` and `docs/android` that speak of app owned timers describe the earlier prototype and are superseded by this decision.
 
 Things the app never does: cancel or snooze another app's notification on its own, mark notifications as seen, show a control the publisher did not offer, imitate the camera or microphone privacy indicator, fake a call, payment or unlock, or play another app's sound.
 
@@ -72,7 +73,7 @@ Things the app never does: cancel or snooze another app's notification on its ow
 One place decides, so no source can jump the queue:
 
 1. Calls
-2. A timer that has just finished
+2. A timer or alarm that is going off
 3. Navigation
 4. Running timers
 5. Media that is playing
@@ -101,7 +102,7 @@ Hiding an activity never ends it. The Island never takes the whole top edge, so 
 ## Privacy
 
 - The app has no internet permission. Nothing leaves the phone.
-- Notification and media content is held in memory only while it is on screen. Nothing is written to disk except settings, timers and the names of apps that have appeared.
+- Notification and media content is held in memory only while it is on screen. Nothing is written to disk except settings and the names of apps that have appeared.
 - On a locked phone, content from a notification that is not marked public is replaced by the app's name, and its buttons are withheld.
 - An optional setting keeps the Island out of screenshots and recordings.
 
@@ -112,5 +113,5 @@ These are properties of Android, not unfinished work:
 - In the standard layer the status bar's clock and icons draw on top of the pill, and the pill cannot appear on the lock screen. The system layer removes both limits.
 - Apps can ask Android to hide overlays, for example on payment and permission screens. The Island disappears there and returns afterwards.
 - Call buttons, media buttons and notification buttons exist only when the other app offers them.
-- Without notification access the Island shows only timers and device status.
+- Without notification access the Island shows only device status.
 - The look and motion are designed for this app. They have not been measured against an iPhone, and the app does not claim to match one.

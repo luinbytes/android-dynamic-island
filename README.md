@@ -19,7 +19,7 @@ Island puts a small black pill around your front camera and fills it with whatev
 | | |
 | --- | --- |
 | **Music and media** | Artwork, a live waveform, a seek bar and the playback buttons your player offers. |
-| **Timers** | Start as many as you like in the app. Pause, resume or cancel from the pill. They keep their time if the app is closed or the phone restarts. |
+| **Timers** | The timers and stopwatches you start in your clock app, or in any other app that posts one, with the countdown in the pill and the buttons that app offers. Island has no timers of its own and cannot start one. |
 | **Calls** | Who is calling, how long you have been talking, and the answer and hang up buttons your phone app provides. |
 | **Live activities** | Navigation, downloads, rides, deliveries, workouts, stopwatches and Android 16 Live Updates, taken from the ongoing notifications those apps already post. The pill shows what the status bar chip would (a short status, a running clock or a progress ring) and the card shows the app's own staged progress bar. |
 | **Pop ups** | A brief banner for a new message, plugging in, low battery, ring and silent, Do Not Disturb, and headphones connecting. |
@@ -66,7 +66,7 @@ If your phone reports its cutout slightly wrong, the **Look** tab lets you nudge
 2. Follow the short setup. You choose how Island is drawn:
    - **Standard** uses Android's *display over other apps* permission. It is the quickest to set up. The status bar's clock and icons draw on top of the pill, and it does not appear on the lock screen.
    - **System layer** uses an accessibility service. The pill sits above the status bar like part of the hardware and can show on the lock screen. Island uses the service only to place its window. It cannot read your screen and collects nothing.
-3. Allow **notification access** if you want music, calls, live activities and pop ups. Without it, Island shows timers and device status only.
+3. Allow **notification access** if you want music, calls, live activities and pop ups. Without it, Island shows device status only, such as charging and the flashlight.
 4. Turn Island on.
 
 Installed from a file rather than a store? Recent Android versions hide these permissions behind **Allow restricted settings**. Open the app's App info screen, use the menu in the top corner, choose *Allow restricted settings*, then try again. The app points you there when it notices.
@@ -89,7 +89,8 @@ Installed from a file rather than a store? Recent Android versions hide these pe
 - In the Standard layer Android draws the status bar on top of the pill and keeps overlays off the lock screen. Use the System layer if that bothers you.
 - On the System layer, hiding in fullscreen apps works best when *display over other apps* is allowed too. Without it Island asks the screen once a second, so it can be up to a second late.
 - Some screens, such as payment and permission prompts, ask Android to hide overlays. Island steps aside and comes back afterwards.
-- Timer end sounds use your notification sound and stay quiet when the phone is on silent or vibrate.
+- Island makes no sound of its own. When a timer ends, your clock app rings as it always does.
+- The Home tab has two buttons to try things out: one shows a test activity for a minute and the other sends a test pop up. Neither needs music, a call or another app.
 - The design and motion are this app's own. It is inspired by the iPhone's Dynamic Island and does not claim to match it.
 
 ---
@@ -112,7 +113,7 @@ The APK is `app/build/outputs/apk/debug/app-debug.apk`; install it with `adb ins
 ```
 core/       the activity model, the state engine, settings, gesture meaning
 geometry/   cutout classification and layout: pure Kotlin, no Android types
-sources/    adapters that report facts: timers, media, device signals, notifications
+sources/    adapters that report facts: media, device signals, notifications
 overlay/    the window host for both drawing layers, and the two services
 ui/scene/   the renderer: one composable that animates between layouts
 ui/app/     the app's own screens
