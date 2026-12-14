@@ -25,8 +25,27 @@ fun IslandContent.redactedForLock(): IslandContent = copy(
         else -> IslandAccessory.None
     },
     details = null,
+    output = null,
+    level = null,
+    reply = null,
 )
 
-/** The content as it may be drawn right now. */
-fun IslandContent.forDisplay(locked: Boolean): IslandContent =
-    if (locked && sensitive) redactedForLock() else this
+/**
+ * The content as it may be drawn right now. This is the one place that decides it, so what is
+ * planned and what is drawn cannot differ.
+ *
+ * Unlocked, everything shows. Locked with private text, only who it is from. Locked with text
+ * that is public anyway, the card stays but loses what a stranger holding the phone should not
+ * be able to do: any control that would need the phone unlocked, the level, and the reply.
+ */
+fun IslandContent.forDisplay(locked: Boolean): IslandContent = when {
+    !locked -> this
+    sensitive -> redactedForLock()
+    level == null && reply == null && output?.needsUnlock != true && actions.none { it.needsUnlock } -> this
+    else -> copy(
+        output = output?.takeUnless { it.needsUnlock },
+        actions = actions.filterNot { it.needsUnlock },
+        level = null,
+        reply = null,
+    )
+}

@@ -20,6 +20,13 @@ interface IslandAdapter : IslandSourceOwner {
     /** Source IDs published by this adapter start with "<idPrefix>:". */
     val idPrefix: String
 
+    /**
+     * True when a pressed button shows its result at once, because this adapter changes the
+     * source itself. False when the press goes to another app and the answer comes back later as
+     * a new notification, so the button may show a short waiting state in between.
+     */
+    val actionsSettleInstantly: Boolean get() = false
+
     /** Called once at process start. Read [IslandSettingsStore.settings] to decide what to observe. */
     fun start(context: Context)
 

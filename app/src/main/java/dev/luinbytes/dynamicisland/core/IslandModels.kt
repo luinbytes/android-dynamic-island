@@ -77,6 +77,26 @@ enum class IslandGlyph {
     REPLAY,
     OPEN,
     LOCK,
+
+    // Append only, at the end: the renderer keeps its drawings by position in this list.
+    REPLY,
+    SEND,
+    ARCHIVE,
+    TRASH,
+    MIC_OFF,
+    KEYPAD,
+    VIDEO,
+    SNOOZE,
+    CAST,
+    PHONE_SPEAKER,
+    VOLUME_LOW,
+    VOLUME_HIGH,
+    REWIND,
+    FAST_FORWARD,
+    BATTERY_SAVER,
+    WIFI,
+    BLUETOOTH,
+    RECORD,
 }
 
 /** What identifies an activity at a glance. */
@@ -222,7 +242,21 @@ sealed interface IslandAccessory {
 
     data class Ring(val progress: IslandProgress) : IslandAccessory
 
-    data class Waveform(val animating: Boolean) : IslandAccessory
+    /**
+     * The bars beside what is playing. They are drawn from these few facts and never from the
+     * sound itself: Island does not listen to audio.
+     *
+     * @param animating true while something is playing
+     * @param busy true while the player is loading or skipping, so the bars wait instead of dance
+     * @param tempo how fast the bars move, as the playback speed the player reports
+     * @param seed picks the pattern, so one track always moves the same way. A number only.
+     */
+    data class Waveform(
+        val animating: Boolean,
+        val busy: Boolean = false,
+        val tempo: Float = 1f,
+        val seed: Int = 0,
+    ) : IslandAccessory
 
     data class Glyph(val glyph: IslandGlyph) : IslandAccessory
 }
@@ -241,6 +275,44 @@ data class IslandAction(
     val glyph: IslandGlyph? = null,
     val role: IslandActionRole = IslandActionRole.NORMAL,
     val enabled: Boolean = true,
+    /**
+     * The picture the other app put on its own button. Drawn where the button has room for an
+     * icon only; [glyph] wins when both are set, because a built-in drawing always reads.
+     */
+    val icon: IslandIcon? = null,
+    /**
+     * True when pressing this on a locked phone would need the phone unlocked first. Such a
+     * control is left off a locked phone. See [forDisplay].
+     */
+    val needsUnlock: Boolean = false,
+)
+
+/**
+ * A level the user may drag, such as the volume of a speaker being cast to or the brightness of
+ * the flashlight. [value] is within 0..[max] and [max] is above zero; the adapter checks both.
+ */
+data class IslandLevel(val value: Int, val max: Int) {
+    /** The level as a share of the bar, from 0 to 1. */
+    val fraction: Float get() = if (max > 0) (value.toFloat() / max).coerceIn(0f, 1f) else 0f
+}
+
+/**
+ * An answer the other app's notification accepts, for a pop up the user pulled open. It lives
+ * only in the pop up's content and goes when the pop up goes: nothing here is stored or logged.
+ *
+ * @param actionId the notification's own reply button, which carries the answer back
+ * @param hint what the app wants shown in an empty field, if anything
+ * @param freeForm true when the app takes typed text and not only one of [suggestions]
+ * @param suggestions at most three short ready answers, in the order to show them
+ * @param editBeforeSend true when the app asks that a suggestion is put in the field to be
+ * changed, instead of sent on the tap
+ */
+data class IslandReply(
+    val actionId: String,
+    val hint: String? = null,
+    val freeForm: Boolean = true,
+    val suggestions: List<String> = emptyList(),
+    val editBeforeSend: Boolean = false,
 )
 
 /** The expanded card layout family. */
@@ -280,6 +352,15 @@ data class IslandContent(
     val canOpen: Boolean = false,
     /** The richer parts of a mirrored notification. Null for everything the Island makes itself. */
     val details: IslandDetails? = null,
+    /**
+     * One control that belongs to the card as a whole and not to its row of buttons, such as
+     * where the sound is playing. Null when there is none.
+     */
+    val output: IslandAction? = null,
+    /** A level to drag, drawn as a slim bar on the open card. Null when there is none. */
+    val level: IslandLevel? = null,
+    /** Set when the open pop up can be answered from the Island. Never set on a locked phone. */
+    val reply: IslandReply? = null,
 )
 
 /**
@@ -314,6 +395,9 @@ object IslandPriority {
     const val PROGRESS = 40
     const val MEDIA_PAUSED = 30
     const val OTHER = 20
+
+    /** An activity that stopped updating a while ago. It gives way to everything still alive. */
+    const val STALE = 15
     const val SYSTEM = 10
 
     fun forKind(kind: IslandSourceKind): Int = when (kind) {
@@ -345,6 +429,18 @@ data class IslandAlert(
      * buttons. Null when there is nothing more to show than [content], so a pull leads nowhere.
      */
     val detail: IslandContent? = null,
+    /** True when the pop up matters enough to show where ordinary ones are held back, such as a call. */
+    val urgent: Boolean = false,
+    /**
+     * True when the pop up stays until the user or its app deals with it, such as a ringing
+     * alarm. [durationMillis] is then not used.
+     */
+    val untilDismissed: Boolean = false,
+    /**
+     * True when a screen reader should read the pop up out as it appears. Only for the phone's
+     * own events: Android already announces another app's notification itself.
+     */
+    val announce: Boolean = false,
 )
 
 /**
@@ -368,8 +464,17 @@ data class IslandSnapshot(
     val hiddenIds: Set<String> = emptySet(),
     /** True once the user pulled [alert] open. It then shows [IslandAlert.detail]. */
     val alertOpened: Boolean = false,
+    /**
+     * Buttons the user pressed that the other app has not answered yet, as [pendingKey] values.
+     * Kept here and not on [IslandAction], so a source's content stays what its adapter published.
+     */
+    val pendingActions: Set<String> = emptySet(),
 ) {
     val selected: IslandSource? get() = selectedId?.let(sourcesById::get)
+
+    /** True while the press of [actionId] on [sourceId] is waiting for the other app. */
+    fun isPending(sourceId: String, actionId: String): Boolean =
+        pendingActions.isNotEmpty() && pendingKey(sourceId, actionId) in pendingActions
 
     /** What the pop up is showing right now, or null when there is none. */
     val alertContent: IslandContent?
@@ -433,6 +538,9 @@ data class IslandSnapshot(
     }
 }
 
+/** How one pressed button is named in [IslandSnapshot.pendingActions]. */
+fun pendingKey(sourceId: String, actionId: String): String = "$sourceId|$actionId"
+
 /** Routes taps and control presses back to the adapter that published a source. */
 interface IslandSourceOwner {
     /** Performs one control. Returns false when the control is no longer available. */
@@ -443,6 +551,16 @@ interface IslandSourceOwner {
 
     /** Seeks a [IslandProgress.Playback] source. */
     fun seek(sourceId: String, positionMs: Long): Boolean = false
+
+    /** Sets the [IslandContent.level] of a source. Returns false when it has none to set. */
+    fun setLevel(sourceId: String, value: Int): Boolean = false
+
+    /**
+     * Sends [text] through the reply button [actionId] of a source or pop up. [fromChoice] is
+     * true when the text is one of the suggestions as offered, false when the user typed or
+     * changed it. Returns false when the answer could not be handed over.
+     */
+    fun reply(sourceId: String, actionId: String, text: String, fromChoice: Boolean): Boolean = false
 }
 
 /** Colours shared by adapters so the same kind of activity always looks the same. */
