@@ -2,44 +2,87 @@
 
 ![Island for Android: a compact timer pill expanding into a timer card](docs/assets/island-cover.svg)
 
-<sub>Preview illustration. Window placement and appearance vary by Android device.</sub>
+<sub>Illustration. Placement follows your phone's own camera cutout.</sub>
 
 # Island for Android
 
-**Timers and permitted media sessions, close at hand.**
+**Your music, timers, calls and live activities, wrapped around the camera.**
 
-[Get started](#get-started) · [What you can do](#what-you-can-do) · [Current scope](#current-scope)
+[Get started](#get-started) · [What it shows](#what-it-shows) · [Any phone](#works-with-any-cutout) · [Privacy](#privacy) · [Build](#build-from-source)
 
 </div>
 
-Keep active tasks in a small, expandable window near the top of your Android screen.
+Island puts a small black pill around your front camera and fills it with whatever is happening right now. Tap it and it opens into a card with controls. It works on any phone running Android 8.0 or later, whatever shape the camera cutout is.
 
-> **Preview build:** This app is in active development and currently builds from source. Its window uses Android's display-over-other-apps permission; Android keeps control of the status bar, notification shade, privacy indicators and lock screen.
+## What it shows
 
-## What you can do
-
-| Feature | In the app |
+| | |
 | --- | --- |
-| Timers | Start several independent countdowns with a preset or a custom name and duration. Pause, resume or clear each one in the app or its notification. Running timers retain their deadlines if the app process closes. |
-| Island window | Pick an activity, then show a compact pill. Tap it to expand or collapse; expanded timers have Pause, Resume and Clear controls. An allowed media session can show its advertised Previous, Play or Pause, and Next controls. Long press to stop the window. Up to three sources appear at once, with more retained in the queue. |
-| Media | Opt in to media-session discovery, then choose which observed apps may appear. Playback buttons appear only when the active session advertises those actions. |
-| Device status | View battery, ringer and torch state. Opt in to a charging or flashlight activity while that signal is active; the app observes these states and does not control them. |
+| **Music and media** | Artwork, a live waveform, a seek bar and the playback buttons your player offers. |
+| **Timers** | Start as many as you like in the app. Pause, resume or cancel from the pill. They keep their time if the app is closed or the phone restarts. |
+| **Calls** | Who is calling, how long you have been talking, and the answer and hang up buttons your phone app provides. |
+| **Live activities** | Navigation, downloads, rides, deliveries, workouts, stopwatches and Android 16 Live Updates, taken from the ongoing notifications those apps already post. |
+| **Pop ups** | A brief banner for a new message, plugging in, low battery, ring and silent, Do Not Disturb, and headphones connecting. |
+| **Flashlight and charging** | A pill while the flashlight is on, with a button to turn it off. Charging can stay visible too if you like. |
+
+Up to three activities show at once: one in the pill and the others as small bubbles beside it. Tap a bubble to bring it forward.
+
+### Gestures
+
+| Do this | To |
+| --- | --- |
+| Tap | Open the card (or the app, your choice) |
+| Touch and hold | Do the other one |
+| Swipe sideways | Switch activity, or hide the only one |
+| Swipe up | Close the card, or hide the activity |
+| Tap outside | Close the card |
+
+Hiding an activity never stops it. You can bring hidden ones back from the app.
+
+## Works with any cutout
+
+Island reads your display and adapts. Nothing to configure.
+
+| Your phone has | Island becomes |
+| --- | --- |
+| A punch hole in the middle | A pill centred on the hole |
+| A pill-shaped cutout | A pill around it |
+| A teardrop or wide notch | A shape that grows out of the notch |
+| A hole in a corner | A pill that starts at the hole and grows inward |
+| No cutout at all | A floating pill under the top edge |
+
+If your phone reports its cutout slightly wrong, the **Look** tab lets you nudge the position and size, and preview the result on every cutout type.
 
 ## Get started
 
-1. Install the [debug APK](#build-from-source) on an Android 11 or newer device and open **Island Prototype**.
-2. Start a timer. To show its pill over other apps, open **Overlay settings**, allow display over other apps for Island Prototype, return to the app and choose **Enable Island**.
-3. For timer notifications, choose **Enable timer alerts** and grant notification permission. Alerts are off until you opt in, and **Disable timer alerts** turns them off again. **Allow exact timing** is optional; without it, Android may deliver completion later.
-4. To show media, choose **Enable media**, grant Android notification access in Settings, then allow each observed media app in the dashboard. You can disable media access or stop the Island window from the app at any time.
-5. To show charging or flashlight status in the pill, turn on either activity in **Device signals**. These are off by default and disappear when the corresponding signal ends.
+1. Install the APK (see [Build from source](#build-from-source), or download the `island-debug-apk` artifact from the latest run of the Android workflow) and open **Island**.
+2. Follow the short setup. You choose how Island is drawn:
+   - **Standard** uses Android's *display over other apps* permission. It is the quickest to set up. The status bar's clock and icons draw on top of the pill, and it does not appear on the lock screen.
+   - **System layer** uses an accessibility service. The pill sits above the status bar like part of the hardware and can show on the lock screen. Island uses the service only to place its window. It cannot read your screen and collects nothing.
+3. Allow **notification access** if you want music, calls, live activities and pop ups. Without it, Island shows timers and device status only.
+4. Turn Island on.
 
-If overlay or media access remains unavailable after visiting Android Settings, open this app's **App info** from the Permissions card. On some sideloaded installs, Android offers **Allow restricted settings** in that page's menu; choose it, then return to the relevant access setting.
+Installed from a file rather than a store? Recent Android versions hide these permissions behind **Allow restricted settings**. Open the app's App info screen, use the menu in the top corner, choose *Allow restricted settings*, then try again. The app points you there when it notices.
 
-Timer completion notifications are silent. The app does not play an alarm sound. If notifications are blocked when a timer finishes, its completion remains visible in the app but no old alert is sent after access returns. Android can delay inexact alarms, and a force-stop prevents alarm delivery until the app is reopened. The Island window closes when the screen turns off or the device locks; Android may also remove an app-owned overlay when its process stops. While media access is enabled, Android blocks ordinary screenshots and screen capture of this app's dashboard; the media pill is protected separately. Ordinary notifications are not automatically turned into activities.
+## Make it yours
 
-## Current scope
+- **Activities** tab: switch each kind of activity or pop up on or off, and choose per app whether it may appear, always appears, or never appears.
+- **Look** tab: position, size, a resting pill when nothing is happening, accent glow, reduced motion, what a tap does, how long a card stays open, haptics, and whether to hide in landscape, in fullscreen apps and from screenshots.
+- **Setup** tab: permissions at a glance, the drawing layer, a keep-running option for phones with aggressive battery managers, and diagnostics.
 
-This build is an Android public-API preview. Its layout and ordering are provisional. It has been exercised on a Samsung SM-S906E running Android 16, but has **not** been visually matched to an iPhone 18 Pro Max on iOS 27 or qualified on the provisional Pixel 11 Pro XL/Android 17 target. It does not replace Android's native status chip or draw on the lock screen and always-on display.
+## Privacy
+
+- No internet permission. Nothing leaves your phone.
+- Notification and media content is kept in memory only while it is on screen.
+- On a locked phone, private notification content is replaced with the app's name.
+- Island never cancels, snoozes or marks your notifications as read, and never shows a button the other app did not offer.
+
+## Good to know
+
+- In the Standard layer Android draws the status bar on top of the pill and keeps overlays off the lock screen. Use the System layer if that bothers you.
+- Some screens, such as payment and permission prompts, ask Android to hide overlays. Island steps aside and comes back afterwards.
+- Timer end sounds use your notification sound and stay quiet when the phone is on silent or vibrate.
+- The design and motion are this app's own. It is inspired by the iPhone's Dynamic Island and does not claim to match it.
 
 ---
 
@@ -47,20 +90,28 @@ This build is an Android public-API preview. Its layout and ordering are provisi
 
 ### Build from source
 
-Requirements: JDK 17, Android SDK 36, Gradle 9.7.1 and Android Gradle Plugin 9.1.1. From the repository root:
+Requirements: JDK 17 or newer and Android SDK 36. From the repository root:
 
 ```sh
-export JAVA_HOME="$(brew --prefix openjdk@17)"
-export ANDROID_HOME="$HOME/Library/Android/sdk"
-./gradlew --no-daemon --max-workers=1 :app:assembleDebug :app:lintDebug
+export ANDROID_HOME="$HOME/Library/Android/sdk"   # or wherever your SDK lives
+./gradlew :app:assembleDebug :app:testDebugUnitTest :app:lintDebug
 ```
 
-The APK is `app/build/outputs/apk/debug/app-debug.apk`. Install it with `adb install app/build/outputs/apk/debug/app-debug.apk`. Its application ID is `dev.luinbytes.dynamicisland`, minimum API 30, target API 36. Pull requests assemble and lint on GitHub Actions. No release-signed package is published.
+The APK is `app/build/outputs/apk/debug/app-debug.apk`; install it with `adb install`. Application ID `dev.luinbytes.dynamicisland`, minimum API 26, target API 36. Pull requests build, test and lint on GitHub Actions and attach the debug APK. No release-signed package is published.
 
-### Implementation and evidence
+### How it is put together
 
-- [Reference specification](REFERENCE_SPEC.md), [implementation sequence](docs/verification/09-implementation-acceptance.md), [Android architecture gate](docs/android/05-android-architecture.md)
-- [Samsung prototype evidence](docs/verification/13-samsung-prototype-evidence.md), [Samsung Clock admission probe](docs/verification/14-samsung-clock-admission.md), [device qualification](docs/android/18-device-qualification.md), [paired comparison protocol](docs/verification/12-comparison-protocol.md)
-- [Agent workspace](agents/README.md) for agent-specific handoffs and working notes
+```
+core/       the activity model, the state engine, settings, gesture meaning
+geometry/   cutout classification and layout: pure Kotlin, no Android types
+sources/    adapters that report facts: timers, media, device signals, notifications
+overlay/    the window host for both drawing layers, and the two services
+ui/scene/   the renderer: one composable that animates between layouts
+ui/app/     the app's own screens
+```
 
-The APK keeps source identity and presentation separate. App-owned timers use monotonic deadlines, per-timer AlarmManager broadcasts and opt-in notifications. Media is keyed by the exact active session token; actions are rechecked before dispatch. Direct charging and torch sources are opt-in and sit behind active tasks in the versioned Android ordering policy. A listener callback alone never admits a third-party notification as an activity. Source behavior and UI parity remain subject to the linked physical-device and reference gates.
+Adapters report facts to the engine. The engine publishes one immutable snapshot per change. The geometry turns a snapshot and a display into a layout. The renderer animates between layouts. Adapters never draw, and the renderer never decides what is shown.
+
+- [Product decisions](docs/product/01-product-decisions.md): the choices this app makes where the research left them open, and why.
+- [Reference specification](REFERENCE_SPEC.md): the research into the iPhone behaviour and Android's platform limits.
+- [Agent workspace](agents/README.md): handoffs and working notes.
