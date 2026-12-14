@@ -19,6 +19,7 @@ import androidx.compose.runtime.setValue
 import dev.luinbytes.dynamicisland.core.DiagnosticLine
 import dev.luinbytes.dynamicisland.core.IslandAdapter
 import dev.luinbytes.dynamicisland.core.IslandAlert
+import dev.luinbytes.dynamicisland.core.IslandAppRegistry
 import dev.luinbytes.dynamicisland.core.IslandHaptic
 import dev.luinbytes.dynamicisland.core.IslandSettings
 import dev.luinbytes.dynamicisland.core.IslandSettingsStore
@@ -75,6 +76,7 @@ object IslandRuntime {
         initialized = true
         appContext = context.applicationContext
         IslandSettingsStore.initialize(appContext)
+        IslandAppRegistry.initialize(appContext)
 
         appContext.registerReceiver(
             screenReceiver,
