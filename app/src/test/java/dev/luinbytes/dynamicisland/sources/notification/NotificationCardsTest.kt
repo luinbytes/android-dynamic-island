@@ -3,15 +3,20 @@ package dev.luinbytes.dynamicisland.sources.notification
 import android.app.Notification
 import dev.luinbytes.dynamicisland.core.IslandAccessory
 import dev.luinbytes.dynamicisland.core.IslandActionRole
+import dev.luinbytes.dynamicisland.core.IslandChronometer
 import dev.luinbytes.dynamicisland.core.IslandGlyph
 import dev.luinbytes.dynamicisland.core.IslandIcon
 import dev.luinbytes.dynamicisland.core.IslandPalette
 import dev.luinbytes.dynamicisland.core.IslandProgress
+import dev.luinbytes.dynamicisland.core.IslandSegmentedProgress
+import dev.luinbytes.dynamicisland.core.IslandSegmentedProgress.Point
+import dev.luinbytes.dynamicisland.core.IslandSegmentedProgress.Segment
 import dev.luinbytes.dynamicisland.core.IslandSourceKind
 import dev.luinbytes.dynamicisland.core.IslandTemplate
 import dev.luinbytes.dynamicisland.sources.notification.NotificationAdmission.Decision
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -28,7 +33,8 @@ class NotificationCardsTest {
         facts: NotificationFacts,
         parts: NotificationParts = NotificationParts(),
         chronometerBase: Long? = null,
-    ) = NotificationCards.activity(decision, facts, parts, "Example", null, chronometerBase)
+        lockScreen: LockScreenFacts = LockScreenFacts(),
+    ) = NotificationCards.activity(decision, facts, parts, "Example", NotificationImages(), chronometerBase, lockScreen)
 
     @Test
     fun progressIsAFractionClampedToTheBar() {
@@ -102,14 +108,251 @@ class NotificationCardsTest {
         assertTrue(NotificationCards.popUp(channel, NotificationParts(), "Example", null).sensitive)
         assertFalse(NotificationCards.popUp(public, NotificationParts(), "Example", null).sensitive)
         // The device-wide "hide sensitive content" choice covers every card.
-        assertTrue(
-            NotificationCards.activity(live, public, NotificationParts(), "Example", null, null, hidePrivateContent = true)
-                .sensitive,
-        )
-        assertTrue(
-            NotificationCards.popUp(public, NotificationParts(), "Example", null, hidePrivateContent = true).sensitive,
-        )
+        val hidden = LockScreenFacts(allowPrivateContent = false)
+        assertTrue(card(live, public, lockScreen = hidden).sensitive)
+        assertTrue(NotificationCards.popUp(public, NotificationParts(), "Example", null, hidden).sensitive)
     }
+
+    @Test
+    fun liveCardCarriesTheShadeDetails() {
+        val facts = base.copy(
+            subText = "Account",
+            bigText = "Text, and then a good deal more of it",
+            showChronometer = true,
+            chronometerCountDown = true,
+            whenMillis = 5_000L,
+            shortCriticalText = "5 min",
+        )
+        val content = card(live, facts, chronometerBase = 900L)
+        val details = content.details!!
+        assertEquals("Text", content.subtitle)
+        assertEquals("Text, and then a good deal more of it", details.longText)
+        assertEquals("Account", details.headerText)
+        assertEquals(IslandIcon.App(pkg), details.appIcon)
+        // The pill shows what the app calls critical; the card still has the clock.
+        assertEquals(IslandAccessory.Label("5 min"), content.accessory)
+        assertEquals(IslandChronometer(900L, countsDown = true), details.chronometer)
+        assertNull(details.largeIcon)
+        assertNull(details.segmentedProgress)
+    }
+
+    @Test
+    fun plainCardHasNoClockLongTextOrBar() {
+        val details = card(live, base).details!!
+        assertNull(details.headerText)
+        assertNull(details.longText)
+        assertNull(details.chronometer)
+        assertNull(details.segmentedProgress)
+    }
+
+    @Test
+    fun subTextIsNotSaidTwice() {
+        val details = card(live, base.copy(text = null, subText = "Account")).details!!
+        assertNull(details.headerText)
+    }
+
+    @Test
+    fun bigTextStandsInForMissingText() {
+        val content = card(live, base.copy(text = null, bigText = "All of it", subText = "Account"))
+        assertEquals("All of it", content.subtitle)
+        assertEquals("All of it", content.details!!.longText)
+        assertEquals("Account", content.details!!.headerText)
+    }
+
+    @Test
+    fun aLockedDeviceGetsNoDetailsForASensitiveCard() {
+        val style = base.copy(bigText = "More", subText = "Account", progressStyle = ProgressStyleFacts(), progressMax = 100)
+        val locked = LockScreenFacts(locked = true)
+        assertNull(card(progress, style, lockScreen = locked).details)
+        assertNull(NotificationCards.popUp(style, NotificationParts(), "Example", null, locked).details)
+        // Unlocked, the same card has them, and the renderer redacts by the sensitive flag as before.
+        assertNotNull(card(progress, style).details)
+        assertTrue(card(progress, style).sensitive)
+    }
+
+    @Test
+    fun aLockedDeviceKeepsDetailsOnlyWhenAppAndUserBothAllowThem() {
+        val public = base.copy(visibility = Notification.VISIBILITY_PUBLIC, bigText = "More")
+        assertEquals("More", card(live, public, lockScreen = LockScreenFacts(locked = true)).details?.longText)
+        assertNull(card(live, public, lockScreen = LockScreenFacts(locked = true, allowPrivateContent = false)).details)
+        val channel = public.copy(lockscreenVisibilityOverride = Notification.VISIBILITY_PRIVATE)
+        assertNull(card(live, channel, lockScreen = LockScreenFacts(locked = true)).details)
+    }
+
+    @Test
+    fun popUpCarriesHeaderAndLongText() {
+        val facts = base.copy(bigText = "Text and more", subText = "Work")
+        val details = NotificationCards.popUp(facts, NotificationParts(), "Mail", null).details!!
+        assertEquals("Text and more", details.longText)
+        assertEquals("Work", details.headerText)
+        assertEquals(IslandIcon.App(pkg), details.appIcon)
+    }
+
+    // region Segmented progress
+
+    private val accent = 0xFF2196F3.toInt()
+    private val red = 0xFFFF453A.toInt()
+    private val green = 0xFF30D158.toInt()
+
+    private fun styled(
+        segments: List<ProgressSegmentFacts> = emptyList(),
+        points: List<ProgressPointFacts> = emptyList(),
+        progress: Int = 0,
+        max: Int = segments.sumOf { it.length }.takeIf { it > 0 } ?: 100,
+        indeterminate: Boolean = false,
+        styledByProgress: Boolean = true,
+    ) = base.copy(
+        template = NotificationFacts.TEMPLATE_PROGRESS,
+        progress = progress,
+        progressMax = max,
+        indeterminate = indeterminate,
+        progressStyle = ProgressStyleFacts(segments, points, styledByProgress),
+    )
+
+    private fun bar(facts: NotificationFacts): IslandSegmentedProgress = NotificationCards.segmentedProgressOf(facts, accent)!!
+
+    @Test
+    fun onlyProgressStyleGetsASegmentedBar() {
+        assertNull(NotificationCards.segmentedProgressOf(base.copy(progress = 3, progressMax = 10), accent))
+        // The plain bar is still there for it.
+        assertEquals(IslandProgress.Fraction(0.3f), card(progress, base.copy(progress = 3, progressMax = 10)).progress)
+    }
+
+    @Test
+    fun segmentsKeepTheirOrderLengthsAndColours() {
+        val facts = styled(
+            segments = listOf(ProgressSegmentFacts(30, red), ProgressSegmentFacts(50), ProgressSegmentFacts(20, green)),
+            points = listOf(ProgressPointFacts(30, green), ProgressPointFacts(80)),
+            progress = 45,
+            styledByProgress = false,
+        )
+        val bar = bar(facts)
+        assertEquals(listOf(Segment(30, red), Segment(50, accent), Segment(20, green)), bar.segments)
+        assertEquals(listOf(Point(30, green), Point(80, accent)), bar.points)
+        assertEquals(45, bar.progress)
+        assertEquals(100, bar.max)
+        assertEquals(0.45f, bar.fraction, 1e-6f)
+        assertFalse(bar.indeterminate)
+        assertFalse(bar.styledByProgress)
+    }
+
+    @Test
+    fun theCardCarriesTheBarBesideThePlainFraction() {
+        val facts = styled(segments = listOf(ProgressSegmentFacts(1), ProgressSegmentFacts(3)), progress = 1)
+        val content = card(progress, facts.copy(color = accent))
+        assertEquals(IslandProgress.Fraction(0.25f), content.progress)
+        assertEquals(IslandAccessory.Ring(IslandProgress.Fraction(0.25f)), content.accessory)
+        assertEquals(bar(facts), content.details!!.segmentedProgress)
+    }
+
+    @Test
+    fun aBarWithoutSegmentsIsOneSegmentOfAHundred() {
+        val bar = bar(styled(progress = 40))
+        assertEquals(listOf(Segment(100, accent)), bar.segments)
+        assertEquals(100, bar.max)
+        assertEquals(40, bar.progress)
+        assertTrue(bar.styledByProgress)
+    }
+
+    @Test
+    fun progressIsHeldInsideTheBar() {
+        val segments = listOf(ProgressSegmentFacts(10), ProgressSegmentFacts(10))
+        assertEquals(20, bar(styled(segments, progress = 999)).progress)
+        assertEquals(0, bar(styled(segments, progress = -5)).progress)
+        assertEquals(1f, bar(styled(segments, progress = 999)).fraction, 0f)
+    }
+
+    @Test
+    fun segmentsWithoutLengthAreDropped() {
+        val facts = styled(
+            segments = listOf(ProgressSegmentFacts(0, red), ProgressSegmentFacts(-4, red), ProgressSegmentFacts(7, green)),
+            max = 7,
+        )
+        assertEquals(listOf(Segment(7, green)), bar(facts).segments)
+    }
+
+    @Test
+    fun moreThanTenSegmentsBecomeOne() {
+        val sameColour = List(11) { ProgressSegmentFacts(10, red) }
+        assertEquals(listOf(Segment(110, red)), bar(styled(sameColour)).segments)
+        val mixed = sameColour.dropLast(1) + ProgressSegmentFacts(10, green)
+        assertEquals(listOf(Segment(110, accent)), bar(styled(mixed)).segments)
+        assertEquals(10, bar(styled(List(10) { ProgressSegmentFacts(10, red) })).segments.size)
+    }
+
+    @Test
+    fun segmentsThatDoNotAddUpToTheBarBecomeOne() {
+        val facts = styled(listOf(ProgressSegmentFacts(10, red), ProgressSegmentFacts(10, green)), max = 500, progress = 250)
+        val bar = bar(facts)
+        assertEquals(listOf(Segment(500, accent)), bar.segments)
+        assertEquals(250, bar.progress)
+    }
+
+    @Test
+    fun pointsAtTheEndsOrOutsideAreDroppedAndOnlyFourCount() {
+        val positions = listOf(0, 100, 150, -1, 10, 20, 30, 40, 50)
+        val bar = bar(styled(points = positions.map { ProgressPointFacts(it) }))
+        assertEquals(listOf(10, 20, 30, 40), bar.points.map { it.position })
+    }
+
+    @Test
+    fun indeterminateBarIsOneSegmentInTheFirstColour() {
+        val facts = styled(
+            segments = listOf(ProgressSegmentFacts(30, red), ProgressSegmentFacts(70, green)),
+            points = listOf(ProgressPointFacts(30)),
+            progress = 45,
+            indeterminate = true,
+        )
+        val bar = bar(facts)
+        assertTrue(bar.indeterminate)
+        assertEquals(listOf(Segment(100, red)), bar.segments)
+        assertTrue(bar.points.isEmpty())
+        assertEquals(listOf(Segment(100, accent)), bar(styled(indeterminate = true)).segments)
+        assertEquals(IslandProgress.Indeterminate, card(progress, facts).progress)
+    }
+
+    @Test
+    fun barColoursAreLiftedAndTransparentOnesTakeTheAccent() {
+        val facts = styled(
+            segments = listOf(ProgressSegmentFacts(1, 0xFF1A237E.toInt()), ProgressSegmentFacts(1, 0x00FF0000)),
+            points = listOf(ProgressPointFacts(1, 0xFF000000.toInt())),
+        )
+        val bar = bar(facts)
+        for (color in bar.segments.map { it.color } + bar.points.map { it.color }) {
+            assertEquals(0xFF, color ushr 24)
+            assertTrue(NotificationCards.luminance(color) >= 0.22)
+        }
+        assertEquals(accent, bar.segments[1].color)
+    }
+
+    @Test
+    fun everyBarHoldsTheModelsPromises() {
+        val random = java.util.Random(7)
+        repeat(2_000) {
+            val segments = List(random.nextInt(14)) { ProgressSegmentFacts(random.nextInt(60) - 10, random.nextInt()) }
+            val honestMax = segments.filter { it.length > 0 }.sumOf { it.length }.takeIf { it > 0 } ?: 100
+            val facts = styled(
+                segments = segments,
+                points = List(random.nextInt(7)) { ProgressPointFacts(random.nextInt(140) - 20, random.nextInt()) },
+                progress = random.nextInt(400) - 100,
+                max = if (random.nextInt(5) == 0) random.nextInt(300) - 50 else honestMax,
+                indeterminate = random.nextInt(8) == 0,
+            )
+            val bar = bar(facts)
+            assertTrue(bar.segments.isNotEmpty())
+            assertTrue(bar.segments.all { it.length > 0 })
+            assertTrue(bar.max > 0)
+            assertEquals(bar.max, bar.segments.sumOf { it.length })
+            assertTrue(bar.segments.size <= 10)
+            assertTrue(bar.progress in 0..bar.max)
+            assertTrue(bar.points.size <= 4)
+            assertTrue(bar.points.all { it.position > 0 && it.position < bar.max })
+            assertTrue((bar.segments.map { it.color } + bar.points.map { it.color }).all { it ushr 24 == 0xFF })
+            if (bar.indeterminate) assertTrue(bar.segments.size == 1 && bar.points.isEmpty())
+        }
+    }
+
+    // endregion
 
     @Test
     fun navigationUsesTheNavigationAccent() {
