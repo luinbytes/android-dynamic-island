@@ -24,6 +24,7 @@ import dev.luinbytes.dynamicisland.core.IslandAlert
 import dev.luinbytes.dynamicisland.core.IslandAppRegistry
 import dev.luinbytes.dynamicisland.core.IslandHaptic
 import dev.luinbytes.dynamicisland.core.IslandSettings
+import dev.luinbytes.dynamicisland.core.IslandLog
 import dev.luinbytes.dynamicisland.core.IslandSettingsStore
 import dev.luinbytes.dynamicisland.core.IslandSnapshot
 import dev.luinbytes.dynamicisland.core.IslandStateEngine
@@ -112,6 +113,7 @@ object IslandRuntime {
         adapters.forEach { adapter -> guarded { adapter.start(appContext) } }
         IslandKeepAliveService.sync(appContext)
         IslandOverlay.sync()
+        IslandLog.start()
     }
 
     // region Routing

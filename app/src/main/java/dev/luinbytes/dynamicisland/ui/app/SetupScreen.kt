@@ -9,7 +9,10 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -20,6 +23,7 @@ import androidx.compose.ui.unit.dp
 import dev.luinbytes.dynamicisland.IslandRuntime
 import dev.luinbytes.dynamicisland.core.DiagnosticLine
 import dev.luinbytes.dynamicisland.core.IslandLayer
+import dev.luinbytes.dynamicisland.core.IslandLog
 import dev.luinbytes.dynamicisland.core.IslandSettingsStore
 import dev.luinbytes.dynamicisland.core.IslandStateEngine
 import dev.luinbytes.dynamicisland.geometry.IslandGeometry
@@ -197,6 +201,28 @@ fun SetupScreen() {
             )
             for (line in adapterLines) DiagnosticRow(line)
             DiagnosticRow(DiagnosticLine("Android", "${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})"))
+        }
+
+        item(key = "debug-report") {
+            var copied by remember { mutableStateOf<Boolean?>(null) }
+            Column(Modifier.gutter().padding(top = 12.dp)) {
+                ActionButton(
+                    when (copied) {
+                        true -> "Copied. Paste it wherever you report the problem"
+                        false -> "Could not copy. Try again"
+                        null -> "Copy debug report"
+                    },
+                    onClick = { copied = IslandLog.copyReport(context) },
+                    kind = ButtonKind.OUTLINE,
+                )
+                Text(
+                    "Copies what the Island has been doing to the clipboard: its settings, the checks above and a " +
+                        "log of recent decisions. It names apps but never includes what a notification says.",
+                    style = Type.Small,
+                    color = Ink.Muted,
+                    modifier = Modifier.padding(top = 8.dp),
+                )
+            }
         }
 
         item(key = "about") {

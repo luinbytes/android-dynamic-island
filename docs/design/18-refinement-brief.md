@@ -103,3 +103,16 @@ LATE ADDITION: whoever reads this next (critics, polish) must check it is implem
 - Corner and off centre cameras ignore the setting (there is no symmetric option there).
 - Add gallery states for balanced on and off, and geometry tests: with the setting on and a centred sensor,
   |pill.centerX - sensor.centerX| is under one pixel for every compact and wing request.
+
+## Debug report (owner asked: a button that copies verbose debug logs to the clipboard)
+LATE ADDITION for the polish step. The base exists: core/IslandLog.kt (in memory ring buffer, started from
+IslandRuntime.initialize, records every engine snapshot change and every overlay status, lock, screen and
+enabled change) and a "Copy debug report" button on the Setup screen. Make it deep: add IslandLog.log(area,
+message) calls at every decision point so a pasted report explains any "why did it not show" or "why did it
+do that": each gesture recognised and what it resolved to (start, commit, cancel, with distances and
+velocity), each overlay pass outcome and window add, update, remove, resize and failure, touch region
+changes, each notification admission decision (package, key hash, decision and reason), media session
+discovery and phase changes, timer state changes and alarm scheduling, device alerts raised or suppressed,
+soft dismiss and restore, auto collapse, alert queueing and expiry, accessibility service connect and
+disconnect, listener connect and disconnect, settings changes (which key). Never log titles, text, names,
+artwork or anything a notification says: IDs, kinds, package names, numbers and reasons only.
