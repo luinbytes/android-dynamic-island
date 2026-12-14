@@ -267,11 +267,6 @@ private fun DrawScope.drawStatusIcons(display: DisplaySpec, cutout: CutoutInfo) 
 private fun RectPx.toRect() = Rect(left, top, right, bottom)
 
 private fun DrawScope.drawCutout(display: DisplaySpec, cutout: CutoutInfo) {
-    val unit = display.dp(1f)
-    // What Android reported, faintly, so it is visible how coarse the raw rectangles can be.
-    for (raw in display.cutouts) {
-        drawRect(Color.White.copy(alpha = 0.12f), raw.toRect().topLeft, raw.toRect().size, style = Stroke(1f * unit))
-    }
     val sensor = cutout.sensor ?: return
     val rect = sensor.toRect()
     val round = min(rect.width, rect.height) / 2f
