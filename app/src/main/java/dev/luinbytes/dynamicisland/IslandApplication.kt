@@ -167,7 +167,11 @@ object IslandRuntime {
         if (!screenOn || deviceLocked) IslandStateEngine.collapse()
         if (screenOn) {
             dropStaleAlerts()
-            if (!wasOn) adapters.forEach { adapter -> guarded { adapter.onScreenOn() } }
+            if (!wasOn) {
+                // A swipe away lasts until the phone is next put down and picked up again.
+                IslandStateEngine.restoreHidden()
+                adapters.forEach { adapter -> guarded { adapter.onScreenOn() } }
+            }
         }
         if (initialized) IslandOverlay.sync()
     }

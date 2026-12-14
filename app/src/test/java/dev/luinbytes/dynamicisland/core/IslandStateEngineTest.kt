@@ -650,6 +650,80 @@ class IslandStateEngineTest {
     }
 
     @Test
+    fun aHiddenSourceComesBackWhenItsTitleChanges() {
+        engine.upsert(source("media", kind = IslandSourceKind.MEDIA, title = "Track one"))
+        engine.setHidden("media", true)
+        assertTrue(snapshot.idleBecauseHidden)
+        assertEquals(setOf("media"), snapshot.hiddenIds)
+
+        engine.upsert(source("media", kind = IslandSourceKind.MEDIA, revision = 2L, title = "Track one"))
+        assertEquals("same track stays away", IslandPresentation.IDLE, snapshot.presentation)
+
+        engine.upsert(source("media", kind = IslandSourceKind.MEDIA, revision = 3L, title = "Track two"))
+        assertEquals("a new track comes back", listOf("media"), snapshot.visibleIds)
+        assertTrue(snapshot.hiddenIds.isEmpty())
+        assertFalse(snapshot.idleBecauseHidden)
+        assertConsistent()
+    }
+
+    @Test
+    fun aHiddenSourceComesBackWhenPlaybackResumes() {
+        engine.upsert(source("media", kind = IslandSourceKind.MEDIA, priority = IslandPriority.MEDIA_PLAYING))
+        engine.setHidden("media", true)
+
+        engine.upsert(source("media", kind = IslandSourceKind.MEDIA, revision = 2L, priority = IslandPriority.MEDIA_PAUSED))
+        assertTrue("a pause does not bring it back", "media" in snapshot.hiddenIds)
+
+        engine.upsert(source("media", kind = IslandSourceKind.MEDIA, revision = 3L, priority = IslandPriority.MEDIA_PLAYING))
+        assertEquals("resuming does", listOf("media"), snapshot.visibleIds)
+    }
+
+    @Test
+    fun aHiddenTimerComesBackWhenItFinishes() {
+        engine.upsert(source("timer", kind = IslandSourceKind.TIMER))
+        engine.setHidden("timer", true)
+        engine.upsert(source("timer", kind = IslandSourceKind.TIMER, revision = 2L, priority = IslandPriority.TIMER_FINISHED))
+        assertEquals(listOf("timer"), snapshot.visibleIds)
+    }
+
+    @Test
+    fun aHiddenCallComesBackWhenItsStateChanges() {
+        val ringing = source("call", kind = IslandSourceKind.CALL).let {
+            it.copy(
+                content = it.content.copy(
+                    template = IslandTemplate.CALL,
+                    accessory = IslandAccessory.Glyph(IslandGlyph.PHONE),
+                    actions = listOf(IslandAction("decline", "Decline"), IslandAction("answer", "Answer")),
+                ),
+            )
+        }
+        engine.upsert(ringing)
+        engine.setHidden("call", true)
+        engine.upsert(ringing.copy(revision = 2L))
+        assertTrue("an unchanged call stays away", "call" in snapshot.hiddenIds)
+
+        engine.upsert(
+            ringing.copy(
+                revision = 3L,
+                content = ringing.content.copy(
+                    accessory = IslandAccessory.Stopwatch(0L),
+                    actions = listOf(IslandAction("hang_up", "Hang up")),
+                ),
+            ),
+        )
+        assertEquals("answered brings it back", listOf("call"), snapshot.visibleIds)
+    }
+
+    @Test
+    fun idleBecauseHiddenOnlyWhenTheHiddenSourceIsLive() {
+        engine.upsert(source("a"))
+        engine.setHidden("a", true)
+        assertTrue(snapshot.idleBecauseHidden)
+        engine.transition("a", 2L, IslandLifecycle.PENDING)
+        assertFalse("a pending source would not show anyway", snapshot.idleBecauseHidden)
+    }
+
+    @Test
     fun restoreHiddenBringsEverythingBack() {
         engine.upsert(source("a", startedAt = 2L))
         engine.upsert(source("b", startedAt = 1L))

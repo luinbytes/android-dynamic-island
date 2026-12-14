@@ -31,7 +31,10 @@ object IslandLayouts {
         locked: Boolean = false,
         nowElapsedRealtime: Long = SystemClock.elapsedRealtime(),
     ): IslandLayout {
-        val tuning = GeometryTuning.from(settings)
+        val tuning = GeometryTuning.from(settings).let { tuning ->
+            // With everything swiped away the resting pill stays up as the place to pull it back from.
+            if (snapshot.idleBecauseHidden) tuning.copy(showIdlePill = true) else tuning
+        }
         val mode = snapshot.presentation
         val content = primaryContent(snapshot, locked)
         val card = mode == IslandPresentation.EXPANDED || mode == IslandPresentation.ALERT

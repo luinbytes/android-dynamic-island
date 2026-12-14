@@ -165,8 +165,10 @@ internal class IslandWindow(
         val displayChanged = previous != null && previous.display != next.display
         val targetChanged = previous == null || displayChanged || previous.target != next.target
         val secure = next.settings.hideFromCapture
-        // Only something with a stage answers gestures; see the scene, which attaches none without.
-        val touches = resolveStage(next.snapshot, next.target, next.locked) != null
+        // Only something with a stage answers gestures, and the resting pill while it stands in for
+        // what the user hid; see the scene, which attaches none otherwise.
+        val touches = resolveStage(next.snapshot, next.target, next.locked) != null ||
+            (next.snapshot.idleBecauseHidden && next.target.visible && !next.target.pill.isEmpty)
 
         val nextRect = when {
             envelope -> envelopeRect(next)

@@ -30,7 +30,8 @@ object IslandStateEngine {
 
     private val sourceRecords = LinkedHashMap<String, IslandSource>()
     private val terminalIds = LinkedHashSet<String>()
-    private val hiddenIds = HashSet<String>()
+    /** Sources the user swiped away, with what they looked like then. See [setHidden]. */
+    private val hiddenIds = LinkedHashMap<String, HiddenMark>()
     private val alertQueue = ArrayDeque<IslandAlert>()
     private var selectedSourceId: String? = null
     private var selectionOrigin = IslandSelectionOrigin.AUTOMATIC
@@ -67,6 +68,7 @@ object IslandStateEngine {
         }
 
         sourceRecords[source.id] = source.scrubIfUnavailable()
+        reviewHidden(source)
         publish()
         return true
     }
@@ -166,13 +168,22 @@ object IslandStateEngine {
     }
 
     /**
-     * Hides a source from the Island without ending it. The publisher's work continues and the
-     * source returns only when the user restores it or a new activity with a new ID starts.
+     * Hides a source from the Island without ending it. The publisher's work continues. This is a
+     * soft dismiss: the source comes back by itself as soon as it meaningfully changes (see
+     * [HiddenMark]), when the user restores it, or when [restoreHidden] runs because the screen
+     * went off and on again.
      */
     fun setHidden(sourceId: String, hidden: Boolean): Boolean {
         threadGuard()
-        if (sourceId !in sourceRecords) return false
-        val changed = if (hidden) hiddenIds.add(sourceId) else hiddenIds.remove(sourceId)
+        val source = sourceRecords[sourceId] ?: return false
+        val changed = if (hidden) {
+            if (sourceId in hiddenIds) false else {
+                hiddenIds[sourceId] = HiddenMark.of(source)
+                true
+            }
+        } else {
+            hiddenIds.remove(sourceId) != null
+        }
         if (!changed) return false
         publish()
         return true
@@ -187,7 +198,7 @@ object IslandStateEngine {
         return true
     }
 
-    val hiddenSourceIds: Set<String> get() = hiddenIds.toSet()
+    val hiddenSourceIds: Set<String> get() = hiddenIds.keys.toSet()
 
     /** Every alert that has not gone yet: the one showing first, then the ones waiting their turn. */
     val alerts: List<IslandAlert> get() = alertQueue.toList()
@@ -273,6 +284,18 @@ object IslandStateEngine {
         return true
     }
 
+    /** Brings a hidden source back once it has changed in a way the user would want to see. */
+    private fun reviewHidden(source: IslandSource) {
+        val mark = hiddenIds[source.id] ?: return
+        // A source that is not showing anyway, or has lost its content, decides nothing.
+        if (!source.lifecycle.isEligible()) return
+        if (mark.isOutdatedBy(source)) {
+            hiddenIds.remove(source.id)
+        } else {
+            hiddenIds[source.id] = mark.lowered(source.priority)
+        }
+    }
+
     private fun publish() {
         val eligible = orderedEligibleSources()
         val retainedSelection = selectedSourceId?.takeIf { id -> eligible.any { it.id == id } }
@@ -311,6 +334,7 @@ object IslandStateEngine {
             expandedSourceId = expandedSourceId,
             alert = alert,
             queuedCount = eligible.size - visible.size,
+            hiddenIds = Collections.unmodifiableSet(LinkedHashSet(hiddenIds.keys)),
         )
         val published = observableSnapshot.value
         listeners.toList().forEach { it(published) }
@@ -352,6 +376,48 @@ object IslandStateEngine {
         } else {
             this
         }
+
+    /**
+     * What a hidden source looked like when the user swiped it away. It comes back when:
+     * - its title changes (a new track, a new live update stage, a different caller),
+     * - its template changes (a progress turning into a call, a card turning into a timer),
+     * - its priority rises above the lowest it has had while hidden (playback resuming after a
+     *   pause, a timer finishing),
+     * - for a call, its trailing element or its buttons change (ringing, answered, on hold).
+     *
+     * Ticking clocks, moving progress and a pause do not count, so music that keeps playing or
+     * a timer that keeps counting stays out of the way.
+     */
+    internal data class HiddenMark(
+        val template: IslandTemplate,
+        val title: String,
+        val floorPriority: Int,
+        val callState: String?,
+    ) {
+        fun isOutdatedBy(source: IslandSource): Boolean =
+            source.content.template != template ||
+                source.content.title != title ||
+                source.priority > floorPriority ||
+                callStateOf(source) != callState
+
+        fun lowered(priority: Int): HiddenMark =
+            if (priority < floorPriority) copy(floorPriority = priority) else this
+
+        companion object {
+            fun of(source: IslandSource) = HiddenMark(
+                template = source.content.template,
+                title = source.content.title,
+                floorPriority = source.priority,
+                callState = callStateOf(source),
+            )
+
+            private fun callStateOf(source: IslandSource): String? {
+                val content = source.content
+                if (content.template != IslandTemplate.CALL) return null
+                return content.accessory::class.java.simpleName + content.actions.joinToString(prefix = ":") { it.id }
+            }
+        }
+    }
 
     private fun IslandLifecycle.isEligible(): Boolean =
         this == IslandLifecycle.ACTIVE || this == IslandLifecycle.STALE

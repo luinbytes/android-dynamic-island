@@ -123,8 +123,7 @@ fun HomeScreen(timerLink: String?, onTimerLinkShown: () -> Unit) {
     val display = rememberThisDisplay()
     val listState = rememberLazyListState()
 
-    // The engine's hidden set is not observable on its own; it only changes together with a snapshot.
-    val hiddenIds = remember(snapshot) { IslandStateEngine.hiddenSourceIds }
+    val hiddenIds = snapshot.hiddenIds
     val activities = remember(snapshot) {
         snapshot.sourcesById.values
             .filter { it.lifecycle in LiveLifecycles && it.content.title.isNotBlank() }

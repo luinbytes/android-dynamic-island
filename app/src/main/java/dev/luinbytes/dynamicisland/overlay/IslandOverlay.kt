@@ -79,6 +79,9 @@ object IslandOverlay {
     /** The scene's exit or settle report is a courtesy; never wait for it longer than this. */
     private const val SETTLE_TIMEOUT_MS = 1_500L
 
+    /** The status line while everything eligible has been swiped away. */
+    const val HIDDEN_BY_YOU = "Hidden by you. Swipe down on the camera to bring it back"
+
     /** Long enough for a newly added Island window to have drawn its first frame. */
     private const val KEEP_ALIVE_RETRY_DELAY_MS = 500L
 
@@ -286,10 +289,10 @@ object IslandOverlay {
 
         val snapshot = IslandStateEngine.snapshot
         val target = IslandLayouts.target(snapshot, display, settings, locked)
-        val idleReason = if (display.isLandscape && settings.hideInLandscape) {
-            "Hidden in landscape"
-        } else {
-            "Waiting for something to show"
+        val idleReason = when {
+            display.isLandscape && settings.hideInLandscape -> "Hidden in landscape"
+            snapshot.idleBecauseHidden -> HIDDEN_BY_YOU
+            else -> "Waiting for something to show"
         }
 
         var current = window
@@ -318,6 +321,7 @@ object IslandOverlay {
 
         val reason = when {
             !target.visible -> idleReason
+            snapshot.idleBecauseHidden -> HIDDEN_BY_YOU
             fellBack -> "Showing over apps. Turn on the Island system layer in Accessibility settings to show above the status bar"
             else -> "Showing"
         }
