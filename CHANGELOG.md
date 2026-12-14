@@ -29,12 +29,19 @@ What's new. The first part of each section is for everyone; "Technical notes" is
 - Nothing closes, times out or gets replaced while your finger is on the Island. A new pop up waits until you let go.
 - The pill is easier to hit: touches just outside its edge count. A card that has just opened under your finger ignores taps for a moment, so a pull never presses a button by accident.
 - TalkBack offers Expand, Collapse, Hide or Dismiss, Open and Switch activity as actions on the Island.
+- A calmer, more built in look. The coloured rim is gone in favour of a thin plain edge (the glow is still there as a setting), text uses your phone's own font, and buttons take your phone's theme colours on Android 12 and newer.
+- Less empty space. Cards are only as tall as what they hold, the row beside the camera carries the app's icon and name on one side and the key value on the other, and a pop up with one thing to say just widens the pill.
+- Live updates and progress notifications look like the ones in your notification shade: the app's icon, its short status or a running clock in the pill, and its staged progress bar in the card.
+- New "Balanced sides" setting, on by default: with a camera in the middle of the screen, the pill reaches equally far on both sides, so it no longer looks lopsided.
+- New "Copy debug report" button on the Setup tab, for when something does not show. It never includes what a notification says.
 
 ### Technical notes
 - `IslandStateEngine` keeps a `HiddenMark` per hidden source and lifts it on a title, template or call state change or a priority rise. `IslandSnapshot.hiddenIds` and `idleBecauseHidden` make the hidden set observable.
 - Gesture decisions (thresholds, which gesture wins, commit or cancel, rubber band, tap guard) live in the pure `IslandGesture`, `GestureRules` and `TapGuard` in `ui/scene/IslandGestures.kt`, which replace `SwipeRules`. `IslandSnapshot.pulledOpen` and `pushedClosed` describe where a drag leads, `IslandLayouts.reach` turns that into layouts, and the scene draws the body between them.
 - `IslandStateEngine.setHeld` freezes the selection and the showing pop up under a finger; `openAlert` opens a pop up to `IslandAlert.detail`.
 - A tight overlay window grows to the drag's reach when the finger lands and shrinks on settle; the envelope widens its touchable region instead. See the "Dragging" section of `IslandWindow`.
+- `GeometryTuning.balancedSides` (setting `balanced_sides`) widens the shorter side of a compact row or wing around a centred sensor; content regions still hug the sensor. It gives way where the wider body would cost a bubble, and corner sensors ignore it.
+- `core/IslandLog` is an in memory ring buffer of engine snapshot and overlay status changes behind the debug report.
 - New package layout: `core` (models, state engine, settings, interactor), `geometry` (pure layout from display and cutout facts), `sources` (timer, media, device, notification adapters), `overlay` (window hosts, keep alive and accessibility services) and `ui` (scene renderer and app screens).
 - `minSdk` lowered from 30 to 26. `targetSdk` and `compileSdk` stay at 36.
 - Cutouts are classified from `DisplayCutout` bounding rectangles, refined with the cutout path on API 31 and newer.

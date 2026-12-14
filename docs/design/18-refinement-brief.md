@@ -91,7 +91,8 @@ the gesture to end.
   rectangle) restores hidden activities.
 
 ## Balanced sides (owner, after seeing the new renders: "not a huge fan of the lopsidedness")
-LATE ADDITION: whoever reads this next (critics, polish) must check it is implemented and implement it if not.
+Implemented: `GeometryTuning.balancedSides`, the "Balanced sides" switch on the Look screen, gallery states h0 to h5.
+It gives way in one case: where the wider body would leave no room for a bubble the content hugging body can show.
 - New setting "Balanced sides", default ON, in the Look screen: when the camera is centred (centre hole,
   centre pill, notch, or no cutout), the compact pill, wing pop ups and the multiple bubbles row extend the
   same distance on both sides of the camera. Each side takes the width of the wider side, so the camera sits

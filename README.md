@@ -21,7 +21,7 @@ Island puts a small black pill around your front camera and fills it with whatev
 | **Music and media** | Artwork, a live waveform, a seek bar and the playback buttons your player offers. |
 | **Timers** | Start as many as you like in the app. Pause, resume or cancel from the pill. They keep their time if the app is closed or the phone restarts. |
 | **Calls** | Who is calling, how long you have been talking, and the answer and hang up buttons your phone app provides. |
-| **Live activities** | Navigation, downloads, rides, deliveries, workouts, stopwatches and Android 16 Live Updates, taken from the ongoing notifications those apps already post. |
+| **Live activities** | Navigation, downloads, rides, deliveries, workouts, stopwatches and Android 16 Live Updates, taken from the ongoing notifications those apps already post. The pill shows what the status bar chip would (a short status, a running clock or a progress ring) and the card shows the app's own staged progress bar. |
 | **Pop ups** | A brief banner for a new message, plugging in, low battery, ring and silent, Do Not Disturb, and headphones connecting. |
 | **Flashlight and charging** | A pill while the flashlight is on, with a button to turn it off. Charging can stay visible too if you like. |
 
@@ -40,7 +40,9 @@ Up to three activities show at once: one in the pill and the others as small bub
 
 The Island follows your finger while you drag, and springs back if you let go early.
 
-Hiding an activity never stops it. It comes back when it changes, and a pull down on the camera or the app brings it back sooner.
+Hiding an activity never stops it. It comes back when it changes (a new song, music playing again, a timer finishing, a call changing) or after the screen has been off and on. When everything is hidden the app says "Hidden by you", and a tap or pull down on the camera brings it all back.
+
+The look is kept quiet so it reads as part of the phone: a black body with a thin edge, your phone's own font and theme colours on Android 12 and newer, cards only as tall as what they hold, and one line pop ups that simply widen the pill.
 
 ## Works with any cutout
 
@@ -70,8 +72,8 @@ Installed from a file rather than a store? Recent Android versions hide these pe
 ## Make it yours
 
 - **Activities** tab: switch each kind of activity or pop up on or off, and choose per app whether it may appear, always appears, or never appears.
-- **Look** tab: position, size, a resting pill when nothing is happening, accent glow, reduced motion, what a tap does, how long a card stays open, haptics, and whether to hide in landscape, in fullscreen apps and from screenshots.
-- **Setup** tab: permissions at a glance, the drawing layer, a keep-running option for phones with aggressive battery managers, and diagnostics.
+- **Look** tab: position, size, a resting pill when nothing is happening, balanced sides (the camera sits in the exact middle of the pill), matching your phone's colours, accent glow, reduced motion, what a tap does, how long a card stays open, haptics, and whether to hide in landscape, in fullscreen apps and from screenshots.
+- **Setup** tab: permissions at a glance, the drawing layer, a keep-running option for phones with aggressive battery managers, diagnostics, and a **Copy debug report** button for when something does not show. The report holds states, app package names and numbers, never what a notification says.
 
 ## Privacy
 
