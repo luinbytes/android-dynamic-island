@@ -225,6 +225,34 @@ object IslandCards {
     }
 
     /**
+     * True when [line] already says [value] in whole words: "Charging" says "Charging" and
+     * "62% of 1 GB" says "62%", but "Location" does not say "On" just because it ends in it.
+     * A value with no letter or digit in it is said by nothing.
+     */
+    internal fun saysAlready(line: String, value: String): Boolean {
+        val wanted = words(value)
+        if (wanted.isEmpty()) return false
+        val have = words(line)
+        return (0..have.size - wanted.size).any { at -> wanted.indices.all { have[at + it] == wanted[it] } }
+    }
+
+    /** The words of [text], lower case. A word is a run of letters and digits; "%" stays with its number. */
+    private fun words(text: String): List<String> {
+        val out = ArrayList<String>(4)
+        val word = StringBuilder()
+        for (c in text) {
+            if (c.isLetterOrDigit() || (c == '%' && word.isNotEmpty())) {
+                word.append(c.lowercaseChar())
+            } else if (word.isNotEmpty()) {
+                out += word.toString()
+                word.setLength(0)
+            }
+        }
+        if (word.isNotEmpty()) out += word.toString()
+        return out
+    }
+
+    /**
      * @param content what is drawn, already redacted when [redacted]
      * @param bodyWidthDp the width the rows get, which decides how many lines the text needs
      * @param opened true for a pop up the user pulled open, which gives its text up to
@@ -292,7 +320,7 @@ object IslandCards {
                 text != null && text.equals(said, ignoreCase = true) -> text = null
                 percent && text != null && text.startsWith(said) ->
                     text = text.removePrefix(said).trimStart().removePrefix("of ").trimStart(' ', ',', ':', '\u00B7').takeIf { it.isNotEmpty() }
-                listOfNotNull(label, title, text, note).any { it.contains(said, ignoreCase = true) } ->
+                listOfNotNull(label, title, text, note).any { saysAlready(it, said) } ->
                     value = IslandAccessory.None
             }
         }

@@ -29,6 +29,18 @@ enum class IslandTapAction {
     OPEN_APP,
 }
 
+/** What the Island does while an app hides the status bar, such as a video or a game. */
+enum class FullscreenMode {
+    /** Nothing shows. */
+    HIDE,
+
+    /** Only what cannot wait shows, such as a call. */
+    IMPORTANT,
+
+    /** Everything shows as usual. */
+    SHOW,
+}
+
 /**
  * Every user preference. Immutable; change it through [IslandSettingsStore.update].
  * Defaults are what a new install gets.
@@ -72,7 +84,8 @@ data class IslandSettings(
     /** Seconds a message pop up stays. Shorter and longer kinds of pop up scale with it. */
     val popUpSeconds: Int = 6,
     val hideInLandscape: Boolean = true,
-    val hideInFullscreen: Boolean = true,
+    /** New installs get [FullscreenMode.IMPORTANT]; an install with the older on or off switch keeps its choice. */
+    val fullscreenMode: FullscreenMode = FullscreenMode.IMPORTANT,
     /** Accessibility layer only. */
     val showOnLockScreen: Boolean = true,
     /** Keeps the Island out of screenshots and screen recordings. */
@@ -92,11 +105,41 @@ data class IslandSettings(
     val ringerAlerts: Boolean = true,
     val audioDeviceAlerts: Boolean = true,
     val focusAlerts: Boolean = true,
+    /** A running activity opens briefly when something important about it changes. */
+    val alertingUpdates: Boolean = true,
+    /** Alarms and clock timers that are going off, with the clock app's own buttons. */
+    val alarmsEnabled: Boolean = true,
+    /** Answer a message from its opened pop up, through the app's own reply button. */
+    val quickReply: Boolean = true,
+    /**
+     * Ready answers on an opened message pop up, the phone's own suggestions included. On by
+     * the owner's decision of 14 December 2026.
+     */
+    val suggestedReplies: Boolean = true,
+    /** A button on the music card that opens the phone's sound output switcher. */
+    val mediaOutputButton: Boolean = true,
+    /** A volume bar on the music card while playing on a TV or speaker. */
+    val mediaCastVolume: Boolean = true,
+    /** Like, shuffle and whatever other buttons the player itself offers. */
+    val mediaExtraButtons: Boolean = true,
+    val airplaneAlerts: Boolean = true,
+    val batterySaverAlerts: Boolean = true,
+    /** Wi-Fi and Bluetooth turning on or off. Off unless the user asks for it. */
+    val connectivityAlerts: Boolean = false,
+    /** Shows while Android's own screen recorder runs, with its Stop button. */
+    val recordingActivity: Boolean = true,
     /** Apps that may never appear in the Island. */
     val blockedPackages: Set<String> = emptySet(),
     /** Apps whose every ongoing notification is shown, beyond the automatic rules. */
     val alwaysShowPackages: Set<String> = emptySet(),
 ) {
+    /**
+     * True when the Island steps aside whole while an app is fullscreen. Until "Important only"
+     * has its filter in the engine, that mode hides as well, which is what the app did before
+     * the mode existed. The package that builds the filter narrows this to [FullscreenMode.HIDE].
+     */
+    val hideInFullscreen: Boolean get() = fullscreenMode != FullscreenMode.SHOW
+
     fun isBlocked(packageName: String): Boolean = packageName in blockedPackages
 }
 
@@ -142,6 +185,13 @@ object IslandSettingsStore {
         settings = value.sanitized()
     }
 
+    /** Test hook: forget the storage, so [initialize] reads again. */
+    internal fun resetForTest() {
+        prefs = null
+        listeners.clear()
+        settings = IslandSettings()
+    }
+
     private fun IslandSettings.sanitized(): IslandSettings = copy(
         offsetXDp = offsetXDp.coerceIn(-200, 200),
         offsetYDp = offsetYDp.coerceIn(-40, 200),
@@ -153,6 +203,7 @@ object IslandSettingsStore {
 
     private fun migrate(context: Context, store: SharedPreferences): IslandSettings {
         val legacy = context.applicationContext.getSharedPreferences(LEGACY_PREFS, Context.MODE_PRIVATE)
+        val d = IslandSettings()
         val migrated = IslandSettings(
             enabled = legacy.getBoolean("overlay_enabled", false),
             mediaEnabled = if (legacy.contains("media_enabled")) legacy.getBoolean("media_enabled", true) else true,
@@ -163,6 +214,8 @@ object IslandSettingsStore {
                 true
             },
             onboardingDone = legacy.contains("overlay_enabled"),
+            // The first version always hid in fullscreen apps. Someone coming from it keeps that.
+            fullscreenMode = if (legacy.contains("overlay_enabled")) FullscreenMode.HIDE else d.fullscreenMode,
         )
         write(store, migrated)
         return migrated
@@ -189,7 +242,7 @@ object IslandSettingsStore {
             autoCollapseSeconds = p.getInt(Keys.AUTO_COLLAPSE, d.autoCollapseSeconds),
             popUpSeconds = p.getInt(Keys.POP_UP_SECONDS, d.popUpSeconds),
             hideInLandscape = p.getBoolean(Keys.HIDE_LANDSCAPE, d.hideInLandscape),
-            hideInFullscreen = p.getBoolean(Keys.HIDE_FULLSCREEN, d.hideInFullscreen),
+            fullscreenMode = fullscreenMode(p, d.fullscreenMode),
             showOnLockScreen = p.getBoolean(Keys.LOCK_SCREEN, d.showOnLockScreen),
             hideFromCapture = p.getBoolean(Keys.HIDE_CAPTURE, d.hideFromCapture),
             persistentService = p.getBoolean(Keys.PERSISTENT, d.persistentService),
@@ -204,9 +257,35 @@ object IslandSettingsStore {
             ringerAlerts = p.getBoolean(Keys.RINGER, d.ringerAlerts),
             audioDeviceAlerts = p.getBoolean(Keys.AUDIO_DEVICES, d.audioDeviceAlerts),
             focusAlerts = p.getBoolean(Keys.FOCUS, d.focusAlerts),
+            alertingUpdates = p.getBoolean(Keys.ALERTING_UPDATES, d.alertingUpdates),
+            alarmsEnabled = p.getBoolean(Keys.ALARMS, d.alarmsEnabled),
+            quickReply = p.getBoolean(Keys.QUICK_REPLY, d.quickReply),
+            suggestedReplies = p.getBoolean(Keys.SUGGESTED_REPLIES, d.suggestedReplies),
+            mediaOutputButton = p.getBoolean(Keys.MEDIA_OUTPUT, d.mediaOutputButton),
+            mediaCastVolume = p.getBoolean(Keys.MEDIA_CAST_VOLUME, d.mediaCastVolume),
+            mediaExtraButtons = p.getBoolean(Keys.MEDIA_EXTRA_BUTTONS, d.mediaExtraButtons),
+            airplaneAlerts = p.getBoolean(Keys.AIRPLANE, d.airplaneAlerts),
+            batterySaverAlerts = p.getBoolean(Keys.BATTERY_SAVER, d.batterySaverAlerts),
+            connectivityAlerts = p.getBoolean(Keys.CONNECTIVITY, d.connectivityAlerts),
+            recordingActivity = p.getBoolean(Keys.RECORDING, d.recordingActivity),
             blockedPackages = p.getStringSet(Keys.BLOCKED, emptySet())?.toSet().orEmpty(),
             alwaysShowPackages = p.getStringSet(Keys.ALWAYS_SHOW, emptySet())?.toSet().orEmpty(),
         ).sanitized()
+    }
+
+    /**
+     * The fullscreen choice. An install from before the three way choice has only the old switch
+     * stored: on meant hide and off meant show, and it keeps exactly that. Only an install with
+     * neither gets the new default.
+     */
+    private fun fullscreenMode(p: SharedPreferences, fallback: FullscreenMode): FullscreenMode {
+        if (p.contains(Keys.FULLSCREEN_MODE)) return enumOr(p.getString(Keys.FULLSCREEN_MODE, null), fallback)
+        if (!p.contains(Keys.HIDE_FULLSCREEN)) return fallback
+        val mode = if (p.getBoolean(Keys.HIDE_FULLSCREEN, true)) FullscreenMode.HIDE else FullscreenMode.SHOW
+        IslandLog.log("settings", "fullscreen choice taken from the older switch: $mode")
+        // Saved at once, so the older switch is read this one time only.
+        p.edit().putString(Keys.FULLSCREEN_MODE, mode.name).apply()
+        return mode
     }
 
     private fun write(p: SharedPreferences, s: IslandSettings) {
@@ -229,7 +308,7 @@ object IslandSettingsStore {
             .putInt(Keys.AUTO_COLLAPSE, s.autoCollapseSeconds)
             .putInt(Keys.POP_UP_SECONDS, s.popUpSeconds)
             .putBoolean(Keys.HIDE_LANDSCAPE, s.hideInLandscape)
-            .putBoolean(Keys.HIDE_FULLSCREEN, s.hideInFullscreen)
+            .putString(Keys.FULLSCREEN_MODE, s.fullscreenMode.name)
             .putBoolean(Keys.LOCK_SCREEN, s.showOnLockScreen)
             .putBoolean(Keys.HIDE_CAPTURE, s.hideFromCapture)
             .putBoolean(Keys.PERSISTENT, s.persistentService)
@@ -244,6 +323,17 @@ object IslandSettingsStore {
             .putBoolean(Keys.RINGER, s.ringerAlerts)
             .putBoolean(Keys.AUDIO_DEVICES, s.audioDeviceAlerts)
             .putBoolean(Keys.FOCUS, s.focusAlerts)
+            .putBoolean(Keys.ALERTING_UPDATES, s.alertingUpdates)
+            .putBoolean(Keys.ALARMS, s.alarmsEnabled)
+            .putBoolean(Keys.QUICK_REPLY, s.quickReply)
+            .putBoolean(Keys.SUGGESTED_REPLIES, s.suggestedReplies)
+            .putBoolean(Keys.MEDIA_OUTPUT, s.mediaOutputButton)
+            .putBoolean(Keys.MEDIA_CAST_VOLUME, s.mediaCastVolume)
+            .putBoolean(Keys.MEDIA_EXTRA_BUTTONS, s.mediaExtraButtons)
+            .putBoolean(Keys.AIRPLANE, s.airplaneAlerts)
+            .putBoolean(Keys.BATTERY_SAVER, s.batterySaverAlerts)
+            .putBoolean(Keys.CONNECTIVITY, s.connectivityAlerts)
+            .putBoolean(Keys.RECORDING, s.recordingActivity)
             .putStringSet(Keys.BLOCKED, s.blockedPackages)
             .putStringSet(Keys.ALWAYS_SHOW, s.alwaysShowPackages)
             .apply()
@@ -273,7 +363,9 @@ object IslandSettingsStore {
         const val AUTO_COLLAPSE = "auto_collapse_seconds"
         const val POP_UP_SECONDS = "pop_up_seconds"
         const val HIDE_LANDSCAPE = "hide_in_landscape"
+        // The on or off switch from before the three way choice. Read once, never written again.
         const val HIDE_FULLSCREEN = "hide_in_fullscreen"
+        const val FULLSCREEN_MODE = "fullscreen_mode"
         const val LOCK_SCREEN = "show_on_lock_screen"
         const val HIDE_CAPTURE = "hide_from_capture"
         const val PERSISTENT = "persistent_service"
@@ -288,6 +380,17 @@ object IslandSettingsStore {
         const val RINGER = "ringer_alerts"
         const val AUDIO_DEVICES = "audio_device_alerts"
         const val FOCUS = "focus_alerts"
+        const val ALERTING_UPDATES = "alerting_updates"
+        const val ALARMS = "clock_alarms"
+        const val QUICK_REPLY = "quick_reply"
+        const val SUGGESTED_REPLIES = "suggested_replies"
+        const val MEDIA_OUTPUT = "media_output"
+        const val MEDIA_CAST_VOLUME = "media_cast_volume"
+        const val MEDIA_EXTRA_BUTTONS = "media_extra_buttons"
+        const val AIRPLANE = "airplane_alerts"
+        const val BATTERY_SAVER = "battery_saver_alerts"
+        const val CONNECTIVITY = "connectivity_alerts"
+        const val RECORDING = "recording_activity"
         const val BLOCKED = "blocked_packages"
         const val ALWAYS_SHOW = "always_show_packages"
     }

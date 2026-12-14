@@ -722,4 +722,73 @@ class CardShapeTest {
         assertEquals(pixel.widthPx / 2f, cutout.sensor!!.centerX, EPS)
         assertTrue(pixel in DevicePresets.all)
     }
+
+    @Test
+    fun aValueIsOnlyDroppedWhenTheLabelSaysItInWholeWords() {
+        // "Location" ends in "on" and "Priority only" has it inside a word. Neither says "On".
+        assertFalse(IslandCards.saysAlready("Location", "On"))
+        assertFalse(IslandCards.saysAlready("Priority only", "On"))
+        assertFalse(IslandCards.saysAlready("Alarms only", "On"))
+        assertFalse(IslandCards.saysAlready("Bluetooth", "Off"))
+        assertFalse(IslandCards.saysAlready("13 min left", "3 min"))
+        assertFalse(IslandCards.saysAlready("162% of plan", "62%"))
+        // A repeat is still a repeat, whatever the case and the punctuation around it.
+        assertTrue(IslandCards.saysAlready("Charging", "Charging"))
+        assertTrue(IslandCards.saysAlready("Now charging, slowly", "CHARGING"))
+        assertTrue(IslandCards.saysAlready("62% of 1 GB", "62%"))
+        assertTrue(IslandCards.saysAlready("Arrives in 12 min.", "12 min"))
+        assertTrue(IslandCards.saysAlready("Turned on", "On"))
+        // Nothing says a value that has no word in it.
+        assertFalse(IslandCards.saysAlready("Anything", " - "))
+        assertFalse(IslandCards.saysAlready("", "On"))
+
+        fun status(title: String, label: String?, subtitle: String? = null) = IslandContent(
+            template = IslandTemplate.STATUS,
+            icon = IslandIcon.Glyph(IslandGlyph.BELL),
+            accent = IslandPalette.INFO,
+            title = title,
+            subtitle = subtitle,
+            accessory = label?.let { IslandAccessory.Label(it) } ?: IslandAccessory.None,
+        )
+
+        // Every title and value the phone's own pop ups say today or are planned to say.
+        val pairs = listOf(
+            "Charging" to "62%", "Fully charged" to "100%", "Not charging" to "54%", "Low battery" to "15%",
+            "Do Not Disturb" to "On", "Do Not Disturb" to "Off", "Do Not Disturb" to "Alarms only",
+            "Do Not Disturb" to "Total silence", "Mode" to "On", "Mode" to "Off", "Mode" to "Alarms only",
+            "Priority only" to "On", "Alarms only" to "On", "Location" to "On", "Location" to "Off",
+            "Airplane mode" to "On", "Airplane mode" to "Off", "Battery Saver" to "On", "Battery Saver" to "Off",
+            "Wi-Fi" to "On", "Wi-Fi" to "Off", "Bluetooth" to "On", "Bluetooth" to "Off", "Flashlight" to "On",
+        )
+        for ((title, label) in pairs) {
+            for (mode in listOf(IslandPresentation.ALERT, IslandPresentation.EXPANDED)) {
+                val asLabel = IslandCards.plan(status(title, label), mode, 300f)
+                assertTrue("$title + $label in $mode is a wing", asLabel.isWing)
+                assertEquals("$title + $label in $mode keeps its value", IslandAccessory.Label(label), asLabel.value)
+                assertEquals(title, asLabel.label)
+                // The same words as a second line end up in the same place.
+                val asSubtitle = IslandCards.plan(status(title, null, subtitle = label), mode, 300f)
+                assertTrue("$title, $label in $mode is a wing", asSubtitle.isWing)
+                assertEquals("$title, $label in $mode lifts its value", IslandAccessory.Label(label), asSubtitle.value)
+            }
+        }
+
+        // What was said twice before is still said once.
+        assertEquals(IslandAccessory.None, IslandCards.plan(status("Charging", "Charging"), IslandPresentation.ALERT, 300f).value)
+        assertEquals(IslandAccessory.None, IslandCards.plan(status("Silent", "silent"), IslandPresentation.ALERT, 300f).value)
+        // The percentage of a bar still leaves the text it opens.
+        val download = IslandContent(
+            template = IslandTemplate.PROGRESS,
+            icon = IslandIcon.Glyph(IslandGlyph.DOWNLOAD),
+            accent = IslandPalette.INFO,
+            title = "Update",
+            subtitle = "62% of 1 GB",
+            appLabel = "Files",
+            accessory = IslandAccessory.Ring(dev.luinbytes.dynamicisland.core.IslandProgress.Fraction(0.62f)),
+            progress = dev.luinbytes.dynamicisland.core.IslandProgress.Fraction(0.62f),
+        )
+        val bar = IslandCards.plan(download, IslandPresentation.EXPANDED, 300f)
+        assertEquals(IslandAccessory.Label("62%"), bar.value)
+        assertEquals("1 GB", bar.text)
+    }
 }

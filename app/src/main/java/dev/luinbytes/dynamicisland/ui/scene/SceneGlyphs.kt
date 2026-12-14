@@ -102,6 +102,26 @@ internal object SceneGlyphs {
         curveTo(12.9f, 21.7f, 13.6f, 21.3f, 14f, 20.4f)
     }
 
+    /** A microphone on its stand. */
+    private fun PathBuilder.microphone() {
+        roundRect(9f, 3.2f, 15f, 13.6f, 3f)
+        moveTo(5.8f, 11.4f)
+        arcTo(6.2f, 6.2f, 0f, false, false, 18.2f, 11.4f)
+        line(12f, 17.6f, 12f, 20.6f)
+        line(9f, 20.6f, 15f, 20.6f)
+    }
+
+    /** The body of a loudspeaker, as in the SPEAKER glyph, moved [dx] to the right. */
+    private fun PathBuilder.speakerCone(dx: Float) {
+        moveTo(3.8f + dx, 9.6f)
+        lineTo(7.4f + dx, 9.6f)
+        lineTo(11.8f + dx, 5.6f)
+        lineTo(11.8f + dx, 18.4f)
+        lineTo(7.4f + dx, 14.4f)
+        lineTo(3.8f + dx, 14.4f)
+        close()
+    }
+
     private fun ImageVector.Builder.battery(fillRight: Float) {
         stroke {
             roundRect(2.5f, 7.5f, 19f, 16.5f, 2.6f)
@@ -358,6 +378,175 @@ internal object SceneGlyphs {
                     lineTo(15.6f, 10.4f)
                 }
                 b.solid { circle(12f, 15.2f, 1.3f) }
+            }
+
+            IslandGlyph.REPLY -> b.stroke {
+                moveTo(9.6f, 5.6f)
+                lineTo(4.4f, 10.8f)
+                lineTo(9.6f, 16f)
+                moveTo(4.4f, 10.8f)
+                lineTo(12.6f, 10.8f)
+                curveTo(16.8f, 10.8f, 19.6f, 13.6f, 19.6f, 18.6f)
+            }
+
+            IslandGlyph.SEND -> b.solid(soften = 1.8f) {
+                moveTo(4.8f, 5.2f)
+                lineTo(19.6f, 12f)
+                lineTo(4.8f, 18.8f)
+                lineTo(7.6f, 12f)
+                close()
+            }
+
+            IslandGlyph.ARCHIVE -> b.stroke {
+                roundRect(3.6f, 4.6f, 20.4f, 9f, 1.6f)
+                moveTo(5.2f, 9f)
+                lineTo(5.2f, 17.6f)
+                arcTo(2f, 2f, 0f, false, false, 7.2f, 19.6f)
+                lineTo(16.8f, 19.6f)
+                arcTo(2f, 2f, 0f, false, false, 18.8f, 17.6f)
+                lineTo(18.8f, 9f)
+                line(10f, 13f, 14f, 13f)
+            }
+
+            IslandGlyph.TRASH -> b.stroke {
+                line(4.4f, 6.8f, 19.6f, 6.8f)
+                moveTo(9.4f, 6.8f)
+                lineTo(9.4f, 4.4f)
+                lineTo(14.6f, 4.4f)
+                lineTo(14.6f, 6.8f)
+                moveTo(6.4f, 6.8f)
+                lineTo(7.2f, 18f)
+                arcTo(2f, 2f, 0f, false, false, 9.2f, 19.8f)
+                lineTo(14.8f, 19.8f)
+                arcTo(2f, 2f, 0f, false, false, 16.8f, 18f)
+                lineTo(17.6f, 6.8f)
+                line(10.2f, 10.6f, 10.2f, 16f)
+                line(13.8f, 10.6f, 13.8f, 16f)
+            }
+
+            IslandGlyph.MIC_OFF -> b.stroke {
+                microphone()
+                line(4.2f, 3.6f, 19.8f, 20.4f)
+            }
+
+            IslandGlyph.KEYPAD -> b.solid {
+                for (y in listOf(5.4f, 10.4f, 15.4f)) {
+                    for (x in listOf(6.4f, 12f, 17.6f)) circle(x, y, 1.5f)
+                }
+                circle(12f, 20.2f, 1.5f)
+            }
+
+            IslandGlyph.VIDEO -> b.stroke {
+                roundRect(3f, 6.6f, 15f, 17.4f, 2.4f)
+                moveTo(15f, 11f)
+                lineTo(20.6f, 7.8f)
+                lineTo(20.6f, 16.2f)
+                lineTo(15f, 13f)
+            }
+
+            IslandGlyph.SNOOZE -> b.stroke {
+                circle(12f, 13.4f, 7.2f)
+                moveTo(9.4f, 10.8f)
+                lineTo(14.6f, 10.8f)
+                lineTo(9.4f, 16f)
+                lineTo(14.6f, 16f)
+                line(4.2f, 5.8f, 6.8f, 3.6f)
+                line(19.8f, 5.8f, 17.2f, 3.6f)
+            }
+
+            IslandGlyph.CAST -> {
+                b.stroke {
+                    moveTo(3.6f, 8.4f)
+                    lineTo(3.6f, 7.2f)
+                    arcTo(2.2f, 2.2f, 0f, false, true, 5.8f, 5f)
+                    lineTo(18.2f, 5f)
+                    arcTo(2.2f, 2.2f, 0f, false, true, 20.4f, 7.2f)
+                    lineTo(20.4f, 16.8f)
+                    arcTo(2.2f, 2.2f, 0f, false, true, 18.2f, 19f)
+                    lineTo(14.4f, 19f)
+                    moveTo(3.6f, 11.8f)
+                    arcTo(7.2f, 7.2f, 0f, false, true, 10.8f, 19f)
+                    moveTo(3.6f, 15.4f)
+                    arcTo(3.6f, 3.6f, 0f, false, true, 7.2f, 19f)
+                }
+                b.solid { circle(4f, 18.6f, 1.1f) }
+            }
+
+            IslandGlyph.PHONE_SPEAKER -> {
+                b.stroke {
+                    roundRect(6.6f, 2.8f, 17.4f, 21.2f, 2.6f)
+                    circle(12f, 14.6f, 2.6f)
+                }
+                b.solid { circle(12f, 7.4f, 1.2f) }
+            }
+
+            IslandGlyph.VOLUME_LOW -> b.stroke {
+                speakerCone(dx = 3.2f)
+                moveTo(18.6f, 9f)
+                curveTo(20f, 10.7f, 20f, 13.3f, 18.6f, 15f)
+            }
+
+            IslandGlyph.VOLUME_HIGH -> b.stroke {
+                speakerCone(dx = 0f)
+                moveTo(15.4f, 9f)
+                curveTo(16.8f, 10.7f, 16.8f, 13.3f, 15.4f, 15f)
+                moveTo(18f, 6.4f)
+                curveTo(20.7f, 9.6f, 20.7f, 14.4f, 18f, 17.6f)
+            }
+
+            IslandGlyph.REWIND -> b.solid(soften = 2.2f) {
+                moveTo(11.4f, 7.2f)
+                lineTo(4f, 12f)
+                lineTo(11.4f, 16.8f)
+                close()
+                moveTo(20f, 7.2f)
+                lineTo(12.6f, 12f)
+                lineTo(20f, 16.8f)
+                close()
+            }
+
+            IslandGlyph.FAST_FORWARD -> b.solid(soften = 2.2f) {
+                moveTo(4f, 7.2f)
+                lineTo(11.4f, 12f)
+                lineTo(4f, 16.8f)
+                close()
+                moveTo(12.6f, 7.2f)
+                lineTo(20f, 12f)
+                lineTo(12.6f, 16.8f)
+                close()
+            }
+
+            IslandGlyph.BATTERY_SAVER -> b.stroke {
+                roundRect(2.5f, 7.5f, 19f, 16.5f, 2.6f)
+                line(21.6f, 10.6f, 21.6f, 13.4f)
+                line(8.4f, 12f, 13.1f, 12f)
+                line(10.75f, 9.9f, 10.75f, 14.1f)
+            }
+
+            IslandGlyph.WIFI -> {
+                b.stroke {
+                    moveTo(3f, 9.6f)
+                    curveTo(8.2f, 4.8f, 15.8f, 4.8f, 21f, 9.6f)
+                    moveTo(6.2f, 13.2f)
+                    curveTo(9.6f, 10.1f, 14.4f, 10.1f, 17.8f, 13.2f)
+                    moveTo(9.3f, 16.6f)
+                    curveTo(10.9f, 15.2f, 13.1f, 15.2f, 14.7f, 16.6f)
+                }
+                b.solid { circle(12f, 19.6f, 1.3f) }
+            }
+
+            IslandGlyph.BLUETOOTH -> b.stroke {
+                moveTo(7f, 7.6f)
+                lineTo(16.6f, 16.2f)
+                lineTo(12f, 20.6f)
+                lineTo(12f, 3.4f)
+                lineTo(16.6f, 7.8f)
+                lineTo(7f, 16.4f)
+            }
+
+            IslandGlyph.RECORD -> {
+                b.stroke { circle(12f, 12f, 8.2f) }
+                b.solid { circle(12f, 12f, 4.4f) }
             }
         }
         return b.build()

@@ -33,6 +33,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import dev.luinbytes.dynamicisland.core.FullscreenMode
 import dev.luinbytes.dynamicisland.core.IslandLayer
 import dev.luinbytes.dynamicisland.core.IslandPlacement
 import dev.luinbytes.dynamicisland.core.IslandSettings
@@ -331,7 +332,7 @@ private fun LazyListScope.controls(
         SwitchRow(
             "Hide in fullscreen apps",
             settings.hideInFullscreen,
-            { on -> update { it.copy(hideInFullscreen = on) } },
+            { on -> update { it.copy(fullscreenMode = if (on) FullscreenMode.HIDE else FullscreenMode.SHOW) } },
             description = "Disappear while an app hides the status bar.",
         )
         SwitchRow(

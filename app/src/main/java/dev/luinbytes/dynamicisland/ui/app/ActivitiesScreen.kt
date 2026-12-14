@@ -91,82 +91,16 @@ fun ActivitiesScreen() {
     ScreenList {
         item(key = "title") { ScreenTitle("Activities", subtitle = "Choose what is allowed to appear in the Island.") }
 
+        // One function per section, so a row added to one never touches the others.
         item(key = "from-apps") {
             SectionTitle("From your apps")
-            SwitchRow(
-                "Music and media",
-                settings.mediaEnabled,
-                { on -> update { it.copy(mediaEnabled = on) } },
-                description = "What is playing, with playback controls.",
-                footer = accessNote.takeIf { settings.mediaEnabled },
-            )
-            SwitchRow(
-                "Live activities",
-                settings.liveNotificationsEnabled,
-                { on -> update { it.copy(liveNotificationsEnabled = on) } },
-                description = "Ongoing things such as navigation, downloads, rides and deliveries.",
-                footer = accessNote.takeIf { settings.liveNotificationsEnabled },
-            )
-            SwitchRow(
-                "Pop ups",
-                settings.notificationAlertsEnabled,
-                { on -> update { it.copy(notificationAlertsEnabled = on) } },
-                description = "A brief banner for new messages and alerts.",
-                footer = accessNote.takeIf { settings.notificationAlertsEnabled },
-            )
-            SwitchRow(
-                "Calls",
-                settings.callsEnabled,
-                { on -> update { it.copy(callsEnabled = on) } },
-                description = "Incoming and ongoing calls, with a way to hang up.",
-                footer = accessNote.takeIf { settings.callsEnabled },
-            )
+            MusicSection(settings, accessNote)
+            PopUpsAndActivitiesSection(settings, accessNote)
         }
 
         item(key = "this-phone") {
             SectionTitle("This phone")
-            SwitchRow(
-                "Charging pop up",
-                settings.chargingAlerts,
-                { on -> update { it.copy(chargingAlerts = on) } },
-                description = "A brief banner with the battery level when you plug in.",
-            )
-            SwitchRow(
-                "Keep charging visible",
-                settings.chargingActivity,
-                { on -> update { it.copy(chargingActivity = on) } },
-                description = "Stays in the Island for as long as the phone is charging.",
-            )
-            SwitchRow(
-                "Battery warnings",
-                settings.batteryAlerts,
-                { on -> update { it.copy(batteryAlerts = on) } },
-                description = "A pop up when the battery runs low.",
-            )
-            SwitchRow(
-                "Flashlight",
-                settings.torchActivity,
-                { on -> update { it.copy(torchActivity = on) } },
-                description = "Shows while the flashlight is on, so you do not leave it running.",
-            )
-            SwitchRow(
-                "Ring and silent changes",
-                settings.ringerAlerts,
-                { on -> update { it.copy(ringerAlerts = on) } },
-                description = "A pop up when you switch between ring, vibrate and silent.",
-            )
-            SwitchRow(
-                "Headphones and speakers",
-                settings.audioDeviceAlerts,
-                { on -> update { it.copy(audioDeviceAlerts = on) } },
-                description = "A pop up when an audio device connects or disconnects.",
-            )
-            SwitchRow(
-                "Do Not Disturb",
-                settings.focusAlerts,
-                { on -> update { it.copy(focusAlerts = on) } },
-                description = "A pop up when Do Not Disturb turns on or off.",
-            )
+            ThisPhoneSection(settings)
         }
 
         val loaded = apps
@@ -185,6 +119,91 @@ fun ActivitiesScreen() {
             AppRow(app, settings, Modifier.animateItem())
         }
     }
+}
+
+/** Music and media, and everything that belongs to the music card. */
+@Composable
+private fun MusicSection(settings: IslandSettings, accessNote: (@Composable () -> Unit)?) {
+    SwitchRow(
+        "Music and media",
+        settings.mediaEnabled,
+        { on -> update { it.copy(mediaEnabled = on) } },
+        description = "What is playing, with playback controls.",
+        footer = accessNote.takeIf { settings.mediaEnabled },
+    )
+}
+
+/** Live activities, pop ups and calls from other apps. */
+@Composable
+private fun PopUpsAndActivitiesSection(settings: IslandSettings, accessNote: (@Composable () -> Unit)?) {
+    SwitchRow(
+        "Live activities",
+        settings.liveNotificationsEnabled,
+        { on -> update { it.copy(liveNotificationsEnabled = on) } },
+        description = "Ongoing things such as navigation, downloads, rides and deliveries.",
+        footer = accessNote.takeIf { settings.liveNotificationsEnabled },
+    )
+    SwitchRow(
+        "Pop ups",
+        settings.notificationAlertsEnabled,
+        { on -> update { it.copy(notificationAlertsEnabled = on) } },
+        description = "A brief banner for new messages and alerts.",
+        footer = accessNote.takeIf { settings.notificationAlertsEnabled },
+    )
+    SwitchRow(
+        "Calls",
+        settings.callsEnabled,
+        { on -> update { it.copy(callsEnabled = on) } },
+        description = "Incoming and ongoing calls, with a way to hang up.",
+        footer = accessNote.takeIf { settings.callsEnabled },
+    )
+}
+
+/** What the phone itself reports: power, sound, the flashlight. */
+@Composable
+private fun ThisPhoneSection(settings: IslandSettings) {
+    SwitchRow(
+        "Charging pop up",
+        settings.chargingAlerts,
+        { on -> update { it.copy(chargingAlerts = on) } },
+        description = "A brief banner with the battery level when you plug in.",
+    )
+    SwitchRow(
+        "Keep charging visible",
+        settings.chargingActivity,
+        { on -> update { it.copy(chargingActivity = on) } },
+        description = "Stays in the Island for as long as the phone is charging.",
+    )
+    SwitchRow(
+        "Battery warnings",
+        settings.batteryAlerts,
+        { on -> update { it.copy(batteryAlerts = on) } },
+        description = "A pop up when the battery runs low.",
+    )
+    SwitchRow(
+        "Flashlight",
+        settings.torchActivity,
+        { on -> update { it.copy(torchActivity = on) } },
+        description = "Shows while the flashlight is on, so you do not leave it running.",
+    )
+    SwitchRow(
+        "Ring and silent changes",
+        settings.ringerAlerts,
+        { on -> update { it.copy(ringerAlerts = on) } },
+        description = "A pop up when you switch between ring, vibrate and silent.",
+    )
+    SwitchRow(
+        "Headphones and speakers",
+        settings.audioDeviceAlerts,
+        { on -> update { it.copy(audioDeviceAlerts = on) } },
+        description = "A pop up when an audio device connects or disconnects.",
+    )
+    SwitchRow(
+        "Do Not Disturb",
+        settings.focusAlerts,
+        { on -> update { it.copy(focusAlerts = on) } },
+        description = "A pop up when Do Not Disturb turns on or off.",
+    )
 }
 
 @Composable
