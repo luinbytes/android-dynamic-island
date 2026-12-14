@@ -26,6 +26,17 @@ android {
 
     testOptions {
         unitTests.isReturnDefaultValues = true
+        // Robolectric renders the scene on the JVM and needs the merged resources.
+        unitTests.isIncludeAndroidResources = true
+        unitTests.all { test ->
+            // -Pisland.gallery writes PNGs of every sample state to build/island-gallery.
+            test.systemProperty("island.gallery", providers.gradleProperty("island.gallery").isPresent.toString())
+            test.systemProperty("island.gallery.dir", layout.buildDirectory.dir("island-gallery").get().asFile.path)
+            // Optional comma separated preset names, to render part of the gallery.
+            providers.gradleProperty("island.gallery.only").orNull?.let { test.systemProperty("island.gallery.only", it) }
+            test.systemProperty("robolectric.pixelCopyRenderMode", "hardware")
+            test.maxHeapSize = "1536m"
+        }
     }
 }
 
@@ -39,4 +50,7 @@ dependencies {
     implementation("androidx.compose.foundation:foundation")
 
     testImplementation("junit:junit:4.13.2")
+    testImplementation(composeBom)
+    testImplementation("org.robolectric:robolectric:4.18.1")
+    testImplementation("androidx.compose.ui:ui-test-junit4")
 }

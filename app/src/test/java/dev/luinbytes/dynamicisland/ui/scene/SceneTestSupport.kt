@@ -1,0 +1,229 @@
+package dev.luinbytes.dynamicisland.ui.scene
+
+import android.app.Application
+import android.content.ComponentName
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.LinearGradient
+import android.graphics.Paint
+import android.graphics.Shader
+import androidx.activity.ComponentActivity
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.test.junit4.AndroidComposeTestRule
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.unit.dp
+import androidx.test.core.app.ApplicationProvider
+import androidx.test.ext.junit.rules.ActivityScenarioRule
+import dev.luinbytes.dynamicisland.core.IslandAccessory
+import dev.luinbytes.dynamicisland.core.IslandAction
+import dev.luinbytes.dynamicisland.core.IslandActionRole
+import dev.luinbytes.dynamicisland.core.IslandAlert
+import dev.luinbytes.dynamicisland.core.IslandContent
+import dev.luinbytes.dynamicisland.core.IslandGlyph
+import dev.luinbytes.dynamicisland.core.IslandIcon
+import dev.luinbytes.dynamicisland.core.IslandLifecycle
+import dev.luinbytes.dynamicisland.core.IslandPalette
+import dev.luinbytes.dynamicisland.core.IslandPresentation
+import dev.luinbytes.dynamicisland.core.IslandProgress
+import dev.luinbytes.dynamicisland.core.IslandSelectionOrigin
+import dev.luinbytes.dynamicisland.core.IslandSettings
+import dev.luinbytes.dynamicisland.core.IslandSnapshot
+import dev.luinbytes.dynamicisland.core.IslandSource
+import dev.luinbytes.dynamicisland.core.IslandSourceKind
+import dev.luinbytes.dynamicisland.core.IslandStateEngine
+import dev.luinbytes.dynamicisland.core.IslandSwipe
+import dev.luinbytes.dynamicisland.core.IslandTemplate
+import dev.luinbytes.dynamicisland.geometry.DisplaySpec
+import dev.luinbytes.dynamicisland.geometry.IslandGeometry
+import dev.luinbytes.dynamicisland.geometry.IslandLayout
+import dev.luinbytes.dynamicisland.geometry.IslandLayouts
+import org.junit.rules.ExternalResource
+import org.junit.rules.RuleChain
+import org.robolectric.Shadows.shadowOf
+import kotlin.math.min
+import kotlin.math.roundToInt
+
+/** The test window is 1 px per dp, so a display's pixel sizes can be used directly as dp. */
+internal const val WINDOW_QUALIFIERS = "w1900dp-h1000dp-mdpi"
+
+internal typealias SceneRule = AndroidComposeTestRule<ActivityScenarioRule<ComponentActivity>, ComponentActivity>
+
+internal fun sceneRule(): SceneRule = createAndroidComposeRule<ComponentActivity>()
+
+/** The app manifest does not declare the bare test activity, so tell the fake package manager. */
+internal fun SceneRule.registered(): RuleChain = RuleChain.outerRule(object : ExternalResource() {
+    override fun before() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        shadowOf(app.packageManager).addActivityIfNotPresent(ComponentName(app, ComponentActivity::class.java))
+    }
+}).around(this)
+
+internal class RecordingActions : IslandSceneActions {
+    val events = ArrayList<String>()
+    override fun onTap() { events += "tap" }
+    override fun onLongPress() { events += "longPress" }
+    override fun onBubbleTap(sourceId: String) { events += "bubble:$sourceId" }
+    override fun onSwipe(direction: IslandSwipe) { events += "swipe:$direction" }
+    override fun onAction(sourceId: String, actionId: String) { events += "action:$sourceId:$actionId" }
+    override fun onSeek(sourceId: String, positionMs: Long) { events += "seek:$sourceId" }
+}
+
+internal fun topAreaHeight(display: DisplaySpec): Int = (display.heightPx * 0.3f).roundToInt()
+
+/** The scene over a wallpaper, with the camera drawn on top so anything hidden by it shows. */
+@Composable
+internal fun SceneFrame(
+    display: DisplaySpec,
+    snapshot: IslandSnapshot,
+    settings: IslandSettings,
+    actions: IslandSceneActions,
+    locked: Boolean = false,
+    backdrop: Boolean = true,
+    fontScale: Float = 1f,
+    onSettled: (IslandLayout) -> Unit = {},
+) = CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale)) {
+    val target = IslandLayouts.target(snapshot, display, settings)
+    val home = IslandLayouts.home(display, settings)
+    Box(
+        Modifier
+            .size(display.widthPx.dp, topAreaHeight(display).dp)
+            .drawBehind {
+                if (!backdrop) return@drawBehind
+                drawRect(
+                    Brush.linearGradient(
+                        listOf(Color(0xFF16324A), Color(0xFF3B2A55), Color(0xFF14181F)),
+                        start = Offset.Zero,
+                        end = Offset(size.width, size.height),
+                    ),
+                )
+            },
+    ) {
+        IslandScene(snapshot, target, home, settings, Offset.Zero, locked, actions, onSettled = onSettled)
+        if (backdrop) {
+            val sensor = IslandGeometry.classify(display, settings.placement).sensor
+            Canvas(Modifier.fillMaxSize()) {
+                if (sensor == null) return@Canvas
+                val attached = sensor.top <= 1.5f * display.density
+                val radius = if (attached) min(sensor.height * 0.45f, 14f * display.density) else min(sensor.width, sensor.height) / 2f
+                val topLeft = Offset(sensor.left, sensor.top)
+                val size = Size(sensor.width, sensor.height)
+                drawRoundRect(Color(0xFF26262B), topLeft, size, CornerRadius(radius))
+                drawRoundRect(Color(0xFF4A4A52), topLeft, size, CornerRadius(radius), style = Stroke(2f))
+            }
+        }
+    }
+}
+
+internal object Cases {
+    private fun source(id: String, kind: IslandSourceKind, content: IslandContent) = IslandSource(
+        id = id,
+        kind = kind,
+        lifecycle = IslandLifecycle.ACTIVE,
+        revision = 1L,
+        publisherId = "test",
+        startedAtMillis = 0L,
+        updatedAtMillis = 0L,
+        content = content,
+    )
+
+    fun snapshot(
+        presentation: IslandPresentation,
+        contents: List<IslandContent>,
+        alert: IslandAlert? = null,
+        queued: Int = 0,
+    ): IslandSnapshot {
+        val sources = contents.mapIndexed { i, c -> source("case:$i", IslandSourceKind.OTHER, c) }
+        return IslandSnapshot(
+            version = 1L,
+            policyVersion = IslandStateEngine.POLICY_VERSION,
+            sourcesById = sources.associateBy { it.id },
+            visibleIds = sources.map { it.id },
+            selectedId = sources.firstOrNull()?.id,
+            selectionOrigin = IslandSelectionOrigin.AUTOMATIC,
+            presentation = presentation,
+            expandedSourceId = sources.firstOrNull()?.id.takeIf { presentation == IslandPresentation.EXPANDED },
+            alert = alert,
+            queuedCount = queued,
+        )
+    }
+
+    fun picture(top: Int, bottom: Int): Bitmap {
+        val bitmap = Bitmap.createBitmap(160, 160, Bitmap.Config.ARGB_8888)
+        val paint = Paint().apply { shader = LinearGradient(0f, 0f, 160f, 160f, top, bottom, Shader.TileMode.CLAMP) }
+        Canvas(bitmap).drawRect(0f, 0f, 160f, 160f, paint)
+        return bitmap
+    }
+
+    val downloadWithActions = IslandSamples.download().copy(
+        actions = listOf(IslandAction("pause", "Pause", IslandGlyph.PAUSE), IslandAction("cancel", "Cancel", role = IslandActionRole.DESTRUCTIVE)),
+    )
+    val indeterminate = IslandSamples.download().copy(
+        title = "Preparing update",
+        subtitle = "This can take a minute",
+        progress = IslandProgress.Indeterminate,
+        accessory = IslandAccessory.Ring(IslandProgress.Indeterminate),
+    )
+    val torch = IslandContent(
+        template = IslandTemplate.STATUS,
+        icon = IslandIcon.Glyph(IslandGlyph.FLASHLIGHT),
+        accent = IslandPalette.WARNING,
+        title = "Torch",
+        subtitle = "On",
+        accessory = IslandAccessory.Label("On"),
+    )
+    val torchWithActions = torch.copy(actions = listOf(IslandAction("off", "Turn off", role = IslandActionRole.PRIMARY)))
+    val message = IslandContent(
+        template = IslandTemplate.MESSAGE,
+        icon = IslandIcon.Glyph(IslandGlyph.MESSAGE),
+        accent = IslandPalette.INFO,
+        title = "Priya Raman",
+        subtitle = "Running ten minutes late, save me a seat near the window if you can and order me a flat white",
+        appLabel = "Messages",
+        sensitive = true,
+    )
+    val messageWithActions = message.copy(
+        actions = listOf(
+            IslandAction("reply", "Reply", role = IslandActionRole.PRIMARY),
+            IslandAction("read", "Mark as read"),
+        ),
+    )
+    fun incomingCall() = IslandSamples.call().copy(
+        icon = IslandIcon.Image(picture(0xFFFFB347.toInt(), 0xFFFF5E62.toInt()), circular = true),
+        title = "Alexandria Montgomery-Whitfield",
+        subtitle = "Incoming call",
+        accessory = IslandAccessory.None,
+        actions = listOf(
+            IslandAction("decline", "Decline", IslandGlyph.PHONE_END, IslandActionRole.DESTRUCTIVE),
+            IslandAction("answer", "Answer", IslandGlyph.PHONE, IslandActionRole.POSITIVE),
+        ),
+    )
+    fun mediaArtworkNoProgress() = IslandSamples.media().copy(
+        artwork = picture(0xFF5B86E5.toInt(), 0xFF36D1DC.toInt()),
+        title = "A Very Long Song Title That Will Not Fit On One Line",
+        progress = null,
+        accessory = IslandAccessory.Waveform(animating = false),
+    )
+    val messageAlert = IslandAlert("case:alert", message.copy(sensitive = false, accessory = IslandAccessory.None))
+    val pausedTimer = IslandSamples.timer().copy(
+        accessory = IslandAccessory.Frozen("1:08:42"),
+        actions = listOf(
+            IslandAction("resume", "Resume", IslandGlyph.PLAY, IslandActionRole.PRIMARY),
+            IslandAction("clear", "Cancel", IslandGlyph.CLOSE),
+        ),
+    )
+}
