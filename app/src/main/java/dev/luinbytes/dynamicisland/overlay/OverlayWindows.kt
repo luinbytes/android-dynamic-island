@@ -42,19 +42,24 @@ internal class WindowHost(val layer: IslandLayer, val context: Context, val wind
  */
 internal object WindowOps {
     fun add(host: WindowHost, view: View, params: WindowManager.LayoutParams): Boolean =
-        guarded("add") { host.windowManager.addView(view, params) }
+        guarded("add", host) { host.windowManager.addView(view, params) }
 
     fun update(host: WindowHost, view: View, params: WindowManager.LayoutParams): Boolean =
-        guarded("update") { host.windowManager.updateViewLayout(view, params) }
+        guarded("update", host) { host.windowManager.updateViewLayout(view, params) }
 
     fun remove(host: WindowHost, view: View): Boolean =
-        guarded("remove") { host.windowManager.removeViewImmediate(view) }
+        guarded("remove", host) { host.windowManager.removeViewImmediate(view) }
 
-    private inline fun guarded(what: String, block: () -> Unit): Boolean = try {
+    private inline fun guarded(what: String, host: WindowHost, block: () -> Unit): Boolean = try {
         block()
         true
     } catch (error: RuntimeException) {
         Log.w(TAG, "Window $what failed", error)
+        // The system's own words about a window, such as a missing permission or a dead token.
+        IslandLog.log(
+            "window",
+            "$what FAILED on ${host.layer}: ${error.javaClass.simpleName} ${error.message.orEmpty().take(160)}",
+        )
         false
     }
 
@@ -182,12 +187,14 @@ internal class ProbeWindow(val host: WindowHost, private val onChange: () -> Uni
         params.alpha = 0f
         params.title = "Island probe"
         added = WindowOps.add(host, view, params)
+        IslandLog.log("probe", "added=$added on ${host.layer}")
         return added
     }
 
     fun remove() {
         if (!added) return
         added = false
+        IslandLog.log("probe", "removed from ${host.layer}")
         view.setOnApplyWindowInsetsListener(null)
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
             @Suppress("DEPRECATION")
@@ -202,6 +209,7 @@ internal class ProbeWindow(val host: WindowHost, private val onChange: () -> Uni
         val first = !insetsSeen
         insetsSeen = true
         if (hidden == statusBarHidden && !first) return
+        IslandLog.log("probe", "status bar hidden=$hidden first=$first")
         statusBarHidden = hidden
         onChange()
     }

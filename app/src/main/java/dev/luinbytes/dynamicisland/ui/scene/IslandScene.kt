@@ -1,5 +1,6 @@
 package dev.luinbytes.dynamicisland.ui.scene
 
+import dev.luinbytes.dynamicisland.core.IslandLog
 import android.os.Build
 import android.os.SystemClock
 import androidx.compose.animation.AnimatedContent
@@ -602,6 +603,7 @@ private fun Modifier.islandGestures(
         val from = motion.shape()
         val place = touchPlace(downAt.x, downAt.y, from.rect, touched.target, touched.bubbles, touched.hitSlop.x, touched.hitSlop.y)
         if (place != TouchPlace.BODY) {
+            IslandLog.log("gesture", "touch landed $place at ${downAt.x.toInt()},${downAt.y.toInt()}, not the body's")
             if (place == TouchPlace.OUTSIDE) actions.value.onOutside()
             return@awaitEachGesture
         }
@@ -613,6 +615,22 @@ private fun Modifier.islandGestures(
         var lastUptime = down.uptimeMillis
         var committed = false
         var reaching = false
+        // The debug log hears where a touch starts, which way it goes and how it ends. Never each move.
+        var dragLogged = false
+        var ending = "left unfinished"
+        var endLogged = false
+        // Said before the gesture acts, so the report reads in the order things happened.
+        fun logEnd() {
+            if (endLogged) return
+            endLogged = true
+            IslandLog.log("gesture", "end $ending")
+        }
+        IslandLog.log(
+            "gesture",
+            "start on ${touched.context.surface} at ${downAt.x.toInt()},${downAt.y.toInt()} ownedByBody=$owned " +
+                "pullTravel=${touched.context.pullTravel.toInt()} pushTravel=${touched.context.pushTravel.toInt()} " +
+                "lone=${touched.context.loneActivity} holdOpens=${touched.context.holdOpens}",
+        )
         // Room for the drag is asked for as the finger lands, before it can have moved the body.
         // A press on a button only asks once it turns into a drag after all.
         fun reach() {
@@ -630,15 +648,25 @@ private fun Modifier.islandGestures(
                     awaitPointerEvent()
                 }
                 if (event == null) {
-                    if (gesture.onHold()) {
+                    val held = gesture.onHold()
+                    ending = if (held) "commit: touch and hold" else "hold timed out, not a hold here"
+                    logEnd()
+                    if (held) {
                         if (touched.opened != null) guard.onExpanding(SystemClock.uptimeMillis())
                         actions.value.onLongPress()
                     }
                     break
                 }
-                val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                val change = event.changes.firstOrNull { it.id == down.id }
+                if (change == null) {
+                    ending = "cancel: the finger left the event stream"
+                    break
+                }
                 // The seek bar took the drag, or a button took the tap.
-                if (change.isConsumed && gesture.drag == null) break
+                if (change.isConsumed && gesture.drag == null) {
+                    ending = "handed over: a button or the seek bar took the touch"
+                    break
+                }
                 lastUptime = change.uptimeMillis
                 val at = change.position + origin.value()
                 velocity.addPosition(change.uptimeMillis, at)
@@ -649,12 +677,25 @@ private fun Modifier.islandGestures(
                 // was past its commit point springs back like any other; nothing is completed.
                 if (!change.pressed && change.isConsumed) {
                     gesture.onCancel()
+                    ending = "cancel: the system took the touch, dx=${dx.toInt()} dy=${dy.toInt()}"
                     break
                 }
                 if (!change.pressed) {
                     val speed = velocity.calculateVelocity()
-                    when (val end = gesture.onLift(dx, dy, speed.x, speed.y)) {
-                        GestureEnd.Tap -> if (owned && guard.allows(SystemClock.uptimeMillis())) {
+                    val wasArmed = gesture.drag?.armed == true
+                    val end = gesture.onLift(dx, dy, speed.x, speed.y)
+                    val allowed = end != GestureEnd.Tap || (owned && guard.allows(SystemClock.uptimeMillis()))
+                    ending = when {
+                        end is GestureEnd.Swipe -> "commit: swipe ${end.direction}"
+                        end == GestureEnd.Tap && allowed -> "commit: tap"
+                        end == GestureEnd.Tap && !owned -> "tap left to the button under it"
+                        end == GestureEnd.Tap -> "cancel: tap refused, the card had only just opened"
+                        else -> "cancel: sprang back"
+                    } + " dx=${dx.toInt()} dy=${dy.toInt()} vx=${speed.x.toInt()} vy=${speed.y.toInt()} px/s armed=$wasArmed " +
+                        "after=${change.uptimeMillis - down.uptimeMillis}ms"
+                    logEnd()
+                    when (end) {
+                        GestureEnd.Tap -> if (allowed) {
                             change.consume()
                             actions.value.onTap()
                         }
@@ -674,6 +715,10 @@ private fun Modifier.islandGestures(
                 val step = gesture.onMove(dx, dy)
                 if (step.tick) actions.value.onDragCommit()
                 gesture.drag?.let { drag ->
+                    if (!dragLogged) {
+                        dragLogged = true
+                        IslandLog.log("gesture", "axis chosen ${drag.kind} at dx=${dx.toInt()} dy=${dy.toInt()} slop=${rules.slop.toInt()}")
+                    }
                     change.consume()
                     reach()
                     pressed.value = false
@@ -682,6 +727,9 @@ private fun Modifier.islandGestures(
                 }
                 if (step.swipe != null) {
                     // Sideways across a button is left to the button.
+                    ending = (if (owned) "commit: swipe ${step.swipe} with the finger still down" else "sideways left to the button under it") +
+                        " dx=${dx.toInt()} dy=${dy.toInt()}"
+                    logEnd()
                     if (owned) {
                         change.consume()
                         actions.value.onSwipe(step.swipe)
@@ -694,6 +742,7 @@ private fun Modifier.islandGestures(
             // A completed drag keeps what it showed until the real thing arrives in its place.
             if (!committed) preview.value = null
             motion.release(committed)
+            logEnd()
             if (reaching) actions.value.onReach(null)
         }
     }

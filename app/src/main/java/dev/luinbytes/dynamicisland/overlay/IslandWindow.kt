@@ -1,5 +1,6 @@
 package dev.luinbytes.dynamicisland.overlay
 
+import dev.luinbytes.dynamicisland.core.IslandLog
 import android.content.Context
 import android.content.res.Configuration
 import android.graphics.Rect
@@ -258,11 +259,24 @@ internal class IslandWindow(
             current == null -> {
                 val created = buildParams(nextRect, secure).apply { place(nextRect, secure, touches) }
                 params = created
-                WindowOps.add(host, root, created).also { if (it) owner.resume() }
+                WindowOps.add(host, root, created).also {
+                    if (it) owner.resume()
+                    IslandLog.log(
+                        "window",
+                        "add ok=$it on ${host.layer} strategy=${strategy()} rect=${nextRect.toShortString()} " +
+                            "touches=$touches secure=$secure target=${next.target.mode}",
+                    )
+                }
             }
             nextRect != rect || secure != current.isSecure || (!envelope && touches != current.takesTouches) -> {
                 current.place(nextRect, secure, touches)
-                WindowOps.update(host, root, current)
+                WindowOps.update(host, root, current).also {
+                    IslandLog.log(
+                        "window",
+                        "update ok=$it ${if (nextRect != rect) "resize ${rect.toShortString()} to ${nextRect.toShortString()}" else "same rect"} " +
+                            "touches=$touches secure=$secure target=${next.target.mode} displayChanged=$displayChanged",
+                    )
+                }
             }
             else -> true
         }
@@ -303,10 +317,15 @@ internal class IslandWindow(
         // Lifted: the window is larger than its target again and shrinks on the next settle.
         settled = false
         if (bounds == null) {
+            IslandLog.log("window", "drag room given back, rect=${rect.toShortString()} shrinks on settle")
             if (envelope) setTouchRegion(current)
             return true
         }
         val grown = Rect(rect).apply { union(bounds.toWindowRect(overshootPx(current), current.display)) }
+        IslandLog.log(
+            "window",
+            "drag room asked: ${if (grown != rect) "resize ${rect.toShortString()} to ${grown.toShortString()}" else "already covered by ${rect.toShortString()}"}",
+        )
         if (grown != rect) {
             layoutParams.place(grown, layoutParams.isSecure, touchable)
             if (!WindowOps.update(host, root, layoutParams)) return false
@@ -334,6 +353,7 @@ internal class IslandWindow(
         // After the envelope gave way to hugging, the flag has never been set: go by what the
         // last render decided, not by what the window happens to carry.
         if (resting == rect && touchable == layoutParams.takesTouches) return true
+        IslandLog.log("window", "settle: resize ${rect.toShortString()} to ${resting.toShortString()} touches=$touchable")
         layoutParams.place(resting, layoutParams.isSecure, touchable)
         if (!WindowOps.update(host, root, layoutParams)) return false
         rect = resting
@@ -345,6 +365,7 @@ internal class IslandWindow(
     fun remove() {
         if (removed) return
         removed = true
+        IslandLog.log("window", "remove from ${host.layer} added=${params != null} rect=${rect.toShortString()} settled=$settled")
         if (params != null) WindowOps.remove(host, root)
         try {
             composeView.disposeComposition()
@@ -434,8 +455,21 @@ internal class IslandWindow(
             reachBounds?.let { region.union(it.toLocalRect()) }
         }
         touchRegion = region
+        IslandLog.log(
+            "window",
+            "touch region ${if (region.isEmpty) "empty" else region.bounds.toShortString()} in window, " +
+                "leaving=${leaving != null} dragRoom=${reachBounds != null} touchable=$touchable",
+        )
         applyTouchRegion()
     }
+
+    private fun strategy() = if (envelope) "envelope" else "tight"
+
+    /** Where the window is and what it answers, for the debug report. */
+    fun debugLine(): String =
+        "window on ${host.layer} strategy=${strategy()} rect=${rect.toShortString()} settled=$settled " +
+            "touchable=$touchable dragRoom=${reachBounds != null} removed=$removed " +
+            "touchRegion=${touchRegion?.let { if (it.isEmpty) "empty" else it.bounds.toShortString() } ?: "not used"}"
 
     /** The body with its touch slop: a pill, a wing and the resting pill answer a little past their edge; a card does not. */
     private fun IslandLayout.touchBody(density: Float): RectPx {
@@ -462,6 +496,7 @@ internal class IslandWindow(
             // Without a region the envelope would swallow touches across the top of the screen.
             // Hug the Island instead from the next settle on.
             Log.w(TAG, "Touchable region refused; hugging the Island instead", error)
+            IslandLog.log("window", "touch region refused (${error.javaClass.simpleName}), switching to the tight strategy")
             envelope = false
             root.post { if (!removed && settled) settle() }
         }

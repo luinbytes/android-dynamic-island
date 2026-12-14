@@ -1,5 +1,6 @@
 package dev.luinbytes.dynamicisland.overlay
 
+import dev.luinbytes.dynamicisland.core.IslandLog
 import android.accessibilityservice.AccessibilityService
 import android.annotation.SuppressLint
 import android.app.AppOpsManager
@@ -95,6 +96,16 @@ object IslandOverlay {
     private var window: IslandWindow? = null
     private var probe: ProbeWindow? = null
 
+    // What the debug log last said, and what the last pass worked from. See [outcome] and [debugLines].
+    private var hostLogged = false
+    private var loggedHost: WindowHost? = null
+    private var loggedResult: String? = null
+    private var loggedReason: String? = null
+    private var loggedTarget: IslandLayout? = null
+    private var lastDisplay: DisplaySpec? = null
+    private var lastHome: IslandLayout? = null
+    private var lastTarget: IslandLayout? = null
+
     private var passPosted = false
     private val passRunnable = Runnable {
         passPosted = false
@@ -161,7 +172,10 @@ object IslandOverlay {
             app.getSystemService(AppOpsManager::class.java)?.startWatchingMode(
                 AppOpsManager.OPSTR_SYSTEM_ALERT_WINDOW,
                 app.packageName,
-            ) { _, _ -> sync() }
+            ) { _, _ ->
+                IslandLog.log("overlay", "display over other apps permission changed, granted=${OverlayPermission.isGranted(app)}")
+                sync()
+            }
         } catch (error: RuntimeException) {
             Log.w(TAG, "Overlay permission changes are not being watched", error)
         }
@@ -191,6 +205,11 @@ object IslandOverlay {
         }
         val previous = accessibilityHost
         if (service != null && previous?.context === service) return
+        IslandLog.log(
+            "overlay",
+            "accessibility host ${if (service != null) "connected" else "lost"}, had=${previous != null} " +
+                "windowOnIt=${previous != null && window?.host === previous}",
+        )
         if (previous != null) {
             // Its windows are already gone or about to be; removal is best effort, but the
             // compositions and references must go now.
@@ -203,6 +222,7 @@ object IslandOverlay {
                 service.getSystemService(WindowManager::class.java)
             } catch (error: RuntimeException) {
                 Log.w(TAG, "Accessibility service has no window manager", error)
+                IslandLog.log("overlay", "accessibility service has no window manager: ${error.javaClass.simpleName}")
                 null
             }
             if (manager != null) accessibilityHost = WindowHost(IslandLayer.ACCESSIBILITY, service, manager)
@@ -230,6 +250,7 @@ object IslandOverlay {
             !(settings.hideInLandscape && DisplayProbe.read(context, probe?.attachedView).isLandscape)
         } catch (error: RuntimeException) {
             Log.w(TAG, "Could not tell whether the Island would show", error)
+            IslandLog.log("overlay", "wouldShow failed: ${error.javaClass.simpleName}")
             false
         }
     }
@@ -264,9 +285,21 @@ object IslandOverlay {
         val wantsSystemLayer = settings.layer == IslandLayer.ACCESSIBILITY
         val host = chooseHost(context, settings)
         val fellBack = wantsSystemLayer && host != null && host.layer == IslandLayer.OVERLAY
+        if (host !== loggedHost || !hostLogged) {
+            hostLogged = true
+            loggedHost = host
+            IslandLog.log(
+                "overlay",
+                "host chosen ${host?.layer ?: "none"} wanted=${settings.layer} fellBack=$fellBack " +
+                    "accessibilityConnected=${accessibilityHost != null} overlayPermission=${OverlayPermission.isGranted(context)}",
+            )
+        }
 
         // Old host first, so there are never two Island windows, even for a moment.
-        if (window != null && window?.host !== host) removeWindow()
+        if (window != null && window?.host !== host) {
+            IslandLog.log("overlay", "window is on the old host, removing it first")
+            removeWindow()
+        }
         if (probe != null && probe?.host !== host) removeProbe()
 
         val active = settings.enabled && host != null && screenOn
@@ -282,9 +315,21 @@ object IslandOverlay {
         val display = DisplayProbe.read(context, probe?.attachedView)
         val home = IslandLayouts.home(display, settings)
         val geometry = describe(display, home)
+        if (display != lastDisplay) {
+            lastDisplay = display
+            IslandLog.log("display", "$display")
+            IslandLog.log(
+                "display",
+                "cutout ${IslandGeometry.classify(display)} placement=${settings.placement} " +
+                    "landscape=${display.isLandscape} home ${brief(home)}",
+            )
+        }
+        lastHome = home
 
         val blocked = blockedReason(settings, host)
         if (blocked != null || host == null) {
+            lastTarget = null
+            outcome("blocked", blocked.orEmpty(), null)
             removeWindow()
             publish(false, blocked.orEmpty(), geometry)
             return
@@ -297,11 +342,13 @@ object IslandOverlay {
             snapshot.idleBecauseHidden -> HIDDEN_BY_YOU
             else -> "Waiting for something to show"
         }
+        lastTarget = target
 
         var current = window
         if (current == null) {
             // Nothing drawn means no window at all, not an empty one.
             if (!target.visible) {
+                outcome("no window", idleReason, target)
                 publish(false, idleReason, geometry)
                 return
             }
@@ -312,6 +359,7 @@ object IslandOverlay {
         val reach = IslandLayouts.reach(snapshot, display, settings, locked)
         when (current.render(IslandFrame(snapshot, settings, display, target, home, locked, reach))) {
             RenderResult.FAILED -> {
+                outcome("render failed", "window call refused", target)
                 removeWindow()
                 publish(false, "Android would not let Island show. Turn Island off and on again", geometry)
                 return
@@ -329,7 +377,59 @@ object IslandOverlay {
             fellBack -> "Showing over apps. Turn on the Island system layer in Accessibility settings to show above the status bar"
             else -> "Showing"
         }
+        outcome(if (target.visible) "showing" else "leaving", reason, target)
         publish(target.visible, reason, geometry)
+    }
+
+    /**
+     * One line per pass whose result differs from the pass before. A pass runs for every engine
+     * change, so the comparison comes first and the line is only built when something moved.
+     */
+    private fun outcome(result: String, reason: String, target: IslandLayout?) {
+        if (result == loggedResult && reason == loggedReason && target == loggedTarget) return
+        loggedResult = result
+        loggedReason = reason
+        loggedTarget = target
+        IslandLog.log(
+            "overlay",
+            "pass $result: \"$reason\" screenOn=${IslandRuntime.screenOn} locked=${IslandRuntime.deviceLocked} " +
+                "statusBarHidden=${probe?.statusBarHidden} probe=${probe != null} window=${window != null}" +
+                if (target != null) " target ${brief(target)}" else "",
+        )
+    }
+
+    /** A layout in a line: what it is and where, in whole display pixels. */
+    private fun brief(layout: IslandLayout): String =
+        "${layout.mode} visible=${layout.visible} pill=${brief(layout.pill)} body=${brief(layout.body)} " +
+            "bubbles=${layout.bubbles.size} radius=${layout.topRadiusPx.roundToInt()}/${layout.bottomRadiusPx.roundToInt()}"
+
+    private fun brief(rect: RectPx): String =
+        if (rect.isEmpty) "none" else "[${rect.left.roundToInt()},${rect.top.roundToInt()} ${rect.right.roundToInt()},${rect.bottom.roundToInt()}]"
+
+    /**
+     * The display, the cutout as it was classified and every rectangle of the current layout,
+     * as the last pass saw them, for the debug report. Main thread only.
+     */
+    internal fun debugLines(): List<String> {
+        val display = lastDisplay ?: return listOf("no pass has run yet")
+        val settings = IslandSettingsStore.settings
+        fun full(name: String, layout: IslandLayout) = listOf(
+            "$name: ${brief(layout)}",
+            "$name parts: leading=${brief(layout.leading)} trailing=${brief(layout.trailing)} " +
+                "sensor=${layout.sensor?.let(::brief) ?: "none"} bounds=${brief(layout.bounds)} " +
+                "bubbles=${layout.bubbles.map(::brief)} density=${layout.density} fontScale=${layout.fontScale}",
+        )
+        return buildList {
+            add("display: $display")
+            add("landscape=${display.isLandscape}")
+            add("cutout as the phone reports it: ${IslandGeometry.classify(display)}")
+            add("cutout as placed (${settings.placement}): ${IslandGeometry.classify(display, settings.placement)}")
+            lastHome?.let { addAll(full("home", it)) }
+            lastTarget?.let { addAll(full("target", it)) } ?: add("target: none, the last pass was blocked")
+            add(window?.debugLine() ?: "window: none")
+            add("probe: ${probe?.let { "on ${it.host.layer} statusBarHidden=${it.statusBarHidden}" } ?: "none"}")
+            add("hosts: accessibility=${accessibilityHost != null} overlay=${overlayHost != null}")
+        }
     }
 
     /** Called by the scene, possibly from inside composition, so the work is posted. */
@@ -351,6 +451,7 @@ object IslandOverlay {
         val current = window
         if (current !== source) return
         if (!current.reach(bounds)) {
+            IslandLog.log("overlay", "making drag room failed, removing the window")
             removeWindow()
             sync()
             return
@@ -366,7 +467,9 @@ object IslandOverlay {
         handler.removeCallbacks(settleTimedOut)
         val visible = current.frame?.target?.visible == true
         // An invisible target was an exit: the window has nothing left to draw.
-        if (!visible || !current.settle()) {
+        val settled = visible && current.settle()
+        if (!settled) IslandLog.log("overlay", if (visible) "settle failed, removing the window" else "exit finished, removing the window")
+        if (!settled) {
             removeWindow()
             if (visible) sync()
         }
@@ -410,6 +513,7 @@ object IslandOverlay {
             context.getSystemService(WindowManager::class.java)
         } catch (error: RuntimeException) {
             Log.w(TAG, "No window manager", error)
+            IslandLog.log("overlay", "no window manager: ${error.javaClass.simpleName}")
             null
         } ?: return null
         return WindowHost(IslandLayer.OVERLAY, context, manager).also { overlayHost = it }
