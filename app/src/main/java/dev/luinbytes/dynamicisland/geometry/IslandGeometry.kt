@@ -7,6 +7,7 @@ import dev.luinbytes.dynamicisland.core.IslandPresentation
 import dev.luinbytes.dynamicisland.core.IslandSettings
 import dev.luinbytes.dynamicisland.core.IslandTemplate
 import kotlin.math.abs
+import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
 
@@ -152,6 +153,7 @@ object IslandSizing {
     const val CARD_PAD_DP = 14f
     const val IDLE_MIN_WIDTH_DP = 86f
     const val MIN_REGION_DP = 20f
+    const val ATTACHED_RADIUS_DP = 20f
 
     /** Width of the compact trailing element. */
     fun accessoryWidthDp(accessory: IslandAccessory): Float = when (accessory) {
@@ -309,6 +311,17 @@ object IslandGeometry {
         val sensor = cutout.sensor
         val attached = cutout.attachedToTop
 
+        // The body keeps a margin to the screen edges, except where the sensor itself sits inside
+        // that margin: covering the camera wins.
+        val span = if (sensor == null) {
+            Span(margin, screenW - margin)
+        } else {
+            Span(
+                min(margin, max(0f, sensor.left)),
+                max(screenW - margin, min(screenW, sensor.right)),
+            )
+        }
+
         // Vertical extent of the compact body, shared by every mode as the "home" row.
         val scaledMin = IslandSizing.MIN_PILL_HEIGHT_DP * d * tuning.heightScale
         val maxHeight = IslandSizing.MAX_PILL_HEIGHT_DP * d * max(1f, tuning.heightScale)
@@ -336,7 +349,7 @@ object IslandGeometry {
             leading: RectPx = RectPx.Zero,
             trailing: RectPx = RectPx.Zero,
             body: RectPx = RectPx.Zero,
-            bubbles: List<RectPx> = emptyList(),
+            bubbleCount: Int = 0,
             visible: Boolean = true,
             radius: Float? = null,
             shiftX: Boolean = true,
@@ -345,10 +358,16 @@ object IslandGeometry {
             // even when a sensor was found. Cards stay centred and only follow it vertically.
             val dx = if (shiftX) offsetX else 0f
             val dy = offsetY
-            val shifted = clampToScreen(pill.offset(dx, dy), display, margin, attached)
+            val shifted = clampToScreen(pill.offset(dx, dy), display, span, attached, horizontal = shiftX)
             val ddx = shifted.left - pill.left
             val ddy = shifted.top - pill.top
-            val bottomRadius = radius ?: (shifted.height / 2f)
+            // A body joined to the edge reads as part of the notch, so it keeps a notch-like corner
+            // instead of ballooning into a half circle.
+            val natural = if (attached) IslandSizing.ATTACHED_RADIUS_DP * d else shifted.height / 2f
+            var bottomRadius = min(radius ?: natural, shifted.height / 2f)
+            if (!attached && sensor != null) {
+                bottomRadius = radiusClearOf(sensor, shifted, bottomRadius, d)
+            }
             return IslandLayout(
                 mode = request.mode,
                 visible = visible && !hidden,
@@ -359,7 +378,9 @@ object IslandGeometry {
                 leading = leading.offset(ddx, ddy),
                 trailing = trailing.offset(ddx, ddy),
                 body = body.offset(ddx, ddy),
-                bubbles = bubbles.map { it.offset(ddx, ddy) },
+                // Placed against the body's final position, so a nudged body cannot push a bubble
+                // off the screen.
+                bubbles = bubbles(display, cutout, shifted, bubbleCount),
                 cutout = cutout,
                 density = d,
             )
@@ -367,14 +388,23 @@ object IslandGeometry {
 
         return when (request.mode) {
             IslandPresentation.IDLE -> {
-                val pill = idlePill(display, cutout, tuning, rowTop, rowHeight)
+                val pill = idlePill(display, cutout, tuning, span, rowTop, rowHeight)
                 finish(pill, visible = tuning.showIdlePill)
             }
 
             IslandPresentation.COMPACT, IslandPresentation.MULTIPLE -> {
-                val compact = compactRow(display, cutout, tuning, request, rowTop, rowHeight)
-                val bubbles = bubbles(display, cutout, compact.pill, request.bubbleCount)
-                finish(compact.pill, compact.leading, compact.trailing, bubbles = bubbles)
+                val wanted = request.bubbleCount.coerceIn(0, 2)
+                var compact = compactRow(display, cutout, tuning, request, span, rowTop, rowHeight, tightEars = false)
+                if (cutout.side == CutoutSide.CENTER && sensor != null && wanted > 0) {
+                    // Equal ears look best, but when they leave no room for the other activities,
+                    // fitting each ear to its own content frees space for them.
+                    val roomy = bubbles(display, cutout, compact.pill, wanted).size
+                    if (roomy < wanted) {
+                        val tight = compactRow(display, cutout, tuning, request, span, rowTop, rowHeight, tightEars = true)
+                        if (bubbles(display, cutout, tight.pill, wanted).size > roomy) compact = tight
+                    }
+                }
+                finish(compact.pill, compact.leading, compact.trailing, bubbleCount = wanted, radius = compact.radius)
             }
 
             IslandPresentation.EXPANDED, IslandPresentation.ALERT -> {
@@ -383,25 +413,78 @@ object IslandGeometry {
                 } else {
                     IslandSizing.CARD_MAX_WIDTH_DP
                 }
-                val cardWidth = min(screenW - 2f * IslandSizing.CARD_MARGIN_DP * d, maxWidthDp * d)
-                val left = (screenW - cardWidth) / 2f
+                val centre = screenW / 2f
+                var half = min(screenW - 2f * IslandSizing.CARD_MARGIN_DP * d, maxWidthDp * d) / 2f
+                val coversSensor = sensor != null && sensor.right > centre - half && sensor.left < centre + half
+                if (coversSensor) {
+                    // A sensor straddling the card's edge would peek out from under it. Widen the
+                    // card, still centred, until the sensor is fully underneath, with a little
+                    // black around it where the screen margin allows.
+                    val reach = max(centre - sensor!!.left, sensor.right - centre)
+                    if (reach > half) {
+                        var padded = min(reach + 6f * d, centre - margin)
+                        if (request.mode == IslandPresentation.ALERT) {
+                            // An alert never outgrows the card it would expand into.
+                            val cardHalf = min(screenW - 2f * IslandSizing.CARD_MARGIN_DP * d, IslandSizing.CARD_MAX_WIDTH_DP * d) / 2f
+                            padded = min(padded, cardHalf)
+                        }
+                        half = min(centre, max(reach, padded))
+                    }
+                }
+                val left = centre - half
+                val right = centre + half
                 val pad = IslandSizing.CARD_PAD_DP * d
                 val top = rowTop
-                val coversSensor = sensor != null && sensor.right > left && sensor.left < left + cardWidth
                 val bodyTop = if (coversSensor) max(top + pad, sensor!!.bottom + 8f * d) else top + pad
                 val bodyHeight = request.bodyHeightDp * d
-                val pill = RectPx(left, top, left + cardWidth, bodyTop + bodyHeight + pad)
-                val body = RectPx(left + pad, bodyTop, left + cardWidth - pad, bodyTop + bodyHeight)
-                val radius = min(IslandSizing.CARD_RADIUS_DP * d, pill.height / 2f)
-                finish(pill, body = body, radius = radius, shiftX = false)
+                val pill = RectPx(left, top, right, bodyTop + bodyHeight + pad)
+                val body = RectPx(left + pad, bodyTop, right - pad, bodyTop + bodyHeight)
+                finish(pill, body = body, radius = IslandSizing.CARD_RADIUS_DP * d, shiftX = false)
             }
         }
+    }
+
+    /**
+     * A camera tucked into the top corner of a card or a hanging row would bulge out past a
+     * generous rounding even though its bounding box is covered. Tightens the radius until the
+     * round end of the sensor sits inside the outline.
+     */
+    private fun radiusClearOf(sensor: RectPx, body: RectPx, radius: Float, d: Float): Float {
+        // Half a pixel of slack: a card widened to end exactly at the sensor can round either way.
+        val covered = sensor.left >= body.left - 0.5f && sensor.right <= body.right + 0.5f &&
+            sensor.top >= body.top - 0.5f && sensor.bottom <= body.bottom + 0.5f
+        if (!covered) return radius
+        val r = min(sensor.width, sensor.height) / 2f
+        val cy = if (sensor.width >= sensor.height) sensor.centerY else sensor.top + r
+        val leftX = if (sensor.width >= sensor.height) sensor.left + r else sensor.centerX
+        val rightX = if (sensor.width >= sensor.height) sensor.right - r else sensor.centerX
+
+        fun clears(candidate: Float): Boolean {
+            val ay = body.top + candidate
+            if (cy >= ay) return true
+            val leftArc = body.left + candidate
+            val rightArc = body.right - candidate
+            val leftFits = leftX >= leftArc || hypot(leftX - leftArc, cy - ay) + r <= candidate
+            val rightFits = rightX <= rightArc || hypot(rightX - rightArc, cy - ay) + r <= candidate
+            return leftFits && rightFits
+        }
+
+        var candidate = radius
+        val floor = min(radius, 4f * d)
+        while (candidate > floor && !clears(candidate)) candidate -= d
+        return max(candidate, floor)
+    }
+
+    /** The horizontal range the body may occupy. */
+    private class Span(val left: Float, val right: Float) {
+        val width: Float get() = right - left
     }
 
     private fun idlePill(
         display: DisplaySpec,
         cutout: CutoutInfo,
         tuning: GeometryTuning,
+        span: Span,
         rowTop: Float,
         rowHeight: Float,
     ): RectPx {
@@ -412,23 +495,52 @@ object IslandGeometry {
             val cx = display.widthPx / 2f
             return RectPx(cx - minWidth / 2f, rowTop, cx + minWidth / 2f, rowTop + rowHeight)
         }
+        // Never narrower than tall, so it always reads as a pill and not as a sliver.
         val half = when (cutout.kind) {
             CutoutKind.CORNER_HOLE -> max(sensor.width / 2f + 6f * d, rowHeight / 2f)
-            CutoutKind.WIDE_NOTCH, CutoutKind.NOTCH -> sensor.width / 2f + 2f * d
+            CutoutKind.WIDE_NOTCH, CutoutKind.NOTCH -> max(sensor.width / 2f + 2f * d, rowHeight / 2f)
             else -> max(sensor.width / 2f + 10f * d, minWidth / 2f)
         }
-        return RectPx(sensor.centerX - half, rowTop, sensor.centerX + half, rowTop + rowHeight)
+        // At a screen edge it slides inward only as far as the sensor allows, so the sensor stays
+        // covered.
+        val left = (sensor.centerX - half).coerceIn(span.left, max(span.left, span.right - 2f * half))
+        return RectPx(left, rowTop, min(span.right, left + 2f * half), rowTop + rowHeight)
     }
 
-    private class CompactRow(val pill: RectPx, val leading: RectPx, val trailing: RectPx)
+    private class CompactRow(
+        val pill: RectPx,
+        val leading: RectPx,
+        val trailing: RectPx,
+        /** Corner radius, or null for a full capsule. */
+        val radius: Float? = null,
+    )
+
+    /**
+     * Shrinks the two content widths to share [available], never taking either below [floor]
+     * while there is room for both.
+     */
+    private fun fit(lead: Float, trail: Float, available: Float, floor: Float): Pair<Float, Float> {
+        if (lead + trail <= available) return lead to trail
+        if (available <= 2f * floor) return available / 2f to available / 2f
+        val scale = available / (lead + trail)
+        val scaledLead = lead * scale
+        val scaledTrail = trail * scale
+        return when {
+            scaledLead < floor -> floor to available - floor
+            scaledTrail < floor -> available - floor to floor
+            else -> scaledLead to scaledTrail
+        }
+    }
 
     private fun compactRow(
         display: DisplaySpec,
         cutout: CutoutInfo,
         tuning: GeometryTuning,
         request: LayoutRequest,
+        span: Span,
         rowTop: Float,
         rowHeight: Float,
+        tightEars: Boolean,
     ): CompactRow {
         val d = display.density
         val screenW = display.widthPx.toFloat()
@@ -438,51 +550,61 @@ object IslandGeometry {
         val minRegion = IslandSizing.MIN_REGION_DP * d
         val leadW = max(request.leadingDp, IslandSizing.MIN_REGION_DP) * d * tuning.widthScale
         val trailW = max(request.trailingDp, IslandSizing.MIN_REGION_DP) * d * tuning.widthScale
+        // A narrower Island setting may take content below the usual minimum, but nothing else may.
+        val floor = minRegion * min(1f, tuning.widthScale)
         val sensor = cutout.sensor
         val contentInset = min(4f * d, rowHeight * 0.14f)
         val cTop = rowTop + contentInset
         val cBottom = rowTop + rowHeight - contentInset
+        val mid = 14f * d
 
         if (sensor == null) {
-            val mid = 14f * d
-            val width = max(endPad + leadW + mid + trailW + endPad, IslandSizing.IDLE_MIN_WIDTH_DP * d)
+            val (lead, trail) = fit(leadW, trailW, span.width - 2f * endPad - mid, floor)
+            val width = max(endPad + lead + mid + trail + endPad, IslandSizing.IDLE_MIN_WIDTH_DP * d)
+                .coerceAtMost(span.width)
             val left = (screenW - width) / 2f
             val pill = RectPx(left, rowTop, left + width, rowTop + rowHeight)
             return CompactRow(
                 pill,
-                RectPx(left + endPad, cTop, left + endPad + leadW, cBottom),
-                RectPx(pill.right - endPad - trailW, cTop, pill.right - endPad, cBottom),
+                RectPx(left + endPad, cTop, left + endPad + lead, cBottom),
+                RectPx(pill.right - endPad - trail, cTop, pill.right - endPad, cBottom),
+            )
+        }
+
+        // The sensor leaves no usable room beside it: hang the content row underneath.
+        fun underRow(): CompactRow {
+            val rowH = IslandSizing.MIN_PILL_HEIGHT_DP * d
+            val (lead, trail) = fit(leadW, trailW, span.width - 2f * endPad - mid, floor)
+            val width = min(span.width, max(sensor.width, endPad + lead + mid + trail + endPad))
+            val left = (sensor.centerX - width / 2f).coerceIn(span.left, max(span.left, span.right - width))
+            val top = sensor.bottom
+            val pill = RectPx(min(left, sensor.left), rowTop, max(left + width, sensor.right), top + rowH)
+            val inset = 4f * d
+            return CompactRow(
+                pill,
+                RectPx(pill.left + endPad, top + inset, pill.left + endPad + lead, top + rowH - inset),
+                RectPx(pill.right - endPad - trail, top + inset, pill.right - endPad, top + rowH - inset),
+                // A full capsule this tall would round the corners away from under the content.
+                radius = rowH / 2f + 3f * d,
             )
         }
 
         when (cutout.side) {
             CutoutSide.CENTER -> {
-                // Equal ears keep the body symmetrical around the sensor.
-                var ear = max(leadW, trailW)
                 val room = min(sensor.left - margin, screenW - margin - sensor.right) - gap - endPad
-                if (room < minRegion) {
-                    // The notch leaves no room beside it: hang the content row underneath.
-                    val rowH = IslandSizing.MIN_PILL_HEIGHT_DP * d
-                    val width = max(sensor.width, endPad + leadW + 14f * d + trailW + endPad)
-                    val left = (sensor.centerX - width / 2f).coerceIn(margin, max(margin, screenW - margin - width))
-                    val top = sensor.bottom
-                    val pill = RectPx(left, rowTop, left + width, top + rowH)
-                    val inset = 4f * d
-                    return CompactRow(
-                        pill,
-                        RectPx(left + endPad, top + inset, left + endPad + leadW, top + rowH - inset),
-                        RectPx(pill.right - endPad - trailW, top + inset, pill.right - endPad, top + rowH - inset),
-                    )
-                }
-                ear = min(ear, room)
-                val pill = RectPx(
-                    sensor.left - gap - ear - endPad,
-                    rowTop,
-                    sensor.right + gap + ear + endPad,
-                    rowTop + rowHeight,
-                )
+                if (room < minRegion) return underRow()
+                // Equal ears keep the body symmetrical around the sensor.
+                val ear = min(max(leadW, trailW), room)
                 val lead = min(leadW, ear)
                 val trail = min(trailW, ear)
+                val leftEar = if (tightEars) lead else ear
+                val rightEar = if (tightEars) trail else ear
+                val pill = RectPx(
+                    sensor.left - gap - leftEar - endPad,
+                    rowTop,
+                    sensor.right + gap + rightEar + endPad,
+                    rowTop + rowHeight,
+                )
                 return CompactRow(
                     pill,
                     // Content hugs the outer ends so it reads as leading and trailing.
@@ -493,12 +615,11 @@ object IslandGeometry {
 
             CutoutSide.LEFT -> {
                 val sensorPad = max(6f * d, (rowHeight - sensor.height) / 2f)
-                val left = max(margin, sensor.left - sensorPad)
+                val left = max(span.left, sensor.left - sensorPad)
                 val leadLeft = sensor.right + gap
                 val available = screenW - margin - endPad - leadLeft - gap
-                val scale = if (leadW + trailW > available) max(0.3f, available / (leadW + trailW)) else 1f
-                val lead = leadW * scale
-                val trail = trailW * scale
+                if (available < 2f * floor) return underRow()
+                val (lead, trail) = fit(leadW, trailW, available, floor)
                 val trailLeft = leadLeft + lead + gap
                 val pill = RectPx(left, rowTop, trailLeft + trail + endPad, rowTop + rowHeight)
                 return CompactRow(
@@ -510,12 +631,11 @@ object IslandGeometry {
 
             CutoutSide.RIGHT -> {
                 val sensorPad = max(6f * d, (rowHeight - sensor.height) / 2f)
-                val right = min(screenW - margin, sensor.right + sensorPad)
+                val right = min(span.right, sensor.right + sensorPad)
                 val trailRight = sensor.left - gap
                 val available = trailRight - gap - endPad - margin
-                val scale = if (leadW + trailW > available) max(0.3f, available / (leadW + trailW)) else 1f
-                val lead = leadW * scale
-                val trail = trailW * scale
+                if (available < 2f * floor) return underRow()
+                val (lead, trail) = fit(leadW, trailW, available, floor)
                 val leadRight = trailRight - trail - gap
                 val pill = RectPx(leadRight - lead - endPad, rowTop, right, rowTop + rowHeight)
                 return CompactRow(
@@ -529,11 +649,30 @@ object IslandGeometry {
 
     private fun bubbles(display: DisplaySpec, cutout: CutoutInfo, pill: RectPx, count: Int): List<RectPx> {
         if (count <= 0) return emptyList()
+        val wanted = count.coerceAtMost(2)
+        val d = display.density
+        // Beside a body joined to the edge, a bubble floats with a little air above and below.
+        val fitting = if (cutout.attachedToTop) pill.height - 4f * d else pill.height
+        val full = min(fitting, IslandSizing.MAX_PILL_HEIGHT_DP * d)
+        val placed = placeBubbles(display, cutout, pill, wanted, full)
+        // A smaller bubble is better than hiding that another activity is running.
+        val small = IslandSizing.MIN_PILL_HEIGHT_DP * display.density
+        if (placed.size == wanted || small >= full) return placed
+        val reduced = placeBubbles(display, cutout, pill, wanted, small)
+        return if (reduced.size > placed.size) reduced else placed
+    }
+
+    private fun placeBubbles(
+        display: DisplaySpec,
+        cutout: CutoutInfo,
+        pill: RectPx,
+        count: Int,
+        size: Float,
+    ): List<RectPx> {
         val d = display.density
         val margin = IslandSizing.SCREEN_MARGIN_DP * d
         val gap = IslandSizing.BUBBLE_GAP_DP * d
-        val size = min(pill.height, IslandSizing.MAX_PILL_HEIGHT_DP * d)
-        val top = if (cutout.attachedToTop) max(2f * d, pill.bottom - size) else pill.centerY - size / 2f
+        val top = pill.centerY - size / 2f
         val screenW = display.widthPx.toFloat()
         var rightEdge = pill.right
         var leftEdge = pill.left
@@ -553,7 +692,7 @@ object IslandGeometry {
             return true
         }
 
-        repeat(count.coerceAtMost(2)) { index ->
+        repeat(count) { index ->
             // Centred bodies alternate sides; corner bodies stack inward.
             val preferRight = when (cutout.side) {
                 CutoutSide.LEFT -> true
@@ -565,13 +704,22 @@ object IslandGeometry {
         return result
     }
 
-    private fun clampToScreen(rect: RectPx, display: DisplaySpec, margin: Float, attached: Boolean): RectPx {
+    /**
+     * Pulls a nudged body back onto the screen. Cards are built centred and inside the screen, so
+     * they are only clamped vertically.
+     */
+    private fun clampToScreen(
+        rect: RectPx,
+        display: DisplaySpec,
+        span: Span,
+        attached: Boolean,
+        horizontal: Boolean,
+    ): RectPx {
         var dx = 0f
         var dy = 0f
-        val maxRight = display.widthPx - margin
-        if (rect.width <= display.widthPx - 2f * margin) {
-            if (rect.left < margin) dx = margin - rect.left
-            if (rect.right > maxRight) dx = maxRight - rect.right
+        if (horizontal) {
+            if (rect.right > span.right) dx = span.right - rect.right
+            if (rect.left + dx < span.left) dx = span.left - rect.left
         }
         val minTop = if (attached) 0f else display.density
         if (rect.top < minTop) dy = minTop - rect.top

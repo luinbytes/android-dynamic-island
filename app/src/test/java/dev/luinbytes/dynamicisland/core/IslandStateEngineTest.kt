@@ -1,0 +1,1035 @@
+package dev.luinbytes.dynamicisland.core
+
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+
+class IslandStateEngineTest {
+
+    private val engine = IslandStateEngine
+    private val removers = ArrayList<() -> Unit>()
+
+    @Before
+    fun setUp() {
+        engine.threadGuard = {}
+        engine.reset()
+    }
+
+    @After
+    fun tearDown() {
+        removers.forEach { it() }
+        engine.reset()
+    }
+
+    private fun content(title: String = "Title") = IslandContent(
+        template = IslandTemplate.STATUS,
+        icon = IslandIcon.Glyph(IslandGlyph.APP),
+        accent = IslandPalette.WHITE,
+        title = title,
+        subtitle = "Subtitle",
+        appLabel = "App",
+        accessory = IslandAccessory.Label("12"),
+        progress = IslandProgress.Fraction(0.5f),
+        actions = listOf(IslandAction("stop", "Stop")),
+    )
+
+    private fun source(
+        id: String,
+        kind: IslandSourceKind = IslandSourceKind.OTHER,
+        lifecycle: IslandLifecycle = IslandLifecycle.ACTIVE,
+        revision: Long = 1L,
+        startedAt: Long = 0L,
+        publisher: String = "test",
+        priority: Int = IslandPriority.forKind(kind),
+        title: String = id,
+    ) = IslandSource(
+        id = id,
+        kind = kind,
+        lifecycle = lifecycle,
+        revision = revision,
+        publisherId = publisher,
+        startedAtMillis = startedAt,
+        updatedAtMillis = startedAt,
+        content = content(title),
+        priority = priority,
+    )
+
+    private fun alert(id: String, sourceId: String? = null, title: String = id) =
+        IslandAlert(id = id, content = content(title), sourceId = sourceId)
+
+    private val snapshot: IslandSnapshot get() = engine.snapshot
+
+    /** Every published snapshot must be internally consistent, whatever led to it. */
+    private fun assertConsistent() {
+        val s = snapshot
+        assertEquals(IslandStateEngine.POLICY_VERSION, s.policyVersion)
+        assertTrue("at most three visible", s.visibleIds.size <= IslandStateEngine.MAX_VISIBLE_SOURCES)
+        assertEquals("no duplicate slots", s.visibleIds.size, s.visibleIds.toSet().size)
+        assertEquals("selected activity holds the first slot", s.selectedId, s.visibleIds.firstOrNull())
+        assertTrue("queued count is never negative", s.queuedCount >= 0)
+        for (id in s.visibleIds) {
+            val lifecycle = s.sourcesById[id]?.lifecycle
+            assertTrue(
+                "visible $id must be a live record, was $lifecycle",
+                lifecycle == IslandLifecycle.ACTIVE || lifecycle == IslandLifecycle.STALE,
+            )
+            assertFalse("hidden $id must not be visible", id in engine.hiddenSourceIds)
+        }
+        if (s.expandedSourceId != null) assertEquals(s.selectedId, s.expandedSourceId)
+        val expected = when {
+            s.alert != null -> IslandPresentation.ALERT
+            s.expandedSourceId != null -> IslandPresentation.EXPANDED
+            s.visibleIds.isEmpty() -> IslandPresentation.IDLE
+            s.visibleIds.size == 1 -> IslandPresentation.COMPACT
+            else -> IslandPresentation.MULTIPLE
+        }
+        assertEquals(expected, s.presentation)
+        if (s.selectedId == null) assertEquals(IslandSelectionOrigin.AUTOMATIC, s.selectionOrigin)
+    }
+
+    // region Revisions and lifecycle
+
+    @Test
+    fun startsIdleAndEmpty() {
+        assertEquals(IslandPresentation.IDLE, snapshot.presentation)
+        assertTrue(snapshot.sourcesById.isEmpty())
+        assertTrue(snapshot.visibleIds.isEmpty())
+        assertNull(snapshot.selectedId)
+        assertNull(snapshot.alert)
+        assertEquals(0, snapshot.queuedCount)
+        assertConsistent()
+    }
+
+    @Test
+    fun newerRevisionReplacesAndStaleRevisionIsRejected() {
+        assertTrue(engine.upsert(source("a", revision = 5L, title = "five")))
+        val version = snapshot.version
+
+        assertFalse("same revision", engine.upsert(source("a", revision = 5L, title = "again")))
+        assertFalse("older revision", engine.upsert(source("a", revision = 4L, title = "four")))
+        assertEquals("five", snapshot.sourcesById.getValue("a").title)
+        assertEquals("a rejected update publishes nothing", version, snapshot.version)
+
+        assertTrue(engine.upsert(source("a", revision = 6L, title = "six")))
+        assertEquals("six", snapshot.sourcesById.getValue("a").title)
+        assertEquals(version + 1L, snapshot.version)
+    }
+
+    @Test
+    fun revisionsAreTrackedPerSource() {
+        assertTrue(engine.upsert(source("a", revision = 10L)))
+        assertTrue("a low revision on another ID is fine", engine.upsert(source("b", revision = 1L)))
+        assertEquals(setOf("a", "b"), snapshot.sourcesById.keys)
+    }
+
+    @Test
+    fun anIdCannotChangePublisher() {
+        assertTrue(engine.upsert(source("a", revision = 1L, publisher = "one")))
+        assertFalse(engine.upsert(source("a", revision = 2L, publisher = "two", title = "hijacked")))
+        assertEquals("a", snapshot.sourcesById.getValue("a").title)
+        assertTrue(engine.upsert(source("a", revision = 2L, publisher = "one", title = "mine")))
+    }
+
+    @Test
+    fun invalidSourcesAreRefused() {
+        assertThrows(IllegalArgumentException::class.java) { engine.upsert(source(" ")) }
+        assertThrows(IllegalArgumentException::class.java) { engine.upsert(source("a", publisher = "")) }
+        assertThrows(IllegalArgumentException::class.java) { engine.upsert(source("a", revision = -1L)) }
+        assertThrows(IllegalArgumentException::class.java) { engine.transition("", 1L, IslandLifecycle.ACTIVE) }
+        assertThrows(IllegalArgumentException::class.java) { engine.transition("a", -1L, IslandLifecycle.ACTIVE) }
+        assertTrue(snapshot.sourcesById.isEmpty())
+    }
+
+    @Test
+    fun transitionChangesOnlyLifecycleAndHonoursRevisions() {
+        engine.upsert(source("a", revision = 3L, title = "kept"))
+
+        assertFalse(engine.transition("a", 3L, IslandLifecycle.STALE))
+        assertFalse(engine.transition("a", 2L, IslandLifecycle.STALE))
+        assertTrue(engine.transition("a", 4L, IslandLifecycle.STALE))
+
+        val record = snapshot.sourcesById.getValue("a")
+        assertEquals(IslandLifecycle.STALE, record.lifecycle)
+        assertEquals(4L, record.revision)
+        assertEquals("kept", record.title)
+        assertEquals("a stale activity keeps its slot", listOf("a"), snapshot.visibleIds)
+        assertFalse("unknown ID", engine.transition("nope", 1L, IslandLifecycle.ACTIVE))
+    }
+
+    @Test
+    fun pendingSourcesAreKnownButNotShown() {
+        engine.upsert(source("a", lifecycle = IslandLifecycle.PENDING))
+        assertTrue("a" in snapshot.sourcesById)
+        assertTrue(snapshot.visibleIds.isEmpty())
+        assertEquals(IslandPresentation.IDLE, snapshot.presentation)
+
+        assertTrue(engine.transition("a", 2L, IslandLifecycle.ACTIVE))
+        assertEquals(listOf("a"), snapshot.visibleIds)
+        assertEquals(IslandPresentation.COMPACT, snapshot.presentation)
+        assertConsistent()
+    }
+
+    // endregion
+
+    // region Tombstones
+
+    @Test
+    fun endedSourceCannotBeRevived() {
+        engine.upsert(source("a", revision = 1L))
+        assertTrue(engine.remove("a", 2L))
+        assertFalse("a" in snapshot.sourcesById)
+
+        assertFalse("a delayed callback", engine.upsert(source("a", revision = 3L)))
+        assertFalse("even with a huge revision", engine.upsert(source("a", revision = Long.MAX_VALUE)))
+        assertFalse(engine.transition("a", 4L, IslandLifecycle.ACTIVE))
+        assertFalse("ending twice", engine.remove("a", 5L))
+        assertTrue(snapshot.sourcesById.isEmpty())
+        assertEquals(IslandPresentation.IDLE, snapshot.presentation)
+    }
+
+    @Test
+    fun staleEndIsRejectedForAKnownSource() {
+        engine.upsert(source("a", revision = 5L))
+        assertFalse(engine.remove("a", 5L))
+        assertFalse(engine.remove("a", 1L))
+        assertEquals(listOf("a"), snapshot.visibleIds)
+    }
+
+    @Test
+    fun dismissedAndEndedBothTombstoneThroughEitherEntryPoint() {
+        engine.upsert(source("a"))
+        assertTrue(engine.upsert(source("a", revision = 2L, lifecycle = IslandLifecycle.DISMISSED)))
+        assertFalse(engine.upsert(source("a", revision = 3L)))
+
+        engine.upsert(source("b"))
+        assertTrue(engine.transition("b", 2L, IslandLifecycle.ENDED))
+        assertFalse(engine.upsert(source("b", revision = 3L)))
+        assertTrue(snapshot.sourcesById.isEmpty())
+    }
+
+    @Test
+    fun endArrivingBeforeStartStillBlocksTheStart() {
+        assertTrue(engine.remove("early", 7L))
+        assertFalse(engine.upsert(source("early", revision = 8L)))
+        assertTrue(snapshot.sourcesById.isEmpty())
+
+        assertTrue(engine.upsert(source("early2", revision = 1L, lifecycle = IslandLifecycle.ENDED)))
+        assertFalse(engine.upsert(source("early2", revision = 2L)))
+    }
+
+    @Test
+    fun discardAllowsTheIdToBeUsedAgain() {
+        engine.upsert(source("a", revision = 9L))
+        assertTrue(engine.discard("a"))
+        assertFalse("a" in snapshot.sourcesById)
+        assertTrue("revisions start over after a discard", engine.upsert(source("a", revision = 1L)))
+        assertEquals(listOf("a"), snapshot.visibleIds)
+
+        engine.remove("a", 2L)
+        assertFalse(engine.upsert(source("a", revision = 3L)))
+        assertTrue("discard also lifts a tombstone", engine.discard("a"))
+        assertTrue(engine.upsert(source("a", revision = 1L)))
+
+        assertFalse("nothing to discard", engine.discard("never"))
+    }
+
+    @Test
+    fun discardForgetsHiddenStateAndAlerts() {
+        engine.upsert(source("a"))
+        engine.upsert(source("b"))
+        engine.setHidden("a", true)
+        engine.postAlert(alert("ping", sourceId = "a"))
+
+        assertTrue(engine.discard("a"))
+        assertTrue(engine.hiddenSourceIds.isEmpty())
+        assertNull("an alert must not outlive the activity it opens", snapshot.alert)
+
+        engine.upsert(source("a"))
+        assertTrue("the reused ID is not still hidden", "a" in snapshot.visibleIds)
+        assertConsistent()
+    }
+
+    @Test
+    fun tombstonesAreBoundedSoMemoryCannotGrowForever() {
+        engine.remove("first", 1L)
+        repeat(600) { engine.remove("filler-$it", 1L) }
+        assertTrue("the oldest tombstone has been forgotten", engine.upsert(source("first")))
+        assertFalse("recent tombstones still hold", engine.upsert(source("filler-599")))
+    }
+
+    // endregion
+
+    // region Ordering and selection
+
+    @Test
+    fun higherPriorityTakesTheMainSlot() {
+        engine.upsert(source("system", IslandSourceKind.SYSTEM))
+        engine.upsert(source("media", IslandSourceKind.MEDIA))
+        engine.upsert(source("call", IslandSourceKind.CALL))
+        assertEquals(listOf("call", "media", "system"), snapshot.visibleIds)
+        assertEquals("call", snapshot.selectedId)
+        assertEquals(IslandSelectionOrigin.AUTOMATIC, snapshot.selectionOrigin)
+        assertSame(snapshot.sourcesById["call"], snapshot.selected)
+        assertEquals(listOf("media", "system"), snapshot.bubbleIds)
+    }
+
+    @Test
+    fun explicitPriorityOverridesTheKindDefault() {
+        engine.upsert(source("timer", IslandSourceKind.TIMER))
+        engine.upsert(source("paused", IslandSourceKind.MEDIA, priority = IslandPriority.MEDIA_PAUSED))
+        engine.upsert(source("done", IslandSourceKind.TIMER, priority = IslandPriority.TIMER_FINISHED))
+        assertEquals(listOf("done", "timer", "paused"), snapshot.visibleIds)
+    }
+
+    @Test
+    fun mostRecentlyStartedComesFirstWithinATierThenId() {
+        engine.upsert(source("old", startedAt = 100L))
+        engine.upsert(source("new", startedAt = 300L))
+        engine.upsert(source("mid", startedAt = 200L))
+        assertEquals(listOf("new", "mid", "old"), snapshot.visibleIds)
+
+        engine.reset()
+        engine.upsert(source("b", startedAt = 5L))
+        engine.upsert(source("a", startedAt = 5L))
+        engine.upsert(source("c", startedAt = 5L))
+        assertEquals("ties are broken by ID so order never flickers", listOf("a", "b", "c"), snapshot.visibleIds)
+    }
+
+    @Test
+    fun aPriorityChangeReorders() {
+        engine.upsert(source("timer", IslandSourceKind.TIMER))
+        engine.upsert(source("media", IslandSourceKind.MEDIA))
+        assertEquals("timer", snapshot.selectedId)
+        engine.upsert(source("timer", IslandSourceKind.TIMER, revision = 2L, priority = IslandPriority.SYSTEM))
+        assertEquals(listOf("media", "timer"), snapshot.visibleIds)
+    }
+
+    @Test
+    fun userSelectionSurvivesAHigherPriorityArrival() {
+        engine.upsert(source("media", IslandSourceKind.MEDIA))
+        engine.upsert(source("timer", IslandSourceKind.TIMER))
+        assertEquals("timer", snapshot.selectedId)
+
+        assertTrue(engine.select("media"))
+        assertEquals(IslandSelectionOrigin.USER, snapshot.selectionOrigin)
+        assertEquals(listOf("media", "timer"), snapshot.visibleIds)
+
+        engine.upsert(source("call", IslandSourceKind.CALL))
+        assertEquals("media", snapshot.selectedId)
+        assertEquals(IslandSelectionOrigin.USER, snapshot.selectionOrigin)
+        assertEquals("the rest follow in priority order", listOf("media", "call", "timer"), snapshot.visibleIds)
+        assertConsistent()
+    }
+
+    @Test
+    fun userSelectionSurvivesItsOwnUpdatesAndGoingStale() {
+        engine.upsert(source("media", IslandSourceKind.MEDIA))
+        engine.upsert(source("timer", IslandSourceKind.TIMER))
+        engine.select("media")
+        engine.upsert(source("media", IslandSourceKind.MEDIA, revision = 2L, title = "next track"))
+        engine.transition("media", 3L, IslandLifecycle.STALE)
+        assertEquals("media", snapshot.selectedId)
+        assertEquals(IslandSelectionOrigin.USER, snapshot.selectionOrigin)
+    }
+
+    @Test
+    fun selectionFallsBackToAutomaticWhenTheChosenSourceEnds() {
+        engine.upsert(source("media", IslandSourceKind.MEDIA))
+        engine.upsert(source("timer", IslandSourceKind.TIMER))
+        engine.upsert(source("call", IslandSourceKind.CALL))
+        engine.select("media")
+
+        engine.remove("media", 2L)
+        assertEquals("call", snapshot.selectedId)
+        assertEquals(IslandSelectionOrigin.AUTOMATIC, snapshot.selectionOrigin)
+        assertEquals(listOf("call", "timer"), snapshot.visibleIds)
+
+        // Automatic again: a later, more important arrival takes over.
+        engine.upsert(source("done", IslandSourceKind.TIMER, priority = 200))
+        assertEquals("done", snapshot.selectedId)
+    }
+
+    @Test
+    fun selectionFallsBackWhenTheChosenSourceBecomesUnavailableOrHidden() {
+        engine.upsert(source("media", IslandSourceKind.MEDIA))
+        engine.upsert(source("timer", IslandSourceKind.TIMER))
+        engine.select("media")
+        engine.transition("media", 2L, IslandLifecycle.UNAVAILABLE)
+        assertEquals("timer", snapshot.selectedId)
+        assertEquals(IslandSelectionOrigin.AUTOMATIC, snapshot.selectionOrigin)
+
+        engine.upsert(source("nav", IslandSourceKind.OTHER))
+        engine.select("nav")
+        engine.setHidden("nav", true)
+        assertEquals("timer", snapshot.selectedId)
+        assertEquals(IslandSelectionOrigin.AUTOMATIC, snapshot.selectionOrigin)
+    }
+
+    @Test
+    fun selectRejectsUnknownAndIneligibleSources() {
+        engine.upsert(source("a"))
+        engine.upsert(source("pending", lifecycle = IslandLifecycle.PENDING))
+        engine.upsert(source("hidden"))
+        engine.setHidden("hidden", true)
+        val version = snapshot.version
+
+        assertFalse(engine.select("nope"))
+        assertFalse(engine.select("pending"))
+        assertFalse(engine.select("hidden"))
+        assertEquals(version, snapshot.version)
+        assertEquals("a", snapshot.selectedId)
+    }
+
+    @Test
+    fun selectNullRestoresAutomaticSelection() {
+        engine.upsert(source("media", IslandSourceKind.MEDIA))
+        engine.upsert(source("timer", IslandSourceKind.TIMER))
+        assertFalse("already automatic", engine.select(null))
+
+        engine.select("media")
+        assertFalse("already chosen", engine.select("media"))
+        assertTrue(engine.select(null))
+        assertEquals("timer", snapshot.selectedId)
+        assertEquals(IslandSelectionOrigin.AUTOMATIC, snapshot.selectionOrigin)
+    }
+
+    @Test
+    fun selectingTheAutomaticChoicePinsIt() {
+        engine.upsert(source("media", IslandSourceKind.MEDIA))
+        assertTrue(engine.select("media"))
+        engine.upsert(source("call", IslandSourceKind.CALL))
+        assertEquals("media", snapshot.selectedId)
+    }
+
+    @Test
+    fun aQueuedSourceCanBeSelectedAndTakesTheFirstSlot() {
+        for (i in 1..5) engine.upsert(source("s$i", startedAt = i.toLong()))
+        assertEquals(listOf("s5", "s4", "s3"), snapshot.visibleIds)
+        assertTrue(engine.select("s1"))
+        assertEquals(listOf("s1", "s5", "s4"), snapshot.visibleIds)
+        assertEquals(2, snapshot.queuedCount)
+        assertConsistent()
+    }
+
+    @Test
+    fun cycleWrapsInBothDirections() {
+        engine.upsert(source("a", startedAt = 3L))
+        engine.upsert(source("b", startedAt = 2L))
+        engine.upsert(source("c", startedAt = 1L))
+        assertEquals("a", snapshot.selectedId)
+
+        assertTrue(engine.cycle(1))
+        assertEquals("b", snapshot.selectedId)
+        assertEquals(IslandSelectionOrigin.USER, snapshot.selectionOrigin)
+        assertTrue(engine.cycle(1))
+        assertEquals("c", snapshot.selectedId)
+        assertTrue(engine.cycle(1))
+        assertEquals("forward off the end wraps to the start", "a", snapshot.selectedId)
+        assertTrue(engine.cycle(-1))
+        assertEquals("backward off the start wraps to the end", "c", snapshot.selectedId)
+        assertConsistent()
+    }
+
+    @Test
+    fun cycleReachesQueuedSourcesAndNeedsAtLeastTwo() {
+        assertFalse(engine.cycle(1))
+        engine.upsert(source("only"))
+        assertFalse(engine.cycle(1))
+        assertFalse(engine.cycle(-1))
+
+        engine.reset()
+        for (i in 1..5) engine.upsert(source("s$i", startedAt = i.toLong()))
+        val seen = ArrayList<String?>()
+        repeat(5) {
+            seen += snapshot.selectedId
+            engine.cycle(1)
+        }
+        assertEquals(listOf("s5", "s4", "s3", "s2", "s1"), seen)
+        assertEquals("s5", snapshot.selectedId)
+    }
+
+    // endregion
+
+    // region Slots
+
+    @Test
+    fun atMostThreeAreVisibleAndTheRestAreQueued() {
+        for (i in 1..7) {
+            engine.upsert(source("s$i", startedAt = i.toLong()))
+            assertEquals(minOf(i, 3), snapshot.visibleIds.size)
+            assertEquals(maxOf(0, i - 3), snapshot.queuedCount)
+            assertEquals(i, snapshot.eligibleCount)
+            assertConsistent()
+        }
+        assertEquals(listOf("s7", "s6", "s5"), snapshot.visibleIds)
+        assertEquals(7, snapshot.sourcesById.size)
+
+        engine.remove("s6", 2L)
+        assertEquals("a queued activity moves up", listOf("s7", "s5", "s4"), snapshot.visibleIds)
+        assertEquals(3, snapshot.queuedCount)
+    }
+
+    @Test
+    fun countWalkUpAndDownLeavesNoStaleSlot() {
+        val expected = listOf(
+            IslandPresentation.IDLE,
+            IslandPresentation.COMPACT,
+            IslandPresentation.MULTIPLE,
+            IslandPresentation.MULTIPLE,
+        )
+        assertEquals(expected[0], snapshot.presentation)
+        for (i in 1..3) {
+            engine.upsert(source("s$i", startedAt = i.toLong()))
+            assertEquals(i, snapshot.visibleIds.size)
+            assertEquals(expected[i], snapshot.presentation)
+            assertConsistent()
+        }
+        for (i in 3 downTo 1) {
+            assertTrue(engine.remove("s$i", 2L))
+            assertEquals(i - 1, snapshot.visibleIds.size)
+            assertEquals(expected[i - 1], snapshot.presentation)
+            assertFalse("s$i" in snapshot.visibleIds)
+            assertFalse("s$i" in snapshot.sourcesById)
+            assertEquals(0, snapshot.queuedCount)
+            assertConsistent()
+        }
+        assertNull(snapshot.selectedId)
+        assertNull(snapshot.selected)
+        assertNull(snapshot.expandedSourceId)
+        assertTrue(snapshot.bubbleIds.isEmpty())
+        assertEquals(IslandSelectionOrigin.AUTOMATIC, snapshot.selectionOrigin)
+    }
+
+    @Test
+    fun snapshotsAreImmutableCopies() {
+        engine.upsert(source("a"))
+        val before = snapshot
+        engine.upsert(source("b"))
+        assertEquals("an old snapshot never changes", setOf("a"), before.sourcesById.keys)
+        assertEquals(listOf("a"), before.visibleIds)
+
+        @Suppress("UNCHECKED_CAST")
+        val map = snapshot.sourcesById as MutableMap<String, IslandSource>
+        assertThrows(UnsupportedOperationException::class.java) { map.remove("a") }
+        @Suppress("UNCHECKED_CAST")
+        val list = snapshot.visibleIds as MutableList<String>
+        assertThrows(UnsupportedOperationException::class.java) { list.add("x") }
+    }
+
+    // endregion
+
+    // region Expansion
+
+    @Test
+    fun onlyTheSelectedVisibleSourceExpands() {
+        engine.upsert(source("media", IslandSourceKind.MEDIA))
+        engine.upsert(source("timer", IslandSourceKind.TIMER))
+
+        assertFalse("a bubble cannot expand", engine.setExpanded("media", true))
+        assertFalse("nor can an unknown ID", engine.setExpanded("nope", true))
+        assertEquals(IslandPresentation.MULTIPLE, snapshot.presentation)
+
+        assertTrue(engine.setExpanded("timer", true))
+        assertEquals(IslandPresentation.EXPANDED, snapshot.presentation)
+        assertEquals("timer", snapshot.expandedSourceId)
+        assertFalse("already expanded", engine.setExpanded("timer", true))
+
+        assertTrue(engine.setExpanded("timer", false))
+        assertEquals(IslandPresentation.MULTIPLE, snapshot.presentation)
+        assertNull(snapshot.expandedSourceId)
+        assertFalse("already collapsed", engine.setExpanded("timer", false))
+        assertThrows(IllegalArgumentException::class.java) { engine.setExpanded("", true) }
+    }
+
+    @Test
+    fun collapseClosesTheCardOnce() {
+        engine.upsert(source("a"))
+        assertFalse(engine.collapse())
+        engine.setExpanded("a", true)
+        assertTrue(engine.collapse())
+        assertEquals(IslandPresentation.COMPACT, snapshot.presentation)
+        assertFalse(engine.collapse())
+    }
+
+    @Test
+    fun expansionSurvivesUpdatesToTheExpandedSource() {
+        engine.upsert(source("a"))
+        engine.setExpanded("a", true)
+        engine.upsert(source("a", revision = 2L, title = "updated"))
+        engine.upsert(source("lower", IslandSourceKind.SYSTEM))
+        assertEquals("a", snapshot.expandedSourceId)
+        assertEquals(IslandPresentation.EXPANDED, snapshot.presentation)
+        assertConsistent()
+    }
+
+    @Test
+    fun expansionIsClearedWhenTheSelectionChanges() {
+        engine.upsert(source("a", startedAt = 2L))
+        engine.upsert(source("b", startedAt = 1L))
+        engine.setExpanded("a", true)
+
+        assertTrue(engine.select("b"))
+        assertNull(snapshot.expandedSourceId)
+        assertEquals(IslandPresentation.MULTIPLE, snapshot.presentation)
+
+        engine.setExpanded("b", true)
+        assertTrue(engine.cycle(1))
+        assertNull("cycling shows the next activity compact", snapshot.expandedSourceId)
+
+        // An automatic takeover by something more important also closes the card.
+        engine.select(null)
+        engine.setExpanded("a", true)
+        engine.upsert(source("call", IslandSourceKind.CALL))
+        assertEquals("call", snapshot.selectedId)
+        assertNull(snapshot.expandedSourceId)
+        assertConsistent()
+    }
+
+    @Test
+    fun aPinnedExpandedCardStaysOpenWhenSomethingMoreImportantArrives() {
+        engine.upsert(source("media", IslandSourceKind.MEDIA))
+        engine.select("media")
+        engine.setExpanded("media", true)
+        engine.upsert(source("call", IslandSourceKind.CALL))
+        assertEquals("media", snapshot.expandedSourceId)
+        assertEquals(IslandPresentation.EXPANDED, snapshot.presentation)
+    }
+
+    @Test
+    fun expansionIsClearedWhenTheSourceEndsHidesOrDrops() {
+        engine.upsert(source("a", startedAt = 2L))
+        engine.upsert(source("b", startedAt = 1L))
+
+        engine.setExpanded("a", true)
+        engine.remove("a", 2L)
+        assertNull(snapshot.expandedSourceId)
+        assertEquals("b", snapshot.selectedId)
+        assertEquals("the next activity does not inherit the open card", IslandPresentation.COMPACT, snapshot.presentation)
+
+        engine.setExpanded("b", true)
+        engine.setHidden("b", true)
+        assertNull(snapshot.expandedSourceId)
+        assertEquals(IslandPresentation.IDLE, snapshot.presentation)
+
+        engine.restoreHidden()
+        engine.setExpanded("b", true)
+        engine.transition("b", 2L, IslandLifecycle.UNAVAILABLE)
+        assertNull(snapshot.expandedSourceId)
+        assertEquals(IslandPresentation.IDLE, snapshot.presentation)
+        assertConsistent()
+    }
+
+    // endregion
+
+    // region Hiding
+
+    @Test
+    fun hiddenSourcesLeaveTheIslandButKeepRunning() {
+        engine.upsert(source("a", startedAt = 2L))
+        engine.upsert(source("b", startedAt = 1L))
+
+        assertTrue(engine.setHidden("a", true))
+        assertFalse("already hidden", engine.setHidden("a", true))
+        assertEquals(setOf("a"), engine.hiddenSourceIds)
+        assertEquals(listOf("b"), snapshot.visibleIds)
+        assertEquals(0, snapshot.queuedCount)
+        assertEquals(IslandPresentation.COMPACT, snapshot.presentation)
+        assertEquals("the record is kept", IslandLifecycle.ACTIVE, snapshot.sourcesById.getValue("a").lifecycle)
+
+        assertTrue("updates are still accepted", engine.upsert(source("a", revision = 2L, startedAt = 2L)))
+        assertEquals("and do not bring it back", listOf("b"), snapshot.visibleIds)
+        assertFalse(engine.setHidden("nope", true))
+        assertConsistent()
+    }
+
+    @Test
+    fun restoreHiddenBringsEverythingBack() {
+        engine.upsert(source("a", startedAt = 2L))
+        engine.upsert(source("b", startedAt = 1L))
+        assertFalse("nothing hidden", engine.restoreHidden())
+        engine.setHidden("a", true)
+        engine.setHidden("b", true)
+        assertEquals(IslandPresentation.IDLE, snapshot.presentation)
+
+        assertTrue(engine.restoreHidden())
+        assertTrue(engine.hiddenSourceIds.isEmpty())
+        assertEquals(listOf("a", "b"), snapshot.visibleIds)
+        assertFalse(engine.restoreHidden())
+    }
+
+    @Test
+    fun aSingleSourceCanBeUnhidden() {
+        engine.upsert(source("a"))
+        engine.setHidden("a", true)
+        assertTrue(engine.setHidden("a", false))
+        assertFalse(engine.setHidden("a", false))
+        assertEquals(listOf("a"), snapshot.visibleIds)
+    }
+
+    @Test
+    fun endingAHiddenSourceForgetsThatItWasHidden() {
+        engine.upsert(source("a"))
+        engine.setHidden("a", true)
+        engine.remove("a", 2L)
+        assertTrue(engine.hiddenSourceIds.isEmpty())
+    }
+
+    @Test
+    fun theHiddenSetIsACopy() {
+        engine.upsert(source("a"))
+        val before = engine.hiddenSourceIds
+        engine.setHidden("a", true)
+        assertTrue(before.isEmpty())
+    }
+
+    // endregion
+
+    // region Alerts
+
+    @Test
+    fun anAlertOverridesThePresentationAndReturnsToItWhenDismissed() {
+        engine.postAlert(alert("idle"))
+        assertEquals(IslandPresentation.ALERT, snapshot.presentation)
+        assertTrue(engine.dismissAlert("idle"))
+        assertEquals(IslandPresentation.IDLE, snapshot.presentation)
+
+        engine.upsert(source("a", startedAt = 2L))
+        engine.postAlert(alert("one"))
+        assertEquals(IslandPresentation.ALERT, snapshot.presentation)
+        assertEquals("the activity keeps its slot underneath", listOf("a"), snapshot.visibleIds)
+        engine.dismissAlert("one")
+        assertEquals(IslandPresentation.COMPACT, snapshot.presentation)
+
+        engine.upsert(source("b", startedAt = 1L))
+        engine.postAlert(alert("two"))
+        engine.dismissAlert("two")
+        assertEquals(IslandPresentation.MULTIPLE, snapshot.presentation)
+        assertNull(snapshot.alert)
+        assertFalse("already gone", engine.dismissAlert("two"))
+        assertConsistent()
+    }
+
+    @Test
+    fun anAlertClosesAnOpenCardAndReturnsToCompact() {
+        engine.upsert(source("a"))
+        engine.setExpanded("a", true)
+        engine.postAlert(alert("ping"))
+        assertEquals(IslandPresentation.ALERT, snapshot.presentation)
+        assertNull(snapshot.expandedSourceId)
+        engine.dismissAlert("ping")
+        assertEquals(IslandPresentation.COMPACT, snapshot.presentation)
+    }
+
+    @Test
+    fun openingACardClearsPendingAlerts() {
+        engine.upsert(source("a"))
+        engine.postAlert(alert("one"))
+        engine.postAlert(alert("two"))
+        assertTrue(engine.setExpanded("a", true))
+        assertNull(snapshot.alert)
+        assertEquals(IslandPresentation.EXPANDED, snapshot.presentation)
+        engine.collapse()
+        assertEquals("no queued alert pops up afterwards", IslandPresentation.COMPACT, snapshot.presentation)
+    }
+
+    @Test
+    fun alertsQueueInOrder() {
+        engine.postAlert(alert("one"))
+        engine.postAlert(alert("two"))
+        engine.postAlert(alert("three"))
+        assertEquals("one", snapshot.alert?.id)
+        engine.dismissAlert("one")
+        assertEquals("two", snapshot.alert?.id)
+        assertEquals(IslandPresentation.ALERT, snapshot.presentation)
+        engine.dismissAlert("two")
+        assertEquals("three", snapshot.alert?.id)
+        engine.dismissAlert("three")
+        assertNull(snapshot.alert)
+    }
+
+    @Test
+    fun aQueuedAlertCanBeDismissedBeforeItShows() {
+        engine.postAlert(alert("one"))
+        engine.postAlert(alert("two"))
+        engine.postAlert(alert("three"))
+        assertTrue(engine.dismissAlert("two"))
+        assertEquals("one", snapshot.alert?.id)
+        engine.dismissAlert("one")
+        assertEquals("three", snapshot.alert?.id)
+    }
+
+    @Test
+    fun sameIdReplacesInPlace() {
+        engine.postAlert(alert("volume", title = "30%"))
+        engine.postAlert(alert("charging"))
+        engine.postAlert(alert("volume", title = "40%"))
+        assertEquals("the showing alert is updated, not requeued", "40%", snapshot.alert?.content?.title)
+
+        engine.postAlert(alert("charging", title = "Fast charging"))
+        engine.dismissAlert("volume")
+        assertEquals("Fast charging", snapshot.alert?.content?.title)
+        engine.dismissAlert("charging")
+        assertNull("no duplicate was queued", snapshot.alert)
+    }
+
+    @Test
+    fun theQueueIsBoundedAndDropsTheOldestWaitingAlert() {
+        repeat(40) { engine.postAlert(alert("a$it")) }
+        val shown = ArrayList<String>()
+        while (true) {
+            val current = snapshot.alert ?: break
+            shown += current.id
+            engine.dismissAlert(current.id)
+        }
+        assertEquals("the showing alert is never yanked away", "a0", shown.first())
+        assertEquals("then the four most recent", listOf("a0", "a36", "a37", "a38", "a39"), shown)
+    }
+
+    @Test
+    fun dismissAlertsForRemovesOnlyThatSourcesAlerts() {
+        engine.upsert(source("chat"))
+        engine.postAlert(alert("m1", sourceId = "chat"))
+        engine.postAlert(alert("battery"))
+        engine.postAlert(alert("m2", sourceId = "chat"))
+
+        assertTrue(engine.dismissAlertsFor("chat"))
+        assertEquals("battery", snapshot.alert?.id)
+        engine.dismissAlert("battery")
+        assertNull(snapshot.alert)
+        assertFalse(engine.dismissAlertsFor("chat"))
+        assertEquals("the activity itself is untouched", listOf("chat"), snapshot.visibleIds)
+    }
+
+    @Test
+    fun endingASourceDropsItsAlerts() {
+        engine.upsert(source("chat"))
+        engine.upsert(source("other"))
+        engine.postAlert(alert("m1", sourceId = "chat"))
+        engine.postAlert(alert("o1", sourceId = "other"))
+        engine.postAlert(alert("m2", sourceId = "chat"))
+
+        engine.remove("chat", 2L)
+        assertEquals("o1", snapshot.alert?.id)
+        engine.upsert(source("other", revision = 2L, lifecycle = IslandLifecycle.DISMISSED))
+        assertNull(snapshot.alert)
+        assertEquals(IslandPresentation.IDLE, snapshot.presentation)
+    }
+
+    @Test
+    fun clearAlertsEmptiesTheQueue() {
+        assertFalse(engine.clearAlerts())
+        engine.postAlert(alert("one"))
+        engine.postAlert(alert("two"))
+        assertTrue(engine.clearAlerts())
+        assertNull(snapshot.alert)
+        assertEquals(IslandPresentation.IDLE, snapshot.presentation)
+    }
+
+    @Test
+    fun invalidAlertsAreRefused() {
+        assertThrows(IllegalArgumentException::class.java) { engine.postAlert(alert(" ")) }
+        assertThrows(IllegalArgumentException::class.java) {
+            engine.postAlert(IslandAlert("zero", content(), durationMillis = 0L))
+        }
+        assertNull(snapshot.alert)
+    }
+
+    // endregion
+
+    // region Unavailable
+
+    @Test
+    fun unavailableScrubsContentThroughBothEntryPoints() {
+        engine.upsert(source("a", title = "Secret title"))
+        assertTrue(engine.transition("a", 2L, IslandLifecycle.UNAVAILABLE))
+        assertScrubbed(snapshot.sourcesById.getValue("a"))
+        assertTrue(snapshot.visibleIds.isEmpty())
+        assertEquals(IslandPresentation.IDLE, snapshot.presentation)
+
+        engine.upsert(source("b", lifecycle = IslandLifecycle.UNAVAILABLE, title = "Also secret"))
+        assertScrubbed(snapshot.sourcesById.getValue("b"))
+        assertConsistent()
+    }
+
+    private fun assertScrubbed(record: IslandSource) {
+        assertEquals(IslandLifecycle.UNAVAILABLE, record.lifecycle)
+        assertEquals("", record.content.title)
+        assertNull(record.content.subtitle)
+        assertNull(record.content.artwork)
+        assertNull(record.content.progress)
+        assertTrue(record.content.actions.isEmpty())
+        assertEquals(IslandAccessory.None, record.content.accessory)
+    }
+
+    @Test
+    fun unavailableComesBackOnlyWithFreshContent() {
+        engine.upsert(source("a", title = "old"))
+        engine.transition("a", 2L, IslandLifecycle.UNAVAILABLE)
+
+        assertFalse("a bare lifecycle change would show an empty activity", engine.transition("a", 3L, IslandLifecycle.ACTIVE))
+        assertTrue(snapshot.visibleIds.isEmpty())
+
+        assertTrue(engine.upsert(source("a", revision = 3L, title = "fresh")))
+        assertEquals(listOf("a"), snapshot.visibleIds)
+        assertEquals("fresh", snapshot.selected?.title)
+    }
+
+    @Test
+    fun anUnavailableSourceCanStillEnd() {
+        engine.upsert(source("a"))
+        engine.transition("a", 2L, IslandLifecycle.UNAVAILABLE)
+        assertTrue(engine.remove("a", 3L))
+        assertFalse("a" in snapshot.sourcesById)
+    }
+
+    // endregion
+
+    // region Publishing
+
+    @Test
+    fun listenersFireOncePerPublishWithThePublishedSnapshot() {
+        val received = ArrayList<IslandSnapshot>()
+        removers += engine.addListener { received += it }
+
+        engine.upsert(source("a"))
+        assertEquals(1, received.size)
+        assertSame(snapshot, received.last())
+
+        assertFalse(engine.upsert(source("a")))
+        assertFalse(engine.select("nope"))
+        assertFalse(engine.collapse())
+        assertFalse(engine.setHidden("nope", true))
+        assertFalse(engine.dismissAlert("nope"))
+        assertFalse(engine.cycle(1))
+        assertEquals("rejected calls publish nothing", 1, received.size)
+
+        engine.setExpanded("a", true)
+        engine.postAlert(alert("x"))
+        engine.dismissAlert("x")
+        engine.setHidden("a", true)
+        engine.restoreHidden()
+        engine.remove("a", 2L)
+        assertEquals(7, received.size)
+        assertEquals(
+            "versions increase by exactly one",
+            (received.first().version until received.first().version + 7L).toList(),
+            received.map { it.version },
+        )
+    }
+
+    @Test
+    fun everyListenerIsCalledAndARemovedOneIsNot() {
+        var first = 0
+        var second = 0
+        val removeFirst = engine.addListener { first++ }
+        removers += engine.addListener { second++ }
+
+        engine.upsert(source("a"))
+        removeFirst()
+        engine.upsert(source("b"))
+        assertEquals(1, first)
+        assertEquals(2, second)
+        removeFirst()
+    }
+
+    @Test
+    fun aListenerMayRemoveItselfWhileBeingCalled() {
+        var calls = 0
+        var remove: () -> Unit = {}
+        remove = engine.addListener {
+            calls++
+            remove()
+        }
+        engine.upsert(source("a"))
+        engine.upsert(source("b"))
+        assertEquals(1, calls)
+    }
+
+    @Test
+    fun resetDropsEverythingButKeepsVersionsMonotonic() {
+        engine.upsert(source("a"))
+        engine.upsert(source("b"))
+        engine.select("b")
+        engine.setHidden("a", true)
+        engine.postAlert(alert("x"))
+        engine.remove("b", 2L)
+        val version = snapshot.version
+
+        engine.reset()
+        assertTrue(snapshot.version > version)
+        assertTrue(snapshot.sourcesById.isEmpty())
+        assertTrue(engine.hiddenSourceIds.isEmpty())
+        assertNull(snapshot.alert)
+        assertEquals(IslandPresentation.IDLE, snapshot.presentation)
+        assertTrue("tombstones are gone too", engine.upsert(source("b")))
+        assertNotNull(snapshot.selected)
+    }
+
+    @Test
+    fun everyMutatingCallChecksItsThread() {
+        var guarded = 0
+        engine.threadGuard = { guarded++ }
+        engine.upsert(source("a"))
+        engine.select("a")
+        engine.setExpanded("a", true)
+        engine.collapse()
+        engine.setHidden("a", true)
+        engine.restoreHidden()
+        engine.postAlert(alert("x"))
+        engine.dismissAlert("x")
+        engine.dismissAlertsFor("a")
+        engine.clearAlerts()
+        engine.cycle(1)
+        engine.transition("a", 2L, IslandLifecycle.STALE)
+        engine.remove("a", 3L)
+        engine.discard("a")
+        engine.reset()
+        assertEquals("every mutating call checks its thread", 15, guarded)
+    }
+
+    // endregion
+
+    // region Random walk
+
+    @Test
+    fun randomOperationsNeverPublishAnInconsistentSnapshot() {
+        val random = java.util.Random(42L)
+        val ids = List(8) { "s$it" }
+        val kinds = IslandSourceKind.values()
+        var revision = 1L
+        removers += engine.addListener { assertConsistent() }
+
+        repeat(6_000) {
+            val id = ids[random.nextInt(ids.size)]
+            revision++
+            when (random.nextInt(14)) {
+                0, 1, 2 -> engine.upsert(
+                    source(id, kinds[random.nextInt(kinds.size)], revision = revision, startedAt = random.nextInt(50).toLong()),
+                )
+                3 -> engine.transition(id, revision, IslandLifecycle.values()[random.nextInt(6)])
+                4 -> engine.remove(id, revision)
+                5 -> engine.discard(id)
+                6 -> engine.select(if (random.nextInt(4) == 0) null else id)
+                7 -> engine.cycle(if (random.nextBoolean()) 1 else -1)
+                8 -> engine.setExpanded(id, random.nextBoolean())
+                9 -> engine.collapse()
+                10 -> engine.setHidden(id, random.nextBoolean())
+                11 -> if (random.nextInt(5) == 0) engine.restoreHidden()
+                12 -> engine.postAlert(alert("alert${random.nextInt(8)}", sourceId = id.takeIf { random.nextBoolean() }))
+                else -> engine.dismissAlert("alert${random.nextInt(8)}")
+            }
+            assertConsistent()
+            val known = snapshot.sourcesById.keys
+            assertTrue("hidden IDs must be known", known.containsAll(engine.hiddenSourceIds))
+        }
+    }
+
+    // endregion
+}
