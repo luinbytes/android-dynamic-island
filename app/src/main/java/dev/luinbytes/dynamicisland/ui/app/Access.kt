@@ -209,17 +209,31 @@ class AccessActions(
      * and from Android 13 that needs a permission nothing else may have asked for yet.
      */
     fun setKeepRunning(enabled: Boolean) {
-        IslandSettingsStore.update { it.copy(persistentService = enabled) }
-        if (!enabled || AppAccess.state.notifications) return
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
-        val needsRuntimeGrant =
+        val needsRuntimeGrant = enabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-        if (needsRuntimeGrant) requestNotificationPermission()
+        // Ask first and switch on when the prompt is answered, so the service posts its
+        // notification with the permission already settled. A second try never waits again.
+        if (needsRuntimeGrant && !keepRunningWaits) {
+            keepRunningWaits = true
+            requestNotificationPermission()
+            return
+        }
+        keepRunningWaits = false
+        IslandSettingsStore.update { it.copy(persistentService = enabled) }
     }
+
+    /** "Keep running in the background" was switched on and is waiting for the notification prompt. */
+    private var keepRunningWaits = false
 
     /** The runtime prompt answered. When Android no longer shows it, the app's own settings are the way in. */
     fun onNotificationPermissionResult(granted: Boolean) {
         AppAccess.refresh(context)
+        if (keepRunningWaits) {
+            // The service keeps Island alive either way; without the permission Android only hides its notification.
+            keepRunningWaits = false
+            IslandSettingsStore.update { it.copy(persistentService = true) }
+            return
+        }
         if (granted || Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
         val activity = context.findActivity()
         if (activity?.shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS) == false) {

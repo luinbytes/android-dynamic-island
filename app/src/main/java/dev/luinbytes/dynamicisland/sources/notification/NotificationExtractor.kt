@@ -60,8 +60,8 @@ object NotificationExtractor {
 
     /** The user's lock screen choice for the notification's channel. */
     private fun lockscreenOverride(ranking: NotificationListenerService.Ranking): Int {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) return ranking.lockscreenVisibilityOverride
-        // The same value under its older name, which the current SDK no longer declares.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) return ranking.lockscreenVisibilityOverride
+        // Before Android 12 the same value went by an older name, which the current SDK no longer declares.
         return try {
             NotificationListenerService.Ranking::class.java.getMethod("getVisibilityOverride").invoke(ranking) as? Int
         } catch (_: ReflectiveOperationException) {
