@@ -108,7 +108,9 @@ object IslandStateEngine {
         val known = sourceRecords.remove(id) != null
         val tombstoned = terminalIds.remove(id)
         hiddenIds.remove(id)
-        if (!known && !tombstoned) return false
+        // An alert that opens this activity must not outlive it, or its tap would lead nowhere.
+        val alerted = alertQueue.removeAll { it.sourceId == id }
+        if (!known && !tombstoned && !alerted) return false
         publish()
         return true
     }
