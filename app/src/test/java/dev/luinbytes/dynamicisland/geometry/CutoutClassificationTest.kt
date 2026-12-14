@@ -260,6 +260,29 @@ class CutoutClassificationTest {
     }
 
     @Test
+    fun aPopUpPulledOpenGivesItsTextUpToFourLines() {
+        val sentence = "Running ten minutes late, save me a seat near the window if you can. "
+        fun lines(text: String, opened: Boolean, width: Float = 300f) = IslandCards.plan(
+            content(IslandTemplate.MESSAGE, subtitle = text),
+            IslandPresentation.ALERT,
+            bodyWidthDp = width,
+            opened = opened,
+        ).textLines
+
+        assertEquals("a glance is one line", 1, lines(sentence.repeat(6), opened = false))
+        assertEquals(4, lines(sentence.repeat(6), opened = true))
+        assertEquals("only the lines it needs", 2, lines(sentence, opened = true))
+        assertEquals(1, lines("On my way, see you there soon", opened = true))
+        assertEquals("line breaks count", 3, lines("One\nTwo\nThree", opened = true))
+        assertEquals(4, lines("1\n2\n3\n4\n5\n6", opened = true))
+
+        // The card grows by exactly the lines it gained.
+        val glance = IslandSizing.request(IslandPresentation.ALERT, content(IslandTemplate.MESSAGE, subtitle = sentence.repeat(6)), 0, bodyWidthDp = 300f)
+        val opened = IslandSizing.request(IslandPresentation.ALERT, content(IslandTemplate.MESSAGE, subtitle = sentence.repeat(6)), 0, bodyWidthDp = 300f, opened = true)
+        assertEquals(3 * IslandSizing.TEXT_LINE_SP, opened.bodyHeightDp - glance.bodyHeightDp, 0.01f)
+    }
+
+    @Test
     fun lockedContentIsAlwaysAWing() {
         val private = IslandContent(
             template = IslandTemplate.MESSAGE,

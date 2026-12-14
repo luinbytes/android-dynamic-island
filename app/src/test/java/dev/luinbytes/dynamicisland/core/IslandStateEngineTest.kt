@@ -1141,11 +1141,198 @@ class IslandStateEngineTest {
         engine.dismissAlertsFor("a")
         engine.clearAlerts()
         engine.cycle(1)
+        engine.openAlert("x")
+        engine.setHeld(true)
         engine.transition("a", 2L, IslandLifecycle.STALE)
         engine.remove("a", 3L)
         engine.discard("a")
         engine.reset()
-        assertEquals("every mutating call checks its thread", 15, guarded)
+        assertEquals("every mutating call checks its thread", 17, guarded)
+    }
+
+    // endregion
+
+    // region Under a finger
+
+    @Test
+    fun aNewPopUpWaitsWhileAFingerIsDownAndShowsWhenItLifts() {
+        engine.upsert(source("a"))
+        engine.setHeld(true)
+        val version = snapshot.version
+        engine.postAlert(alert("x"))
+        assertNull("nothing takes over under the finger", snapshot.alert)
+        assertEquals(IslandPresentation.COMPACT, snapshot.presentation)
+        assertEquals("but it is in the queue", listOf("x"), engine.alerts.map { it.id })
+        assertTrue(snapshot.version > version)
+        assertConsistent()
+
+        assertTrue(engine.setHeld(false))
+        assertEquals("x", snapshot.alert?.id)
+        assertEquals(IslandPresentation.ALERT, snapshot.presentation)
+        assertConsistent()
+    }
+
+    @Test
+    fun thePopUpUnderAFingerStaysUntilItEndsAndTheNextOneWaits() {
+        engine.postAlert(alert("x"))
+        engine.postAlert(alert("y"))
+        engine.setHeld(true)
+        assertEquals("x", snapshot.alert?.id)
+
+        engine.postAlert(alert("x", title = "updated"))
+        assertEquals("what is showing may still update", "updated", snapshot.alert?.content?.title)
+
+        engine.dismissAlert("x")
+        assertNull("the one behind it does not slide in under the finger", snapshot.alert)
+        assertConsistent()
+
+        engine.setHeld(false)
+        assertEquals("y", snapshot.alert?.id)
+    }
+
+    @Test
+    fun thePillKeepsItsActivityUnderAFingerEvenWhenAMoreUrgentOneStarts() {
+        engine.upsert(source("music", IslandSourceKind.MEDIA))
+        engine.setHeld(true)
+        engine.upsert(source("call", IslandSourceKind.CALL))
+        assertEquals("music", snapshot.selectedId)
+        assertEquals("the newcomer waits beside it", listOf("music", "call"), snapshot.visibleIds)
+        assertEquals(IslandSelectionOrigin.AUTOMATIC, snapshot.selectionOrigin)
+        assertConsistent()
+
+        engine.setHeld(false)
+        assertEquals("call", snapshot.selectedId)
+        assertConsistent()
+    }
+
+    @Test
+    fun anActivityThatEndsUnderAFingerStillGoes() {
+        engine.upsert(source("music", IslandSourceKind.MEDIA))
+        engine.upsert(source("download", IslandSourceKind.PROGRESS))
+        engine.setHeld(true)
+        engine.remove("music", 2L)
+        assertEquals("download", snapshot.selectedId)
+        assertConsistent()
+    }
+
+    @Test
+    fun holdingAndLettingGoAreReportedOnce() {
+        assertFalse(engine.setHeld(false))
+        assertTrue(engine.setHeld(true))
+        assertFalse(engine.setHeld(true))
+        assertTrue(engine.setHeld(false))
+    }
+
+    // endregion
+
+    // region Pulling open
+
+    private val more = content("Full text").copy(actions = listOf(IslandAction("reply", "Reply")))
+
+    @Test
+    fun aPopUpWithMoreToShowOpensInPlace() {
+        engine.postAlert(alert("x").copy(detail = more))
+        assertFalse(snapshot.alertOpened)
+        assertSame(snapshot.alert?.content, snapshot.alertContent)
+
+        assertTrue(engine.openAlert("x"))
+        assertTrue(snapshot.alertOpened)
+        assertEquals("x", snapshot.alert?.id)
+        assertSame(more, snapshot.alertContent)
+        assertEquals(IslandPresentation.ALERT, snapshot.presentation)
+        assertFalse("it is already open", engine.openAlert("x"))
+    }
+
+    @Test
+    fun onlyTheShowingPopUpWithMoreToShowCanBeOpened() {
+        engine.postAlert(alert("plain"))
+        engine.postAlert(alert("waiting").copy(detail = more))
+        assertFalse("nothing more to show", engine.openAlert("plain"))
+        assertFalse("not showing yet", engine.openAlert("waiting"))
+        assertFalse(engine.openAlert("unknown"))
+        assertFalse(snapshot.alertOpened)
+    }
+
+    @Test
+    fun theNextPopUpStartsClosed() {
+        engine.postAlert(alert("x").copy(detail = more))
+        engine.postAlert(alert("y").copy(detail = more))
+        engine.openAlert("x")
+        engine.dismissAlert("x")
+        assertEquals("y", snapshot.alert?.id)
+        assertFalse(snapshot.alertOpened)
+    }
+
+    @Test
+    fun anOpenPopUpThatLosesItsDetailCloses() {
+        engine.postAlert(alert("x").copy(detail = more))
+        engine.openAlert("x")
+        engine.postAlert(alert("x"))
+        assertFalse(snapshot.alertOpened)
+        assertSame(snapshot.alert?.content, snapshot.alertContent)
+    }
+
+    @Test
+    fun aPullOnAPillLeadsToItsCard() {
+        engine.upsert(source("a"))
+        engine.upsert(source("b"))
+        val goal = snapshot.pulledOpen(locked = false)!!
+        engine.setExpanded(snapshot.selectedId!!, true)
+        assertEquals(snapshot.copy(version = goal.version), goal)
+        assertNull("an open card has nothing more to open", snapshot.pulledOpen(locked = false))
+    }
+
+    @Test
+    fun aPullOnAPopUpLeadsToTheCardOfTheActivityBehindIt() {
+        engine.upsert(source("call", IslandSourceKind.CALL))
+        engine.upsert(source("timer", IslandSourceKind.TIMER))
+        engine.setHidden("timer", true)
+        engine.postAlert(alert("done", sourceId = "timer"))
+        engine.postAlert(alert("other"))
+        val goal = snapshot.pulledOpen(locked = false)!!
+
+        // What IslandInteractor does with that pull.
+        engine.setHidden("timer", false)
+        engine.select("timer")
+        engine.setExpanded("timer", true)
+        engine.clearAlerts()
+        assertEquals(snapshot.copy(version = goal.version), goal)
+        assertEquals(IslandPresentation.EXPANDED, goal.presentation)
+        assertEquals("timer", goal.expandedSourceId)
+    }
+
+    @Test
+    fun aPullOnAPopUpWithoutAnActivityOpensItsDetailUnlessThatIsPrivateAndLocked() {
+        engine.postAlert(alert("x", sourceId = "notification:gone").copy(detail = more))
+        val goal = snapshot.pulledOpen(locked = false)!!
+        assertNull("the text is private", snapshot.copy(alert = snapshot.alert!!.let { it.copy(content = it.content.copy(sensitive = true)) }).pulledOpen(locked = true))
+        engine.openAlert("x")
+        assertEquals(snapshot.copy(version = goal.version), goal)
+        assertNull("it is open already", snapshot.pulledOpen(locked = false))
+    }
+
+    @Test
+    fun aPullOnAPlainPopUpOrOnNothingLeadsNowhere() {
+        assertNull(snapshot.pulledOpen(locked = false))
+        engine.postAlert(alert("x"))
+        assertNull(snapshot.pulledOpen(locked = false))
+    }
+
+    @Test
+    fun aSwipeUpOnACardLeadsBackToThePill() {
+        engine.upsert(source("a"))
+        assertNull("a pill has nothing to close", snapshot.pushedClosed())
+        engine.setExpanded("a", true)
+        val one = snapshot.pushedClosed()!!
+        engine.collapse()
+        assertEquals(snapshot.copy(version = one.version), one)
+
+        engine.upsert(source("b"))
+        engine.setExpanded(snapshot.selectedId!!, true)
+        val several = snapshot.pushedClosed()!!
+        engine.collapse()
+        assertEquals(snapshot.copy(version = several.version), several)
+        assertEquals(IslandPresentation.MULTIPLE, several.presentation)
     }
 
     // endregion
@@ -1163,7 +1350,7 @@ class IslandStateEngineTest {
         repeat(6_000) {
             val id = ids[random.nextInt(ids.size)]
             revision++
-            when (random.nextInt(14)) {
+            when (random.nextInt(16)) {
                 0, 1, 2 -> engine.upsert(
                     source(id, kinds[random.nextInt(kinds.size)], revision = revision, startedAt = random.nextInt(50).toLong()),
                 )
@@ -1176,10 +1363,16 @@ class IslandStateEngineTest {
                 9 -> engine.collapse()
                 10 -> engine.setHidden(id, random.nextBoolean())
                 11 -> if (random.nextInt(5) == 0) engine.restoreHidden()
-                12 -> engine.postAlert(alert("alert${random.nextInt(8)}", sourceId = id.takeIf { random.nextBoolean() }))
+                12 -> engine.postAlert(
+                    alert("alert${random.nextInt(8)}", sourceId = id.takeIf { random.nextBoolean() })
+                        .let { if (random.nextBoolean()) it.copy(detail = content("more")) else it },
+                )
+                13 -> engine.setHeld(random.nextBoolean())
+                14 -> snapshot.alert?.let { engine.openAlert(it.id) }
                 else -> engine.dismissAlert("alert${random.nextInt(8)}")
             }
             assertConsistent()
+            if (snapshot.alertOpened) assertNotNull("only a pop up with more to show can be open", snapshot.alert?.detail)
             val known = snapshot.sourcesById.keys
             assertTrue("hidden IDs must be known", known.containsAll(engine.hiddenSourceIds))
         }

@@ -55,6 +55,7 @@ import dev.luinbytes.dynamicisland.geometry.DisplaySpec
 import dev.luinbytes.dynamicisland.geometry.IslandGeometry
 import dev.luinbytes.dynamicisland.geometry.IslandLayout
 import dev.luinbytes.dynamicisland.geometry.IslandLayouts
+import dev.luinbytes.dynamicisland.geometry.RectPx
 import org.junit.rules.ExternalResource
 import org.junit.rules.RuleChain
 import org.robolectric.Shadows.shadowOf
@@ -85,9 +86,16 @@ internal class RecordingActions : IslandSceneActions {
     override fun onAction(sourceId: String, actionId: String) { events += "action:$sourceId:$actionId" }
     override fun onSeek(sourceId: String, positionMs: Long) { events += "seek:$sourceId" }
 
+    override fun onOpen() { events += "open" }
+    override fun onDragCommit() { events += "commit" }
+
     /** Finger down and finger up reports, kept apart from the gestures they belong to. */
     val touches = ArrayList<Boolean>()
     override fun onInteraction(touching: Boolean) { touches += touching }
+
+    /** The room asked for when a finger lands on the body, and the null that gives it back. */
+    val reaches = ArrayList<RectPx?>()
+    override fun onReach(bounds: RectPx?) { reaches += bounds }
 }
 
 internal fun topAreaHeight(display: DisplaySpec): Int = (display.heightPx * 0.3f).roundToInt()
@@ -108,6 +116,7 @@ internal fun SceneFrame(
     val scaled = display.copy(fontScale = fontScale)
     val target = IslandLayouts.target(snapshot, scaled, settings, locked)
     val home = IslandLayouts.home(scaled, settings)
+    val reach = IslandLayouts.reach(snapshot, scaled, settings, locked)
     Box(
         Modifier
             .size(display.widthPx.dp, topAreaHeight(display).dp)
@@ -122,7 +131,7 @@ internal fun SceneFrame(
                 )
             },
     ) {
-        IslandScene(snapshot, target, home, settings, Offset.Zero, locked, actions, onSettled = onSettled)
+        IslandScene(snapshot, target, home, settings, Offset.Zero, locked, actions, reach = reach, onSettled = onSettled)
         if (backdrop) {
             val sensor = IslandGeometry.classify(display, settings.placement).sensor
             Canvas(Modifier.fillMaxSize()) {
@@ -287,6 +296,13 @@ internal object Cases {
     )
 
     val messageAlert = IslandAlert("case:alert", message.copy(sensitive = false, accessory = IslandAccessory.None))
+
+    /** A message pop up as it arrives, with what pulling it open adds: the whole text and the buttons. */
+    val messageAlertWithMore = messageAlert.copy(
+        id = "case:more",
+        sourceId = "case:gone",
+        detail = messageWithActions.copy(sensitive = false, accessory = IslandAccessory.None),
+    )
     val pausedTimer = IslandSamples.timer().copy(
         accessory = IslandAccessory.Frozen("1:08:42"),
         actions = listOf(

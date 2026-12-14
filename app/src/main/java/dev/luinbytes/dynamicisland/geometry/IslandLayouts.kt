@@ -67,7 +67,7 @@ object IslandLayouts {
             ?.takeIf { it.layout.visible && !it.layout.pill.isEmpty }
         return IslandReach(
             opened = preview(snapshot.pulledOpen(locked)),
-            closed = preview(snapshot.pushedClosed())?.layout,
+            closed = preview(snapshot.pushedClosed()),
         )
     }
 
@@ -87,7 +87,7 @@ data class IslandPreview(val snapshot: IslandSnapshot, val layout: IslandLayout)
  * @property closed the pill an open card shrinks back to on a swipe up, or null when a swipe up
  * takes what is showing away and the body shrinks towards its resting place instead
  */
-data class IslandReach(val opened: IslandPreview? = null, val closed: IslandLayout? = null) {
+data class IslandReach(val opened: IslandPreview? = null, val closed: IslandPreview? = null) {
     companion object {
         val None = IslandReach()
     }

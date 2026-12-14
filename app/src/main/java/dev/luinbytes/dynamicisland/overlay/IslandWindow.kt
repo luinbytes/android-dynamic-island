@@ -40,13 +40,16 @@ import dev.luinbytes.dynamicisland.geometry.DisplaySpec
 import dev.luinbytes.dynamicisland.geometry.GeometryTuning
 import dev.luinbytes.dynamicisland.geometry.IslandGeometry
 import dev.luinbytes.dynamicisland.geometry.IslandLayout
+import dev.luinbytes.dynamicisland.geometry.IslandReach
 import dev.luinbytes.dynamicisland.geometry.LayoutRequest
 import dev.luinbytes.dynamicisland.geometry.RectPx
+import dev.luinbytes.dynamicisland.ui.scene.GestureRules
 import dev.luinbytes.dynamicisland.ui.scene.IslandScene
 import dev.luinbytes.dynamicisland.ui.scene.IslandSceneActions
 import dev.luinbytes.dynamicisland.ui.scene.resolveStage
 import kotlin.math.ceil
 import kotlin.math.floor
+import kotlin.math.max
 
 /** Everything one render of the scene needs, captured in a single pass so it is consistent. */
 internal data class IslandFrame(
@@ -56,6 +59,8 @@ internal data class IslandFrame(
     val target: IslandLayout,
     val home: IslandLayout,
     val locked: Boolean,
+    /** Where a drag can take the Island from [target]. */
+    val reach: IslandReach = IslandReach.None,
 )
 
 internal enum class RenderResult {
@@ -93,11 +98,54 @@ internal enum class RenderResult {
  * `FLAG_NOT_TOUCHABLE` on a tight window. On the accessibility layer the touch then reaches the
  * status bar underneath. On the display-over-other-apps layer Android 12+ still withholds it
  * from whatever is under the opaque pill, which is the same occlusion rule as above.
+ *
+ * ## Touch target
+ *
+ * A pill answers touches [GestureRules.HIT_SLOP_DP] past its edge. A tight window at rest is the
+ * Island plus [REST_MARGIN_DP], the same distance, so the whole window is touch target and
+ * nothing in it is dead. The envelope's region is the pill grown by the same slop. Either way a
+ * touch that starts further out never reaches this window, and a drag from the status bar beside
+ * the Island still opens the notification shade.
+ *
+ * ## Dragging
+ *
+ * The body follows the finger, up to a full card's height below a pill, so a window that hugs
+ * the Island is too small for the gesture it has just received. Making every resting window big
+ * enough in advance would put a card sized dead zone under every pill. Instead the room is made
+ * when it is needed, and only then:
+ *
+ * 1. The finger lands. Android binds the whole touch to this window; from here it is delivered
+ *    here wherever the finger goes and however the window changes.
+ * 2. In that same dispatch the scene calls [reach] with everything the drag can cover: the card
+ *    a pull opens, the pill a push closes to, the sideways travel of a pop up, plus the rubber
+ *    band. A tight window grows to cover it at once. The finger has not moved yet, and the body
+ *    only starts to follow after [GestureRules.SLOP_DP] of travel, several frames later, so the
+ *    window is in place before anything is drawn outside the old one.
+ * 3. While the finger is down the window stays that size: [render] only ever grows it and
+ *    [settle] is refused.
+ * 4. The finger lifts, [reach] is called with null, and the usual transition takes over: the
+ *    scene springs to its target and the window shrinks to it on settle.
+ *
+ * The cost is that the grown window covers apps for as long as the finger is down, which is
+ * exactly when no other touch is wanted. A grown window has moved, and a moved window changes
+ * what "x" means for every later event of the same touch, a frame before or after the scene
+ * learns its new origin. [Root] therefore hands the scene the true window position of each
+ * event as it is dispatched, and the scene measures the drag on the display.
+ *
+ * The envelope never resizes for a drag: it already covers every layout, and it grows once in
+ * the rare case a reach exceeds it. Its touchable region is what follows the body. For the
+ * length of the drag the region is the reach, the union of everywhere the body can be, so a
+ * second finger on the dragged body lands on the Island and not on the app under it; when the
+ * finger lifts the region returns to the target. Setting it once per drag rather than once per
+ * frame is deliberate: each change is a call to the system server, and the first finger is
+ * already bound to the window whatever the region says.
  */
 internal class IslandWindow(
     val host: WindowHost,
     private val onSceneSettled: (IslandLayout) -> Unit,
     private val onConfigurationChanged: () -> Unit,
+    /** The scene's finger landed on, or lifted from, the body of this window. Answered with [reach]. */
+    private val onReach: (IslandWindow, RectPx?) -> Unit,
 ) {
     private val owner = WindowOwner()
     private val root = Root(host.context)
@@ -111,6 +159,15 @@ internal class IslandWindow(
     private var touchRegion: Region? = null
     private var touchable = true
     private var removed = false
+
+    /** Everything the finger that is down can drag the body over, in display pixels. See [reach]. */
+    private var reachBounds: RectPx? = null
+
+    /** The display position of this window for the touch event being dispatched right now. */
+    private var liveOrigin = Offset.Zero
+
+    /** True while a finger is down on the body. The window keeps its size until it lifts. */
+    val reaching: Boolean get() = reachBounds != null
 
     /**
      * The earliest `SystemClock.uptimeMillis` at which [settle] may shrink the window. The scene
@@ -151,8 +208,10 @@ internal class IslandWindow(
                 settings = current.frame.settings,
                 origin = current.origin,
                 locked = current.frame.locked,
-                actions = SceneActions,
+                actions = sceneActions,
                 modifier = Modifier.fillMaxSize(),
+                reach = current.frame.reach,
+                touchOrigin = { liveOrigin },
                 onSettled = onSceneSettled,
             )
         }
@@ -177,6 +236,10 @@ internal class IslandWindow(
             previous == null || displayChanged -> spanRect(next)
             targetChanged -> Rect(rect).apply { union(next.target.bounds.toWindowRect(overshootPx(next), next.display)) }
             else -> rect
+        }.let { planned ->
+            // A rotation or a new envelope starts the rectangle over; the finger's room stays in it.
+            val held = reachBounds ?: return@let planned
+            Rect(planned).apply { union(held.toWindowRect(overshootPx(next), next.display)) }
         }
 
         val current = params
@@ -211,11 +274,42 @@ internal class IslandWindow(
         return if (settled) RenderResult.STEADY else RenderResult.MOVING
     }
 
+    /**
+     * A finger landed on the body and may drag it anywhere inside [bounds] (display pixels), or
+     * it has lifted (null). Makes the room now, in the middle of the touch; see "Dragging" in the
+     * class description. Returns false when the window call failed and the window must go.
+     */
+    fun reach(bounds: RectPx?): Boolean {
+        val current = frame
+        val layoutParams = params
+        // A window on its way out still hears its last finger lift; there is nothing left to give back.
+        if (removed) return bounds == null
+        if (current == null || layoutParams == null) return true
+        reachBounds = bounds
+        // Lifted: the window is larger than its target again and shrinks on the next settle.
+        settled = false
+        if (bounds == null) {
+            if (envelope) setTouchRegion(current)
+            return true
+        }
+        val grown = Rect(rect).apply { union(bounds.toWindowRect(overshootPx(current), current.display)) }
+        if (grown != rect) {
+            layoutParams.place(grown, layoutParams.isSecure, touchable)
+            if (!WindowOps.update(host, root, layoutParams)) return false
+            rect = grown
+            scene = Scene(current, Offset(rect.left.toFloat(), rect.top.toFloat()))
+        }
+        if (envelope) setTouchRegion(current)
+        return true
+    }
+
     /** The scene has stopped at the target: stop covering anything it no longer occupies. */
     fun settle(): Boolean {
         val current = frame ?: return true
         val layoutParams = params ?: return true
         if (removed) return false
+        // Never under a finger. Lifting it starts a settle of its own.
+        if (reaching) return true
         settled = true
         if (envelope) {
             setTouchRegion(current)
@@ -315,9 +409,15 @@ internal class IslandWindow(
     private fun setTouchRegion(frame: IslandFrame) {
         val region = Region()
         if (frame.target.visible && touchable) {
-            (frame.target.bubbles + frame.target.pill).forEach { part ->
-                region.union(part.toLocalRect())
-            }
+            val target = frame.target
+            // A pill, a wing and the resting pill answer a little past their edge; a card does not.
+            val density = frame.display.density
+            val slop = if (target.body.isEmpty) GestureRules.HIT_SLOP_DP * density else 0f
+            val tall = max(slop, (GestureRules.MIN_TARGET_DP * density - target.pill.height) / 2f)
+            region.union(target.pill.inset(-slop, -tall).toLocalRect())
+            target.bubbles.forEach { region.union(it.toLocalRect()) }
+            // Wherever the finger that is down can take the body.
+            reachBounds?.let { region.union(it.toLocalRect()) }
         }
         touchRegion = region
         applyTouchRegion()
@@ -354,6 +454,9 @@ internal class IslandWindow(
                 IslandInteractor.outsideTouch()
                 return true
             }
+            // Where the window really is for this event, which is not always where the scene
+            // was last told it is; see "Dragging" in the class description.
+            liveOrigin = Offset(event.rawX - event.x, event.rawY - event.y)
             return super.dispatchTouchEvent(event)
         }
 
@@ -363,7 +466,7 @@ internal class IslandWindow(
         }
     }
 
-    private object SceneActions : IslandSceneActions {
+    private val sceneActions = object : IslandSceneActions {
         override fun onTap() = IslandInteractor.tap()
         override fun onLongPress() = IslandInteractor.longPress()
         override fun onBubbleTap(sourceId: String) = IslandInteractor.tapBubble(sourceId)
@@ -376,7 +479,13 @@ internal class IslandWindow(
             IslandInteractor.seek(sourceId, positionMs)
         }
 
+        override fun onOpen() {
+            IslandInteractor.open()
+        }
+
         override fun onInteraction(touching: Boolean) = IslandInteractor.touch(touching)
+        override fun onDragCommit() = IslandInteractor.dragTick()
+        override fun onReach(bounds: RectPx?) = this@IslandWindow.onReach(this@IslandWindow, bounds)
     }
 
     /** Stands in for the Activity that Compose normally finds in the view tree. */

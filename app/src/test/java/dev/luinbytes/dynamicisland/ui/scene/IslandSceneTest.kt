@@ -12,12 +12,15 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeLeft
 import dev.luinbytes.dynamicisland.core.IslandPresentation
@@ -27,6 +30,7 @@ import dev.luinbytes.dynamicisland.geometry.DevicePresets
 import dev.luinbytes.dynamicisland.geometry.DisplaySpec
 import dev.luinbytes.dynamicisland.geometry.IslandLayout
 import dev.luinbytes.dynamicisland.geometry.IslandLayouts
+import dev.luinbytes.dynamicisland.geometry.RectPx
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -36,6 +40,8 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import org.robolectric.shadows.ShadowSystemClock
+import java.time.Duration
 
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -151,6 +157,233 @@ class IslandSceneTest {
         body.performTouchInput { swipeLeft(startX = right - 4f, endX = left - 120f) }
         rest(400L)
         assertEquals(listOf("swipe:LEFT"), actions.events)
+    }
+
+    /** The scene lays out in display pixels, so distances a finger travels are scaled like the display. */
+    private fun dp(value: Float): Float = value * display.density
+
+    private fun heightOf(description: String): Int =
+        compose.onNode(state(description)).fetchSemanticsNode().size.height
+
+    @Test
+    fun aPillPulledDownFollowsTheFingerAndOpensWhenLetGoPastTheCommitPoint() {
+        start(IslandSamples.snapshot(SampleState.COMPACT_TIMER))
+        val body = compose.onNode(state("Compact"))
+        val resting = heightOf("Compact")
+
+        body.performTouchInput { down(center) }
+        rest(50L)
+        assertEquals("room for the drag is asked for as the finger lands", 1, actions.reaches.size)
+        val room = actions.reaches.single()!!
+        val card = IslandLayouts.target(IslandSamples.snapshot(SampleState.EXPANDED_TIMER), display, settings).pill
+        assertTrue("and covers the card it can open", room.left <= card.left && room.right >= card.right && room.bottom > card.bottom)
+
+        body.performTouchInput { moveBy(Offset(dp(0f), dp(20f))) }
+        rest(50L)
+        val early = heightOf("Compact")
+        assertTrue("the body grows with the finger: $resting to $early", early > resting)
+        assertEquals("nothing is decided yet", emptyList<String>(), actions.events)
+
+        body.performTouchInput { moveBy(Offset(dp(0f), dp(60f))) }
+        rest(50L)
+        assertTrue(heightOf("Compact") > early)
+        assertEquals("the tick comes at the commit point, with the finger still down", listOf("commit"), actions.events)
+
+        body.performTouchInput { up() }
+        rest(50L)
+        assertEquals(listOf("commit", "swipe:DOWN"), actions.events)
+        assertEquals(listOf(true, false), actions.touches)
+        assertEquals(2, actions.reaches.size)
+        assertEquals(null, actions.reaches.last())
+    }
+
+    @Test
+    fun aPullLetGoEarlySpringsBackAndSettles() {
+        start(IslandSamples.snapshot(SampleState.COMPACT_TIMER))
+        val body = compose.onNode(state("Compact"))
+        val resting = heightOf("Compact")
+        settled.clear()
+
+        body.performTouchInput {
+            down(center)
+            moveBy(Offset(dp(0f), dp(24f)))
+        }
+        rest(50L)
+        assertTrue(heightOf("Compact") > resting)
+        assertEquals("a held body is not at rest", 0, settled.size)
+        body.performTouchInput { up() }
+        rest()
+        assertEquals(emptyList<String>(), actions.events)
+        assertEquals(resting, heightOf("Compact"))
+        assertEquals("the host hears that the body is back", 1, settled.size)
+    }
+
+    @Test
+    fun anOpenCardPushedUpClosesEvenWhenTheFingerStartsOnAButton() {
+        start(IslandSamples.snapshot(SampleState.EXPANDED_MEDIA))
+        val resting = heightOf("Expanded")
+        val button = compose.onNodeWithContentDescription("Pause")
+        button.performTouchInput {
+            down(center)
+            moveBy(Offset(dp(0f), dp(-30f)))
+        }
+        rest(50L)
+        assertTrue("the card shrinks under the finger", heightOf("Expanded") < resting)
+        button.performTouchInput {
+            moveBy(Offset(dp(0f), dp(-90f)))
+            up()
+        }
+        rest(100L)
+        assertEquals("the button was not pressed", listOf("commit", "swipe:UP"), actions.events)
+    }
+
+    @Test
+    fun aPullOnAnOpenCardStretchesItAndDoesNothing() {
+        start(IslandSamples.snapshot(SampleState.EXPANDED_TIMER))
+        val body = compose.onNode(state("Expanded"))
+        val resting = heightOf("Expanded")
+        body.performTouchInput {
+            down(Offset(centerX, dp(4f)))
+            moveBy(Offset(dp(0f), dp(120f)))
+        }
+        rest(50L)
+        val stretched = heightOf("Expanded")
+        assertTrue("it gives, but far less than the finger moved", stretched > resting && stretched < resting + dp(48f))
+        body.performTouchInput { up() }
+        rest()
+        assertEquals(emptyList<String>(), actions.events)
+        assertEquals(resting, heightOf("Expanded"))
+    }
+
+    @Test
+    fun aPopUpSlidesWithTheFingerAndGoesWhenTakenFarEnough() {
+        start(IslandSamples.snapshot(SampleState.ALERT))
+        val body = compose.onNode(state("Pop up"))
+        val left = body.fetchSemanticsNode().positionInRoot.x
+        body.performTouchInput {
+            down(center)
+            moveBy(Offset(dp(-40f), dp(0f)))
+        }
+        rest(50L)
+        assertEquals("it follows the finger, less the slop", left - dp(32f), body.fetchSemanticsNode().positionInRoot.x, 1f)
+        body.performTouchInput {
+            moveBy(Offset(dp(-30f), dp(0f)))
+            up()
+        }
+        rest(100L)
+        assertEquals(listOf("commit", "swipe:LEFT"), actions.events)
+    }
+
+    @Test
+    fun thePillAnswersATouchJustPastItsEdgeAndNotFurtherOut() {
+        start(IslandSamples.snapshot(SampleState.COMPACT_TIMER))
+        val body = compose.onNode(state("Compact"))
+        body.performTouchInput { click(Offset(-dp(6f), centerY)) }
+        rest(100L)
+        assertEquals(listOf("tap"), actions.events)
+
+        actions.events.clear()
+        actions.reaches.clear()
+        body.performTouchInput { click(Offset(-dp(14f), centerY)) }
+        rest(100L)
+        assertEquals(emptyList<String>(), actions.events)
+        assertEquals("and asks for no room", emptyList<RectPx?>(), actions.reaches)
+    }
+
+    @Test
+    fun nothingAnswersATouchWhileTheIslandRests() {
+        settings = IslandSettings(showIdlePill = true)
+        start(IslandSamples.snapshot(SampleState.IDLE))
+        compose.onRoot().performTouchInput {
+            down(Offset(display.widthPx / 2f + dp(30f), dp(14f)))
+            moveBy(Offset(dp(0f), dp(80f)))
+            up()
+        }
+        rest(100L)
+        assertEquals(emptyList<String>(), actions.events)
+        assertEquals(emptyList<RectPx?>(), actions.reaches)
+    }
+
+    @Test
+    fun aCardThatOpenedUnderAFingerIgnoresTapsUntilAQuarterSecondAfterItSettles() {
+        start(IslandSamples.snapshot(SampleState.COMPACT_TIMER))
+        compose.onNode(state("Compact")).performTouchInput {
+            down(center)
+            moveBy(Offset(dp(0f), dp(40f)))
+            moveBy(Offset(dp(0f), dp(60f)))
+            up()
+        }
+        snapshot = IslandSamples.snapshot(SampleState.EXPANDED_TIMER)
+        rest(100L)
+        actions.events.clear()
+
+        val button = compose.onNodeWithContentDescription("Cancel")
+        button.performTouchInput { click() }
+        rest(1_500L)
+        assertEquals("still opening", emptyList<String>(), actions.events)
+        button.performTouchInput { click() }
+        rest(50L)
+        assertEquals("only just settled", emptyList<String>(), actions.events)
+
+        ShadowSystemClock.advanceBy(Duration.ofMillis(300L))
+        button.performTouchInput { click() }
+        rest(50L)
+        assertEquals(listOf("action:sample:timer:clear"), actions.events)
+    }
+
+    @Test
+    fun everyGestureHasAnActionForAScreenReader() {
+        fun labels(description: String) = compose.onNode(state(description)).fetchSemanticsNode()
+            .config[SemanticsActions.CustomActions].map { it.label }
+
+        start(IslandSamples.snapshot(SampleState.COMPACT_TIMER))
+        assertEquals(listOf("Expand", "Open", "Hide"), labels("Compact"))
+        compose.onNode(state("Compact")).performSemanticsAction(SemanticsActions.OnLongClick)
+        assertEquals(listOf("longPress"), actions.events)
+
+        snapshot = IslandSamples.snapshot(SampleState.MULTIPLE)
+        rest()
+        assertEquals(listOf("Expand", "Open", "Switch activity", "Hide"), labels("Compact"))
+
+        snapshot = IslandSamples.snapshot(SampleState.EXPANDED_TIMER)
+        rest()
+        assertEquals(listOf("Collapse", "Open"), labels("Expanded"))
+        actions.events.clear()
+        val card = compose.onNode(state("Expanded")).fetchSemanticsNode()
+        card.config[SemanticsActions.CustomActions].forEach { it.action() }
+        assertEquals(listOf("swipe:UP", "open"), actions.events)
+
+        // A pop up with nothing behind it and nothing more to show can only go.
+        snapshot = IslandSamples.snapshot(SampleState.ALERT)
+        rest()
+        assertEquals(listOf("Dismiss"), labels("Pop up"))
+
+        snapshot = Cases.snapshot(IslandPresentation.ALERT, emptyList(), alert = Cases.messageAlertWithMore)
+        rest()
+        assertEquals(listOf("Expand", "Open", "Dismiss"), labels("Pop up"))
+    }
+
+    @Test
+    fun aPopUpPulledOpenShowsItsButtonsAsSoonAsLettingGoWouldOpenIt() {
+        start(Cases.snapshot(IslandPresentation.ALERT, emptyList(), alert = Cases.messageAlertWithMore))
+        compose.onAllNodes(hasContentDescription("Reply")).assertCountEquals(0)
+        val body = compose.onNode(state("Pop up"))
+        body.performTouchInput {
+            down(Offset(centerX, dp(4f)))
+            moveBy(Offset(dp(0f), dp(40f)))
+            moveBy(Offset(dp(0f), dp(60f)))
+        }
+        rest(600L)
+        compose.onNodeWithContentDescription("Reply").assertExists()
+        body.performTouchInput { up() }
+        rest(50L)
+        assertEquals(listOf("commit", "swipe:DOWN"), actions.events)
+
+        // The host answers with the opened pop up, which is the same thing a little taller.
+        snapshot = snapshot.copy(alertOpened = true)
+        rest()
+        compose.onNodeWithContentDescription("Reply").assertExists()
+        assertTrue(snapshot.alertOpened && IslandLayouts.target(snapshot, display, settings).pill.height > IslandLayouts.target(snapshot.copy(alertOpened = false), display, settings).pill.height)
     }
 
     @Test

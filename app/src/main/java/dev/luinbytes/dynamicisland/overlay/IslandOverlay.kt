@@ -29,6 +29,7 @@ import dev.luinbytes.dynamicisland.geometry.DisplaySpec
 import dev.luinbytes.dynamicisland.geometry.IslandGeometry
 import dev.luinbytes.dynamicisland.geometry.IslandLayout
 import dev.luinbytes.dynamicisland.geometry.IslandLayouts
+import dev.luinbytes.dynamicisland.geometry.RectPx
 import kotlin.math.roundToInt
 
 /** What the overlay is doing right now, for the app's status and diagnostics screens. */
@@ -59,6 +60,7 @@ data class OverlayStatus(
  * | Island turned off | Removes both windows at once. Status: "Turn on Island to start". |
  * | Activity appears | Adds the window sized to the home and target rectangles; the scene grows out of home; the window shrinks to the target when the scene settles. |
  * | Target changes (expand, collapse, pop up, bubbles) | Grows the window to cover old and new, hands the scene the new target and origin together, shrinks on settle. On the envelope strategy only the touchable region changes. |
+ * | Finger lands on the body | Not a pass: the scene asks for room and the window grows at once to everything the drag can reach, or widens its touchable region to it on the envelope. It holds that until the finger lifts, then shrinks on settle as after any transition. |
  * | Last activity ends, or landscape with "hide in landscape" | Hands the scene the invisible target so it can play its exit, then removes the window on settle (or after a timeout). |
  * | Screen off | Removes both windows. |
  * | Locked | Overlay layer: removes the Island window. System layer: keeps it when "show on lock screen" is on. |
@@ -103,11 +105,12 @@ object IslandOverlay {
     private var reportedSettled: IslandLayout? = null
     private val settleReported = Runnable {
         val current = window ?: return@Runnable
-        if (!current.settled && current.frame?.target == reportedSettled) finishTransition(current)
+        if (!current.settled && !current.reaching && current.frame?.target == reportedSettled) finishTransition(current)
     }
     private val settleTimedOut = Runnable {
         val current = window ?: return@Runnable
-        if (!current.settled) finishTransition(current)
+        // A finger on the body holds the window as it is; lifting it starts the wait again.
+        if (!current.settled && !current.reaching) finishTransition(current)
     }
 
     /**
@@ -302,11 +305,12 @@ object IslandOverlay {
                 publish(false, idleReason, geometry)
                 return
             }
-            current = IslandWindow(host, ::onSceneSettled, ::sync)
+            current = IslandWindow(host, ::onSceneSettled, ::sync, ::onSceneReach)
             window = current
         }
 
-        when (current.render(IslandFrame(snapshot, settings, display, target, home, locked))) {
+        val reach = IslandLayouts.reach(snapshot, display, settings, locked)
+        when (current.render(IslandFrame(snapshot, settings, display, target, home, locked, reach))) {
             RenderResult.FAILED -> {
                 removeWindow()
                 publish(false, "Android would not let Island show. Turn Island off and on again", geometry)
@@ -336,6 +340,26 @@ object IslandOverlay {
         // own, so the window waits for it before it shrinks.
         val wait = (window?.settleNotBefore ?: 0L) - SystemClock.uptimeMillis()
         if (wait > 0L) handler.postDelayed(settleReported, wait) else handler.post(settleReported)
+    }
+
+    /**
+     * A finger landed on the body and needs room to drag it ([bounds], display pixels), or it
+     * lifted (null). This is the one window change that does not wait for a [pass]: the room has
+     * to be there before the finger's next movement arrives.
+     */
+    private fun onSceneReach(source: IslandWindow, bounds: RectPx?) {
+        val current = window
+        if (current !== source) return
+        if (!current.reach(bounds)) {
+            removeWindow()
+            sync()
+            return
+        }
+        if (bounds == null) {
+            // The scene reports when it has come to rest; this is for when it does not.
+            handler.removeCallbacks(settleTimedOut)
+            handler.postDelayed(settleTimedOut, SETTLE_TIMEOUT_MS)
+        }
     }
 
     private fun finishTransition(current: IslandWindow) {

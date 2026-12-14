@@ -52,6 +52,7 @@ import dev.luinbytes.dynamicisland.geometry.CutoutSide
 import dev.luinbytes.dynamicisland.geometry.DisplaySpec
 import dev.luinbytes.dynamicisland.geometry.IslandGeometry
 import dev.luinbytes.dynamicisland.geometry.IslandLayouts
+import dev.luinbytes.dynamicisland.geometry.IslandReach
 import dev.luinbytes.dynamicisland.geometry.RectPx
 import dev.luinbytes.dynamicisland.ui.scene.IslandScene
 import dev.luinbytes.dynamicisland.ui.scene.IslandSceneActions
@@ -76,7 +77,12 @@ private object LiveActions : IslandSceneActions {
         IslandInteractor.seek(sourceId, positionMs)
     }
 
+    override fun onOpen() {
+        IslandInteractor.open()
+    }
+
     override fun onInteraction(touching: Boolean) = IslandInteractor.touch(touching)
+    override fun onDragCommit() = IslandInteractor.dragTick()
 }
 
 /** Sample previews must never reach the engine: their IDs belong to nothing. */
@@ -129,6 +135,10 @@ fun PhonePreview(
     val cutout = remember(display) { IslandGeometry.classify(display) }
     val target = remember(snapshot, display, settings, locked) { IslandLayouts.target(snapshot, display, settings, locked) }
     val home = remember(display, settings) { IslandLayouts.home(display, settings) }
+    // Only the live Island can be dragged anywhere: a sample has nothing behind it to open.
+    val reach = remember(snapshot, display, settings, locked, interactive) {
+        if (interactive) IslandLayouts.reach(snapshot, display, settings, locked) else IslandReach.None
+    }
     val regionPx = regionHeightPx(display)
     val hostDensity = LocalDensity.current
     val label = "Preview of the Island on ${display.name.ifBlank { "this phone" }}. ${describeCutout(cutout)}."
@@ -194,6 +204,7 @@ fun PhonePreview(
                         locked = locked,
                         actions = if (interactive) LiveActions else InertActions,
                         modifier = Modifier.fillMaxSize(),
+                        reach = reach,
                     )
                 }
             }

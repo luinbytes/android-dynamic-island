@@ -1,6 +1,7 @@
 package dev.luinbytes.dynamicisland.ui.scene
 
 import android.os.Build
+import android.os.SystemClock
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.EnterExitState
 import androidx.compose.animation.animateColorAsState
@@ -44,7 +45,6 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
-import androidx.compose.ui.input.pointer.util.addPointerInputChange
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
@@ -68,7 +68,11 @@ import dev.luinbytes.dynamicisland.core.IslandSnapshot
 import dev.luinbytes.dynamicisland.core.IslandSwipe
 import dev.luinbytes.dynamicisland.core.IslandTapAction
 import dev.luinbytes.dynamicisland.geometry.IslandLayout
+import dev.luinbytes.dynamicisland.geometry.IslandReach
 import dev.luinbytes.dynamicisland.geometry.IslandSizing
+import dev.luinbytes.dynamicisland.geometry.RectPx
+import kotlinx.coroutines.delay
+import kotlin.math.max
 import kotlin.math.roundToInt
 
 /** Gestures reported by the scene. Called on the main thread. */
@@ -76,16 +80,34 @@ interface IslandSceneActions {
     fun onTap()
     fun onLongPress()
     fun onBubbleTap(sourceId: String)
+
+    /**
+     * A swipe that is complete. Down and up arrive when the finger lifts after a drag the body
+     * followed; sideways on a pill or a card arrives as soon as the finger has gone far enough.
+     */
     fun onSwipe(direction: IslandSwipe)
     fun onAction(sourceId: String, actionId: String)
     fun onSeek(sourceId: String, positionMs: Long)
 
+    /** Open the app behind what is showing. Only a screen reader's "Open" action asks for this directly. */
+    fun onOpen() {}
+
     /**
      * A finger went down anywhere on the scene ([touching] true) or the last one lifted or was
      * cancelled (false), whatever gesture it becomes. Reported before the gesture's own callback,
-     * so a host can keep an open card from closing while it is being dragged or held.
+     * so a host can keep what is showing from closing or changing while it is dragged or held.
      */
     fun onInteraction(touching: Boolean) {}
+
+    /** The finger dragged the body past the point where letting go completes the gesture: time for a tick. */
+    fun onDragCommit() {}
+
+    /**
+     * A finger landed on the body and may drag it anywhere inside [bounds], in display pixels,
+     * before it lifts. Reported before the body moves, so a host whose window hugs the Island
+     * can make room first. Null once the finger has lifted and the body is on its way to rest.
+     */
+    fun onReach(bounds: RectPx?) {}
 }
 
 // The outer glow: each stroke is centred on the edge, so half of its width falls outside.
@@ -100,6 +122,16 @@ private val GLOW_ALPHAS = floatArrayOf(0.035f, 0.045f, 0.06f, 0.08f)
  * left corner, so the same scene can run inside a tightly sized overlay window or inside a scaled
  * phone preview. It calls [onSettled] once the body has stopped moving at [target], which is when
  * the host may shrink its window.
+ *
+ * The body follows the finger. [reach] says where a drag can take it: pulled down it grows
+ * towards [IslandReach.opened]; pushed up it shrinks towards [IslandReach.closed] or, without
+ * one, towards [home]. From the point where letting go would complete the drag the body already
+ * shows what it is turning into, and goes back to what it was if the finger takes the drag back.
+ * Which movement means what is decided by [IslandGesture].
+ *
+ * @param touchOrigin the display position of the host window for the touch being delivered right
+ * now. A window that is being moved can be a frame ahead of or behind [origin]; a host that moves
+ * its window under a finger passes this so a drag is measured on the display, not in the window.
  */
 @Composable
 fun IslandScene(
@@ -111,6 +143,8 @@ fun IslandScene(
     locked: Boolean,
     actions: IslandSceneActions,
     modifier: Modifier = Modifier,
+    reach: IslandReach = IslandReach.None,
+    touchOrigin: (() -> Offset)? = null,
     onSettled: (IslandLayout) -> Unit = {},
 ) {
     val ambient = LocalDensity.current
@@ -140,9 +174,24 @@ fun IslandScene(
         // Leading and trailing are physical sides of the camera, not reading directions.
         LocalLayoutDirection provides LayoutDirection.Ltr,
     ) {
-        SceneRoot(snapshot, target, home, settings, origin, locked, actions, modifier, onSettled)
+        SceneRoot(snapshot, target, home, settings, origin, locked, actions, modifier, reach, touchOrigin, onSettled)
     }
 }
+
+/** What a touch on the body needs to know about it, worked out afresh for every composition. */
+private class GestureModel(
+    val context: GestureContext,
+    /** The shape a pull down grows towards, or null when it leads nowhere. */
+    val opened: BodyShape?,
+    /** The shape a swipe up shrinks towards. */
+    val closed: BodyShape,
+    /** True when a swipe up takes what is showing away rather than closing it. */
+    val leaving: Boolean,
+    /** How far past the body a touch still counts as on it, sideways and up or down. */
+    val hitSlop: Offset,
+    /** Everything [opened] and [closed] cover, bubbles included. */
+    val reach: RectPx,
+)
 
 @Composable
 private fun SceneRoot(
@@ -154,31 +203,71 @@ private fun SceneRoot(
     locked: Boolean,
     actions: IslandSceneActions,
     modifier: Modifier,
+    reach: IslandReach,
+    touchOrigin: (() -> Offset)?,
     onSettled: (IslandLayout) -> Unit,
 ) {
     val stage = resolveStage(snapshot, target, locked)
     val showing = stage != null
+    val restoring = !showing && snapshot.idleBecauseHidden && target.visible
     val goal = when {
         showing -> BodyGoal.of(target, presence = 1f)
         // Everything was swiped away: the resting pill stays up as the place to pull it back from.
-        snapshot.idleBecauseHidden && target.visible -> BodyGoal.of(target, presence = 1f)
+        restoring -> BodyGoal.of(target, presence = 1f)
         // Nothing to show: rest around the camera, or shrink into it and let go.
         else -> BodyGoal.of(home, presence = if (home.visible) 1f else 0f)
     }
     val motion = remember { BodyMotion(BodyGoal.of(home, presence = if (home.visible) 1f else 0f)) }
+    val guard = remember { TapGuard() }
     val reduceMotion = settings.reduceMotion
     val currentReduceMotion by rememberUpdatedState(reduceMotion)
     val currentOnSettled by rememberUpdatedState(onSettled)
     val overshootPx = with(LocalDensity.current) { 2.5.dp.toPx() }
-    LaunchedEffect(goal, target) {
+    // Every touch that ends settles again, moved or not: the host made room for it and wants it back.
+    LaunchedEffect(goal, target, motion.dragging, motion.releases) {
+        // The finger has the body. It is handed back, and settles, when the finger lifts.
+        if (motion.dragging) return@LaunchedEffect
+        motion.awaitGoal()
         motion.animateTo(goal, currentReduceMotion, overshootPx)
+        guard.onSettled(SystemClock.uptimeMillis())
         currentOnSettled(target)
     }
 
+    // What a drag is turning the body into, shown from the moment letting go would complete it.
+    val preview = remember { mutableStateOf<DragKind?>(null) }
+    LaunchedEffect(stage?.key, stage?.layout) { preview.value = null }
+    LaunchedEffect(preview.value, motion.dragging) {
+        // A drag that was let go but changed nothing after all must not leave its preview behind.
+        if (preview.value != null && !motion.dragging) {
+            delay(PREVIEW_LINGER_MS)
+            preview.value = null
+        }
+    }
+    val ahead = when (preview.value) {
+        DragKind.PULL -> reach.opened
+        DragKind.PUSH -> reach.closed
+        else -> null
+    }
+    val shownStage = ahead?.let { resolveStage(it.snapshot, it.layout, locked) } ?: stage
+
+    val rules = GestureRules.of(LocalDensity.current.density)
+    val model = when {
+        stage != null -> gestureModel(stage, snapshot, target, home, reach, rules)
+        restoring -> GestureModel(
+            context = GestureContext(GestureSurface.RESTORE),
+            opened = null,
+            closed = BodyShape.of(target),
+            leaving = false,
+            hitSlop = hitSlop(target.pill, rules, target.density),
+            reach = target.bounds,
+        )
+        else -> null
+    }
+
     val currentActions = rememberUpdatedState(actions)
-    val currentStage = rememberUpdatedState(stage)
-    // A sideways swipe on the only compact activity hides it rather than switching.
-    val loneActivity = rememberUpdatedState(stage?.family == StageFamily.COMPACT && snapshot.eligibleCount <= 1)
+    val currentStage = rememberUpdatedState(shownStage)
+    val currentModel = rememberUpdatedState(model)
+    val currentOrigin = rememberUpdatedState(touchOrigin ?: { origin })
     val pressed = remember { mutableStateOf(false) }
     val pressScale by animateFloatAsState(
         targetValue = if (pressed.value && showing) 0.97f else 1f,
@@ -187,7 +276,7 @@ private fun SceneRoot(
     )
 
     var lastAccent by remember { mutableStateOf(Color.White) }
-    val stageAccent = stage?.let { Color(it.content.accent) }
+    val stageAccent = shownStage?.let { Color(it.content.accent) }
     SideEffect { if (stageAccent != null) lastAccent = stageAccent }
     val accent by animateColorAsState(stageAccent ?: lastAccent, tween(if (reduceMotion) 160 else 320), label = "accent")
     val glow by animateFloatAsState(
@@ -198,7 +287,12 @@ private fun SceneRoot(
 
     val bodyPath = remember { Path() }
     val edgePath = remember { Path() }
-    Box(modifier.fillMaxSize().touchReports(currentActions)) {
+    Box(
+        modifier
+            .fillMaxSize()
+            .touchReports(currentActions)
+            .islandGestures(rules, motion, guard, pressed, preview, currentModel, currentActions, currentOrigin),
+    ) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -244,7 +338,8 @@ private fun SceneRoot(
                     }
                 },
         ) {
-            // The touch surface tracks the body exactly; nothing outside the black takes a touch.
+            // What a screen reader finds: one node that tracks the body exactly. Touches are
+            // read one level up, by islandGestures, where no press scale bends their positions.
             Box(
                 Modifier
                     .layout { measurable, constraints ->
@@ -260,26 +355,72 @@ private fun SceneRoot(
                         ) { placeable.place(x, y) }
                     }
                     .then(
-                        if (stage != null) {
-                            Modifier
-                                .islandSemantics(stage, snapshot, settings, currentActions)
+                        when {
+                            stage != null -> Modifier
+                                .islandSemantics(stage, snapshot, settings, reach.opened != null, currentActions)
                                 .focusable()
-                                .islandGestures(pressed, currentActions, loneActivity)
-                        } else if (snapshot.idleBecauseHidden && target.visible) {
                             // The camera area stands in for what the user swiped away: a pull
                             // down or a tap on it brings it back.
-                            Modifier
-                                .restoreSemantics(currentActions)
-                                .islandGestures(pressed, currentActions, loneActivity)
-                        } else {
-                            Modifier
+                            restoring -> Modifier.restoreSemantics(currentActions)
+                            else -> Modifier
                         },
                     ),
             )
-            StageHost(stage, origin, reduceMotion, currentStage, currentActions)
+            StageHost(shownStage, origin, reduceMotion, currentStage, currentActions, guard)
         }
         BubbleLayer(snapshot, target, origin, showing, locked) { id -> currentActions.value.onBubbleTap(id) }
     }
+}
+
+/** How long what a drag was turning the body into stays up after the finger lifts, waiting for the real thing. */
+private const val PREVIEW_LINGER_MS = 500L
+
+/**
+ * A pill is small and sits against the top edge, so its touch target reaches
+ * [GestureRules.HIT_SLOP_DP] past it and is at least [GestureRules.MIN_TARGET_DP] tall. The host
+ * keeps the same margin around a resting Island inside its window, so the slop is never a place
+ * where a touch is swallowed without an answer.
+ */
+private fun hitSlop(pill: RectPx, rules: GestureRules, density: Float): Offset {
+    val slop = GestureRules.HIT_SLOP_DP * density
+    return Offset(slop, max(slop, (GestureRules.MIN_TARGET_DP * density - pill.height) / 2f))
+}
+
+private fun gestureModel(
+    stage: Stage,
+    snapshot: IslandSnapshot,
+    target: IslandLayout,
+    home: IslandLayout,
+    reach: IslandReach,
+    rules: GestureRules,
+): GestureModel {
+    val density = target.density
+    val surface = when (stage.family) {
+        StageFamily.COMPACT -> GestureSurface.PILL
+        StageFamily.EXPANDED -> GestureSurface.CARD
+        StageFamily.ALERT -> GestureSurface.POP_UP
+    }
+    val opened = reach.opened?.layout
+    val closed = reach.closed?.layout ?: home
+    // The finger moves the bottom edge: that edge's travel is the length of the gesture.
+    val pullTravel = opened?.let { max(it.pill.bottom - target.pill.bottom, GestureRules.MIN_PULL_TRAVEL_DP * density) } ?: 0f
+    val pushTravel = max(target.pill.bottom - closed.pill.bottom, GestureRules.MIN_PUSH_TRAVEL_DP * density)
+    val card = surface != GestureSurface.PILL && !stage.isWing
+    val bounds = listOfNotNull(opened?.bounds, reach.closed?.layout?.bounds).fold(target.bounds) { acc, rect -> acc.union(rect) }
+    return GestureModel(
+        context = GestureContext(
+            surface = surface,
+            pullTravel = pullTravel,
+            pushTravel = pushTravel,
+            loneActivity = surface == GestureSurface.PILL && snapshot.eligibleCount <= 1,
+        ),
+        opened = opened?.let(BodyShape::of),
+        closed = BodyShape.of(closed),
+        leaving = reach.closed == null,
+        hitSlop = if (card) Offset.Zero else hitSlop(target.pill, rules, density),
+        reach = bounds.let { if (surface == GestureSurface.POP_UP) it.inset(-rules.maxSlide, 0f) else it }
+            .let { it.copy(bottom = it.bottom + rules.band) },
+    )
 }
 
 /** Swaps what the body shows, fading and settling the new content in as the body arrives. */
@@ -290,6 +431,7 @@ private fun StageHost(
     reduceMotion: Boolean,
     currentStage: State<Stage?>,
     actions: State<IslandSceneActions>,
+    guard: TapGuard,
 ) {
     val enterMs = if (reduceMotion) 160 else 230
     val enterDelay = if (reduceMotion) 0 else 80
@@ -340,7 +482,9 @@ private fun StageHost(
         ) {
             // Buttons act on the activity that is current when they are pressed, not the one
             // that was showing when this card was first composed.
-            fun sourceId(): String? = currentStage.value?.takeIf { it.key == shown.key }?.sourceId ?: shown.sourceId
+            // A card that has just opened under a finger ignores that finger's last moments.
+            fun sourceId(): String? = (currentStage.value?.takeIf { it.key == shown.key }?.sourceId ?: shown.sourceId)
+                .takeIf { guard.allows(SystemClock.uptimeMillis()) }
             when {
                 shown.family == StageFamily.COMPACT -> CompactContent(shown, origin)
                 shown.isWing -> WingContent(shown, origin)
@@ -389,69 +533,118 @@ private fun Modifier.touchReports(actions: State<IslandSceneActions>): Modifier 
 }
 
 /**
- * One gesture, one callback: a tap, a hold, or a swipe in one of four directions. The first
- * that qualifies wins and the rest of the touch is ignored.
+ * Reads every touch that lands on the body and lets [IslandGesture] decide what it is. The body
+ * follows a drag from its first pixel; a tap, a hold or a swipe is reported once, when it is
+ * certain. It sits on the scene's root, above nothing and around everything, so that:
  *
- * While [deliberateSideways] is true a sideways swipe hides the only activity there is, so it
- * has to be meant: a longer travel or a fling (see [SwipeRules]). Until then the finger is still
- * free to turn the gesture into a pull down, and lifting it early does nothing at all.
+ * - positions are not bent by the press scale of the layer the body is drawn in;
+ * - a drag may start on a button. Buttons see the touch first and keep their taps, but a finger
+ *   that travels takes the whole card with it, and consuming the movement cancels the button's
+ *   press. A touch a button owns is never a tap, a hold or a sideways swipe of the card itself;
+ * - a touch that lands outside the body, slop included, is left alone.
+ *
+ * Positions are taken on the display ([origin] plus the position in the window), because the
+ * host may move or grow its window while the finger is down.
  */
 private fun Modifier.islandGestures(
+    rules: GestureRules,
+    motion: BodyMotion,
+    guard: TapGuard,
     pressed: MutableState<Boolean>,
+    preview: MutableState<DragKind?>,
+    model: State<GestureModel?>,
     actions: State<IslandSceneActions>,
-    deliberateSideways: State<Boolean>,
-): Modifier = pointerInput(Unit) {
-    val rules = SwipeRules(
-        swipeX = SwipeRules.SWIPE_X_DP.dp.toPx(),
-        swipeY = SwipeRules.SWIPE_Y_DP.dp.toPx(),
-        deliberateX = SwipeRules.DELIBERATE_X_DP.dp.toPx(),
-        flingX = SwipeRules.FLING_X_DP_PER_S.dp.toPx(),
-    )
+    origin: State<() -> Offset>,
+): Modifier = pointerInput(rules) {
     awaitEachGesture {
-        val down = awaitFirstDown()
-        pressed.value = true
-        val deliberate = deliberateSideways.value
-        val velocity = VelocityTracker().apply { addPointerInputChange(down) }
-        val longPressAt = down.uptimeMillis + viewConfiguration.longPressTimeoutMillis
+        val down = awaitFirstDown(requireUnconsumed = false)
+        val touched = model.value ?: return@awaitEachGesture
+        val downAt = down.position + origin.value()
+        val from = motion.shape()
+        if (!from.rect.inset(-touched.hitSlop.x, -touched.hitSlop.y).contains(downAt.x, downAt.y)) return@awaitEachGesture
+        // Something above, a button or the seek bar, has taken the press for itself.
+        val owned = !down.isConsumed
+        val gesture = IslandGesture(rules, touched.context)
+        val velocity = VelocityTracker().apply { addPosition(down.uptimeMillis, downAt) }
+        val holdAt = down.uptimeMillis + viewConfiguration.longPressTimeoutMillis
         var lastUptime = down.uptimeMillis
-        var moved = false
+        var committed = false
+        var reaching = false
+        // Room for the drag is asked for as the finger lands, before it can have moved the body.
+        // A press on a button only asks once it turns into a drag after all.
+        fun reach() {
+            if (reaching) return
+            reaching = true
+            actions.value.onReach(from.rect.union(touched.reach))
+        }
+        pressed.value = owned
+        if (owned) reach()
         try {
             while (true) {
-                // Once the finger has travelled, holding still is no longer a touch and hold.
-                val event = if (moved) {
-                    awaitPointerEvent()
+                val event = if (owned && gesture.canHold) {
+                    withTimeoutOrNull((holdAt - lastUptime).coerceAtLeast(1L)) { awaitPointerEvent() }
                 } else {
-                    withTimeoutOrNull((longPressAt - lastUptime).coerceAtLeast(1L)) { awaitPointerEvent() }
+                    awaitPointerEvent()
                 }
                 if (event == null) {
-                    actions.value.onLongPress()
-                    break
-                }
-                val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                if (change.isConsumed) break
-                lastUptime = change.uptimeMillis
-                velocity.addPointerInputChange(change)
-                val dx = change.position.x - down.position.x
-                val dy = change.position.y - down.position.y
-                if (!change.pressed) {
-                    change.consume()
-                    val fling = rules.onLift(dx, dy, velocity.calculateVelocity().x, deliberate)
-                    when {
-                        fling != null -> actions.value.onSwipe(fling)
-                        rules.isTap(dx, dy) -> actions.value.onTap()
+                    if (gesture.onHold()) {
+                        if (touched.opened != null) guard.onExpanding(SystemClock.uptimeMillis())
+                        actions.value.onLongPress()
                     }
                     break
                 }
-                val swipe = rules.onMove(dx, dy, deliberate)
-                if (swipe != null) {
-                    change.consume()
-                    actions.value.onSwipe(swipe)
+                val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                // The seek bar took the drag, or a button took the tap.
+                if (change.isConsumed && gesture.drag == null) break
+                lastUptime = change.uptimeMillis
+                val at = change.position + origin.value()
+                velocity.addPosition(change.uptimeMillis, at)
+                val dx = at.x - downAt.x
+                val dy = at.y - downAt.y
+                if (!change.pressed) {
+                    val speed = velocity.calculateVelocity()
+                    when (val end = gesture.onLift(dx, dy, speed.x, speed.y)) {
+                        GestureEnd.Tap -> if (owned && guard.allows(SystemClock.uptimeMillis())) {
+                            change.consume()
+                            actions.value.onTap()
+                        }
+                        is GestureEnd.Swipe -> {
+                            change.consume()
+                            committed = true
+                            if (end.direction == IslandSwipe.DOWN && touched.opened != null) {
+                                guard.onExpanding(SystemClock.uptimeMillis())
+                                preview.value = DragKind.PULL
+                            }
+                            actions.value.onSwipe(end.direction)
+                        }
+                        GestureEnd.None -> if (motion.dragging) change.consume()
+                    }
                     break
                 }
-                if (!rules.isTap(dx, dy)) moved = true
+                val step = gesture.onMove(dx, dy)
+                if (step.tick) actions.value.onDragCommit()
+                gesture.drag?.let { drag ->
+                    change.consume()
+                    reach()
+                    pressed.value = false
+                    motion.dragTo(from.dragged(drag, touched.opened, touched.closed, touched.leaving, rules.commitFraction))
+                    preview.value = drag.kind.takeIf { drag.armed }
+                }
+                if (step.swipe != null) {
+                    // Sideways across a button is left to the button.
+                    if (owned) {
+                        change.consume()
+                        actions.value.onSwipe(step.swipe)
+                    }
+                    break
+                }
             }
         } finally {
             pressed.value = false
+            // A completed drag keeps what it showed until the real thing arrives in its place.
+            if (!committed) preview.value = null
+            motion.release(committed)
+            if (reaching) actions.value.onReach(null)
         }
     }
 }
@@ -469,39 +662,32 @@ private fun Modifier.islandSemantics(
     stage: Stage,
     snapshot: IslandSnapshot,
     settings: IslandSettings,
+    canExpand: Boolean,
     actions: State<IslandSceneActions>,
 ): Modifier = semantics {
     val content = stage.content
     contentDescription = listOfNotNull(content.title, content.subtitle?.takeIf { it.isNotBlank() }).joinToString(", ")
     role = Role.Button
-    val several = snapshot.eligibleCount > 1
-    val switch = CustomAccessibilityAction("Switch activity") {
-        actions.value.onSwipe(IslandSwipe.LEFT)
+    // Every gesture has an action a screen reader can run: expand, collapse, dismiss, open, switch.
+    fun action(label: String, run: IslandSceneActions.() -> Unit) = CustomAccessibilityAction(label) {
+        actions.value.run()
         true
     }
+    val expand = action("Expand") { onSwipe(IslandSwipe.DOWN) }.takeIf { canExpand }
+    val open = action("Open") { onOpen() }
+    val switch = action("Switch activity") { onSwipe(IslandSwipe.LEFT) }.takeIf { snapshot.eligibleCount > 1 }
     when (stage.family) {
         StageFamily.COMPACT -> {
             stateDescription = "Compact"
-            val tapExpands = settings.tapAction == IslandTapAction.EXPAND
-            onClick(if (tapExpands) "Expand" else "Open") {
+            onClick(if (settings.tapAction == IslandTapAction.EXPAND) "Expand" else "Open") {
                 actions.value.onTap()
                 true
             }
-            onLongClick(if (tapExpands) "Open" else "Expand") {
+            onLongClick("Expand") {
                 actions.value.onLongPress()
                 true
             }
-            customActions = listOfNotNull(
-                CustomAccessibilityAction("Expand") {
-                    actions.value.onSwipe(IslandSwipe.DOWN)
-                    true
-                },
-                switch.takeIf { several },
-                CustomAccessibilityAction("Hide") {
-                    actions.value.onSwipe(IslandSwipe.UP)
-                    true
-                },
-            )
+            customActions = listOfNotNull(expand, open.takeIf { content.canOpen }, switch, action("Hide") { onSwipe(IslandSwipe.UP) })
         }
 
         StageFamily.EXPANDED -> {
@@ -511,11 +697,9 @@ private fun Modifier.islandSemantics(
                 true
             }
             customActions = listOfNotNull(
-                CustomAccessibilityAction("Collapse") {
-                    actions.value.onSwipe(IslandSwipe.UP)
-                    true
-                },
-                switch.takeIf { several },
+                action("Collapse") { onSwipe(IslandSwipe.UP) },
+                open.takeIf { content.canOpen },
+                switch,
             )
         }
 
@@ -525,11 +709,16 @@ private fun Modifier.islandSemantics(
                 actions.value.onTap()
                 true
             }
-            customActions = listOf(
-                CustomAccessibilityAction("Dismiss") {
-                    actions.value.onSwipe(IslandSwipe.UP)
+            if (expand != null) {
+                onLongClick("Expand") {
+                    actions.value.onLongPress()
                     true
-                },
+                }
+            }
+            customActions = listOfNotNull(
+                expand,
+                open.takeIf { stage.sourceId != null },
+                action("Dismiss") { onSwipe(IslandSwipe.UP) },
             )
         }
     }

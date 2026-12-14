@@ -31,13 +31,16 @@ Up to three activities show at once: one in the pill and the others as small bub
 
 | Do this | To |
 | --- | --- |
-| Tap | Open the card (or the app, your choice) |
-| Touch and hold | Do the other one |
-| Swipe sideways | Switch activity, or hide the only one |
-| Swipe up | Close the card, or hide the activity |
+| Tap a pill | Open the card (or the app, your choice) |
+| Pull down, or touch and hold | Open the card. A pop up opens to its full text and buttons |
+| Tap a card or a pop up | Open the app |
+| Swipe sideways | Switch activity, or hide the only one. A pop up goes away |
+| Swipe up | Close the card, hide the activity, or dismiss the pop up |
 | Tap outside | Close the card |
 
-Hiding an activity never stops it. You can bring hidden ones back from the app.
+The Island follows your finger while you drag, and springs back if you let go early.
+
+Hiding an activity never stops it. It comes back when it changes, and a pull down on the camera or the app brings it back sooner.
 
 ## Works with any cutout
 

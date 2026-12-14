@@ -10,6 +10,7 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.CornerRadius
@@ -50,27 +51,38 @@ internal data class BodyShape(
      * This shape, taken where [drag] has got to. A pull grows it towards [opened], or only
      * stretches it when there is nothing to open. A push shrinks it towards [closed], fading when
      * [leaving] because the swipe takes it away rather than closing it. A slide moves it sideways.
+     *
+     * The bottom edge is what the finger moves, so the height follows the drag all the way. The
+     * width is the wider of the two shapes for as long as the wider content is showing: a pull
+     * is at full width by the [commit] point, where the card's content appears, and a push only
+     * starts to narrow from there, where it gives way to the pill's. Content is then only ever
+     * cut off at the bottom, where the finger is, and never at the sides.
      */
-    fun dragged(drag: Drag, opened: BodyShape?, closed: BodyShape, leaving: Boolean): BodyShape = when (drag.kind) {
+    fun dragged(drag: Drag, opened: BodyShape?, closed: BodyShape, leaving: Boolean, commit: Float): BodyShape = when (drag.kind) {
         DragKind.PULL -> {
-            val grown = if (opened != null) towards(opened, drag.progress) else this
+            val across = if (commit > 0f) min(drag.progress / commit, 1f) else 1f
+            val grown = if (opened != null) towards(opened, across, drag.progress) else this
             grown.copy(rect = grown.rect.copy(bottom = grown.rect.bottom + drag.stretch))
         }
-        DragKind.PUSH -> towards(closed, drag.progress).copy(alpha = if (leaving) 1f - LEAVING_FADE * drag.progress else 1f)
+        DragKind.PUSH -> {
+            val across = if (commit < 1f) max((drag.progress - commit) / (1f - commit), 0f) else 0f
+            towards(closed, across, drag.progress).copy(alpha = if (leaving) 1f - LEAVING_FADE * drag.progress else 1f)
+        }
         DragKind.SLIDE -> copy(rect = rect.offset(drag.stretch, 0f), alpha = 1f - LEAVING_FADE * drag.progress)
     }
 
-    private fun towards(other: BodyShape, fraction: Float): BodyShape {
-        fun mix(from: Float, to: Float) = from + (to - from) * fraction
+    /** Part of the way to [other]: [across] of the way sideways, [down] of the way in height and roundness. */
+    private fun towards(other: BodyShape, across: Float, down: Float): BodyShape {
+        fun mix(from: Float, to: Float, fraction: Float) = from + (to - from) * fraction
         return BodyShape(
             RectPx(
-                mix(rect.left, other.rect.left),
-                mix(rect.top, other.rect.top),
-                mix(rect.right, other.rect.right),
-                mix(rect.bottom, other.rect.bottom),
+                mix(rect.left, other.rect.left, across),
+                mix(rect.top, other.rect.top, down),
+                mix(rect.right, other.rect.right, across),
+                mix(rect.bottom, other.rect.bottom, down),
             ),
-            mix(topRadius, other.topRadius),
-            mix(bottomRadius, other.bottomRadius),
+            mix(topRadius, other.topRadius, down),
+            mix(bottomRadius, other.bottomRadius, down),
         )
     }
 
@@ -135,15 +147,22 @@ internal class BodyMotion(initial: BodyGoal) {
         dragging = true
     }
 
+    /** Counts the touches that have ended on the body, so the scene settles again after each one. */
+    var releases by mutableIntStateOf(0)
+        private set
+
     /**
-     * The finger let go. The body stays as it was left until [animateTo] takes it from there.
-     * When the drag was [committed] the goal is about to change, so [awaitGoal] gives the new
-     * one a moment to arrive rather than starting back towards the old one.
+     * The finger let go, after a drag or not. A dragged body stays as it was left until
+     * [animateTo] takes it from there. When the drag was [committed] the goal is about to change,
+     * so [awaitGoal] gives the new one a moment to arrive rather than starting back towards the
+     * old one.
      */
-    fun endDrag(committed: Boolean) {
-        if (!dragging) return
-        dragging = false
-        awaitsGoal = committed
+    fun release(committed: Boolean) {
+        if (dragging) {
+            dragging = false
+            awaitsGoal = committed
+        }
+        releases++
     }
 
     /** Waits briefly after a committed drag. A new goal restarts the caller, which ends the wait. */

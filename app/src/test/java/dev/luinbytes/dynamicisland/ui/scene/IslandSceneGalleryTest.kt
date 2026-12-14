@@ -10,6 +10,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performTouchInput
 import dev.luinbytes.dynamicisland.core.IslandAccessory
 import dev.luinbytes.dynamicisland.core.IslandAlert
 import dev.luinbytes.dynamicisland.core.IslandPresentation
@@ -18,6 +21,7 @@ import dev.luinbytes.dynamicisland.core.IslandSettings
 import dev.luinbytes.dynamicisland.core.IslandSnapshot
 import dev.luinbytes.dynamicisland.geometry.DevicePresets
 import dev.luinbytes.dynamicisland.geometry.DisplaySpec
+import dev.luinbytes.dynamicisland.geometry.IslandLayouts
 import org.junit.Assume.assumeTrue
 import org.junit.Rule
 import org.junit.Test
@@ -75,6 +79,9 @@ class IslandSceneGalleryTest {
         Shot("a${it.ordinal.toString().padStart(2, '0')}-${it.name.lowercase()}", IslandSamples.snapshot(it), locked = it.locked)
     }
 
+    /** A message pop up after it was pulled open. */
+    private val opened = Cases.snapshot(IslandPresentation.ALERT, emptyList(), alert = Cases.messageAlertWithMore).copy(alertOpened = true)
+
     private fun extras(): List<Shot> {
         fun card(name: String, content: dev.luinbytes.dynamicisland.core.IslandContent, locked: Boolean = false) =
             Shot(name, Cases.snapshot(IslandPresentation.EXPANDED, listOf(content)), locked = locked)
@@ -128,6 +135,9 @@ class IslandSceneGalleryTest {
             Shot("e8-large-text-wing", IslandSamples.snapshot(SampleState.ALERT), fontScale = 1.5f),
             Shot("e9-large-text-locked", IslandSamples.snapshot(SampleState.ALERT_LOCKED), locked = true, fontScale = 1.5f),
             Shot("f0-small-text-message", IslandSamples.snapshot(SampleState.ALERT_MESSAGE), fontScale = 0.85f),
+            Shot("g0-alert-with-more", opened.copy(alertOpened = false)),
+            Shot("g1-alert-opened", opened),
+            Shot("g2-large-text-alert-opened", opened, fontScale = 1.5f),
         )
     }
 
@@ -158,6 +168,41 @@ class IslandSceneGalleryTest {
             }
         }
         if (only.isEmpty() || "motion" in only) renderMotion(out)
+        if (only.isEmpty() || "drag" in only) renderDrags(out)
+    }
+
+    /** The body under a finger: part way through each drag, with the finger still down. */
+    private fun renderDrags(out: File) {
+        val preset = DevicePresets.centerHole
+        fun dp(value: Float) = value * preset.density
+        val drags = listOf(
+            Triple("pull-pill", IslandSamples.snapshot(SampleState.COMPACT_MEDIA), listOf(0f to 30f, 0f to 70f, 0f to 300f)),
+            Triple("pull-pop-up", opened.copy(alertOpened = false), listOf(0f to 20f, 0f to 60f)),
+            Triple("pull-card-stretch", IslandSamples.snapshot(SampleState.EXPANDED_TIMER), listOf(0f to 120f)),
+            Triple("push-card", IslandSamples.snapshot(SampleState.EXPANDED_MEDIA), listOf(0f to -40f, 0f to -110f)),
+            Triple("push-pill", IslandSamples.snapshot(SampleState.COMPACT_TIMER), listOf(0f to -24f)),
+            Triple("slide-pop-up", IslandSamples.snapshot(SampleState.ALERT_MESSAGE), listOf(-40f to 0f, -150f to 0f)),
+        )
+        display = preset
+        for ((name, snapshot, stops) in drags) {
+            shot = Shot(name, snapshot)
+            generation++
+            compose.waitForIdle()
+            compose.mainClock.advanceTimeBy(2_400L)
+            val start = IslandLayouts.target(snapshot, preset, IslandSettings()).pill.let { Offset(it.centerX, it.top + dp(10f)) }
+            compose.onRoot().performTouchInput { down(start) }
+            for ((dx, dy) in stops) {
+                compose.onRoot().performTouchInput { moveTo(start + Offset(dp(dx), dp(dy))) }
+                compose.waitForIdle()
+                // Long enough for the content of an armed pull to have faded in.
+                compose.mainClock.advanceTimeBy(400L)
+                capture(preset, File(out, "drag--$name-${(dx + dy).toInt()}.png"))
+            }
+            compose.onRoot().performTouchInput { up() }
+            compose.waitForIdle()
+            compose.mainClock.advanceTimeBy(1_500L)
+            capture(preset, File(out, "drag--$name-released.png"))
+        }
     }
 
     /** Frames from the middle of the main transitions, to check nothing jumps or spills. */

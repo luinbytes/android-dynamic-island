@@ -412,6 +412,37 @@ class NotificationCardsTest {
     }
 
     @Test
+    fun aPopUpPulledOpenGainsItsButtons() {
+        val parts = NotificationParts(buttons = List(5) { NotificationButton(it, "Button $it") })
+        val glance = NotificationCards.popUp(base.copy(color = 0), parts, "Chat", null)
+        val detail = NotificationCards.popUpDetail(glance, parts)!!
+        assertEquals(listOf("action:0", "action:1", "action:2"), detail.actions.map { it.id })
+        assertEquals("nothing else changes", glance, detail.copy(actions = emptyList()))
+    }
+
+    @Test
+    fun aPopUpWithTextButNoButtonsStillOpensToShowMoreOfIt() {
+        val glance = NotificationCards.popUp(base, NotificationParts(), "Chat", null)
+        assertEquals(glance, NotificationCards.popUpDetail(glance, NotificationParts()))
+    }
+
+    @Test
+    fun aPopUpWithNothingToAddHasNoDetail() {
+        val bare = NotificationCards.popUp(base.copy(text = null), NotificationParts(), "Chat", null)
+        assertNull(bare.subtitle)
+        assertNull(NotificationCards.popUpDetail(bare, NotificationParts()))
+    }
+
+    @Test
+    fun aPrivatePopUpHasNoDetailWhileLocked() {
+        val parts = NotificationParts(buttons = listOf(NotificationButton(0, "Reply")))
+        val locked = LockScreenFacts(locked = true)
+        val glance = NotificationCards.popUp(base.copy(conversationTitle = "Family", latestMessage = "Hi"), parts, "Chat", null, locked)
+        assertTrue(glance.sensitive)
+        assertNull(NotificationCards.popUpDetail(glance, parts, locked))
+    }
+
+    @Test
     fun unsetColourBecomesWhite() {
         assertEquals(IslandPalette.WHITE, NotificationCards.readableOnBlack(0))
     }
