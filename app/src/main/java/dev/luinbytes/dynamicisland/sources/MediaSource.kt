@@ -1,12 +1,339 @@
 package dev.luinbytes.dynamicisland.sources
 
+import android.content.ComponentName
 import android.content.Context
+import android.graphics.Bitmap
+import android.media.session.MediaSession
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import android.service.notification.NotificationListenerService
+import dev.luinbytes.dynamicisland.IslandNotificationListener
+import dev.luinbytes.dynamicisland.core.DiagnosticLine
+import dev.luinbytes.dynamicisland.core.IslandAccessory
+import dev.luinbytes.dynamicisland.core.IslandAction
+import dev.luinbytes.dynamicisland.core.IslandActionRole
 import dev.luinbytes.dynamicisland.core.IslandAdapter
+import dev.luinbytes.dynamicisland.core.IslandAppRegistry
+import dev.luinbytes.dynamicisland.core.IslandContent
+import dev.luinbytes.dynamicisland.core.IslandGlyph
+import dev.luinbytes.dynamicisland.core.IslandIcon
+import dev.luinbytes.dynamicisland.core.IslandIntents
+import dev.luinbytes.dynamicisland.core.IslandLifecycle
+import dev.luinbytes.dynamicisland.core.IslandPalette
+import dev.luinbytes.dynamicisland.core.IslandPriority
+import dev.luinbytes.dynamicisland.core.IslandProgress
+import dev.luinbytes.dynamicisland.core.IslandSettings
+import dev.luinbytes.dynamicisland.core.IslandSettingsStore
+import dev.luinbytes.dynamicisland.core.IslandSource
+import dev.luinbytes.dynamicisland.core.IslandSourceKind
+import dev.luinbytes.dynamicisland.core.IslandStateEngine
+import dev.luinbytes.dynamicisland.core.IslandTemplate
+import dev.luinbytes.dynamicisland.sources.media.MediaArtwork
+import dev.luinbytes.dynamicisland.sources.media.MediaArtworkLoader
+import dev.luinbytes.dynamicisland.sources.media.MediaPhase
+import dev.luinbytes.dynamicisland.sources.media.MediaPlayback
+import java.util.UUID
 
-/** Placeholder: replaced by the media work package. */
+/**
+ * Now playing: one activity per media session that other apps publish. Sessions are only visible
+ * through the notification listener, so everything here lives and dies with that connection.
+ */
 object MediaSource : IslandAdapter {
     override val idPrefix = "media"
-    override fun start(context: Context) = Unit
-    override fun performAction(sourceId: String, actionId: String) = false
-    override fun open(sourceId: String) = false
+    const val ACTION_PREVIOUS = "previous"
+    const val ACTION_TOGGLE = "toggle"
+    const val ACTION_NEXT = "next"
+
+    private lateinit var appContext: Context
+    private var adapter: MediaSourceAdapter? = null
+    private var artworkLoader: MediaArtworkLoader? = null
+    private var listenerConnected = false
+    private var access = MediaAccessState.STOPPED
+    private var latest: List<MediaSessionFacts> = emptyList()
+    private val tracks = HashMap<MediaSession.Token, Track>()
+    private val apps = HashMap<String, AppInfo>()
+    private val handler = Handler(Looper.getMainLooper())
+    private val recheck = Runnable { evaluate() }
+
+    /** What is known about one session token for as long as the system reports it. */
+    private class Track {
+        var shown: Shown? = null
+
+        /** When the session stopped playing; null while it plays. */
+        var quietSince: Long? = null
+
+        /** The cover the cached accent was sampled from, compared by identity. */
+        var accentArtwork: Bitmap? = null
+        var accent: Int = IslandPalette.MEDIA
+    }
+
+    /** One appearance in the Island. A session that returns after a long pause gets a new one. */
+    private class Shown(val id: String, val startedAt: Long) {
+        var revision = 0L
+        var content: IslandContent? = null
+        var priority = 0
+    }
+
+    private data class AppInfo(val label: String?, val launchable: Boolean)
+
+    override fun start(context: Context) {
+        appContext = context.applicationContext
+        artworkLoader = MediaArtworkLoader(appContext) { evaluate() }
+        adapter = MediaSourceAdapter(
+            appContext,
+            ComponentName(appContext, IslandNotificationListener::class.java),
+            object : MediaSourceAdapter.Listener {
+                override fun onSnapshot(sessions: List<MediaSessionFacts>, access: MediaAccessState) =
+                    onSessions(sessions, access)
+            },
+        )
+    }
+
+    override fun onListenerConnected(service: NotificationListenerService) {
+        listenerConnected = true
+        sync()
+    }
+
+    override fun onListenerDisconnected() {
+        listenerConnected = false
+        sync()
+    }
+
+    override fun onSettingsChanged(previous: IslandSettings, current: IslandSettings) {
+        if (previous.mediaEnabled != current.mediaEnabled) {
+            sync()
+        } else if (previous.blockedPackages != current.blockedPackages) {
+            evaluate()
+        }
+    }
+
+    override fun onForeground() {
+        // Labels and launchers change when apps are installed, updated or removed.
+        apps.clear()
+        if (shouldObserve()) adapter?.reconcile()
+    }
+
+    override fun performAction(sourceId: String, actionId: String): Boolean {
+        val (token, facts) = sessionFor(sourceId) ?: return false
+        val transport = when (actionId) {
+            ACTION_PREVIOUS -> MediaTransportAction.PREVIOUS
+            ACTION_NEXT -> MediaTransportAction.NEXT
+            ACTION_TOGGLE -> toggleFor(facts)
+            else -> null
+        } ?: return false
+        return adapter?.send(token, transport) == true
+    }
+
+    override fun seek(sourceId: String, positionMs: Long): Boolean {
+        val (token, facts) = sessionFor(sourceId) ?: return false
+        val duration = facts.durationMs?.takeIf { it > 0L } ?: return false
+        return adapter?.seekTo(token, positionMs.coerceIn(0L, duration)) == true
+    }
+
+    override fun open(sourceId: String): Boolean {
+        val (token, facts) = sessionFor(sourceId) ?: return false
+        return IslandIntents.send(appContext, adapter?.sessionActivity(token)) ||
+            IslandIntents.launchPackage(appContext, facts.packageName)
+    }
+
+    override fun diagnostics(): List<DiagnosticLine> {
+        val enabled = IslandSettingsStore.settings.mediaEnabled
+        return listOf(
+            DiagnosticLine(
+                "Notification access",
+                if (listenerConnected) "connected" else "not connected",
+                listenerConnected,
+            ),
+            DiagnosticLine(
+                "Now playing",
+                when {
+                    !enabled -> "turned off"
+                    !listenerConnected -> "waiting for notification access"
+                    access == MediaAccessState.AVAILABLE -> "watching"
+                    access == MediaAccessState.UNAVAILABLE -> "blocked by the system"
+                    else -> "not started"
+                },
+                if (enabled) listenerConnected && access == MediaAccessState.AVAILABLE else null,
+            ),
+            DiagnosticLine(
+                "Media apps",
+                "${latest.size} seen, ${tracks.values.count { it.shown != null }} shown",
+            ),
+        )
+    }
+
+    private fun shouldObserve(): Boolean = listenerConnected && IslandSettingsStore.settings.mediaEnabled
+
+    private fun sync() {
+        val adapter = adapter ?: return
+        if (shouldObserve()) adapter.start() else adapter.stop()
+    }
+
+    private fun onSessions(sessions: List<MediaSessionFacts>, state: MediaAccessState) {
+        access = state
+        // A late callback after the listener dropped must not put titles back on screen.
+        latest = if (state == MediaAccessState.AVAILABLE && shouldObserve()) sessions else emptyList()
+        if (latest.isEmpty()) artworkLoader?.clear()
+        evaluate()
+    }
+
+    /** Brings the Island in line with [latest]. Publishes only what actually changed. */
+    private fun evaluate() {
+        handler.removeCallbacks(recheck)
+        val now = SystemClock.elapsedRealtime()
+        val settings = IslandSettingsStore.settings
+        val live = latest.mapTo(HashSet()) { it.token }
+        tracks.keys.filterNot(live::contains).forEach { token -> tracks.remove(token)?.let(::withdraw) }
+
+        var nextCheck = Long.MAX_VALUE
+        for (facts in latest) {
+            val track = tracks.getOrPut(facts.token) { Track() }
+            val phase = MediaPhase.of(facts.playbackState)
+            if (!phase.shown) {
+                track.quietSince = null
+                withdraw(track)
+                continue
+            }
+            IslandAppRegistry.record(facts.packageName)
+
+            val quietSince = if (phase.active) {
+                null
+            } else {
+                track.quietSince ?: MediaPlayback.quietSince(facts.playbackPositionUpdatedAtRealtimeMs, now)
+            }
+            track.quietSince = quietSince
+            val leavesAt = quietSince?.plus(MediaPlayback.PAUSE_GRACE_MS)
+            if (settings.isBlocked(facts.packageName) || (leavesAt != null && leavesAt <= now)) {
+                withdraw(track)
+                continue
+            }
+            if (leavesAt != null) nextCheck = minOf(nextCheck, leavesAt)
+            publish(track, facts, phase, now)
+        }
+        if (nextCheck != Long.MAX_VALUE) handler.postDelayed(recheck, (nextCheck - now).coerceAtLeast(0L) + 50L)
+    }
+
+    private fun publish(track: Track, facts: MediaSessionFacts, phase: MediaPhase, now: Long) {
+        val shown = track.shown ?: Shown("media:${UUID.randomUUID()}", now).also { track.shown = it }
+        val content = contentFor(track, facts, phase, shown.content, now)
+        val priority = if (phase.active) IslandPriority.MEDIA_PLAYING else IslandPriority.MEDIA_PAUSED
+        if (shown.content == content && shown.priority == priority) return
+        shown.content = content
+        shown.priority = priority
+        shown.revision += 1L
+        IslandStateEngine.upsert(
+            IslandSource(
+                id = shown.id,
+                kind = IslandSourceKind.MEDIA,
+                lifecycle = IslandLifecycle.ACTIVE,
+                revision = shown.revision,
+                publisherId = facts.packageName,
+                startedAtMillis = shown.startedAt,
+                updatedAtMillis = now,
+                content = content,
+                priority = priority,
+            ),
+        )
+    }
+
+    private fun withdraw(track: Track) {
+        val shown = track.shown ?: return
+        track.shown = null
+        if (shown.revision > 0L) IslandStateEngine.remove(shown.id, shown.revision + 1L)
+    }
+
+    private fun contentFor(
+        track: Track,
+        facts: MediaSessionFacts,
+        phase: MediaPhase,
+        previous: IslandContent?,
+        now: Long,
+    ): IslandContent {
+        val app = appInfo(facts.packageName)
+        val artwork = facts.artwork ?: artworkLoader?.get(facts.artworkUri)
+        if (artwork !== track.accentArtwork) {
+            track.accentArtwork = artwork
+            track.accent = artwork?.let(MediaArtwork::accent) ?: IslandPalette.MEDIA
+        }
+        val progress = MediaPlayback.progress(
+            phase = phase,
+            positionMs = facts.playbackPositionMs,
+            durationMs = facts.durationMs,
+            speed = facts.playbackSpeed,
+            updatedElapsedRealtime = facts.playbackPositionUpdatedAtRealtimeMs,
+            seekable = MediaTransportAction.SEEK_TO in facts.playbackActions,
+            now = now,
+        )
+        return IslandContent(
+            template = IslandTemplate.MEDIA,
+            icon = if (artwork != null) IslandIcon.Image(artwork) else IslandIcon.App(facts.packageName),
+            accent = track.accent,
+            title = facts.displayTitle.orNullIfBlank()
+                ?: facts.title.orNullIfBlank()
+                ?: app.label
+                ?: "Now playing",
+            subtitle = facts.artist.orNullIfBlank()
+                ?: facts.displaySubtitle.orNullIfBlank()
+                ?: facts.album.orNullIfBlank(),
+            appLabel = app.label,
+            accessory = IslandAccessory.Waveform(animating = phase == MediaPhase.PLAYING),
+            progress = MediaPlayback.settle(previous?.progress as? IslandProgress.Playback, progress),
+            artwork = artwork,
+            actions = actionsFor(facts, phase),
+            canOpen = facts.hasSessionActivity || app.launchable,
+        )
+    }
+
+    private fun actionsFor(facts: MediaSessionFacts, phase: MediaPhase): List<IslandAction> = buildList {
+        if (MediaTransportAction.PREVIOUS in facts.playbackActions) {
+            add(IslandAction(ACTION_PREVIOUS, "Previous", IslandGlyph.PREVIOUS))
+        }
+        if (toggleFor(facts) != null) {
+            add(
+                if (phase.active) {
+                    IslandAction(ACTION_TOGGLE, "Pause", IslandGlyph.PAUSE, IslandActionRole.PRIMARY)
+                } else {
+                    IslandAction(ACTION_TOGGLE, "Play", IslandGlyph.PLAY, IslandActionRole.PRIMARY)
+                },
+            )
+        }
+        if (MediaTransportAction.NEXT in facts.playbackActions) {
+            add(IslandAction(ACTION_NEXT, "Next", IslandGlyph.NEXT))
+        }
+    }
+
+    /** The command behind the play or pause button, or null when the session offers neither. */
+    private fun toggleFor(facts: MediaSessionFacts): MediaTransportAction? {
+        val wanted = if (MediaPhase.of(facts.playbackState).active) MediaTransportAction.PAUSE else MediaTransportAction.PLAY
+        return when {
+            wanted in facts.playbackActions -> wanted
+            MediaTransportAction.PLAY_PAUSE in facts.playbackActions -> MediaTransportAction.PLAY_PAUSE
+            else -> null
+        }
+    }
+
+    private fun sessionFor(sourceId: String): Pair<MediaSession.Token, MediaSessionFacts>? {
+        val token = tracks.entries.firstOrNull { it.value.shown?.id == sourceId }?.key ?: return null
+        val facts = latest.firstOrNull { it.token == token } ?: return null
+        return token to facts
+    }
+
+    private fun appInfo(packageName: String): AppInfo = apps.getOrPut(packageName) {
+        val packages = appContext.packageManager
+        val label = try {
+            packages.getApplicationLabel(packages.getApplicationInfo(packageName, 0)).toString().orNullIfBlank()
+        } catch (_: Exception) {
+            // Not visible to this app, or removed while it was still playing.
+            null
+        }
+        val launchable = try {
+            packages.getLaunchIntentForPackage(packageName) != null
+        } catch (_: RuntimeException) {
+            false
+        }
+        AppInfo(label, launchable)
+    }
+
+    private fun String?.orNullIfBlank(): String? = this?.trim()?.takeIf { it.isNotEmpty() }
 }
