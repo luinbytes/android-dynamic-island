@@ -1,7 +1,9 @@
 package dev.luinbytes.dynamicisland.sources
 
+import android.app.PendingIntent
 import android.content.ComponentName
 import android.content.Context
+import android.graphics.Bitmap
 import android.media.MediaMetadata
 import android.media.session.MediaController
 import android.media.session.MediaSession
@@ -11,6 +13,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.view.KeyEvent
+import dev.luinbytes.dynamicisland.sources.media.MediaArtwork
 import java.util.Collections
 
 /**
@@ -18,8 +21,8 @@ import java.util.Collections
  *
  * This adapter reports the session token and facts actually published by each session. It does
  * not infer a task identity from a package or title or persist publisher content. Calls to [send]
- * recheck the exact active token and advertised action before dispatch. Call [start], [stop], and
- * [reconcile] from any thread; listener callbacks are delivered on the main thread.
+ * and [seekTo] recheck the exact active token and advertised action before dispatch. Call [start],
+ * [stop], and [reconcile] from any thread; listener callbacks are delivered on the main thread.
  */
 internal class MediaSourceAdapter(
     context: Context,
@@ -91,32 +94,9 @@ internal class MediaSourceAdapter(
      * confirm that the publisher acted on it or that playback changed.
      */
     fun send(token: MediaSession.Token, action: MediaTransportAction): Boolean {
-        check(Looper.myLooper() == mainHandler.looper) {
-            "Media transport actions must be dispatched on the main thread"
-        }
-        val record = sessions[token] ?: return false
-        if (!started || accessState != MediaAccessState.AVAILABLE) return false
         val actionBit = action.requiredPlaybackActionBit() ?: return false
-
-        return try {
-            val activeControllers = manager.getActiveSessions(notificationListener)
-            val controller = activeControllers.firstOrNull { it.sessionToken == token }
-            if (controller == null) {
-                updateControllers(activeControllers)
-                accessState = MediaAccessState.AVAILABLE
-                publishSnapshot()
-                return false
-            }
-            if (sessions[token] !== record) return false
-
+        return dispatch(token, actionBit) { controller ->
             val controls = controller.transportControls
-            val currentState = controller.playbackState
-            if (currentState == null || currentState.actions and actionBit == 0L) {
-                refresh(record, controller)
-                publishSnapshot()
-                return false
-            }
-
             when (action) {
                 MediaTransportAction.PLAY -> {
                     controls.play()
@@ -158,6 +138,71 @@ internal class MediaSourceAdapter(
                 }
                 else -> false
             }
+        }
+    }
+
+    /**
+     * Seeks the exact active token, under the same checks as [send]: the session must still be
+     * active and must advertise ACTION_SEEK_TO at the moment of the call. Main thread only.
+     */
+    fun seekTo(token: MediaSession.Token, positionMs: Long): Boolean {
+        if (positionMs < 0L) return false
+        return dispatch(token, PlaybackState.ACTION_SEEK_TO) { controller ->
+            controller.transportControls.seekTo(positionMs)
+            true
+        }
+    }
+
+    /**
+     * The activity the session asks to be opened with, read at the moment of the call so a stale
+     * PendingIntent is never held. Null when the session is gone or publishes none.
+     */
+    fun sessionActivity(token: MediaSession.Token): PendingIntent? {
+        check(Looper.myLooper() == mainHandler.looper) {
+            "Session activities must be read on the main thread"
+        }
+        val record = sessions[token] ?: return null
+        if (!started || accessState != MediaAccessState.AVAILABLE) return null
+        return try {
+            record.controller.sessionActivity
+        } catch (_: RuntimeException) {
+            null
+        }
+    }
+
+    /**
+     * Re-queries active sessions, reads the matching controller's current PlaybackState and runs
+     * [command] only when [actionBit] is advertised right now.
+     */
+    private inline fun dispatch(
+        token: MediaSession.Token,
+        actionBit: Long,
+        command: (MediaController) -> Boolean,
+    ): Boolean {
+        check(Looper.myLooper() == mainHandler.looper) {
+            "Media transport actions must be dispatched on the main thread"
+        }
+        val record = sessions[token] ?: return false
+        if (!started || accessState != MediaAccessState.AVAILABLE) return false
+
+        return try {
+            val activeControllers = manager.getActiveSessions(notificationListener)
+            val controller = activeControllers.firstOrNull { it.sessionToken == token }
+            if (controller == null) {
+                updateControllers(activeControllers)
+                accessState = MediaAccessState.AVAILABLE
+                publishSnapshot()
+                return false
+            }
+            if (sessions[token] !== record) return false
+
+            val currentState = controller.playbackState
+            if (currentState == null || currentState.actions and actionBit == 0L) {
+                refresh(record, controller)
+                publishSnapshot()
+                return false
+            }
+            command(controller)
         } catch (_: SecurityException) {
             loseAccess()
             false
@@ -237,9 +282,16 @@ internal class MediaSourceAdapter(
         }
     }
 
-    private fun refresh(record: SessionRecord, source: MediaController = record.controller) {
+    private fun refresh(
+        record: SessionRecord,
+        source: MediaController = record.controller,
+        reloadMetadata: Boolean = true,
+    ) {
         if (sessions[record.token] !== record) return
-        val candidate = readFacts(source, record.token)
+        // Metadata carries the cover bitmap across processes, so it is only re-read when the
+        // session says it changed or the session list is reconciled, not on every position update.
+        if (reloadMetadata) record.metadata = source.metadata
+        val candidate = readFacts(source, record)
         val previous = record.facts
         if (previous?.copy(revision = 0L) == candidate) return
         record.facts = candidate.copy(revision = (previous?.revision ?: 0L) + 1L)
@@ -247,9 +299,10 @@ internal class MediaSourceAdapter(
 
     private fun readFacts(
         controller: MediaController,
-        token: MediaSession.Token,
+        record: SessionRecord,
     ): MediaSessionFacts {
-        val metadata = controller.metadata
+        val token = record.token
+        val metadata = record.metadata
         val playbackState = controller.playbackState
         val playbackInfo = controller.playbackInfo
         val actions = playbackState?.actions ?: 0L
@@ -274,6 +327,8 @@ internal class MediaSourceAdapter(
             artworkUri = metadata.text(MediaMetadata.METADATA_KEY_DISPLAY_ICON_URI)
                 ?: metadata.text(MediaMetadata.METADATA_KEY_ART_URI)
                 ?: metadata.text(MediaMetadata.METADATA_KEY_ALBUM_ART_URI),
+            artwork = record.artworkFor(metadata),
+            hasSessionActivity = controller.hasSessionActivity(),
             playbackState = playbackState?.state,
             playbackPositionMs = playbackState?.position,
             playbackSpeed = playbackState?.playbackSpeed,
@@ -339,10 +394,36 @@ internal class MediaSourceAdapter(
         val controller: MediaController,
     ) {
         var facts: MediaSessionFacts? = null
+        var metadata: MediaMetadata? = null
         var callbackRegistered = false
+        private var artworkFingerprint: Long? = null
+        private var artwork: Bitmap? = null
+
+        /**
+         * The session's cover, bounded in size. The same Bitmap instance is returned for as long
+         * as the published pixels stay the same, so facts compare equal across reads.
+         */
+        fun artworkFor(metadata: MediaMetadata?): Bitmap? {
+            val published = metadata.bitmap(MediaMetadata.METADATA_KEY_ALBUM_ART)
+                ?: metadata.bitmap(MediaMetadata.METADATA_KEY_ART)
+                ?: metadata.bitmap(MediaMetadata.METADATA_KEY_DISPLAY_ICON)
+            val fingerprint = published?.let(MediaArtwork::fingerprint)
+            if (published == null || fingerprint == null) {
+                artworkFingerprint = null
+                artwork = null
+            } else if (fingerprint != artworkFingerprint || artwork == null) {
+                artwork = MediaArtwork.bounded(published)
+                artworkFingerprint = fingerprint.takeIf { artwork != null }
+            }
+            return artwork
+        }
 
         val callback = object : MediaController.Callback() {
-            override fun onMetadataChanged(metadata: MediaMetadata?) = refreshIfCurrent()
+            override fun onMetadataChanged(metadata: MediaMetadata?) {
+                if (sessions[token] !== this@SessionRecord) return
+                this@SessionRecord.metadata = metadata
+                refreshIfCurrent()
+            }
 
             override fun onPlaybackStateChanged(state: PlaybackState?) = refreshIfCurrent()
 
@@ -360,10 +441,12 @@ internal class MediaSourceAdapter(
             private fun refreshIfCurrent() {
                 if (sessions[token] !== this@SessionRecord) return
                 try {
-                    refresh(this@SessionRecord)
+                    refresh(this@SessionRecord, reloadMetadata = false)
                     publishSnapshot()
                 } catch (_: SecurityException) {
                     loseAccess()
+                } catch (_: RuntimeException) {
+                    // The session died mid-read; its destruction callback cleans up.
                 }
             }
         }
@@ -380,6 +463,20 @@ internal class MediaSourceAdapter(
             if (this?.containsKey(key) == true) getLong(key) else null
         } catch (_: RuntimeException) {
             null
+        }
+
+        fun MediaMetadata?.bitmap(key: String): Bitmap? = try {
+            this?.getBitmap(key)
+        } catch (_: RuntimeException) {
+            null
+        }
+
+        fun MediaController.hasSessionActivity(): Boolean = try {
+            sessionActivity != null
+        } catch (revoked: SecurityException) {
+            throw revoked
+        } catch (_: RuntimeException) {
+            false
         }
 
         fun immutableActions(bits: Long): Set<MediaTransportAction> {
@@ -425,6 +522,10 @@ internal data class MediaSessionFacts(
     val durationMs: Long?,
     /** URI published by the session; this adapter does not dereference it. */
     val artworkUri: String?,
+    /** The published cover, at most [MediaArtwork.MAX_SIDE] on its longest side. Memory only. */
+    val artwork: Bitmap?,
+    /** Whether the session offers an activity to open; fetch it with [MediaSourceAdapter.sessionActivity]. */
+    val hasSessionActivity: Boolean,
     val playbackState: Int?,
     val playbackPositionMs: Long?,
     val playbackSpeed: Float?,
