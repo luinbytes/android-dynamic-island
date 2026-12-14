@@ -1,5 +1,6 @@
 package dev.luinbytes.dynamicisland
 
+import dev.luinbytes.dynamicisland.core.IslandLog
 import android.Manifest
 import android.app.AlarmManager
 import android.app.Notification
@@ -327,16 +328,19 @@ object TimerAlarmScheduler {
             try {
                 val exact = checkNotNull(timerPendingIntent(context, timer.id, create = true))
                 manager.setExactAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, trigger, exact)
+                IslandLog.log("timer", "alarm set for timer:${timer.id} exact with backup, in ${remaining}ms at +$trigger")
                 return AlarmDelivery.EXACT
-            } catch (_: RuntimeException) {
+            } catch (error: RuntimeException) {
                 // Exact access can change between the check and call; the backup remains queued.
                 cancelAlarmVariant(context, manager, timer.id, backup = false)
+                IslandLog.log("timer", "exact alarm refused for timer:${timer.id} (${error.javaClass.simpleName}), backup stays")
                 return AlarmDelivery.INEXACT
             }
         }
         val pendingIntent = checkNotNull(timerPendingIntent(context, timer.id, create = true))
         manager.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, trigger, pendingIntent)
         cancelAlarmVariant(context, manager, timer.id, backup = true)
+        IslandLog.log("timer", "alarm set for timer:${timer.id} approximate, in ${remaining}ms at +$trigger")
         return AlarmDelivery.INEXACT
     }
 
@@ -359,6 +363,7 @@ object TimerAlarmScheduler {
 
     private fun cancelAlarmVariant(context: Context, manager: AlarmManager?, timerId: String, backup: Boolean) {
         val pendingIntent = timerPendingIntent(context, timerId, create = false, backup = backup) ?: return
+        IslandLog.log("timer", "alarm cancelled for timer:$timerId backup=$backup")
         manager?.cancel(pendingIntent)
         pendingIntent.cancel()
     }

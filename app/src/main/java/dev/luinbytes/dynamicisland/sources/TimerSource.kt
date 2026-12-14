@@ -1,5 +1,6 @@
 package dev.luinbytes.dynamicisland.sources
 
+import dev.luinbytes.dynamicisland.core.IslandLog
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -94,7 +95,11 @@ object TimerSource : IslandAdapter {
     fun onAlarm(context: Context, timerId: String) {
         val snapshots = repository.snapshot()
         reconcileAlarms()
-        val finished = snapshots.firstOrNull { it.id == timerId && it.state == TimerState.FINISHED } ?: return
+        val finished = snapshots.firstOrNull { it.id == timerId && it.state == TimerState.FINISHED }
+        if (finished == null) {
+            IslandLog.log("timer", "alarm for timer:$timerId ignored: state=${snapshots.firstOrNull { it.id == timerId }?.state}")
+            return
+        }
         TimerAlarmScheduler.postCompletion(context, finished)
         // A process started by this alarm finds the timer already finished and never observes the
         // change, so announce here. Only the timer whose alarm just fired is announced: an old
@@ -110,6 +115,7 @@ object TimerSource : IslandAdapter {
     ): Boolean {
         val current = repository.snapshot().firstOrNull { it.id == timerId }
         if (current?.state != expectedState || current.actionGeneration != expectedGeneration) {
+            IslandLog.log("timer", "notification button $action on timer:$timerId is out of date: state=${current?.state}")
             reconcileAlarms()
             return false
         }
@@ -125,6 +131,7 @@ object TimerSource : IslandAdapter {
         } catch (_: RuntimeException) {
             false
         }
+        IslandLog.log("timer", "notification button $action on timer:$timerId changed=$changed")
         if (!changed) reconcileAlarms()
         return changed
     }
@@ -178,6 +185,15 @@ object TimerSource : IslandAdapter {
 
     private fun reconcile(snapshots: List<TimerSnapshot>) {
         val state = TimerAlarmScheduler.reconcile(appContext, snapshots)
+        // Counts and switches only. A timer's label is the user's own words and stays out.
+        IslandLog.log(
+            "timer",
+            "alarms reconciled: timers=${snapshots.size} running=${state.runningTimerCount} " +
+                "scheduled=${state.scheduledAlarmCount} exact=${state.exactAlarmAccess} " +
+                "inexactFallback=${state.inexactFallbackUsed} alerts=${state.alertsEnabled} " +
+                "notifications=${state.notificationsAvailable} postFailed=${state.notificationPostFailed} " +
+                "stored=${state.persistenceHealthy}",
+        )
         alarmState = state
         retryHandler.removeCallbacks(retry)
         if (!state.persistenceHealthy || state.notificationPostFailed) retryHandler.postDelayed(retry, 10_000L)
@@ -188,6 +204,17 @@ object TimerSource : IslandAdapter {
         val now = SystemClock.elapsedRealtime()
         val states = current.associate { it.id to it.state }
         if (states != previousStates) {
+            for (timer in current) {
+                val before = previousStates[timer.id]
+                if (before != timer.state) {
+                    IslandLog.log(
+                        "timer",
+                        "timer:${timer.id} ${before ?: "new"} to ${timer.state} " +
+                            "remaining=${timer.remainingMillis}ms of ${timer.durationMillis}ms",
+                    )
+                }
+            }
+            for (gone in previousStates.keys - states.keys) IslandLog.log("timer", "timer:$gone removed")
             reconcile(current)
             for (timer in current) {
                 if (timer.state != TimerState.FINISHED) continue
@@ -299,6 +326,7 @@ object TimerSource : IslandAdapter {
 
     private fun announceFinished(timer: TimerSnapshot) {
         announced.add(timer.id)
+        IslandLog.log("timer", "announcing timer:${timer.id} finished, sound=${IslandSettingsStore.settings.timerSound}")
         IslandStateEngine.postAlert(
             IslandAlert(
                 id = "timer-finished:${timer.id}",

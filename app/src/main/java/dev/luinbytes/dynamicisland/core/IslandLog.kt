@@ -269,7 +269,7 @@ object IslandLog {
         appendLine(describe(settings))
         appendLine()
         appendLine("== Diagnostics ==")
-        for (line in diagnostics) appendLine("${line.label}: ${line.value}")
+        for (line in diagnostics) appendLine("${line.label}: ${line.reportValue ?: line.value}")
         appendLine()
         val copy = lines()
         appendLine("== Log, oldest first (${copy.size} lines, at most $CAPACITY kept) ==")

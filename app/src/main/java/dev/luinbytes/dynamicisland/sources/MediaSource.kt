@@ -1,5 +1,6 @@
 package dev.luinbytes.dynamicisland.sources
 
+import dev.luinbytes.dynamicisland.core.IslandLog
 import android.content.ComponentName
 import android.content.Context
 import android.graphics.Bitmap
@@ -66,6 +67,9 @@ object MediaSource : IslandAdapter {
         /** The cover the cached accent was sampled from, compared by identity. */
         var accentArtwork: Bitmap? = null
         var accent: Int = IslandPalette.MEDIA
+
+        /** What the debug log last said about this session, so it only speaks when that changes. */
+        var logged = ""
     }
 
     /** One appearance in the Island. A session that returns after a long pause gets a new one. */
@@ -92,11 +96,13 @@ object MediaSource : IslandAdapter {
 
     override fun onListenerConnected(service: NotificationListenerService) {
         listenerConnected = true
+        IslandLog.log("media", "listener connected, observing=${shouldObserve()}")
         sync()
     }
 
     override fun onListenerDisconnected() {
         listenerConnected = false
+        IslandLog.log("media", "listener disconnected, sessions dropped")
         sync()
     }
 
@@ -127,7 +133,9 @@ object MediaSource : IslandAdapter {
             ACTION_TOGGLE -> toggleFor(facts)
             else -> null
         } ?: return false
-        return adapter?.send(token, transport) == true
+        val sent = adapter?.send(token, transport) == true
+        IslandLog.log("media", "transport $transport to ${facts.packageName} sent=$sent")
+        return sent
     }
 
     override fun seek(sourceId: String, positionMs: Long): Boolean {
@@ -176,6 +184,9 @@ object MediaSource : IslandAdapter {
     }
 
     private fun onSessions(sessions: List<MediaSessionFacts>, state: MediaAccessState) {
+        if (state != access || sessions.size != latest.size) {
+            IslandLog.log("media", "sessions=${sessions.size} access=$state observing=${shouldObserve()}")
+        }
         access = state
         // A late callback after the listener dropped must not put titles back on screen.
         latest = if (state == MediaAccessState.AVAILABLE && shouldObserve()) sessions else emptyList()
@@ -189,13 +200,22 @@ object MediaSource : IslandAdapter {
         val now = SystemClock.elapsedRealtime()
         val settings = IslandSettingsStore.settings
         val live = latest.mapTo(HashSet()) { it.token }
-        tracks.keys.filterNot(live::contains).forEach { token -> tracks.remove(token)?.let(::withdraw) }
+        tracks.keys.filterNot(live::contains).forEach { token ->
+            tracks.remove(token)?.let { gone ->
+                IslandLog.log("media", "session gone, was ${gone.shown?.id ?: "not shown"}")
+                withdraw(gone)
+            }
+        }
 
         var nextCheck = Long.MAX_VALUE
         for (facts in latest) {
-            val track = tracks.getOrPut(facts.token) { Track() }
+            val track = tracks.getOrPut(facts.token) {
+                IslandLog.log("media", "session found by=${facts.packageName} state=${facts.playbackState}")
+                Track()
+            }
             val phase = MediaPhase.of(facts.playbackState)
             if (!phase.shown) {
+                note(track, facts, phase, "not shown: nothing playing")
                 track.quietSince = null
                 withdraw(track)
                 continue
@@ -210,9 +230,16 @@ object MediaSource : IslandAdapter {
             track.quietSince = quietSince
             val leavesAt = quietSince?.plus(MediaPlayback.PAUSE_GRACE_MS)
             if (settings.isBlocked(facts.packageName) || (leavesAt != null && leavesAt <= now)) {
+                note(
+                    track,
+                    facts,
+                    phase,
+                    if (settings.isBlocked(facts.packageName)) "not shown: you blocked this app" else "not shown: paused too long",
+                )
                 withdraw(track)
                 continue
             }
+            note(track, facts, phase, if (leavesAt != null) "shown, leaves after ${MediaPlayback.PAUSE_GRACE_MS}ms of quiet" else "shown")
             if (leavesAt != null) nextCheck = minOf(nextCheck, leavesAt)
             publish(track, facts, phase, now)
         }
@@ -242,9 +269,24 @@ object MediaSource : IslandAdapter {
         )
     }
 
+    /** One line per change of phase or outcome for a session. Package, state and reason only. */
+    private fun note(track: Track, facts: MediaSessionFacts, phase: MediaPhase, outcome: String) {
+        // Compared before anything is built: this runs on every position report.
+        val marker = track.logged
+        if (marker.length == phase.name.length + 1 + outcome.length && marker.startsWith(phase.name) && marker.endsWith(outcome)) return
+        track.logged = phase.name + " " + outcome
+        IslandLog.log(
+            "media",
+            "by=${facts.packageName} state=${facts.playbackState} phase=$phase $outcome " +
+                "id=${track.shown?.id ?: "none yet"} actions=${facts.playbackActions.size} " +
+                "duration=${facts.durationMs != null} art=${facts.artwork != null || facts.artworkUri != null}",
+        )
+    }
+
     private fun withdraw(track: Track) {
         val shown = track.shown ?: return
         track.shown = null
+        IslandLog.log("media", "withdrawn ${shown.id}")
         if (shown.revision > 0L) IslandStateEngine.remove(shown.id, shown.revision + 1L)
     }
 

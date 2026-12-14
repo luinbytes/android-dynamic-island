@@ -1,5 +1,6 @@
 package dev.luinbytes.dynamicisland.sources
 
+import dev.luinbytes.dynamicisland.core.IslandLog
 import android.content.Context
 import android.media.AudioManager
 import android.os.BatteryManager
@@ -94,12 +95,22 @@ object DeviceSource : IslandAdapter {
                 },
             ),
             DiagnosticLine("Do Not Disturb", s.doNotDisturb?.let { if (it) "on" else "off" } ?: "unknown"),
-            DiagnosticLine("Audio outputs", s.audioOutputs.joinToString(", ").ifEmpty { "phone speaker only" }),
+            DiagnosticLine(
+                "Audio outputs",
+                s.audioOutputs.joinToString(", ").ifEmpty { "phone speaker only" },
+                reportValue = "${s.audioOutputs.size} connected",
+            ),
         )
     }
 
     private fun onSignals(snapshot: DeviceSignalSnapshot) {
         state = snapshot
+        IslandLog.log(
+            "device",
+            "reading battery=${snapshot.batteryPercent} powered=${powered(snapshot)} full=${snapshot.batteryFull} " +
+                "ringer=${ringer(snapshot.ringerMode)} dnd=${snapshot.doNotDisturb} torch=${snapshot.torchEnabled} " +
+                "audioOutputs=${snapshot.audioOutputs.size}",
+        )
         val reading = DeviceReading(
             batteryPercent = snapshot.batteryPercent,
             powered = powered(snapshot),
@@ -112,6 +123,8 @@ object DeviceSource : IslandAdapter {
     }
 
     private fun onAudioOutput(change: AudioOutputChange) {
+        // The kind and direction; the name is the owner's own and stays out.
+        IslandLog.log("device", "audio output ${change.kind} connected=${change.connected}")
         policy.onAudioOutput(change.name, change.kind, change.connected, toggles(), SystemClock.elapsedRealtime())
             ?.let(::post)
     }
@@ -128,6 +141,7 @@ object DeviceSource : IslandAdapter {
     }
 
     private fun post(spec: DeviceAlertSpec) {
+        IslandLog.log("device", "alert raised ${spec.id} ms=${spec.durationMillis} haptic=${spec.haptic}")
         IslandStateEngine.postAlert(
             IslandAlert(
                 id = spec.id,
@@ -157,10 +171,14 @@ object DeviceSource : IslandAdapter {
         val current = activities[id]
         if (content == null) {
             // The ID is reused next time, so the engine must forget it rather than tombstone it.
-            if (activities.remove(id) != null) IslandStateEngine.discard(id)
+            if (activities.remove(id) != null) {
+                IslandLog.log("device", "activity $id ended")
+                IslandStateEngine.discard(id)
+            }
             return
         }
         if (current?.content == content) return
+        if (current == null) IslandLog.log("device", "activity $id started")
         val now = SystemClock.elapsedRealtime()
         val next = current?.also {
             it.revision += 1L

@@ -4,7 +4,13 @@ import android.content.Context
 import android.service.notification.NotificationListenerService
 
 /** One line on the diagnostics screen. [ok] null means informational. */
-data class DiagnosticLine(val label: String, val value: String, val ok: Boolean? = null)
+data class DiagnosticLine(
+    val label: String,
+    val value: String,
+    val ok: Boolean? = null,
+    /** What a debug report says instead of [value], when [value] names something personal. */
+    val reportValue: String? = null,
+)
 
 /**
  * A source of activities and alerts. Adapters report facts to [IslandStateEngine] and answer

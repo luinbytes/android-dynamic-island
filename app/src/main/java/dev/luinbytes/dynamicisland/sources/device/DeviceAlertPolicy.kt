@@ -1,5 +1,6 @@
 package dev.luinbytes.dynamicisland.sources.device
 
+import dev.luinbytes.dynamicisland.core.IslandLog
 import dev.luinbytes.dynamicisland.core.IslandGlyph
 import dev.luinbytes.dynamicisland.core.IslandHaptic
 import dev.luinbytes.dynamicisland.core.IslandPalette
@@ -86,7 +87,9 @@ internal class DeviceAlertPolicy {
             previous.connected == connected &&
             nowMs - previous.atMs in 0L..AUDIO_DEBOUNCE_MS
         lastAudio = AudioEvent(name, connected, nowMs)
-        if (repeat || !toggles.audio) return null
+        if (repeat || !toggles.audio) {
+            return suppressed(ID_AUDIO, if (repeat) "same device reported again" else "audio alerts are off")
+        }
         return DeviceAlertSpec(
             id = ID_AUDIO,
             title = name,
@@ -115,7 +118,7 @@ internal class DeviceAlertPolicy {
         return when {
             full && !fullAnnounced -> {
                 fullAnnounced = true
-                if (!toggles.charging) return null
+                if (!toggles.charging) return suppressed(ID_POWER, "charging alerts are off")
                 DeviceAlertSpec(
                     id = ID_POWER,
                     title = "Fully charged",
@@ -131,6 +134,7 @@ internal class DeviceAlertPolicy {
                 glyph = IslandGlyph.BOLT,
                 accent = IslandPalette.CHARGE,
             )
+            justConnected -> suppressed(ID_POWER, "charging alerts are off")
             else -> null
         }
     }
@@ -153,7 +157,7 @@ internal class DeviceAlertPolicy {
             }
         }
         val threshold = crossed ?: return null
-        if (!toggles.battery) return null
+        if (!toggles.battery) return suppressed(ID_BATTERY, "battery alerts are off, crossed $threshold")
         return DeviceAlertSpec(
             id = ID_BATTERY,
             title = "Low battery",
@@ -171,7 +175,7 @@ internal class DeviceAlertPolicy {
         doNotDisturb = now
         if (before == null || before == now) return null
         doNotDisturbChangedAt = nowMs
-        if (!toggles.focus) return null
+        if (!toggles.focus) return suppressed(ID_FOCUS, "focus alerts are off")
         return DeviceAlertSpec(
             id = ID_FOCUS,
             title = "Do Not Disturb",
@@ -185,16 +189,24 @@ internal class DeviceAlertPolicy {
         val now = reading.ringer ?: return null
         val before = ringer
         ringer = now
-        if (before == null || before == now || !toggles.ringer) return null
+        if (before == null || before == now) return null
+        if (!toggles.ringer) return suppressed(ID_RINGER, "ringer alerts are off")
         // Android reports the ringer as silent for as long as Do Not Disturb is on, and flips it
         // back when it ends. That is the same event as the Do Not Disturb banner, not a second one.
         val focusChangedAt = doNotDisturbChangedAt
-        if (focusChangedAt != null && nowMs - focusChangedAt in 0L..FOCUS_ECHO_MS) return null
+        if (focusChangedAt != null && nowMs - focusChangedAt in 0L..FOCUS_ECHO_MS) {
+            return suppressed(ID_RINGER, "echo of Do Not Disturb changing")
+        }
         return when (now) {
             RingerMode.SILENT -> DeviceAlertSpec(ID_RINGER, "Silent", glyph = IslandGlyph.BELL_OFF, accent = IslandPalette.DANGER)
             RingerMode.VIBRATE -> DeviceAlertSpec(ID_RINGER, "Vibrate", glyph = IslandGlyph.VIBRATE, accent = IslandPalette.WARNING)
             RingerMode.RING -> DeviceAlertSpec(ID_RINGER, "Ring", glyph = IslandGlyph.BELL, accent = IslandPalette.WHITE)
         }
+    }
+
+    private fun suppressed(id: String, why: String): DeviceAlertSpec? {
+        IslandLog.log("device", "alert suppressed $id: $why")
+        return null
     }
 
     companion object {
