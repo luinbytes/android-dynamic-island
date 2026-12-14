@@ -1,5 +1,6 @@
 package dev.luinbytes.dynamicisland.sources
 
+import dev.luinbytes.dynamicisland.core.IslandLog
 import android.annotation.SuppressLint
 import android.app.KeyguardManager
 import android.app.Notification
@@ -115,6 +116,9 @@ object NotificationSource : IslandAdapter {
     /** Key to alert signature for live notifications, so only real news raises a pop up. */
     private val seen = LinkedHashMap<String, Int>()
     private val labels = HashMap<String, String>()
+
+    /** Key to the last decision the debug log recorded for it, so a repost is not a new line. */
+    private val loggedDecisions = LinkedHashMap<String, Int>()
     private val ignoreReasons = ArrayDeque<String>()
     private var seenCount = 0L
     private var shownCount = 0L
@@ -150,14 +154,17 @@ object NotificationSource : IslandAdapter {
     override fun onListenerConnected(service: NotificationListenerService) {
         if (appContext == null) appContext = service.applicationContext
         this.service = service
+        IslandLog.log("notif", "listener connected, reading what is posted")
         reconcile()
     }
 
     override fun onListenerDisconnected() {
         service = null
+        IslandLog.log("notif", "listener disconnected, dropping activities=${records.size} popUps=${popUps.size}")
         records.keys.toList().forEach(::endActivity)
         popUps.keys.toList().forEach(::endPopUp)
         seen.clear()
+        loggedDecisions.clear()
         icons?.cancelAll()
     }
 
@@ -175,8 +182,14 @@ object NotificationSource : IslandAdapter {
     fun onNotificationRemoved(
         sbn: StatusBarNotification,
         @Suppress("UNUSED_PARAMETER") rankingMap: NotificationListenerService.RankingMap?,
-        @Suppress("UNUSED_PARAMETER") reason: Int,
-    ) = forget(sbn.key)
+        reason: Int,
+    ) {
+        val key = sbn.key
+        if (key in records || key in popUps) {
+            IslandLog.log("notif", "removed ${sbn.packageName} ${IslandLog.keyHash(key)} systemReason=$reason")
+        }
+        forget(key)
+    }
 
     /** Importance, Do Not Disturb and app suspension can change under a notification we show. */
     fun onNotificationRankingUpdate(rankingMap: NotificationListenerService.RankingMap) {
@@ -190,19 +203,25 @@ object NotificationSource : IslandAdapter {
             when (val decision = NotificationAdmission.decide(facts, settings, isNewPost = false, own, lock)) {
                 is Decision.Activity -> show(record, facts, record.parts, decision)
                 is Decision.Ignore -> {
+                    logDecision(record.packageName, record.key, "ranking changed, ended", decision.reason)
                     endActivity(record.key)
                     noteIgnored(record.packageName, decision.reason)
                 }
-                Decision.PopUp -> endActivity(record.key)
+                Decision.PopUp -> {
+                    logDecision(record.packageName, record.key, "ranking changed, ended", "no longer an activity")
+                    endActivity(record.key)
+                }
             }
         }
         for ((key, popUp) in popUps.entries.toList()) {
             val ranking = NotificationExtractor.ranking(rankingMap, key)
             popUp.facts = popUp.facts.withRanking(ranking)
             if (ranking.isSuspended) {
+                logDecision(popUp.packageName, key, "pop up ended", "app is paused")
                 endPopUp(key)
                 noteIgnored(popUp.packageName, "app is paused")
             } else if (NotificationAdmission.hiddenWhileLocked(popUp.facts, lock)) {
+                logDecision(popUp.packageName, key, "pop up ended", "hidden on the lock screen")
                 endPopUp(key)
                 noteIgnored(popUp.packageName, "hidden on the lock screen")
             }
@@ -236,18 +255,23 @@ object NotificationSource : IslandAdapter {
             null
         }
         val activeKeys = active.mapTo(HashSet()) { it.key }
+        IslandLog.log("notif", "reconcile posted=${active.size} activities=${records.size} popUps=${popUps.size} ranking=${ranking != null}")
         records.keys.filterNot(activeKeys::contains).forEach(::endActivity)
         seen.keys.retainAll(activeKeys)
 
         val settings = IslandSettingsStore.settings
         val lock = readLockScreen()
+        if (lock != lockScreen) IslandLog.log("notif", "lock screen facts $lockScreen to $lock")
         lockScreen = lock
         for ((key, popUp) in popUps.entries.toList()) {
             val allowed = key in activeKeys &&
                 settings.notificationAlertsEnabled &&
                 !settings.isBlocked(popUp.packageName) &&
                 !NotificationAdmission.hiddenWhileLocked(popUp.facts, lock)
-            if (!allowed) endPopUp(key)
+            if (!allowed) {
+                logDecision(popUp.packageName, key, "pop up ended", "no longer allowed")
+                endPopUp(key)
+            }
         }
         for (sbn in active) process(sbn, NotificationExtractor.ranking(ranking, sbn.key), fromSnapshot = true)
     }
@@ -262,6 +286,7 @@ object NotificationSource : IslandAdapter {
         if (!fromSnapshot) seenCount++
         val extracted = NotificationExtractor.extract(sbn, ranking)
         if (extracted == null) {
+            logDecision(packageName, key, "ignored", "could not be read")
             endActivity(key)
             noteIgnored(packageName, "could not be read")
             return
@@ -279,6 +304,13 @@ object NotificationSource : IslandAdapter {
         when (val decision = NotificationAdmission.decide(facts, settings, isNewPost, ownPackage(), lockScreen)) {
             is Decision.Activity -> {
                 val record = records[key] ?: Record(key, packageName, sbn.postTime).also {
+                    logDecision(
+                        packageName,
+                        key,
+                        "activity",
+                        "kind=${decision.kind} template=${decision.template} popUp=${decision.popUp} " +
+                            "newPost=$isNewPost fromSnapshot=$fromSnapshot",
+                    )
                     records[key] = it
                     shownCount++
                     IslandAppRegistry.record(packageName)
@@ -286,10 +318,22 @@ object NotificationSource : IslandAdapter {
                 show(record, facts, extracted.parts, decision)
             }
             Decision.PopUp -> {
+                logDecision(packageName, key, "pop up", "new and urgent") {
+                    "importance=${facts.importance} category=${facts.category?.take(24)} conversation=${facts.isConversation}"
+                }
                 endActivity(key)
                 raisePopUp(extracted)
             }
             is Decision.Ignore -> {
+                logDecision(
+                    packageName,
+                    key,
+                    if (key in records) "ignored, activity ended" else "ignored",
+                    decision.reason,
+                ) {
+                    "ongoing=${facts.isOngoing} promoted=${facts.promoted} importance=${facts.importance} " +
+                        "category=${facts.category?.take(24)} newPost=$isNewPost canBeForced=${decision.canBeForced}"
+                }
                 endActivity(key)
                 // Hidden while locked covers the pop up as well as the activity.
                 if (NotificationAdmission.hiddenWhileLocked(facts, lockScreen)) endPopUp(key)
@@ -457,7 +501,10 @@ object NotificationSource : IslandAdapter {
             // Old pop ups lose their tap target first; their notifications are still in the shade.
             while (popUps.size > MAX_POP_UPS) popUps.remove(popUps.keys.first())
         }
-        if (entry.lastShownAt != Long.MIN_VALUE && now - entry.lastShownAt < POP_UP_GAP_MS) return
+        if (entry.lastShownAt != Long.MIN_VALUE && now - entry.lastShownAt < POP_UP_GAP_MS) {
+            logDecision(facts.packageName, key, "pop up held back", "shown ${now - entry.lastShownAt}ms ago")
+            return
+        }
         entry.lastShownAt = now
         // The buttons on the pop up are pressed through these, so they are the ones just shown.
         entry.parts = extracted.parts
@@ -519,11 +566,13 @@ object NotificationSource : IslandAdapter {
         endActivity(key)
         endPopUp(key)
         seen.remove(key)
+        loggedDecisions.remove(key)
     }
 
     /** Notification keys are reused, so the activity is discarded outright, not tombstoned. */
     private fun endActivity(key: String) {
         val record = records.remove(key) ?: return
+        IslandLog.log("notif", "activity ended ${record.packageName} ${IslandLog.keyHash(key)} ringing=${record.ringing}")
         handler.removeCallbacks(record.flush)
         ImageSlot.entries.forEach { icons?.cancel(it.idPrefix + key) }
         if (record.ringing) IslandStateEngine.dismissAlert(ALERT_PREFIX + key)
@@ -587,6 +636,11 @@ object NotificationSource : IslandAdapter {
         val context = service ?: appContext ?: return false
 
         val opened = IslandIntents.send(context, parts?.contentIntent) || IslandIntents.launchPackage(context, packageName)
+        IslandLog.log(
+            "notif",
+            "open $packageName ${IslandLog.keyHash(key)} opened=$opened hasIntent=${parts?.contentIntent != null} " +
+                "autoCancel=${flags and Notification.FLAG_AUTO_CANCEL != 0}",
+        )
         if (opened) {
             IslandStateEngine.dismissAlert(ALERT_PREFIX + key)
             if (flags and Notification.FLAG_AUTO_CANCEL != 0) cancelAfterTap(key)
@@ -625,6 +679,28 @@ object NotificationSource : IslandAdapter {
         add(DiagnosticLine("Notifications seen", seenCount.toString()))
         add(DiagnosticLine("Activities and pop ups shown", "$shownCount (${records.size} now)"))
         ignoreReasons.forEach { add(DiagnosticLine("Skipped", it)) }
+    }
+
+    /**
+     * One line per decision for the debug report: the package, a hash of the key, what was
+     * decided and why. Never a word of the notification. A download that reposts every second
+     * gets the same line each time, which the log folds into a count.
+     */
+    private inline fun logDecision(
+        packageName: String,
+        key: String,
+        decision: String,
+        reason: String,
+        detail: () -> String = { "" },
+    ) {
+        // Most notifications are ignored, for the same reason, every time they repost. Only a
+        // decision that differs from the last one for the key is built into a line.
+        val signature = decision.hashCode() * 31 + reason.hashCode()
+        if (loggedDecisions[key] == signature) return
+        loggedDecisions.remove(key)
+        loggedDecisions[key] = signature
+        while (loggedDecisions.size > MAX_SEEN) loggedDecisions.remove(loggedDecisions.keys.first())
+        IslandLog.log("notif", "$packageName ${IslandLog.keyHash(key)} $decision: $reason ${detail()}".trimEnd())
     }
 
     private fun remember(key: String, signature: Int) {

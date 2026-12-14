@@ -69,7 +69,8 @@ object MediaSource : IslandAdapter {
         var accent: Int = IslandPalette.MEDIA
 
         /** What the debug log last said about this session, so it only speaks when that changes. */
-        var logged = ""
+        var loggedPhase: MediaPhase? = null
+        var loggedOutcome: String? = null
     }
 
     /** One appearance in the Island. A session that returns after a long pause gets a new one. */
@@ -239,7 +240,7 @@ object MediaSource : IslandAdapter {
                 withdraw(track)
                 continue
             }
-            note(track, facts, phase, if (leavesAt != null) "shown, leaves after ${MediaPlayback.PAUSE_GRACE_MS}ms of quiet" else "shown")
+            note(track, facts, phase, if (leavesAt != null) "shown, leaves after two minutes of quiet" else "shown")
             if (leavesAt != null) nextCheck = minOf(nextCheck, leavesAt)
             publish(track, facts, phase, now)
         }
@@ -272,9 +273,9 @@ object MediaSource : IslandAdapter {
     /** One line per change of phase or outcome for a session. Package, state and reason only. */
     private fun note(track: Track, facts: MediaSessionFacts, phase: MediaPhase, outcome: String) {
         // Compared before anything is built: this runs on every position report.
-        val marker = track.logged
-        if (marker.length == phase.name.length + 1 + outcome.length && marker.startsWith(phase.name) && marker.endsWith(outcome)) return
-        track.logged = phase.name + " " + outcome
+        if (track.loggedPhase == phase && track.loggedOutcome == outcome) return
+        track.loggedPhase = phase
+        track.loggedOutcome = outcome
         IslandLog.log(
             "media",
             "by=${facts.packageName} state=${facts.playbackState} phase=$phase $outcome " +

@@ -1,5 +1,6 @@
 package dev.luinbytes.dynamicisland.overlay
 
+import dev.luinbytes.dynamicisland.core.IslandLog
 import android.accessibilityservice.AccessibilityService
 import android.content.Intent
 import android.view.accessibility.AccessibilityEvent
@@ -11,6 +12,7 @@ import android.view.accessibility.AccessibilityEvent
 class IslandAccessibilityService : AccessibilityService() {
     override fun onServiceConnected() {
         super.onServiceConnected()
+        IslandLog.log("accessibility", "service connected")
         IslandOverlay.onAccessibilityService(this)
     }
 
@@ -19,11 +21,13 @@ class IslandAccessibilityService : AccessibilityService() {
     override fun onInterrupt() = Unit
 
     override fun onUnbind(intent: Intent?): Boolean {
+        IslandLog.log("accessibility", "service unbound")
         release()
         return super.onUnbind(intent)
     }
 
     override fun onDestroy() {
+        IslandLog.log("accessibility", "service destroyed")
         release()
         super.onDestroy()
     }
@@ -33,6 +37,8 @@ class IslandAccessibilityService : AccessibilityService() {
      * the loss when the overlay is still using this one.
      */
     private fun release() {
-        if (IslandOverlay.isHostedBy(this)) IslandOverlay.onAccessibilityService(null)
+        val hosting = IslandOverlay.isHostedBy(this)
+        if (!hosting) IslandLog.log("accessibility", "not the hosting instance, nothing to release")
+        if (hosting) IslandOverlay.onAccessibilityService(null)
     }
 }

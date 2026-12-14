@@ -1,5 +1,6 @@
 package dev.luinbytes.dynamicisland.sources
 
+import dev.luinbytes.dynamicisland.core.IslandLog
 import android.app.PendingIntent
 import android.content.ComponentName
 import android.content.Context
@@ -68,11 +69,13 @@ internal class MediaSourceAdapter(
             return@onMain
         }
         started = true
+        IslandLog.log("media", "watching sessions")
         reconcileOnMain()
     }
 
     /** Stops listening, unregisters every controller callback, and publishes an empty snapshot. */
     fun stop() = onMain {
+        if (started) IslandLog.log("media", "stopped watching sessions, had ${sessions.size}")
         started = false
         unregisterActiveListener()
         clearSessions()
@@ -358,6 +361,7 @@ internal class MediaSourceAdapter(
     }
 
     private fun loseAccess() {
+        IslandLog.log("media", "session access refused by the system")
         unregisterActiveListener()
         clearSessions()
         accessState = MediaAccessState.UNAVAILABLE

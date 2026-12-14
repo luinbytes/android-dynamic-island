@@ -1,5 +1,6 @@
 package dev.luinbytes.dynamicisland
 
+import dev.luinbytes.dynamicisland.core.IslandLog
 import android.app.NotificationManager
 import android.content.ComponentName
 import android.content.Context
@@ -24,16 +25,19 @@ class IslandNotificationListener : NotificationListenerService() {
         super.onListenerConnected()
         onMain {
             connected = true
+            IslandLog.log("listener", "onListenerConnected")
             IslandRuntime.onListenerConnection(true, this)
         }
     }
 
     override fun onListenerDisconnected() {
+        IslandLog.log("listener", "onListenerDisconnected")
         onMain(::disconnect)
         super.onListenerDisconnected()
     }
 
     override fun onDestroy() {
+        IslandLog.log("listener", "listener service destroyed")
         onMain(::disconnect)
         super.onDestroy()
     }
@@ -79,13 +83,21 @@ class IslandNotificationListener : NotificationListenerService() {
          */
         private fun requestRebindIfAllowed(context: Context) {
             val now = SystemClock.elapsedRealtime()
-            if (lastRebindAt != 0L && now - lastRebindAt < REBIND_INTERVAL_MS) return
+            if (lastRebindAt != 0L && now - lastRebindAt < REBIND_INTERVAL_MS) {
+                IslandLog.log("listener", "rebind not asked: asked ${now - lastRebindAt}ms ago")
+                return
+            }
             val component = ComponentName(context, IslandNotificationListener::class.java)
             try {
-                if (!hasAccess(context, component)) return
+                if (!hasAccess(context, component)) {
+                    IslandLog.log("listener", "rebind not asked: notification access is off")
+                    return
+                }
                 lastRebindAt = now
                 requestRebind(component)
-            } catch (_: RuntimeException) {
+                IslandLog.log("listener", "rebind asked")
+            } catch (error: RuntimeException) {
+                IslandLog.log("listener", "rebind failed: ${error.javaClass.simpleName}")
                 // The next time the app is opened the system binds the listener again anyway.
             }
         }
