@@ -13,7 +13,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
@@ -46,9 +45,11 @@ import dev.luinbytes.dynamicisland.core.IslandContent
 import dev.luinbytes.dynamicisland.core.IslandProgress
 import dev.luinbytes.dynamicisland.core.IslandSnapshot
 import dev.luinbytes.dynamicisland.core.forDisplay
+import dev.luinbytes.dynamicisland.geometry.IslandCards
 import dev.luinbytes.dynamicisland.geometry.IslandLayout
 import dev.luinbytes.dynamicisland.geometry.IslandSizing
 import dev.luinbytes.dynamicisland.geometry.RectPx
+import kotlin.math.min
 import kotlin.math.roundToInt
 
 /** The icon that stands for an activity when there is only room for one small thing. */
@@ -105,7 +106,7 @@ internal fun CompactContent(stage: Stage, origin: Offset) {
  * one side of the camera and the detail on the other. Nothing drops below the camera.
  */
 @Composable
-internal fun WingContent(stage: Stage, origin: Offset) {
+internal fun WingContent(stage: Stage, origin: Offset, onAction: (String) -> Unit = {}) {
     val plan = stage.plan ?: return
     val layout = stage.layout
     val accent = Color(stage.content.accent)
@@ -120,7 +121,21 @@ internal fun WingContent(stage: Stage, origin: Offset) {
                 }
             }
         }
-        if (plan.value != IslandAccessory.None && !layout.trailing.isEmpty) {
+        val chip = plan.chip
+        if (chip != null && !layout.trailing.isEmpty) {
+            // The button takes the whole height of its row for the finger, not just the content band.
+            val reach = min(4f * layout.density, (layout.pill.bottom - layout.trailing.bottom).coerceAtLeast(0f))
+            val slot = layout.trailing.let { RectPx(it.left, it.top - reach, it.right, it.bottom + reach) }
+            FitBox(Modifier.placeAt(slot, origin), hug(layout.trailing, layout, leading = false)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (plan.value != IslandAccessory.None) {
+                        AccessoryView(plan.value, accent)
+                        Spacer(Modifier.width(IslandCards.CHIP_GAP_DP.dp))
+                    }
+                    WingChip(chip, (slot.height / layout.density).dp) { onAction(chip.id) }
+                }
+            }
+        } else if (plan.value != IslandAccessory.None && !layout.trailing.isEmpty) {
             FitBox(Modifier.placeAt(layout.trailing, origin), hug(layout.trailing, layout, leading = false)) {
                 AccessoryView(plan.value, accent)
             }
@@ -238,23 +253,27 @@ private fun Bubble(data: BubbleData?, origin: Offset, pillCenterX: Float, onTap:
             ),
         contentAlignment = Alignment.Center,
     ) {
+        // A ring only where there is an amount to show. Music gets the glyph and the hairline.
         val progress = shown.content.progress
-        if (progress != null && progress != IslandProgress.Indeterminate) {
-            ProgressRing(progress, accent, sizeDp - 5.dp, stroke = 2.dp)
+        if (progress is IslandProgress.Fraction || progress is IslandProgress.Timed) {
+            ProgressRing(progress, accent, sizeDp - 6.dp, stroke = 2.dp, track = SceneColors.Ink.copy(alpha = 0.12f))
         }
-        CompactIcon(shown.content, accent, sizeDp * 0.5f)
-        if (shown.badge > 0) {
-            CountBadge(shown.badge, Modifier.align(Alignment.BottomEnd).offset(x = 3.dp, y = 2.dp))
-        }
+        CompactIcon(shown.content, accent, if (shown.content.artwork != null) sizeDp * 0.5f else 16.dp)
+        // Inside the circle's own box, so it never hangs below the row or into the pill.
+        if (shown.badge > 0) CountBadge(shown.badge, Modifier.align(Alignment.BottomEnd))
     }
 }
 
 /** "+N": how many more activities are running than are drawn. */
 @Composable
 private fun CountBadge(count: Int, modifier: Modifier = Modifier, small: Boolean = false) {
-    val height = if (small) 12.dp else 15.dp
+    val height = if (small) 12.dp else 13.dp
+    // A black edge of its own keeps it apart from the ring it sits on.
+    val edge = if (small) 0.dp else 1.5.dp
     Box(
         modifier = modifier
+            .background(Color.Black, CircleShape)
+            .padding(edge)
             .defaultMinSize(minWidth = height)
             .height(height)
             .background(LocalSceneTones.current.containerPressed, CircleShape)

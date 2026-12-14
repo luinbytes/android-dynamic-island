@@ -100,7 +100,7 @@ object IslandSamples {
         icon = IslandIcon.Glyph(IslandGlyph.DOWNLOAD),
         accent = IslandPalette.INFO,
         title = "Holiday photos.zip",
-        subtitle = "62% of 1.4 GB",
+        subtitle = "870 MB of 1.4 GB",
         appLabel = "Files",
         accessory = IslandAccessory.Ring(IslandProgress.Fraction(0.62f)),
         progress = IslandProgress.Fraction(0.62f),
@@ -156,6 +156,7 @@ object IslandSamples {
         ),
         sensitive = true,
         canOpen = true,
+        details = IslandDetails(postedAtMillis = System.currentTimeMillis()),
     )
 
     private const val DELIVERY: Int = 0xFFFF8A3D.toInt()

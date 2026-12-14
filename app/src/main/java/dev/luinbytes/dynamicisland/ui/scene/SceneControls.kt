@@ -39,9 +39,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
@@ -74,9 +77,12 @@ private val RoundButton = IslandCards.ROUND_BUTTON_DP.dp
 private val PillButtonHeight = IslandCards.PILL_BUTTON_DP.dp
 private const val DISABLED_ALPHA = 0.4f
 
-/** How strongly a role's own colour washes its tonal container. */
+/** How strongly the accent washes the emphasised button where the phone's colours are not followed. */
 private const val TINT = 0.24f
 private const val TINT_PRESSED = 0.36f
+
+/** Material 3's error tone on a dark surface: what marks a button that stops or deletes something. */
+private val DestructiveInk = Color(0xFFF2B8B5)
 
 /**
  * Makes an element a labelled button with its own touch handling. A disabled button still
@@ -133,8 +139,9 @@ private fun buttonColors(role: IslandActionRole, accent: Color, pressed: Boolean
     return when (role) {
         IslandActionRole.NORMAL -> (if (pressed) tones.containerPressed else tones.container) to tones.onContainer
         IslandActionRole.PRIMARY -> tones.primary?.let { it.copy(alpha = if (pressed) 0.86f else 1f) to tones.onPrimary } ?: tinted(accent)
-        IslandActionRole.POSITIVE -> tinted(SceneColors.Positive)
-        IslandActionRole.DESTRUCTIVE -> tinted(SceneColors.Destructive)
+        // The same container as its neighbours, so it follows the phone's theme; the label says what it is.
+        IslandActionRole.POSITIVE -> (if (pressed) tones.containerPressed else tones.container) to SceneColors.Positive
+        IslandActionRole.DESTRUCTIVE -> (if (pressed) tones.containerPressed else tones.container) to DestructiveInk
     }
 }
 
@@ -207,7 +214,8 @@ internal fun RoundActionButton(
 
 /**
  * A row of equal width tonal buttons in the order the app gave them: 36 dp tall to the eye,
- * 48 dp tall to the finger.
+ * 48 dp tall to the finger. A button on its own hugs its label at the trailing end, and is
+ * tonal: the filled style is for the one affirmative button among several.
  */
 @Composable
 internal fun PillButtonRow(
@@ -218,23 +226,25 @@ internal fun PillButtonRow(
 ) {
     Row(
         modifier = modifier.fillMaxWidth().height(TouchTarget),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        actions.take(3).forEach { action -> PillButton(action, accent, { onAction(action.id) }) }
+        val shown = actions.take(3)
+        shown.forEach { action -> PillButton(action, accent, alone = shown.size == 1, onClick = { onAction(action.id) }) }
     }
 }
 
+/** The one button of a status, at the end of a wing. [height] is its touch target: the whole row. */
 @Composable
-private fun RowScope.PillButton(action: IslandAction, accent: Color, onClick: () -> Unit) {
+internal fun WingChip(action: IslandAction, height: Dp, onClick: () -> Unit) {
     val interaction = remember { MutableInteractionSource() }
-    val scale = pressScale(interaction, pressed = 0.96f)
+    val scale = pressScale(interaction, pressed = 0.94f)
     val pressed by interaction.collectIsPressedAsState()
-    val (fill, ink) = buttonColors(action.role, accent, pressed)
+    val (fill, ink) = buttonColors(if (action.role == IslandActionRole.PRIMARY) IslandActionRole.NORMAL else action.role, Color.Unspecified, pressed)
     Box(
         modifier = Modifier
-            .weight(1f)
-            .fillMaxHeight()
+            .height(height)
+            .widthIn(min = TouchTarget)
             .sceneButton(action, interaction, onClick)
             .graphicsLayer {
                 scaleX = scale
@@ -245,10 +255,41 @@ private fun RowScope.PillButton(action: IslandAction, accent: Color, onClick: ()
     ) {
         Row(
             modifier = Modifier
-                .fillMaxWidth()
+                .height(min(IslandCards.CHIP_DP, height.value - 2f).dp)
+                .background(fill, CircleShape)
+                .padding(horizontal = IslandCards.CHIP_PAD_DP.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            action.glyph?.let { GlyphImage(it, ink, 16.dp) }
+            SceneText(action.label, SceneType.Compact.copy(color = ink))
+        }
+    }
+}
+
+@Composable
+private fun RowScope.PillButton(action: IslandAction, accent: Color, alone: Boolean, onClick: () -> Unit) {
+    val interaction = remember { MutableInteractionSource() }
+    val scale = pressScale(interaction, pressed = 0.96f)
+    val pressed by interaction.collectIsPressedAsState()
+    val role = if (alone && action.role == IslandActionRole.PRIMARY) IslandActionRole.NORMAL else action.role
+    val (fill, ink) = buttonColors(role, accent, pressed)
+    Box(
+        modifier = (if (alone) Modifier.weight(1f, fill = false) else Modifier.weight(1f))
+            .fillMaxHeight()
+            .sceneButton(action, interaction, onClick)
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+                alpha = if (action.enabled) 1f else DISABLED_ALPHA
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        Row(
+            modifier = (if (alone) Modifier.widthIn(min = 96.dp) else Modifier.fillMaxWidth())
                 .requiredHeight(PillButtonHeight)
                 .background(fill, CircleShape)
-                .padding(horizontal = 12.dp),
+                .padding(horizontal = if (alone) 24.dp else 12.dp),
             horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -444,7 +485,7 @@ internal fun SegmentedProgress(bar: IslandSegmentedProgress, modifier: Modifier 
         val radius = CornerRadius(thickness / 2f)
         val centreY = size.height / 2f
         val top = centreY - thickness / 2f
-        val endSize = min(size.height, 16.dp.toPx())
+        val endSize = min(size.height, IslandCards.ICON_BAR_DP.dp.toPx())
         val endGap = 6.dp.toPx()
         val left = if (startIcon != null) endSize + endGap else 0f
         val right = size.width - if (endIcon != null) endSize + endGap else 0f
@@ -455,8 +496,13 @@ internal fun SegmentedProgress(bar: IslandSegmentedProgress, modifier: Modifier 
             dstOffset = IntOffset((centreX - side / 2f).roundToInt(), (centreY - side / 2f).roundToInt()),
             dstSize = IntSize(side.roundToInt(), side.roundToInt()),
         )
-        startIcon?.let { icon(it, endSize / 2f, endSize) }
-        endIcon?.let { icon(it, size.width - endSize / 2f, endSize) }
+        // The ends are badges, whatever shape the app's picture is: round, and centred on the bar.
+        fun badge(image: ImageBitmap, centreX: Float) {
+            val circle = Path().apply { addOval(Rect(Offset(centreX, centreY), endSize / 2f)) }
+            clipPath(circle) { icon(image, centreX, endSize) }
+        }
+        startIcon?.let { badge(it, endSize / 2f) }
+        endIcon?.let { badge(it, size.width - endSize / 2f) }
 
         if (bar.indeterminate) {
             val colour = Color(bar.segments.first().color)
@@ -510,8 +556,8 @@ internal fun SegmentedProgress(bar: IslandSegmentedProgress, modifier: Modifier 
             }
         }
 
-        val dot = 4.dp.toPx()
-        val halo = 1.5.dp.toPx()
+        val dot = 3.dp.toPx()
+        val halo = 1.dp.toPx()
         for (point in bar.points) {
             val x = xOf(point.position.toFloat()).coerceIn(left + dot, right - dot)
             val ahead = bar.styledByProgress && point.position > reached
@@ -520,11 +566,11 @@ internal fun SegmentedProgress(bar: IslandSegmentedProgress, modifier: Modifier 
         }
 
         if (tracker != null) {
-            val side = min(size.height, 20.dp.toPx())
+            val side = min(size.height, IslandCards.TRACKER_BAR_DP.dp.toPx())
             icon(tracker, reachedX.coerceIn(left + side / 2f, right - side / 2f), side)
         } else if (!bar.styledByProgress) {
             // Nothing else says where along the bar things stand.
-            val thumb = 5.dp.toPx()
+            val thumb = 4.dp.toPx()
             val x = reachedX.coerceIn(left + thumb, right - thumb)
             drawCircle(Color.Black, thumb + halo, Offset(x, centreY))
             drawCircle(SceneColors.Ink, thumb, Offset(x, centreY))

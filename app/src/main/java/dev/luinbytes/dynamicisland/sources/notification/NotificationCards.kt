@@ -86,6 +86,7 @@ object NotificationCards {
                     appIcon = appIcon(facts, parts),
                     headerText = facts.subText.orNullIfBlank().takeIf { it != subtitle },
                     longText = facts.bigText.orNullIfBlank(),
+                    postedAtMillis = parts.postTimeMillis.takeIf { it > 0L },
                 )
             },
         )

@@ -113,7 +113,7 @@ class IslandSceneGalleryTest {
             pill("c5-pill-ring", IslandSamples.download()),
             pill("c6-pill-label", IslandSamples.chargingAlert()),
             pill("c7-pill-paused", Cases.pausedTimer),
-            pill("c8-pill-long-countdown", IslandSamples.timer().copy(accessory = IslandAccessory.Frozen("12:08:42"))),
+            pill("c8-pill-long-countdown", IslandSamples.timer().copy(accessory = IslandAccessory.Countdown(android.os.SystemClock.elapsedRealtime() + 43_722_000L))),
             pill("c9-pill-spinner", IslandSamples.download().copy(accessory = IslandAccessory.Ring(IslandProgress.Indeterminate))),
             Shot("d0-glow-pill", IslandSamples.snapshot(SampleState.COMPACT_MEDIA), IslandSettings(accentGlow = true)),
             Shot("d1-glow-card", IslandSamples.snapshot(SampleState.EXPANDED_LIVE), IslandSettings(accentGlow = true)),
@@ -159,7 +159,7 @@ class IslandSceneGalleryTest {
         compose.setContent {
             key(generation) { SceneFrame(display, shot.snapshot, shot.settings, RecordingActions(), shot.locked, fontScale = shot.fontScale) }
         }
-        val extraPresets = setOf("centerHole", "centerPill", "leftHole", "rightPill", "teardrop", "wideNotch", "tallNotch", "noCutout", "compactPhone")
+        val extraPresets = setOf("centerHole", "centerPill", "leftHole", "rightPill", "teardrop", "wideNotch", "tallNotch", "noCutout", "compactPhone", "foldableInner", "dualHoles")
         for ((key, preset) in presets) {
             if (only.isNotEmpty() && key !in only) continue
             val shots = samples() + if (key in extraPresets) extras() else emptyList()

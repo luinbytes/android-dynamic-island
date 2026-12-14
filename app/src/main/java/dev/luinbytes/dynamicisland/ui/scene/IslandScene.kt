@@ -519,7 +519,7 @@ private fun StageHost(
                 .takeIf { guard.allows(SystemClock.uptimeMillis()) }
             when {
                 shown.family == StageFamily.COMPACT -> CompactContent(shown, origin)
-                shown.isWing -> WingContent(shown, origin)
+                shown.isWing -> WingContent(shown, origin) { actionId -> sourceId()?.let { actions.value.onAction(it, actionId) } }
                 else -> CardContent(
                     stage = shown,
                     origin = origin,

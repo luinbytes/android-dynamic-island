@@ -197,6 +197,23 @@ internal object Cases {
         return bitmap
     }
 
+    /** A start or end badge as a maps app sends it: a square picture with a dot or a flag on it. */
+    fun marker(colour: Int, flag: Boolean): Bitmap {
+        val bitmap = Bitmap.createBitmap(96, 96, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bitmap)
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+        paint.color = colour
+        canvas.drawRect(0f, 0f, 96f, 96f, paint)
+        paint.color = 0xFFFFFFFF.toInt()
+        if (flag) {
+            canvas.drawRect(34f, 24f, 40f, 74f, paint)
+            canvas.drawRect(40f, 24f, 68f, 46f, paint)
+        } else {
+            canvas.drawCircle(48f, 48f, 16f, paint)
+        }
+        return bitmap
+    }
+
     val downloadWithActions = IslandSamples.download().copy(
         actions = listOf(IslandAction("pause", "Pause", IslandGlyph.PAUSE), IslandAction("cancel", "Cancel", role = IslandActionRole.DESTRUCTIVE)),
     )
@@ -223,6 +240,7 @@ internal object Cases {
         subtitle = "Running ten minutes late, save me a seat near the window if you can and order me a flat white",
         appLabel = "Messages",
         sensitive = true,
+        details = IslandDetails(postedAtMillis = System.currentTimeMillis() - 2 * 60_000L),
     )
     val messageWithActions = message.copy(
         actions = listOf(
@@ -244,7 +262,6 @@ internal object Cases {
         artwork = picture(0xFF5B86E5.toInt(), 0xFF36D1DC.toInt()),
         title = "A Very Long Song Title That Will Not Fit On One Line",
         progress = null,
-        accessory = IslandAccessory.Waveform(animating = false),
     )
     /** Everything a notification can bring at once: sender, picture, long text, a bar and three buttons. */
     fun richNotification() = IslandContent(
@@ -284,8 +301,8 @@ internal object Cases {
                 ),
                 progress = 33,
                 styledByProgress = false,
-                startIcon = picture(0xFF30D158.toInt(), 0xFF30D158.toInt()),
-                endIcon = picture(0xFFFF453A.toInt(), 0xFFFF453A.toInt()),
+                startIcon = marker(0xFF30D158.toInt(), flag = false),
+                endIcon = marker(0xFFFF453A.toInt(), flag = true),
             ),
         ),
     )

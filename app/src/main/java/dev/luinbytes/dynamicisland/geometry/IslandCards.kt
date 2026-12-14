@@ -312,6 +312,17 @@ object IslandCards {
         2f * CHIP_PAD_DP + (if (action.glyph != null) CHIP_GLYPH_DP else 0f) +
             IslandSizing.textWidthDp(action.label, IslandSizing.COMPACT_SP, fontScale, medium = true) + 1f
 
+    /** How long ago something happened, the way a notification says it: "now", "5m", "2h", "3d". */
+    fun agoLabel(elapsedMillis: Long): String {
+        val minutes = elapsedMillis.coerceAtLeast(0L) / 60_000L
+        return when {
+            minutes < 1L -> "now"
+            minutes < 60L -> "${minutes}m"
+            minutes < 24L * 60L -> "${minutes / 60L}h"
+            else -> "${minutes / (24L * 60L)}d"
+        }
+    }
+
     /** The percentage a determinate progress stands at, as the header shows it. */
     fun percentLabel(fraction: Float): String =
         "${((if (fraction.isNaN()) 0f else fraction.coerceIn(0f, 1f)) * 100f).roundToInt()}%"

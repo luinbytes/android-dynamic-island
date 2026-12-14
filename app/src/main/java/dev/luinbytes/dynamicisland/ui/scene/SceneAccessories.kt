@@ -25,7 +25,9 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.luinbytes.dynamicisland.core.IslandAccessory
+import dev.luinbytes.dynamicisland.core.IslandGlyph
 import dev.luinbytes.dynamicisland.core.IslandProgress
+import dev.luinbytes.dynamicisland.geometry.IslandCards
 import dev.luinbytes.dynamicisland.geometry.IslandSizing
 import kotlinx.coroutines.delay
 import kotlin.math.PI
@@ -126,6 +128,19 @@ internal fun StopwatchText(startElapsedRealtime: Long, style: TextStyle, modifie
     SceneText(formatClock(seconds), style, modifier)
 }
 
+/** How long ago a message came, kept up to date while it is on screen. */
+@Composable
+internal fun AgoText(postedAtMillis: Long, style: TextStyle, modifier: Modifier = Modifier) {
+    fun label() = IslandCards.agoLabel(System.currentTimeMillis() - postedAtMillis)
+    val text by produceState(initialValue = label(), postedAtMillis) {
+        while (true) {
+            value = label()
+            delay(15_000L)
+        }
+    }
+    SceneText(text, style, modifier)
+}
+
 /** The small trailing element, at its natural size. Callers scale it to fit their slot. */
 @Composable
 internal fun AccessoryView(
@@ -142,7 +157,12 @@ internal fun AccessoryView(
         is IslandAccessory.Frozen -> SceneText(accessory.text, style.copy(color = SceneColors.InkSecondary), modifier)
         is IslandAccessory.Ring -> ProgressRing(accessory.progress, accent, 20.dp, modifier = modifier)
         is IslandAccessory.Waveform -> Waveform(accessory.animating, accent, modifier)
-        is IslandAccessory.Glyph -> GlyphImage(accessory.glyph, accent, IslandSizing.ICON_DP.dp, modifier)
+        // A lock is not a state of the app, so it is small and grey, not in the app's colour.
+        is IslandAccessory.Glyph -> if (accessory.glyph == IslandGlyph.LOCK) {
+            GlyphImage(accessory.glyph, SceneColors.InkSecondary, 14.dp, modifier)
+        } else {
+            GlyphImage(accessory.glyph, accent, IslandSizing.ICON_DP.dp, modifier)
+        }
     }
 }
 
@@ -153,8 +173,8 @@ internal fun ProgressRing(
     size: Dp,
     modifier: Modifier = Modifier,
     stroke: Dp = 2.5.dp,
+    track: Color = LocalSceneTones.current.track,
 ) {
-    val track = LocalSceneTones.current.track
     val live by rememberLiveFraction(progress)
     val fraction = live
     val reduceMotion = LocalReduceMotion.current

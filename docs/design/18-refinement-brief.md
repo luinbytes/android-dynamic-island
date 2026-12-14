@@ -117,3 +117,27 @@ discovery and phase changes, timer state changes and alarm scheduling, device al
 soft dismiss and restore, auto collapse, alert queueing and expiry, accessibility service connect and
 disconnect, listener connect and disconnect, settings changes (which key). Never log titles, text, names,
 artwork or anything a notification says: IDs, kinds, package names, numbers and reasons only.
+
+## Card shape and text placement (owner, from a screenshot of a two line pop up on a Pixel 9 Pro XL:
+## "something is wrong with the curving and the placement of the text")
+What is wrong in that screenshot, and the rules that replace it:
+- A short card with display concentric corners (47 to 55 dp) is neither a pill nor a card: its ends are
+  almost semicircles. RULE: a card's corner radius is min(concentric radius, 28 dp), and never more than
+  40 percent of the card's height. Only bodies at row height (pill, wing) are stadiums. The radius must not
+  jump when a wing grows into a card: animate it.
+- Text sits inside the curve's shoulder: the header starts where the corner is still curving. RULE: side
+  padding is max(16 dp, 0.55 x corner radius) and top padding puts the header row's centre line on the
+  camera's centre line.
+- Header and body do not share a left edge (the body text starts left of the header icon). RULE: one left
+  edge for everything in a card: header icon, title, body text, progress bar and the first button all start
+  at the same x. One right edge likewise.
+- The two lines float apart with a loose gap and the block is not balanced in the card. RULE: header row,
+  then 4 dp, then title or text lines at their natural line height; bottom padding equals the side padding
+  minus 2 dp. A card is exactly as tall as that needs.
+- The rim is tinted with the accent although Accent glow is off. RULE: with glow off the rim is a neutral
+  hairline (white at 10 percent), never accent coloured.
+- The pop up is wide but uses a third of its width. RULE: a pop up card is only as wide as its longest
+  line needs (plus padding), with a minimum of the balanced pill width and a maximum of the normal card
+  width; it stays centred on the camera when the camera is centred.
+- Add a gallery state reproducing exactly this: title "Test pop up", text "This is how new alerts appear",
+  on a 1344 x 2992 at 3.0x centre punch hole display (add that device as a preset, "pixel9ProXl").
