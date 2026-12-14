@@ -11,6 +11,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertCountEquals
@@ -162,6 +163,24 @@ class IslandSceneTest {
         actions.events.clear()
         compose.onNodeWithContentDescription("Playback position").performTouchInput { click() }
         rest(100L)
+        assertEquals(listOf("seek:sample:media"), actions.events)
+    }
+
+    @Test
+    fun aTouchIsReportedWhenItLandsAndWhenItLifts() {
+        start(IslandSamples.snapshot(SampleState.EXPANDED_MEDIA))
+        val bar = compose.onNodeWithContentDescription("Playback position")
+
+        bar.performTouchInput { down(center) }
+        rest(100L)
+        assertEquals("held, and nothing sought yet", listOf(true), actions.touches)
+        assertEquals(emptyList<String>(), actions.events)
+
+        bar.performTouchInput { moveBy(Offset(20f, 0f)) }
+        rest(100L)
+        bar.performTouchInput { up() }
+        rest(100L)
+        assertEquals(listOf(true, false), actions.touches)
         assertEquals(listOf("seek:sample:media"), actions.events)
     }
 

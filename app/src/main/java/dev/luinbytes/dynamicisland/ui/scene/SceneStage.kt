@@ -24,9 +24,22 @@ internal data class Stage(
     /** True when [content] had its private details removed for the lock screen. */
     val redacted: Boolean,
     val layout: IslandLayout,
+    /**
+     * Other running activities that the pill itself has to count, because no bubble could be
+     * placed to carry the "+N". Zero when a bubble shows it, and for cards and pop ups.
+     */
+    val uncounted: Int = 0,
 ) {
     val key: String get() = "${family.name}:$id"
 }
+
+/**
+ * How many running activities are drawn nowhere: the ones the engine queued, plus the ones it
+ * made visible but whose bubble did not fit on this display. The engine cannot know about the
+ * second kind, so [IslandSnapshot.queuedCount] alone would leave them out of the "+N".
+ */
+internal fun undrawnActivities(snapshot: IslandSnapshot, placedBubbles: Int): Int =
+    snapshot.queuedCount + (snapshot.bubbleIds.size - placedBubbles.coerceAtLeast(0)).coerceAtLeast(0)
 
 internal const val PRIVATE_TITLE = "Notification"
 
@@ -67,13 +80,16 @@ internal fun resolveStage(snapshot: IslandSnapshot, target: IslandLayout, locked
         }
 
         IslandPresentation.COMPACT, IslandPresentation.MULTIPLE, IslandPresentation.EXPANDED -> snapshot.selected?.let { source ->
+            val compact = snapshot.presentation != IslandPresentation.EXPANDED
             Stage(
-                family = if (snapshot.presentation == IslandPresentation.EXPANDED) StageFamily.EXPANDED else StageFamily.COMPACT,
+                family = if (compact) StageFamily.COMPACT else StageFamily.EXPANDED,
                 id = source.id,
                 sourceId = source.id,
                 content = source.content.forDisplay(locked),
                 redacted = locked && source.content.sensitive,
                 layout = target,
+                // With at least one bubble placed, the last bubble wears the count instead.
+                uncounted = if (compact && target.bubbles.isEmpty()) undrawnActivities(snapshot, 0) else 0,
             )
         }
     }

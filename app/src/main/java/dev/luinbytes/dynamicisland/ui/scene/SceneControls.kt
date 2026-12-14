@@ -286,6 +286,7 @@ internal fun SeekRow(playback: IslandProgress.Playback, onSeek: (Long) -> Unit, 
     val total = formatClock(duration / 1000L)
     val seekable = playback.seekable && duration > 0L
     val currentOnSeek by rememberUpdatedState(onSeek)
+    val currentDuration by rememberUpdatedState(duration)
     val grow by animateFloatAsState(
         targetValue = if (dragFraction != null) 1f else 0f,
         animationSpec = if (LocalReduceMotion.current) tween(120) else spring(dampingRatio = 0.7f, stiffness = 600f),
@@ -293,7 +294,7 @@ internal fun SeekRow(playback: IslandProgress.Playback, onSeek: (Long) -> Unit, 
     )
 
     fun commit(target: Float) {
-        val ms = (target.coerceIn(0f, 1f) * duration).toLong()
+        val ms = (target.coerceIn(0f, 1f) * currentDuration).toLong()
         pendingMs = ms
         currentOnSeek(ms)
     }
@@ -317,19 +318,26 @@ internal fun SeekRow(playback: IslandProgress.Playback, onSeek: (Long) -> Unit, 
             }
             .then(
                 if (seekable) {
-                    Modifier.pointerInput(duration) {
+                    // Not keyed on the duration: a track that changes length under the finger
+                    // must not abort the drag. The position is worked out at the lift instead.
+                    Modifier.pointerInput(Unit) {
                         awaitEachGesture {
                             val down = awaitFirstDown()
                             down.consume()
                             fun at(x: Float) = if (size.width > 0) (x / size.width).coerceIn(0f, 1f) else 0f
-                            dragFraction = at(down.position.x)
-                            val lifted = drag(down.id) { change ->
-                                change.consume()
-                                dragFraction = at(change.position.x)
+                            try {
+                                dragFraction = at(down.position.x)
+                                val lifted = drag(down.id) { change ->
+                                    change.consume()
+                                    dragFraction = at(change.position.x)
+                                }
+                                val target = dragFraction
+                                if (lifted && target != null) commit(target)
+                            } finally {
+                                // Also when the gesture is cut short, or the thumb would stay
+                                // pinned where the finger last was.
+                                dragFraction = null
                             }
-                            val target = dragFraction
-                            if (lifted && target != null) commit(target)
-                            dragFraction = null
                         }
                     }
                 } else {

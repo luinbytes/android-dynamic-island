@@ -41,6 +41,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
@@ -74,6 +75,13 @@ interface IslandSceneActions {
     fun onSwipe(direction: IslandSwipe)
     fun onAction(sourceId: String, actionId: String)
     fun onSeek(sourceId: String, positionMs: Long)
+
+    /**
+     * A finger went down anywhere on the scene ([touching] true) or the last one lifted or was
+     * cancelled (false), whatever gesture it becomes. Reported before the gesture's own callback,
+     * so a host can keep an open card from closing while it is being dragged or held.
+     */
+    fun onInteraction(touching: Boolean) {}
 }
 
 /** The largest system text scale the Island follows; beyond it the cards would no longer fit. */
@@ -173,7 +181,7 @@ private fun SceneRoot(
 
     val bodyPath = remember { Path() }
     val edgePath = remember { Path() }
-    Box(modifier.fillMaxSize()) {
+    Box(modifier.fillMaxSize().touchReports(currentActions)) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -331,6 +339,29 @@ private inline fun DrawScope.clipBelow(top: Float, block: DrawScope.() -> Unit) 
     } else {
         // The sides and bottom stay open so the glow can spill past the scene's own bounds.
         clipRect(left = -EDGE_BLEED, top = top, right = size.width + EDGE_BLEED, bottom = size.height + EDGE_BLEED, block = block)
+    }
+}
+
+/**
+ * Watches every touch on its way down to the body, the buttons, the seek bar and the bubbles,
+ * without consuming anything, and reports when the first finger lands and the last one leaves.
+ */
+private fun Modifier.touchReports(actions: State<IslandSceneActions>): Modifier = pointerInput(Unit) {
+    var touching = false
+    try {
+        awaitPointerEventScope {
+            while (true) {
+                val event = awaitPointerEvent(PointerEventPass.Initial)
+                val down = event.changes.any { it.pressed }
+                if (down != touching) {
+                    touching = down
+                    actions.value.onInteraction(down)
+                }
+            }
+        }
+    } finally {
+        // The scene went away with a finger still down: nobody will see it lift.
+        if (touching) actions.value.onInteraction(false)
     }
 }
 

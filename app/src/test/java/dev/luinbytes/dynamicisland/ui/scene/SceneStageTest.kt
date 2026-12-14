@@ -1,0 +1,109 @@
+package dev.luinbytes.dynamicisland.ui.scene
+
+import dev.luinbytes.dynamicisland.core.IslandAccessory
+import dev.luinbytes.dynamicisland.core.IslandContent
+import dev.luinbytes.dynamicisland.core.IslandGlyph
+import dev.luinbytes.dynamicisland.core.IslandIcon
+import dev.luinbytes.dynamicisland.core.IslandLifecycle
+import dev.luinbytes.dynamicisland.core.IslandPalette
+import dev.luinbytes.dynamicisland.core.IslandPresentation
+import dev.luinbytes.dynamicisland.core.IslandSelectionOrigin
+import dev.luinbytes.dynamicisland.core.IslandSettings
+import dev.luinbytes.dynamicisland.core.IslandSnapshot
+import dev.luinbytes.dynamicisland.core.IslandSource
+import dev.luinbytes.dynamicisland.core.IslandSourceKind
+import dev.luinbytes.dynamicisland.core.IslandStateEngine
+import dev.luinbytes.dynamicisland.core.IslandTemplate
+import dev.luinbytes.dynamicisland.geometry.DevicePresets
+import dev.luinbytes.dynamicisland.geometry.IslandLayouts
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Test
+
+/** Every running activity is either drawn or counted in a "+N", whatever fits on the display. */
+class SceneStageTest {
+
+    private fun content(title: String) = IslandContent(
+        template = IslandTemplate.STATUS,
+        icon = IslandIcon.Glyph(IslandGlyph.TIMER),
+        accent = IslandPalette.TIMER,
+        title = title,
+        // The widest thing the pill carries, which leaves the least room for bubbles.
+        accessory = IslandAccessory.Countdown(60_000L),
+    )
+
+    private fun snapshot(visible: Int, queued: Int = 0, presentation: IslandPresentation? = null): IslandSnapshot {
+        val sources = List(visible) { i ->
+            IslandSource(
+                id = "case:$i",
+                kind = IslandSourceKind.OTHER,
+                lifecycle = IslandLifecycle.ACTIVE,
+                revision = 1L,
+                publisherId = "test",
+                startedAtMillis = 0L,
+                updatedAtMillis = 0L,
+                content = content("Activity $i"),
+            )
+        }
+        return IslandSnapshot(
+            version = 1L,
+            policyVersion = IslandStateEngine.POLICY_VERSION,
+            sourcesById = sources.associateBy { it.id },
+            visibleIds = sources.map { it.id },
+            selectedId = sources.firstOrNull()?.id,
+            selectionOrigin = IslandSelectionOrigin.AUTOMATIC,
+            presentation = presentation ?: when (visible) {
+                0 -> IslandPresentation.IDLE
+                1 -> IslandPresentation.COMPACT
+                else -> IslandPresentation.MULTIPLE
+            },
+            expandedSourceId = sources.firstOrNull()?.id.takeIf { presentation == IslandPresentation.EXPANDED },
+            alert = null,
+            queuedCount = queued,
+        )
+    }
+
+    @Test
+    fun queuedAndUnplacedActivitiesAreBothCounted() {
+        assertEquals(0, undrawnActivities(snapshot(visible = 3), placedBubbles = 2))
+        assertEquals("one bubble did not fit", 1, undrawnActivities(snapshot(visible = 3), placedBubbles = 1))
+        assertEquals("no bubble fits", 2, undrawnActivities(snapshot(visible = 3), placedBubbles = 0))
+        assertEquals(4, undrawnActivities(snapshot(visible = 3, queued = 2), placedBubbles = 0))
+        assertEquals(2, undrawnActivities(snapshot(visible = 3, queued = 2), placedBubbles = 2))
+        assertEquals("more room than bubbles", 0, undrawnActivities(snapshot(visible = 2), placedBubbles = 2))
+        assertEquals(0, undrawnActivities(snapshot(visible = 1), placedBubbles = 0))
+    }
+
+    @Test
+    fun onEveryDisplayEachActivityIsDrawnOrCounted() {
+        val settings = IslandSettings()
+        for (display in DevicePresets.all) {
+            for (visible in 1..IslandStateEngine.MAX_VISIBLE_SOURCES) {
+                for (queued in 0..2) {
+                    val snapshot = snapshot(visible, queued)
+                    val target = IslandLayouts.target(snapshot, display, settings)
+                    val stage = resolveStage(snapshot, target, locked = false)
+                    val where = "${display.name}, $visible visible, $queued queued"
+                    if (!target.visible) {
+                        assertNull(where, stage)
+                        continue
+                    }
+                    assertNotNull(where, stage)
+                    val placed = minOf(snapshot.bubbleIds.size, target.bubbles.size)
+                    val onBubble = if (placed > 0) undrawnActivities(snapshot, placed) else 0
+                    // The pill, the placed bubbles, and one "+N" somewhere for all the rest.
+                    assertEquals(where, snapshot.eligibleCount, 1 + placed + onBubble + stage!!.uncounted)
+                    if (placed > 0) assertEquals("$where: the bubble carries the count", 0, stage.uncounted)
+                }
+            }
+        }
+    }
+
+    @Test
+    fun aCardNeverCarriesTheCount() {
+        val snapshot = snapshot(visible = 3, queued = 2, presentation = IslandPresentation.EXPANDED)
+        val target = IslandLayouts.target(snapshot, DevicePresets.centerHole, IslandSettings())
+        assertEquals(0, resolveStage(snapshot, target, locked = false)!!.uncounted)
+    }
+}

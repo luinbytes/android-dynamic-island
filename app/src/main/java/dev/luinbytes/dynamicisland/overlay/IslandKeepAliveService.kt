@@ -11,6 +11,9 @@ import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
 import android.util.Log
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import dev.luinbytes.dynamicisland.MainActivity
 import dev.luinbytes.dynamicisland.R
 import dev.luinbytes.dynamicisland.core.IslandSettings
@@ -57,7 +60,7 @@ class IslandKeepAliveService : Service() {
     } catch (error: RuntimeException) {
         // ForegroundServiceStartNotAllowedException (API 31+) when the system restarts us in the
         // background, or SecurityException when the type is refused. The Island still works
-        // without the service; the next visit to the app tries again.
+        // without the service; IslandKeepAliveService.sync is tried again later.
         Log.w(TAG, "Could not enter the foreground", error)
         false
     }
@@ -104,7 +107,12 @@ class IslandKeepAliveService : Service() {
         // Timer notifications start at 500 000 000, so a small ID can never collide.
         private const val NOTIFICATION_ID = 41
 
-        private var running = false
+        /**
+         * Whether the service is really up, which the setting alone cannot say: Android can
+         * refuse to start it from the background. Observable, for the app's status screens.
+         */
+        var running by mutableStateOf(false)
+            private set
 
         private fun wanted(settings: IslandSettings) = settings.enabled && settings.persistentService
 
@@ -120,7 +128,8 @@ class IslandKeepAliveService : Service() {
                 }
             } catch (error: RuntimeException) {
                 // Background starts are refused on API 31+ (ForegroundServiceStartNotAllowedException
-                // is an IllegalStateException). IslandRuntime syncs again when the app is opened.
+                // is an IllegalStateException). The next try comes when the app is opened, when the
+                // Island next appears on screen, or when a timer alarm fires.
                 Log.w(TAG, "Could not change the keep-alive service", error)
             }
         }

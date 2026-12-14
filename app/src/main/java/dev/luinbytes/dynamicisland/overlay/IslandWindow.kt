@@ -5,6 +5,7 @@ import android.content.res.Configuration
 import android.graphics.Rect
 import android.graphics.Region
 import android.os.Build
+import android.os.SystemClock
 import android.util.Log
 import android.view.MotionEvent
 import android.view.View
@@ -43,6 +44,7 @@ import dev.luinbytes.dynamicisland.geometry.LayoutRequest
 import dev.luinbytes.dynamicisland.geometry.RectPx
 import dev.luinbytes.dynamicisland.ui.scene.IslandScene
 import dev.luinbytes.dynamicisland.ui.scene.IslandSceneActions
+import dev.luinbytes.dynamicisland.ui.scene.resolveStage
 import kotlin.math.ceil
 import kotlin.math.floor
 
@@ -85,6 +87,12 @@ internal enum class RenderResult {
  * Android 12+ blocks touches from reaching any window that sits under an opaque, untrusted
  * overlay's frame, whatever that overlay's touchable region is, so an envelope there would turn
  * the top of the screen into a dead zone. Accessibility overlays are trusted and exempt.
+ *
+ * The resting pill and an Island that is on its way out answer no gesture, so while one of them
+ * is all there is the window takes no touches at all: an empty region on the envelope, and
+ * `FLAG_NOT_TOUCHABLE` on a tight window. On the accessibility layer the touch then reaches the
+ * status bar underneath. On the display-over-other-apps layer Android 12+ still withholds it
+ * from whatever is under the opaque pill, which is the same occlusion rule as above.
  */
 internal class IslandWindow(
     val host: WindowHost,
@@ -101,7 +109,16 @@ internal class IslandWindow(
     private var params: WindowManager.LayoutParams? = null
     private var rect = Rect()
     private var touchRegion: Region? = null
+    private var touchable = true
     private var removed = false
+
+    /**
+     * The earliest `SystemClock.uptimeMillis` at which [settle] may shrink the window. The scene
+     * reports the body at rest, but a bubble that just lost its place is still shrinking away
+     * outside the new target, and a tight window cut down to the target would clip it.
+     */
+    var settleNotBefore = 0L
+        private set
 
     var frame: IslandFrame? = null
         private set
@@ -148,6 +165,8 @@ internal class IslandWindow(
         val displayChanged = previous != null && previous.display != next.display
         val targetChanged = previous == null || displayChanged || previous.target != next.target
         val secure = next.settings.hideFromCapture
+        // Only something with a stage answers gestures; see the scene, which attaches none without.
+        val touches = resolveStage(next.snapshot, next.target, next.locked) != null
 
         val nextRect = when {
             envelope -> envelopeRect(next)
@@ -161,12 +180,12 @@ internal class IslandWindow(
         val current = params
         val ok = when {
             current == null -> {
-                val created = buildParams(nextRect, secure)
+                val created = buildParams(nextRect, secure).apply { place(nextRect, secure, touches) }
                 params = created
                 WindowOps.add(host, root, created).also { if (it) owner.resume() }
             }
-            nextRect != rect || secure != current.isSecure -> {
-                current.place(nextRect, secure)
+            nextRect != rect || secure != current.isSecure || (!envelope && touches != current.takesTouches) -> {
+                current.place(nextRect, secure, touches)
                 WindowOps.update(host, root, current)
             }
             else -> true
@@ -174,12 +193,19 @@ internal class IslandWindow(
         if (!ok) return RenderResult.FAILED
 
         val moved = nextRect != rect
+        val touchesChanged = touches != touchable
+        touchable = touches
         rect = nextRect
         frame = next
         scene = Scene(next, Offset(rect.left.toFloat(), rect.top.toFloat()))
-        if (targetChanged) settled = false
+        if (targetChanged) {
+            settled = false
+            if (previous != null && !displayChanged && next.target.bubbles.size < previous.target.bubbles.size) {
+                settleNotBefore = SystemClock.uptimeMillis() + BUBBLE_EXIT_MS
+            }
+        }
         // The region is in window coordinates, so a moved envelope needs it again too.
-        if (envelope && (targetChanged || moved)) setTouchRegion(next)
+        if (envelope && (targetChanged || moved || touchesChanged)) setTouchRegion(next)
         return if (settled) RenderResult.STEADY else RenderResult.MOVING
     }
 
@@ -195,7 +221,7 @@ internal class IslandWindow(
         }
         val resting = current.target.bounds.toWindowRect(REST_MARGIN_DP * current.display.density, current.display)
         if (resting == rect) return true
-        layoutParams.place(resting, layoutParams.isSecure)
+        layoutParams.place(resting, layoutParams.isSecure, layoutParams.takesTouches)
         if (!WindowOps.update(host, root, layoutParams)) return false
         rect = resting
         scene = Scene(current, Offset(rect.left.toFloat(), rect.top.toFloat()))
@@ -256,7 +282,10 @@ internal class IslandWindow(
     private val WindowManager.LayoutParams.isSecure: Boolean
         get() = flags and WindowManager.LayoutParams.FLAG_SECURE != 0
 
-    private fun WindowManager.LayoutParams.place(rect: Rect, secure: Boolean) {
+    private val WindowManager.LayoutParams.takesTouches: Boolean
+        get() = flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE == 0
+
+    private fun WindowManager.LayoutParams.place(rect: Rect, secure: Boolean, touches: Boolean) {
         x = rect.left
         y = rect.top
         width = rect.width()
@@ -266,6 +295,13 @@ internal class IslandWindow(
         } else {
             flags and WindowManager.LayoutParams.FLAG_SECURE.inv()
         }
+        // The envelope limits input with its touchable region instead, and keeps the flag off so
+        // the region is all that decides.
+        flags = if (touches || envelope) {
+            flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
+        } else {
+            flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+        }
     }
 
     // endregion
@@ -274,7 +310,7 @@ internal class IslandWindow(
 
     private fun setTouchRegion(frame: IslandFrame) {
         val region = Region()
-        if (frame.target.visible) {
+        if (frame.target.visible && touchable) {
             (frame.target.bubbles + frame.target.pill).forEach { part ->
                 region.union(part.toLocalRect())
             }
@@ -335,6 +371,8 @@ internal class IslandWindow(
         override fun onSeek(sourceId: String, positionMs: Long) {
             IslandInteractor.seek(sourceId, positionMs)
         }
+
+        override fun onInteraction(touching: Boolean) = IslandInteractor.touch(touching)
     }
 
     /** Stands in for the Activity that Compose normally finds in the view tree. */
@@ -368,5 +406,8 @@ internal class IslandWindow(
 
         /** Room for the glow around a resting Island. */
         const val REST_MARGIN_DP = 8f
+
+        /** A little longer than a bubble takes to shrink away once it has lost its place. */
+        const val BUBBLE_EXIT_MS = 300L
     }
 }

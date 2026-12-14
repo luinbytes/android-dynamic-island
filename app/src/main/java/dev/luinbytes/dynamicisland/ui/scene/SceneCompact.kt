@@ -69,7 +69,12 @@ internal fun CompactContent(stage: Stage, origin: Offset) {
     val accent = Color(content.accent)
     Box(Modifier.fillMaxSize()) {
         FitBox(Modifier.placeAt(stage.layout.leading, origin), Alignment.CenterStart) {
-            CompactIcon(content, accent, IslandSizing.ICON_DP.dp)
+            Box {
+                CompactIcon(content, accent, IslandSizing.ICON_DP.dp)
+                // No bubble fits beside the pill on this display, so the pill says how many
+                // other activities are running.
+                if (stage.uncounted > 0) CountBadge(stage.uncounted, Modifier.align(Alignment.BottomEnd), small = true)
+            }
         }
         if (content.accessory != IslandAccessory.None) {
             FitBox(Modifier.placeAt(stage.layout.trailing, origin), Alignment.CenterEnd) {
@@ -118,7 +123,8 @@ internal fun BubbleLayer(
     repeat(2) { slot ->
         val rect = if (showing) target.bubbles.getOrNull(slot) else null
         val source = ids.getOrNull(slot)?.let(snapshot.sourcesById::get)
-        val isLast = slot == minOf(ids.size, target.bubbles.size) - 1
+        val placed = minOf(ids.size, target.bubbles.size)
+        val isLast = slot == placed - 1
         val data = if (rect != null && source != null && !rect.isEmpty) {
             val content = source.content.forDisplay(locked)
             BubbleData(
@@ -126,7 +132,7 @@ internal fun BubbleLayer(
                 sourceId = source.id,
                 content = content,
                 label = content.title,
-                badge = if (isLast) snapshot.queuedCount else 0,
+                badge = if (isLast) undrawnActivities(snapshot, placed) else 0,
             )
         } else {
             null
@@ -216,21 +222,30 @@ private fun Bubble(data: BubbleData?, origin: Offset, pillCenterX: Float, onTap:
         }
         CompactIcon(shown.content, accent, sizeDp * 0.5f)
         if (shown.badge > 0) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .offset(x = 3.dp, y = 2.dp)
-                    .defaultMinSize(minWidth = 15.dp)
-                    .height(15.dp)
-                    .background(Color(0xFF3A3A3C), CircleShape)
-                    .padding(horizontal = 3.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                SceneText(
-                    "+${shown.badge.coerceAtMost(99)}",
-                    SceneType.style(9.sp, FontWeight.Bold, lineHeight = 11.sp),
-                )
-            }
+            CountBadge(shown.badge, Modifier.align(Alignment.BottomEnd).offset(x = 3.dp, y = 2.dp))
         }
+    }
+}
+
+/** "+N": how many more activities are running than are drawn. */
+@Composable
+private fun CountBadge(count: Int, modifier: Modifier = Modifier, small: Boolean = false) {
+    val height = if (small) 12.dp else 15.dp
+    Box(
+        modifier = modifier
+            .defaultMinSize(minWidth = height)
+            .height(height)
+            .background(Color(0xFF3A3A3C), CircleShape)
+            .padding(horizontal = if (small) 2.dp else 3.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        SceneText(
+            "+${count.coerceAtMost(99)}",
+            if (small) {
+                SceneType.style(8.sp, FontWeight.Bold, lineHeight = 10.sp)
+            } else {
+                SceneType.style(9.sp, FontWeight.Bold, lineHeight = 11.sp)
+            },
+        )
     }
 }

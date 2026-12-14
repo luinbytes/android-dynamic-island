@@ -81,6 +81,10 @@ internal class RecordingActions : IslandSceneActions {
     override fun onSwipe(direction: IslandSwipe) { events += "swipe:$direction" }
     override fun onAction(sourceId: String, actionId: String) { events += "action:$sourceId:$actionId" }
     override fun onSeek(sourceId: String, positionMs: Long) { events += "seek:$sourceId" }
+
+    /** Finger down and finger up reports, kept apart from the gestures they belong to. */
+    val touches = ArrayList<Boolean>()
+    override fun onInteraction(touching: Boolean) { touches += touching }
 }
 
 internal fun topAreaHeight(display: DisplaySpec): Int = (display.heightPx * 0.3f).roundToInt()
