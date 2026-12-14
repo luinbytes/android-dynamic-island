@@ -75,6 +75,13 @@ class IslandGeometryPropertyTest {
 
     private fun IslandLayout.isCompact() = mode == IslandPresentation.COMPACT || mode == IslandPresentation.MULTIPLE
 
+    /**
+     * The camera a layout has to respect: the sensor it wraps or, for a card under Centre
+     * placement, the corner camera the pill ignores but the card still reaches.
+     */
+    private fun IslandLayout.camera(display: DisplaySpec): RectPx? =
+        sensor ?: if (isCard()) IslandGeometry.classify(display).sensor else null
+
     @Test
     fun theSensorIsAlwaysCovered() {
         forEachLayout(portrait, GeometryFixtures.unshiftedTunings) { _, _, _, layout, describe ->
@@ -113,7 +120,7 @@ class IslandGeometryPropertyTest {
             val pill = layout.pill
             val margin = IslandSizing.SCREEN_MARGIN_DP * display.density
             val width = display.widthPx.toFloat()
-            val sensor = layout.sensor
+            val sensor = layout.camera(display)
             // The margin yields only to a camera that itself sits inside it.
             var leftBound = if (sensor != null) min(margin, max(0f, sensor.left)) else margin
             var rightBound = if (sensor != null) max(width - margin, min(width, sensor.right)) else width - margin
@@ -322,7 +329,7 @@ class IslandGeometryPropertyTest {
             expect(layout.bubbles.isEmpty()) { "card has bubbles: ${describe()}" }
 
             val maxWidth = if (request.mode == IslandPresentation.ALERT) IslandSizing.ALERT_MAX_WIDTH_DP else IslandSizing.CARD_MAX_WIDTH_DP
-            val sensor = layout.sensor
+            val sensor = layout.camera(display)
             if (sensor == null || !pill.inset(EPS, 0f).overlapsHorizontally(sensor)) {
                 expect(pill.width <= maxWidth * d + EPS) { "card wider than its limit: ${describe()}" }
             } else if (!shifted) {
@@ -399,8 +406,8 @@ class IslandGeometryPropertyTest {
     fun roundedCornersNeverCutIntoARoundCamera() {
         // The rectangle test is not enough: a hole tucked into a card's corner could still bulge
         // out past the rounding. Treat the sensor as the round or capsule shape it really is.
-        forEachLayout(portrait, GeometryFixtures.unshiftedTunings) { _, _, _, layout, describe ->
-            val sensor = layout.sensor ?: return@forEachLayout
+        forEachLayout(portrait, GeometryFixtures.unshiftedTunings) { display, _, _, layout, describe ->
+            val sensor = layout.camera(display) ?: return@forEachLayout
             if (!layout.pill.containsRect(sensor)) return@forEachLayout
             val r = min(sensor.width, sensor.height) / 2f
             val ends = if (sensor.width >= sensor.height) {
@@ -506,6 +513,61 @@ class IslandGeometryPropertyTest {
             } else {
                 expect(layout.cutout.kind == CutoutKind.NONE && layout.sensor == null) { "corner cutout still wrapped: ${describe()}" }
                 expect(abs(layout.pill.centerX - display.widthPx / 2f) <= EPS) { "not centred: ${describe()}" }
+            }
+        }
+    }
+
+    @Test
+    fun centrePlacementKeepsCardContentOffACornerCamera() {
+        val tunings = GeometryFixtures.unshiftedTunings.filter { it.placement == IslandPlacement.CENTER }
+        val cards = GeometryFixtures.requests.filter { it.mode == IslandPresentation.EXPANDED || it.mode == IslandPresentation.ALERT }
+        var corners = 0
+        forEachLayout(portrait, tunings, cards) { display, _, _, layout, describe ->
+            val camera = IslandGeometry.classify(display).sensor
+            if (layout.sensor != null || camera == null) return@forEachLayout
+            corners++
+            val pill = layout.pill
+            // A camera wholly above the card is out of its way.
+            if (camera.bottom <= pill.top + EPS || !pill.inset(EPS, 0f).overlapsHorizontally(camera)) return@forEachLayout
+            expect(camera.left >= pill.left - EPS && camera.right <= pill.right + EPS) {
+                "card leaves the ignored camera half covered: ${describe()}"
+            }
+            expect(layout.body.top >= camera.bottom - EPS) { "card body is over the ignored camera: ${describe()}" }
+        }
+        assertTrue("no display with a corner camera was checked", corners > 0)
+
+        // The presets the Look screen offers: content starts below the lens, as it does under Auto.
+        val centred = GeometryTuning(placement = IslandPlacement.CENTER)
+        for (display in listOf(DevicePresets.leftHole, DevicePresets.rightHole, DevicePresets.rightPill)) {
+            val camera = IslandGeometry.classify(display).sensor!!
+            for (request in cards) {
+                val layout = IslandGeometry.layout(display, centred, request)
+                assertEquals(display.name, CutoutKind.NONE, layout.cutout.kind)
+                assertTrue(display.name, camera.left >= layout.pill.left - EPS && camera.right <= layout.pill.right + EPS)
+                assertTrue(display.name, layout.body.top >= camera.bottom + 8f * display.density - EPS)
+            }
+        }
+    }
+
+    @Test
+    fun heightScaleChangesTheRowOnEveryPreset() {
+        val request = LayoutRequest(IslandPresentation.COMPACT, trailingDp = 46f)
+        for (display in GeometryFixtures.portraitPresets) {
+            val d = display.density
+            val normal = IslandGeometry.layout(display, GeometryTuning(), request)
+            val short = IslandGeometry.layout(display, GeometryTuning(heightScale = 0.8f), request)
+            val tall = IslandGeometry.layout(display, GeometryTuning(heightScale = 1.4f), request)
+            val taller = IslandGeometry.layout(display, GeometryTuning(heightScale = 1.2f), request)
+            // Every step up is visible: the setting must not sit idle behind the sensor's height.
+            assertTrue(display.name, short.pill.height <= normal.pill.height - 2f * d)
+            assertTrue(display.name, taller.pill.height >= normal.pill.height + 4f * d)
+            assertTrue(display.name, tall.pill.height >= taller.pill.height + 4f * d)
+            for (layout in listOf(short, normal, taller, tall)) {
+                val sensor = layout.sensor ?: continue
+                assertTrue(display.name, layout.pill.containsRect(sensor))
+                // The shortest row still leaves black past the sensor.
+                val bottomEdge = layout.pill.bottom - sensor.bottom
+                assertTrue(display.name, bottomEdge >= 1f * d - EPS)
             }
         }
     }

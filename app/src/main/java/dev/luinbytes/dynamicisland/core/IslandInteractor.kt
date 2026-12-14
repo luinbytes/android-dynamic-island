@@ -84,6 +84,12 @@ object IslandInteractor {
         }
     }
 
+    /**
+     * A finger went down on the Island ([down] true) or the last one lifted, whatever the gesture
+     * turns out to be. Holds the open card open while it is being touched.
+     */
+    fun touch(down: Boolean) = IslandRuntime.noteTouch(down)
+
     /** A touch landed outside the Island's window. */
     fun outsideTouch() {
         if (IslandStateEngine.snapshot.presentation == IslandPresentation.EXPANDED) IslandStateEngine.collapse()

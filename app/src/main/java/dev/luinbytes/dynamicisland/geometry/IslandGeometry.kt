@@ -61,8 +61,13 @@ data class DisplaySpec(
     val name: String = "",
 ) {
     /**
-     * A phone turned on its side. Tablets and unfolded foldables are wide in their natural
-     * orientation and have room for the Island, so they do not count.
+     * A phone turned on its side: wider than tall and less than 600 dp tall.
+     *
+     * Tablets and unfolded foldables are wide in their natural orientation and have room for the
+     * Island, so they never count, whichever way they are held. This is deliberate and it has two
+     * consequences: their top cutout is still classified and wrapped when they are wide, and
+     * [GeometryTuning.hideInLandscape] does not hide the Island on them. Anything that describes
+     * that setting to the user should say it applies to phones.
      */
     val isLandscape: Boolean get() = widthPx > heightPx && heightPx / density < 600f
 
@@ -96,7 +101,10 @@ data class CutoutInfo(
     val kind: CutoutKind,
     val side: CutoutSide,
     val sensor: RectPx?,
-    /** True when the sensor is joined to the top edge, so the Island grows out of the edge. */
+    /**
+     * True when the sensor is joined to the top edge, so the Island grows out of the edge. Such a
+     * body cannot be moved vertically: [GeometryTuning.offsetYDp] is ignored for it.
+     */
     val attachedToTop: Boolean,
 )
 
@@ -209,10 +217,23 @@ object IslandSizing {
 data class GeometryTuning(
     val placement: IslandPlacement = IslandPlacement.AUTO,
     val offsetXDp: Int = 0,
+    /**
+     * Moves a floating body down (or up). Ignored while the cutout is joined to the top edge,
+     * because that body has to stay joined to it: check [CutoutInfo.attachedToTop] from
+     * [IslandGeometry.classify] before offering this adjustment.
+     */
     val offsetYDp: Int = 0,
     val widthScale: Float = 1f,
+    /**
+     * Scales the height of the compact body. The body never gets shorter than the sensor plus a
+     * thin black edge, so on a display with a tall cutout the low end of the range has no effect.
+     */
     val heightScale: Float = 1f,
     val showIdlePill: Boolean = false,
+    /**
+     * Hides the Island on a phone turned on its side. Follows [DisplaySpec.isLandscape], so it has
+     * no effect on tablets and unfolded foldables.
+     */
     val hideInLandscape: Boolean = true,
 ) {
     companion object {
@@ -241,7 +262,13 @@ data class GeometryTuning(
  */
 object IslandGeometry {
 
-    /** Finds and classifies the cutout the Island should wrap. */
+    /**
+     * Finds and classifies the cutout the Island should wrap.
+     *
+     * With [IslandPlacement.CENTER] a camera in a corner is not wrapped, so this returns
+     * [CutoutKind.NONE] for it. The camera is still there: classify with [IslandPlacement.AUTO] to
+     * describe the display itself, as [layout] does to keep card content off the lens.
+     */
     fun classify(display: DisplaySpec, placement: IslandPlacement = IslandPlacement.AUTO): CutoutInfo {
         val none = CutoutInfo(CutoutKind.NONE, CutoutSide.CENTER, null, attachedToTop = false)
         if (display.isLandscape) return none
@@ -326,22 +353,25 @@ object IslandGeometry {
             )
         }
 
-        // Vertical extent of the compact body, shared by every mode as the "home" row.
-        val scaledMin = IslandSizing.MIN_PILL_HEIGHT_DP * d * tuning.heightScale
-        val maxHeight = IslandSizing.MAX_PILL_HEIGHT_DP * d * max(1f, tuning.heightScale)
+        // Vertical extent of the compact body, shared by every mode as the "home" row. The height
+        // setting scales the whole row, not just its minimum, so it shows on every display. Around
+        // a sensor the row keeps at least 1 dp of black past it however short it is asked to be.
+        val minHeight = IslandSizing.MIN_PILL_HEIGHT_DP * d
+        val maxHeight = IslandSizing.MAX_PILL_HEIGHT_DP * d
         val rowTop: Float
         val rowHeight: Float
         if (sensor == null) {
-            rowHeight = scaledMin.coerceAtMost(maxHeight)
+            rowHeight = (minHeight * tuning.heightScale).coerceAtMost(maxHeight * max(1f, tuning.heightScale))
             val status = display.statusBarHeightPx.toFloat()
             rowTop = if (status > rowHeight + 2f * d) (status - rowHeight) / 2f + 1f * d else 6f * d
         } else if (attached) {
-            rowHeight = max(sensor.bottom + 4f * d, scaledMin)
+            val natural = max(sensor.bottom + 4f * d, minHeight)
+            rowHeight = max(natural * tuning.heightScale, sensor.bottom + 1f * d)
             rowTop = 0f
         } else {
-            rowHeight = max(sensor.height + 2f * IslandSizing.SENSOR_PAD_DP * d, scaledMin).coerceAtMost(
-                max(maxHeight, sensor.height + 2f * d),
-            )
+            val natural = max(sensor.height + 2f * IslandSizing.SENSOR_PAD_DP * d, minHeight)
+                .coerceAtMost(max(maxHeight, sensor.height + 2f * d))
+            rowHeight = max(natural * tuning.heightScale, sensor.height + 2f * d)
             rowTop = max(1f * d, sensor.centerY - rowHeight / 2f)
         }
         val offsetX = tuning.offsetXDp * d
@@ -357,6 +387,7 @@ object IslandGeometry {
             visible: Boolean = true,
             radius: Float? = null,
             shiftX: Boolean = true,
+            clearOf: RectPx? = sensor,
         ): IslandLayout {
             // The fine adjustment exists for displays that misreport their cutout, so it applies
             // even when a sensor was found. Cards stay centred and only follow it vertically.
@@ -369,8 +400,8 @@ object IslandGeometry {
             // instead of ballooning into a half circle.
             val natural = if (attached) IslandSizing.ATTACHED_RADIUS_DP * d else shifted.height / 2f
             var bottomRadius = min(radius ?: natural, shifted.height / 2f)
-            if (!attached && sensor != null) {
-                bottomRadius = radiusClearOf(sensor, shifted, bottomRadius, d)
+            if (!attached && clearOf != null) {
+                bottomRadius = radiusClearOf(clearOf, shifted, bottomRadius, d)
             }
             return IslandLayout(
                 mode = request.mode,
@@ -419,12 +450,20 @@ object IslandGeometry {
                 }
                 val centre = screenW / 2f
                 var half = min(screenW - 2f * IslandSizing.CARD_MARGIN_DP * d, maxWidthDp * d) / 2f
-                val coversSensor = sensor != null && sensor.right > centre - half && sensor.left < centre + half
+                val top = rowTop
+                // Centre placement stops the pill from wrapping a corner camera, but a card is wide
+                // enough to reach it anyway, so the card still has to know where the lens is.
+                val camera = sensor ?: if (tuning.placement == IslandPlacement.CENTER) {
+                    classify(display, IslandPlacement.AUTO).sensor?.takeIf { it.bottom > top }
+                } else {
+                    null
+                }
+                val coversSensor = camera != null && camera.right > centre - half && camera.left < centre + half
                 if (coversSensor) {
                     // A sensor straddling the card's edge would peek out from under it. Widen the
                     // card, still centred, until the sensor is fully underneath, with a little
                     // black around it where the screen margin allows.
-                    val reach = max(centre - sensor!!.left, sensor.right - centre)
+                    val reach = max(centre - camera!!.left, camera.right - centre)
                     if (reach > half) {
                         var padded = min(reach + 6f * d, centre - margin)
                         if (request.mode == IslandPresentation.ALERT) {
@@ -438,12 +477,11 @@ object IslandGeometry {
                 val left = centre - half
                 val right = centre + half
                 val pad = IslandSizing.CARD_PAD_DP * d
-                val top = rowTop
-                val bodyTop = if (coversSensor) max(top + pad, sensor!!.bottom + 8f * d) else top + pad
+                val bodyTop = if (coversSensor) max(top + pad, camera!!.bottom + 8f * d) else top + pad
                 val bodyHeight = request.bodyHeightDp * d
                 val pill = RectPx(left, top, right, bodyTop + bodyHeight + pad)
                 val body = RectPx(left + pad, bodyTop, right - pad, bodyTop + bodyHeight)
-                finish(pill, body = body, radius = IslandSizing.CARD_RADIUS_DP * d, shiftX = false)
+                finish(pill, body = body, radius = IslandSizing.CARD_RADIUS_DP * d, shiftX = false, clearOf = camera)
             }
         }
     }
@@ -503,7 +541,7 @@ object IslandGeometry {
         val half = when (cutout.kind) {
             CutoutKind.CORNER_HOLE -> max(sensor.width / 2f + 6f * d, rowHeight / 2f)
             CutoutKind.WIDE_NOTCH, CutoutKind.NOTCH -> max(sensor.width / 2f + 2f * d, rowHeight / 2f)
-            else -> max(sensor.width / 2f + 10f * d, minWidth / 2f)
+            else -> maxOf(sensor.width / 2f + 10f * d, minWidth / 2f, rowHeight / 2f)
         }
         // At a screen edge it slides inward only as far as the sensor allows, so the sensor stays
         // covered.

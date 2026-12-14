@@ -28,5 +28,12 @@ interface IslandAdapter : IslandSourceOwner {
     /** The app's own screen came to the foreground; a good moment to re-read permission state. */
     fun onForeground() {}
 
+    /**
+     * The screen came back on. Handler delays do not count while the phone is in deep sleep, so
+     * anything this adapter times with one (a grace period, an expiry) is overdue by an unknown
+     * amount and should be checked again against the clock now.
+     */
+    fun onScreenOn() {}
+
     fun diagnostics(): List<DiagnosticLine> = emptyList()
 }

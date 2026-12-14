@@ -717,14 +717,44 @@ class IslandStateEngineTest {
     }
 
     @Test
-    fun anAlertClosesAnOpenCardAndReturnsToCompact() {
+    fun anAlertCoversAnOpenCardAndReturnsToIt() {
         engine.upsert(source("a"))
         engine.setExpanded("a", true)
         engine.postAlert(alert("ping"))
+        engine.postAlert(alert("pong"))
         assertEquals(IslandPresentation.ALERT, snapshot.presentation)
-        assertNull(snapshot.expandedSourceId)
+        assertEquals("the card stays open underneath", "a", snapshot.expandedSourceId)
+        assertConsistent()
+        engine.dismissAlert("ping")
+        assertEquals("the next alert still covers the card", IslandPresentation.ALERT, snapshot.presentation)
+        engine.dismissAlert("pong")
+        assertEquals(IslandPresentation.EXPANDED, snapshot.presentation)
+        assertEquals("a", snapshot.expandedSourceId)
+        assertConsistent()
+    }
+
+    @Test
+    fun aCardClosedUnderAnAlertStaysClosed() {
+        engine.upsert(source("a"))
+        engine.setExpanded("a", true)
+        engine.postAlert(alert("ping"))
+        assertTrue(engine.collapse())
+        assertEquals(IslandPresentation.ALERT, snapshot.presentation)
         engine.dismissAlert("ping")
         assertEquals(IslandPresentation.COMPACT, snapshot.presentation)
+        assertNull(snapshot.expandedSourceId)
+    }
+
+    @Test
+    fun aCardWhoseActivityEndsUnderAnAlertDoesNotComeBack() {
+        engine.upsert(source("a"))
+        engine.setExpanded("a", true)
+        engine.postAlert(alert("ping"))
+        engine.remove("a", 2L)
+        engine.dismissAlert("ping")
+        assertEquals(IslandPresentation.IDLE, snapshot.presentation)
+        assertNull(snapshot.expandedSourceId)
+        assertConsistent()
     }
 
     @Test

@@ -192,6 +192,9 @@ object IslandStateEngine {
     /**
      * Shows a momentary banner. An alert with the same ID as the current or a queued one replaces
      * it in place. The oldest queued alerts are dropped once the queue is full.
+     *
+     * An open card stays expanded underneath: the banner takes over the presentation, and the
+     * card is back as soon as the last alert has gone.
      */
     fun postAlert(alert: IslandAlert) {
         threadGuard()
@@ -204,7 +207,6 @@ object IslandStateEngine {
             alertQueue.addLast(alert)
             while (alertQueue.size > MAX_QUEUED_ALERTS + 1) alertQueue.removeAt(1)
         }
-        expandedSourceId = null
         publish()
     }
 

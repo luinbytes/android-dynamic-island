@@ -6,10 +6,12 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.media.AudioAttributes
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
+import android.os.SystemClock
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.service.notification.NotificationListenerService
@@ -48,7 +50,16 @@ object IslandRuntime {
     private val handler = Handler(Looper.getMainLooper())
     private var initialized = false
     private var shownAlert: IslandAlert? = null
+
+    /** When [shownAlert] is due to leave, on the clock that keeps counting while the phone sleeps. */
+    private var alertDeadline = 0L
+    private var screenOffAt = 0L
+
+    /** The card that is open and on screen. Null while a pop up covers it. */
     private var expandedId: String? = null
+
+    /** True while a finger is down on the Island; the open card never closes under it. */
+    private var touching = false
     private val expireAlert = Runnable { shownAlert?.let { IslandStateEngine.dismissAlert(it.id) } }
     private val autoCollapse = Runnable { IslandStateEngine.collapse() }
 
@@ -147,10 +158,34 @@ object IslandRuntime {
     private fun refreshLockState(screenOff: Boolean) {
         val power = appContext.getSystemService(PowerManager::class.java)
         val keyguard = appContext.getSystemService(KeyguardManager::class.java)
+        val wasOn = screenOn
+        val now = SystemClock.elapsedRealtime()
         screenOn = !screenOff && power?.isInteractive != false
         deviceLocked = keyguard?.isKeyguardLocked == true
         if (!screenOn || deviceLocked) IslandStateEngine.collapse()
+        if (wasOn && !screenOn) screenOffAt = now
+        if (screenOn) {
+            val wokeUp = !wasOn
+            dropStaleAlerts(if (wokeUp) now - screenOffAt else 0L)
+            if (wokeUp) adapters.forEach { adapter -> guarded { adapter.onScreenOn() } }
+        }
         if (initialized) IslandOverlay.sync()
+    }
+
+    /**
+     * Handler delays stop counting while the phone is in deep sleep, so a pop up posted with the
+     * screen off would otherwise still be waiting to play when the phone is next woken, however
+     * long ago that was. The deadline is on the sleep-proof clock; anything past it goes now.
+     */
+    private fun dropStaleAlerts(screenWasOffForMs: Long) {
+        val alert = shownAlert ?: return
+        if (SystemClock.elapsedRealtime() < alertDeadline) return
+        if (screenWasOffForMs >= STALE_QUEUE_MS) {
+            // Everything queued behind it is just as old.
+            IslandStateEngine.clearAlerts()
+        } else {
+            IslandStateEngine.dismissAlert(alert.id)
+        }
     }
 
     // endregion
@@ -159,7 +194,12 @@ object IslandRuntime {
 
     fun reconcileTimerAlarms() = TimerSource.reconcileAlarms()
 
-    fun onTimerAlarm(context: Context, timerId: String) = TimerSource.onAlarm(context, timerId)
+    fun onTimerAlarm(context: Context, timerId: String) {
+        TimerSource.onAlarm(context, timerId)
+        // An exact alarm is one of the few moments Android lets a background app start a
+        // foreground service, so use it to bring the keep-alive service back if it was lost.
+        IslandKeepAliveService.sync(appContext)
+    }
 
     internal fun onTimerNotificationAction(
         @Suppress("UNUSED_PARAMETER") context: Context,
@@ -173,9 +213,19 @@ object IslandRuntime {
 
     // region Alerts, auto-collapse and haptics
 
-    /** Any touch on the Island restarts the auto-collapse countdown. */
+    /** Any gesture on the Island restarts the auto-collapse countdown. */
     fun noteInteraction() {
         if (expandedId != null) scheduleAutoCollapse()
+    }
+
+    /**
+     * A finger went down on the Island ([down] true) or the last one lifted. The countdown is
+     * held while a finger is down, so a card never closes in the middle of a drag or a long
+     * press, and starts again from the top on release.
+     */
+    fun noteTouch(down: Boolean) {
+        touching = down
+        if (down) handler.removeCallbacks(autoCollapse) else noteInteraction()
     }
 
     private fun onSnapshot(snapshot: IslandSnapshot) {
@@ -184,18 +234,39 @@ object IslandRuntime {
             handler.removeCallbacks(expireAlert)
             shownAlert = alert
             if (alert != null) {
+                alertDeadline = SystemClock.elapsedRealtime() + alert.durationMillis
                 handler.postDelayed(expireAlert, alert.durationMillis)
-                if (screenOn && IslandSettingsStore.settings.enabled) haptic(alert.haptic)
+                announce(alert)
             }
         }
-        if (snapshot.expandedSourceId != expandedId) {
-            expandedId = snapshot.expandedSourceId
-            if (expandedId != null) scheduleAutoCollapse() else handler.removeCallbacks(autoCollapse)
+        // A pop up covers an open card without closing it. The countdown stops while the card
+        // is covered and starts again when it is back, so it never closes the moment it returns.
+        val expanded = snapshot.expandedSourceId.takeIf { alert == null }
+        if (expanded != expandedId) {
+            expandedId = expanded
+            if (expanded != null) scheduleAutoCollapse() else handler.removeCallbacks(autoCollapse)
+        }
+    }
+
+    /**
+     * The haptic that goes with a pop up, only when the pop up can actually be seen. A finished
+     * timer is the exception: when neither the Island nor its own notification can announce it,
+     * the buzz is the only signal left.
+     */
+    private fun announce(alert: IslandAlert) {
+        if (alert.haptic == IslandHaptic.NONE) return
+        if (IslandOverlay.wouldShow()) {
+            haptic(alert.haptic)
+        } else if (alert.id.startsWith(TIMER_FINISHED_PREFIX) &&
+            guarded { TimerAlarmScheduler.completionNotificationSounds(appContext) } != true
+        ) {
+            haptic(alert.haptic, asAlarm = true)
         }
     }
 
     private fun scheduleAutoCollapse() {
         handler.removeCallbacks(autoCollapse)
+        if (touching) return
         val seconds = IslandSettingsStore.settings.autoCollapseSeconds
         if (seconds > 0) handler.postDelayed(autoCollapse, seconds * 1_000L)
     }
@@ -208,7 +279,11 @@ object IslandRuntime {
         IslandOverlay.sync()
     }
 
-    fun haptic(kind: IslandHaptic) {
+    /**
+     * [asAlarm] marks the vibration as an alarm, which Android still plays when the app is in
+     * the background with the screen off. Everything else is ordinary touch feedback.
+     */
+    fun haptic(kind: IslandHaptic, asAlarm: Boolean = false) {
         if (kind == IslandHaptic.NONE || !IslandSettingsStore.settings.haptics) return
         try {
             val vibrator = appContext.getSystemService(Vibrator::class.java) ?: return
@@ -228,13 +303,30 @@ object IslandRuntime {
                     else -> VibrationEffect.createWaveform(longArrayOf(0L, 24L, 90L, 24L), -1)
                 }
             }
-            vibrator.vibrate(effect)
+            if (asAlarm) {
+                @Suppress("DEPRECATION")
+                vibrator.vibrate(
+                    effect,
+                    AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_ALARM)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                        .build(),
+                )
+            } else {
+                vibrator.vibrate(effect)
+            }
         } catch (_: RuntimeException) {
             // Haptics are best effort.
         }
     }
 
     // endregion
+
+    /** Pop ups from [TimerSource] for a timer that has just finished start with this. */
+    private const val TIMER_FINISHED_PREFIX = "timer-finished:"
+
+    /** Longer than a full queue of pop ups takes to play; after this much sleep none is still news. */
+    private const val STALE_QUEUE_MS = 30_000L
 
     /** One misbehaving adapter must not take the others, or the process, down with it. */
     private inline fun <T> guarded(block: () -> T): T? = try {
