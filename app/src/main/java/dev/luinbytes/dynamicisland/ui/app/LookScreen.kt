@@ -37,9 +37,13 @@ import dev.luinbytes.dynamicisland.core.IslandPlacement
 import dev.luinbytes.dynamicisland.core.IslandSettings
 import dev.luinbytes.dynamicisland.core.IslandSettingsStore
 import dev.luinbytes.dynamicisland.core.IslandTapAction
+import dev.luinbytes.dynamicisland.core.IslandPresentation
+import dev.luinbytes.dynamicisland.geometry.CutoutKind
 import dev.luinbytes.dynamicisland.geometry.DevicePresets
 import dev.luinbytes.dynamicisland.geometry.DisplaySpec
+import dev.luinbytes.dynamicisland.geometry.GeometryTuning
 import dev.luinbytes.dynamicisland.geometry.IslandGeometry
+import dev.luinbytes.dynamicisland.geometry.LayoutRequest
 import dev.luinbytes.dynamicisland.ui.scene.IslandSamples
 import dev.luinbytes.dynamicisland.ui.scene.SampleState
 import kotlin.math.roundToInt
@@ -132,7 +136,7 @@ private fun LazyListScope.controls(
         SectionTitle(
             "Shown on",
             topGap = 12.dp,
-            note = "${describeCutout(IslandGeometry.classify(display, settings.placement))}. " +
+            note = "${describeShown(display, settings.placement)}. " +
                 "Try other phones to see how the Island adapts to any cutout.",
         )
         LazyRow(
@@ -150,6 +154,10 @@ private fun LazyListScope.controls(
     }
 
     item(key = "position") {
+        // These settings act on this phone, so only this phone's cutout may switch one off. A
+        // preset that ignores one gets a note instead, so the preview is not a puzzle.
+        val joinedHere = IslandGeometry.classify(thisDisplay, settings.placement).attachedToTop
+        val joinedShown = IslandGeometry.classify(display, settings.placement).attachedToTop
         SectionTitle("Position and size")
         Segmented(
             PlacementOptions,
@@ -180,6 +188,12 @@ private fun LazyListScope.controls(
             default = 0f,
             valueText = signed(settings.offsetYDp),
             onChange = { value -> update { it.copy(offsetYDp = value.roundToInt()) } },
+            enabled = !joinedHere,
+            note = when {
+                joinedHere -> "This phone's notch is joined to the top edge, so the Island cannot move up or down."
+                joinedShown -> "The phone shown has a notch joined to the top edge, so this does nothing in the preview."
+                else -> null
+            },
         )
         TuneRow(
             "Width",
@@ -193,11 +207,16 @@ private fun LazyListScope.controls(
         TuneRow(
             "Height",
             settings.heightScale,
-            0.8f..1.4f,
+            HEIGHT_SCALE_MIN..1.4f,
             step = 0.01f,
             default = 1f,
             valueText = percent(settings.heightScale),
             onChange = { value -> update { it.copy(heightScale = value) } },
+            note = if (heightAtFloor(display, settings)) {
+                "The Island has to cover the camera, so it cannot get any shorter than this here."
+            } else {
+                null
+            },
         )
     }
 
@@ -254,12 +273,19 @@ private fun LazyListScope.controls(
 
     item(key = "visibility") {
         val systemLayer = settings.layer == IslandLayer.ACCESSIBILITY
+        // Follows DisplaySpec.isLandscape: a screen 600 dp or more on its short side never counts.
+        val phone = minOf(thisDisplay.widthPx, thisDisplay.heightPx) / thisDisplay.density < 600f
         SectionTitle("When it shows")
         SwitchRow(
             "Hide in landscape",
-            settings.hideInLandscape,
+            settings.hideInLandscape && phone,
             { on -> update { it.copy(hideInLandscape = on) } },
-            description = "Stay out of the way of videos and games.",
+            description = if (phone) {
+                "Hide while this phone is turned sideways. Tablets and unfolded foldables keep the Island."
+            } else {
+                "Only for phones turned sideways. On a screen this large the Island stays."
+            },
+            enabled = phone,
         )
         SwitchRow(
             "Hide in fullscreen apps",
@@ -287,6 +313,36 @@ private fun LazyListScope.controls(
         )
     }
 }
+
+/** The cutout in plain words, and whether Centre placement is leaving a corner camera alone. */
+private fun describeShown(display: DisplaySpec, placement: IslandPlacement): String {
+    val actual = IslandGeometry.classify(display)
+    val used = IslandGeometry.classify(display, placement)
+    return if (used.kind == CutoutKind.NONE && actual.sensor != null) {
+        "${describeCutout(actual)}, Island centred"
+    } else {
+        describeCutout(actual)
+    }
+}
+
+/**
+ * True when the Height setting is below 100% and lowering it further changes nothing on
+ * [display], because the body already is as short as the camera allows.
+ */
+private fun heightAtFloor(display: DisplaySpec, settings: IslandSettings): Boolean {
+    if (settings.heightScale >= 1f) return false
+    fun height(scale: Float): Float = IslandGeometry.layout(
+        display,
+        GeometryTuning.from(settings.copy(heightScale = scale)),
+        LayoutRequest(IslandPresentation.COMPACT),
+    ).pill.height
+    val lowest = height(HEIGHT_SCALE_MIN)
+    val now = height(settings.heightScale)
+    val slack = display.dp(0.5f)
+    return now > 0f && now - lowest < slack && lowest - height(1f) * HEIGHT_SCALE_MIN > slack
+}
+
+private const val HEIGHT_SCALE_MIN = 0.8f
 
 private fun signed(value: Int): String = when {
     value > 0 -> "+$value dp"

@@ -12,6 +12,17 @@ What's new. The first part of each section is for everyone; "Technical notes" is
 - New settings for position, size, glow, reduced motion, haptics, auto collapse, landscape, fullscreen apps, the lock screen, screenshots, and which apps may appear.
 - Built in timers that keep counting and still ring after the app is closed or the phone restarts.
 - Message text stays hidden on the lock screen.
+- Timer finished notifications now make a sound and vibrate on their own "Timer finished" channel. A timer that ends while the app is not running now pops up in the Island.
+- An open card comes back after a pop up, and stays open while you are touching it.
+- The resting pill no longer blocks the status bar underneath it on the system layer.
+- Pop up haptics play only when the Island is visible, and old pop ups are dropped when the phone wakes.
+- The "+N" count now includes activities whose bubble does not fit beside the pill.
+- The Height setting now changes the Island on every cutout. The Look tab says when a notch stops the Island from moving down or getting shorter.
+- With Centre placement, cards keep their content clear of a corner camera.
+- "Hide in landscape" now says that it is for phones turned sideways. Tablets and unfolded foldables keep the Island.
+- Turning on "Keep running in the background" asks for the notification permission on Android 13 and newer, and Setup says when Android has not let it start.
+- "Display over other apps" is recognised straight away on Android 8.0.
+- Notifications that Android hides on the lock screen stay out of the Island while the phone is locked. "Always show" now brings in every ongoing notification from the chosen app.
 
 ### Technical notes
 - New package layout: `core` (models, state engine, settings, interactor), `geometry` (pure layout from display and cutout facts), `sources` (timer, media, device, notification adapters), `overlay` (window hosts, keep alive and accessibility services) and `ui` (scene renderer and app screens).

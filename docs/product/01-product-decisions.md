@@ -21,7 +21,7 @@ The Island never assumes a centred punch hole. On every layout pass it reads the
 | Hole or pill near a corner | A pill that starts at the hole and grows toward the middle of the screen |
 | No cutout (bezel, pop-up or under-display camera) | A floating pill centred under the top edge |
 | Two holes reported separately | Treated as one cutout when they are close together |
-| Landscape | Hidden by default; optional floating pill at the top centre |
+| Landscape | Hidden by default on phones; optional floating pill at the top centre. Tablets and unfolded foldables keep the Island |
 
 Details that matter on real hardware:
 

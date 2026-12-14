@@ -175,7 +175,8 @@ fun ActivitiesScreen() {
                 "Timer sound",
                 settings.timerSound,
                 { on -> update { it.copy(timerSound = on) } },
-                description = "Play a chime when a timer finishes.",
+                description = "Island's own chime when a timer finishes. With timer alerts on, the sound comes from " +
+                    "the Timer finished notification instead, and Android's notification settings control it.",
             )
         }
 
@@ -187,7 +188,7 @@ fun ActivitiesScreen() {
                     loaded == null -> "Looking for apps."
                     loaded.isEmpty() -> "Apps appear here once they show something in the Island. " +
                         "Then you can decide which ones always show and which never do."
-                    else -> "Automatic lets Island decide. Always show brings in every ongoing notification from an app."
+                    else -> "Automatic lets Island decide. Always show brings in every ongoing notification from an app, as long as Live activities is on."
                 },
             )
         }
