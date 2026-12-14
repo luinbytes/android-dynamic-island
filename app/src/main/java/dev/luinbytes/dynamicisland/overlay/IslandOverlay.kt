@@ -10,7 +10,7 @@ import android.hardware.display.DisplayManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
-import android.provider.Settings
+import android.os.SystemClock
 import android.util.Log
 import android.view.Display
 import android.view.WindowManager
@@ -78,6 +78,9 @@ object IslandOverlay {
     /** The scene's exit or settle report is a courtesy; never wait for it longer than this. */
     private const val SETTLE_TIMEOUT_MS = 1_500L
 
+    /** Long enough for a newly added Island window to have drawn its first frame. */
+    private const val KEEP_ALIVE_RETRY_DELAY_MS = 500L
+
     private val handler = Handler(Looper.getMainLooper())
 
     private var appContext: Context? = null
@@ -101,6 +104,16 @@ object IslandOverlay {
     private val settleTimedOut = Runnable {
         val current = window ?: return@Runnable
         if (!current.settled) finishTransition(current)
+    }
+
+    /**
+     * Android 15 only lets an app with "display over other apps" start a foreground service from
+     * the background while one of its overlay windows is visible. A start refused at process
+     * start is therefore tried again once the Island is actually on screen.
+     */
+    private val retryKeepAlive = Runnable {
+        val context = appContext ?: return@Runnable
+        if (status.showing) IslandKeepAliveService.sync(context)
     }
 
     var status by mutableStateOf(OverlayStatus())
@@ -195,6 +208,46 @@ object IslandOverlay {
 
     // region The pass
 
+    /**
+     * True when a pop up posted right now would be seen: the Island is on, has somewhere to draw
+     * and is not hidden by the lock screen, a fullscreen app or landscape. Unlike [status] this
+     * does not wait for the next pass, so it is right in the same moment an alert is posted.
+     * Main thread only.
+     */
+    fun wouldShow(): Boolean {
+        val context = appContext ?: return false
+        val settings = IslandSettingsStore.settings
+        return try {
+            val host = chooseHost(context, settings)
+            if (blockedReason(settings, host) != null) return false
+            !(settings.hideInLandscape && DisplayProbe.read(context, probe?.attachedView).isLandscape)
+        } catch (error: RuntimeException) {
+            Log.w(TAG, "Could not tell whether the Island would show", error)
+            false
+        }
+    }
+
+    private fun chooseHost(context: Context, settings: IslandSettings): WindowHost? = when {
+        settings.layer == IslandLayer.ACCESSIBILITY && accessibilityHost != null -> accessibilityHost
+        OverlayPermission.isGranted(context) -> overlayHost(context)
+        else -> null
+    }
+
+    /** Why nothing may be drawn at all right now, or null when the Island is free to show. */
+    private fun blockedReason(settings: IslandSettings, host: WindowHost?): String? = when {
+        !settings.enabled -> "Turn on Island to start"
+        host == null -> if (settings.layer == IslandLayer.ACCESSIBILITY) {
+            "Turn on the Island system layer in Accessibility settings"
+        } else {
+            "Allow display over other apps"
+        }
+        !IslandRuntime.screenOn -> "Hidden while the screen is off"
+        IslandRuntime.deviceLocked && (host.layer == IslandLayer.OVERLAY || !settings.showOnLockScreen) ->
+            "Hidden while the screen is locked"
+        settings.hideInFullscreen && probe?.statusBarHidden == true -> "Hidden in fullscreen"
+        else -> null
+    }
+
     private fun pass() {
         val context = appContext ?: return
         val settings = IslandSettingsStore.settings
@@ -202,11 +255,7 @@ object IslandOverlay {
         val locked = IslandRuntime.deviceLocked
 
         val wantsSystemLayer = settings.layer == IslandLayer.ACCESSIBILITY
-        val host = when {
-            wantsSystemLayer && accessibilityHost != null -> accessibilityHost
-            canDrawOverlays(context) -> overlayHost(context)
-            else -> null
-        }
+        val host = chooseHost(context, settings)
         val fellBack = wantsSystemLayer && host != null && host.layer == IslandLayer.OVERLAY
 
         // Old host first, so there are never two Island windows, even for a moment.
@@ -227,19 +276,7 @@ object IslandOverlay {
         val home = IslandLayouts.home(display, settings)
         val geometry = describe(display, home)
 
-        val blocked = when {
-            !settings.enabled -> "Turn on Island to start"
-            host == null -> if (wantsSystemLayer) {
-                "Turn on the Island system layer in Accessibility settings"
-            } else {
-                "Allow display over other apps"
-            }
-            !screenOn -> "Hidden while the screen is off"
-            locked && (host.layer == IslandLayer.OVERLAY || !settings.showOnLockScreen) ->
-                "Hidden while the screen is locked"
-            settings.hideInFullscreen && probe?.statusBarHidden == true -> "Hidden in fullscreen"
-            else -> null
-        }
+        val blocked = blockedReason(settings, host)
         if (blocked != null || host == null) {
             removeWindow()
             publish(false, blocked.orEmpty(), geometry)
@@ -290,7 +327,10 @@ object IslandOverlay {
     private fun onSceneSettled(layout: IslandLayout) {
         reportedSettled = layout
         handler.removeCallbacks(settleReported)
-        handler.post(settleReported)
+        // The scene reports when the body is at rest. A bubble that is leaving animates on its
+        // own, so the window waits for it before it shrinks.
+        val wait = (window?.settleNotBefore ?: 0L) - SystemClock.uptimeMillis()
+        if (wait > 0L) handler.postDelayed(settleReported, wait) else handler.post(settleReported)
     }
 
     private fun finishTransition(current: IslandWindow) {
@@ -318,7 +358,13 @@ object IslandOverlay {
 
     private fun publish(showing: Boolean, reason: String, geometry: String) {
         val next = OverlayStatus(showing, reason, geometry)
-        if (next != status) status = next
+        if (next == status) return
+        val appeared = showing && !status.showing
+        status = next
+        if (appeared) {
+            handler.removeCallbacks(retryKeepAlive)
+            handler.postDelayed(retryKeepAlive, KEEP_ALIVE_RETRY_DELAY_MS)
+        }
     }
 
     // endregion
@@ -338,12 +384,6 @@ object IslandOverlay {
             null
         } ?: return null
         return WindowHost(IslandLayer.OVERLAY, context, manager).also { overlayHost = it }
-    }
-
-    private fun canDrawOverlays(context: Context): Boolean = try {
-        Settings.canDrawOverlays(context)
-    } catch (_: RuntimeException) {
-        false
     }
 
     private fun describe(display: DisplaySpec, home: IslandLayout): String {
