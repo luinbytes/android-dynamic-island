@@ -87,6 +87,9 @@ object NotificationSource : IslandAdapter {
         var revision = 0L
         var published: IslandContent? = null
         var publishedKind: IslandSourceKind? = null
+
+        /** The parts the card on screen was drawn from. Buttons are pressed through these. */
+        var publishedParts: NotificationParts? = null
         val pacer = PublishPacer()
         var flushQueued = false
         val flush = Runnable {
@@ -476,6 +479,8 @@ object NotificationSource : IslandAdapter {
 
     private fun publish(record: Record) {
         val kind = record.decision.kind
+        // Same card, possibly new intents behind the same buttons: those may follow at once.
+        record.publishedParts = record.parts
         if (record.content == record.published && kind == record.publishedKind) return
         record.revision++
         record.published = record.content
@@ -598,9 +603,11 @@ object NotificationSource : IslandAdapter {
         val key = sourceId.removePrefix(SOURCE_PREFIX)
         val record = records[key] ?: return performPopUpAction(key, actionId)
         // Only a button that is on the card right now can be pressed.
-        if (record.content.actions.none { it.id == actionId && it.enabled }) return false
+        // A paced update may already sit in the record; the card still shows the published one.
+        val shown = record.published ?: record.content
+        if (shown.actions.none { it.id == actionId && it.enabled }) return false
         val context = service ?: appContext ?: return false
-        val parts = record.parts
+        val parts = record.publishedParts ?: record.parts
         val intent = when (actionId) {
             NotificationCards.ACTION_ANSWER -> parts.answerIntent
             NotificationCards.ACTION_DECLINE -> parts.declineIntent
