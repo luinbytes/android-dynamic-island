@@ -48,7 +48,10 @@ internal data class GestureContext(
 internal data class GestureRules(
     /** Travel before a touch stops being a tap in the making and the body starts to follow it. */
     val slop: Float,
-    /** Sideways travel that switches activity, and the most a tap may wander sideways. */
+    /**
+     * Sideways travel that switches activity, the most a tap may wander sideways, and the least a
+     * sideways fling has to have covered before it takes anything away.
+     */
     val swipeX: Float,
     /** The most a tap may wander up or down, and the pull that commits where there is no travel to measure. */
     val swipeY: Float,
@@ -184,7 +187,10 @@ internal sealed interface GestureEnd {
  *   away, and the twitch of a finger leaving the glass must not. A pull with nowhere to go ([GestureContext.pullTravel] of zero) never
  *   completes; on [GestureSurface.RESTORE], where there is nothing to measure, it completes
  *   after [GestureRules.swipeY].
- * - A slide completes past [GestureRules.deliberateX] or on a fling.
+ * - A slide completes past [GestureRules.deliberateX] or on a fling in its direction. Like the
+ *   fling up, the fling sideways needs travel, [GestureRules.swipeX] of it: a pop up starts to
+ *   follow the finger at [GestureRules.slop], and the sideways flick of a finger leaving the
+ *   glass after that little must not dismiss it.
  * - Anything else springs back and does nothing.
  * - A touch the system takes away ([onCancel]) never completes anything, however far it had got.
  */
@@ -263,7 +269,8 @@ internal class IslandGesture(private val rules: GestureRules, private val contex
                 if (canPull && (armed || (velocityY >= rules.flingY && dy > rules.slop))) GestureEnd.Swipe(IslandSwipe.DOWN) else GestureEnd.None
             Axis.PUSH ->
                 if (canPush && (armed || (velocityY <= -rules.flingY && -dy >= rules.swipeY))) GestureEnd.Swipe(IslandSwipe.UP) else GestureEnd.None
-            Axis.SLIDE -> if (armed || flungSideways(dx, velocityX)) GestureEnd.Swipe(horizontal(dx)) else GestureEnd.None
+            Axis.SLIDE ->
+                if (armed || (abs(dx) >= rules.swipeX && flungSideways(dx, velocityX))) GestureEnd.Swipe(horizontal(dx)) else GestureEnd.None
             Axis.UNDECIDED -> when {
                 // Not far enough to hide the only activity by travel alone, but flung that way.
                 context.surface == GestureSurface.PILL && context.loneActivity &&

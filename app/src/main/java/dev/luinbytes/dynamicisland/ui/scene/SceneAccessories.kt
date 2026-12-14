@@ -174,6 +174,10 @@ internal fun ProgressRing(
     modifier: Modifier = Modifier,
     stroke: Dp = 2.5.dp,
     track: Color = LocalSceneTones.current.track,
+    /** Where the ring starts, in degrees clockwise from three o'clock. */
+    startAngle: Float = -90f,
+    /** How far round a full ring goes. Less than 360 leaves the ring open, as a gauge. */
+    sweep: Float = 360f,
 ) {
     val live by rememberLiveFraction(progress)
     val fraction = live
@@ -194,12 +198,16 @@ internal fun ProgressRing(
         val width = stroke.toPx()
         val inset = width / 2f
         val arcSize = Size(this.size.width - width, this.size.height - width)
-        drawArc(track, 0f, 360f, false, Offset(inset, inset), arcSize, style = Stroke(width))
         val style = Stroke(width, cap = StrokeCap.Round)
+        val open = sweep < 360f
+        drawArc(track, startAngle, sweep, false, Offset(inset, inset), arcSize, style = if (open) style else Stroke(width))
         if (fraction == null) {
-            drawArc(accent, spin.floatValue - 90f, 100f, false, Offset(inset, inset), arcSize, style = style)
+            // In an open ring the highlight runs back and forth inside the opening's two ends.
+            val turn = spin.floatValue / 360f
+            val from = if (open) startAngle + (sweep - 100f) * (1f - kotlin.math.abs(2f * turn - 1f)) else spin.floatValue + startAngle
+            drawArc(accent, from, 100f, false, Offset(inset, inset), arcSize, style = style)
         } else if (shown.value > 0.004f) {
-            drawArc(accent, -90f, 360f * shown.value.coerceIn(0f, 1f), false, Offset(inset, inset), arcSize, style = style)
+            drawArc(accent, startAngle, sweep * shown.value.coerceIn(0f, 1f), false, Offset(inset, inset), arcSize, style = style)
         }
     }
 }

@@ -7,7 +7,6 @@ import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
-import kotlin.math.sqrt
 
 /** A rectangle in physical pixels, in the coordinate space of the display's current rotation. */
 data class RectPx(val left: Float, val top: Float, val right: Float, val bottom: Float) {
@@ -105,7 +104,8 @@ data class CutoutInfo(
     val sensor: RectPx?,
     /**
      * True when the sensor is joined to the top edge, so the Island grows out of the edge. Such a
-     * body cannot be moved vertically: [GeometryTuning.offsetYDp] is ignored for it.
+     * body cannot be moved up. Moved down it lets go of the edge and floats, which is the way
+     * out for a punch hole that is reported as joined: see [IslandGeometry.detachedByOffset].
      */
     val attachedToTop: Boolean,
 )
@@ -122,6 +122,12 @@ data class LayoutRequest(
     val bodyHeightDp: Float = 0f,
     /** Black under that content. */
     val bottomPadDp: Float = IslandSizing.CARD_BOTTOM_PAD_DP,
+    /**
+     * For a pop up that should be no wider than it needs: the width of its widest row under the
+     * camera row, with [leadingDp] and [trailingDp] saying what the two halves of its header
+     * need. Zero asks for the full card width.
+     */
+    val hugWidthDp: Float = 0f,
 ) {
     /**
      * A card or pop up with nothing to put under the camera row. It is laid out as a pill that
@@ -170,9 +176,9 @@ data class GeometryTuning(
     val placement: IslandPlacement = IslandPlacement.AUTO,
     val offsetXDp: Int = 0,
     /**
-     * Moves a floating body down (or up). Ignored while the cutout is joined to the top edge,
-     * because that body has to stay joined to it: check [CutoutInfo.attachedToTop] from
-     * [IslandGeometry.classify] before offering this adjustment.
+     * Moves a floating body down (or up). A body joined to the top edge ignores a move up. A
+     * move down takes it off the edge, by the status bar's height at most: see
+     * [IslandGeometry.detachedByOffset].
      */
     val offsetYDp: Int = 0,
     val widthScale: Float = 1f,
@@ -219,10 +225,16 @@ data class GeometryTuning(
  *   sensor gets the body growing inward from it. No sensor gets a floating pill under the top
  *   edge.
  * - A sensor joined to the top edge gets a body that is also joined to the edge.
- * - Expanded cards and alerts are one width and start at the body's top. They are centred on
- *   the screen, except on a display so wide that the sensor would be left outside: there the
- *   card slides over until the sensor is inside it. The row beside the sensor is their header;
- *   their content starts just under the sensor.
+ * - Expanded cards are one width and start at the body's top. They are centred on the screen,
+ *   except on a display so wide that the sensor would be left outside: there the card slides
+ *   over until the sensor is inside it. The row beside the sensor is their header; their
+ *   content starts just under the sensor.
+ * - A pop up is a card that is only as wide as its longest line needs
+ *   ([LayoutRequest.hugWidthDp]). With [GeometryTuning.balancedSides] it stays centred on a
+ *   centred sensor. It keeps hold of a corner sensor from the side the card would.
+ * - A card's corners are [IslandSizing.cardRadiusDp] and never more than
+ *   [IslandSizing.CARD_RADIUS_HEIGHT_SHARE] of its height. Its header and every row under it
+ *   share one left edge and one right edge, [IslandSizing.cardPadDp] in from the card's own.
  * - A card with nothing to put under that row is a wing: the pill widens and stays one row tall.
  */
 object IslandGeometry {
@@ -299,8 +311,20 @@ object IslandGeometry {
         return bounding
     }
 
+    /**
+     * True when "Move down" takes the body off the top edge it would otherwise be joined to. Some
+     * phones report the area around a punch hole as reaching the edge, and such a hole cannot be
+     * told from a notch: both come out as [CutoutInfo.attachedToTop]. Moving the Island down is
+     * how the user says the report is wrong. The body then floats around the camera like any
+     * other, and [IslandLayout.cutout] says so. It is the user's call on a real notch too.
+     */
+    fun detachedByOffset(cutout: CutoutInfo, tuning: GeometryTuning): Boolean =
+        cutout.attachedToTop && tuning.offsetYDp > 0
+
     fun layout(display: DisplaySpec, tuning: GeometryTuning, request: LayoutRequest): IslandLayout {
-        val cutout = classify(display, tuning.placement)
+        val reported = classify(display, tuning.placement)
+        val detached = detachedByOffset(reported, tuning)
+        val cutout = if (detached) reported.copy(attachedToTop = false) else reported
         val d = display.density
         val screenW = display.widthPx.toFloat()
         val margin = IslandSizing.SCREEN_MARGIN_DP * d
@@ -340,7 +364,13 @@ object IslandGeometry {
             rowTop = max(1f * d, sensor.centerY - rowHeight / 2f)
         }
         val offsetX = tuning.offsetXDp * d
-        val offsetY = if (attached) 0f else tuning.offsetYDp * d
+        // A punch hole moved off the edge it was misreported on goes no further than the status bar.
+        val offsetY = when {
+            attached -> 0f
+            detached && display.statusBarHeightPx > 0 ->
+                min(tuning.offsetYDp * d, display.statusBarHeightPx.toFloat())
+            else -> tuning.offsetYDp * d
+        }
         val hidden = display.isLandscape && tuning.hideInLandscape
 
         fun finish(
@@ -397,7 +427,7 @@ object IslandGeometry {
             return finish(row.pill, row.leading, row.trailing, bubbleCount = bubbleCount, radius = row.radius)
         }
 
-        // A pop up and the card it opens into are the same width, so nothing jumps sideways.
+        // The width of a card. A pop up starts from the same span and may give some of it back.
         var centre = screenW / 2f
         var half = min(screenW - 2f * IslandSizing.CARD_MARGIN_DP * d, IslandSizing.CARD_MAX_WIDTH_DP * d) / 2f
         val top = rowTop
@@ -439,24 +469,59 @@ object IslandGeometry {
                 half = min(edge, max(reach, padded))
             }
         }
-        val left = centre - half
-        val right = centre + half
+        var left = centre - half
+        var right = centre + half
         val pad = IslandSizing.cardPadDp(display) * d
-        val radius = IslandSizing.cardRadiusDp(display) * d
-        val header = cardHeader(
-            row = RectPx(left, top, right, top + rowHeight),
-            camera = camera.takeIf { coversSensor },
-            cornerRadius = if (attached) 0f else radius,
-            pad = pad,
-            d = d,
-        )
+        val covered = camera.takeIf { coversSensor }
+        val textScale = IslandSizing.fontScale(display.fontScale)
+        var header = cardHeader(RectPx(left, top, right, top + rowHeight), covered, pad, d, textScale)
+        if (request.hugWidthDp > 0f) {
+            val centred = sensor != null && cutout.side == CutoutSide.CENTER && tuning.balancedSides
+            val hugged = huggedSpan(request, header.kind, Span(left, right), covered, centred, pad, d)
+            val narrow = hugged?.let { cardHeader(RectPx(it.left, top, it.right, top + rowHeight), covered, pad, d, textScale) }
+            // The header must still be the header it was planned as, with the room it was promised.
+            if (hugged != null && narrow != null && narrow.kind == header.kind &&
+                narrow.leading.width >= min(header.leading.width, request.leadingDp * d) - 0.5f &&
+                narrow.trailing.width >= min(header.trailing.width, request.trailingDp * d) - 0.5f
+            ) {
+                left = hugged.left
+                right = hugged.right
+                header = narrow
+            }
+        }
         val bodyHeight = request.bodyHeightDp * d
         val pill = RectPx(left, top, right, header.bodyTop + bodyHeight + request.bottomPadDp * d)
         val body = RectPx(left + pad, header.bodyTop, right - pad, header.bodyTop + bodyHeight)
+        // A card is not a pill: its corners stay well under half its height however short it is.
+        val radius = min(IslandSizing.cardRadiusDp(display) * d, IslandSizing.CARD_RADIUS_HEIGHT_SHARE * pill.height)
         return finish(pill, header.leading, header.trailing, body, radius = radius, shiftX = false, clearOf = camera)
     }
 
-    private class CardHeader(val leading: RectPx, val trailing: RectPx, val bodyTop: Float)
+    /** How the camera row of a card is shared out. */
+    private enum class HeaderKind {
+        /** No camera in the row: one strip from edge to edge. */
+        OPEN,
+
+        /** The camera in the middle, one half of the header on each side. */
+        SPLIT,
+
+        /** The camera at the start of the row, the whole header after it. */
+        AFTER,
+
+        /** The camera at the end of the row, the whole header before it. */
+        BEFORE,
+
+        /** The camera fills the row: the header hangs in a short row of its own underneath. */
+        HANGING,
+    }
+
+    private class CardHeader(val kind: HeaderKind, val leading: RectPx, val trailing: RectPx, val bodyTop: Float)
+
+    /** The share of a one strip header that the name gets; the value gets the rest. */
+    private const val STRIP_NAME_SHARE = 0.62f
+
+    /** A strip beside a camera has to be this long to carry both halves of the header. */
+    private const val LONG_STRIP_DP = 2f * IslandSizing.HEADER_SIDE_DP + IslandSizing.HEADER_GAP_DP + 16f
 
     /**
      * Splits the camera row of a card into the two halves of its header and says where the content
@@ -465,56 +530,134 @@ object IslandGeometry {
      * A camera in the middle of [row] gets one half on each side. A camera at one end leaves one
      * long strip, which the halves share. A camera so wide that neither side is usable pushes the
      * header into a short row of its own underneath.
+     *
+     * The header starts and ends [pad] in from the card's edges, exactly where the rows under it
+     * do. Its line of text is centred on the camera's own centre line, and the content under it
+     * starts [IslandSizing.HEADER_TO_BODY_DP] below that line, or just clear of the camera where
+     * the camera reaches lower.
      */
-    private fun cardHeader(row: RectPx, camera: RectPx?, cornerRadius: Float, pad: Float, d: Float): CardHeader {
+    private fun cardHeader(row: RectPx, camera: RectPx?, pad: Float, d: Float, textScale: Float): CardHeader {
         val gap = IslandSizing.HEADER_GAP_DP * d
         val inset = min(4f * d, row.height * 0.14f)
-        // Line up with the card content, unless the rounded corner cuts in further than that at
-        // the height of a line of header text.
-        val depth = max(0f, (row.height - IslandSizing.HEADER_LINE_SP * IslandSizing.MAX_FONT_SCALE * d) / 2f)
-        val cut = if (depth < cornerRadius) cornerRadius - sqrt(cornerRadius * cornerRadius - (cornerRadius - depth) * (cornerRadius - depth)) else 0f
-        val edge = max(pad, cut + 2f * d)
-        val start = row.left + edge
-        val end = row.right - edge
-
-        val side = 36f * d
+        val start = row.left + pad
+        val end = row.right - pad
+        val side = IslandSizing.HEADER_SIDE_DP * d
+        val lineHalf = IslandSizing.HEADER_LINE_SP * textScale * d / 2f
+        val drop = IslandSizing.HEADER_TO_BODY_DP * d
 
         // The name gets the larger share, but the value always keeps room for a clock.
         fun strip(from: Float, to: Float, top: Float, bottom: Float): Pair<RectPx, RectPx> {
-            val value = max(side, (to - from - gap) * 0.38f)
+            val value = max(side, (to - from - gap) * (1f - STRIP_NAME_SHARE))
             return RectPx(from, top, to - value - gap, bottom) to RectPx(to - value, top, to, bottom)
         }
 
-        val below = row.bottom + 1f * d
+        // The line the header is centred on: the camera's, as far as the row lets it move.
+        val slack = max(0f, row.height / 2f - inset - 11f * d)
+        val centreY = (camera?.centerY ?: row.centerY).coerceIn(row.centerY - slack, row.centerY + slack)
+        val bodyTop = max(centreY + lineHalf + drop, (camera?.bottom ?: row.top) + IslandSizing.BODY_DROP_DP * d)
+        // The band the header may use: inside the row, and never lower than the content under it.
+        val reach = min(min(centreY - row.top, row.bottom - centreY) - inset, bodyTop - centreY)
+        val bandTop = centreY - reach
+        val bandBottom = centreY + reach
+
         if (camera == null) {
-            val (leading, trailing) = strip(start, end, row.top + inset, row.bottom - inset)
-            return CardHeader(leading, trailing, below)
+            val (leading, trailing) = strip(start, end, bandTop, bandBottom)
+            return CardHeader(HeaderKind.OPEN, leading, trailing, bodyTop)
         }
-        val bodyTop = max(below, camera.bottom + IslandSizing.BODY_DROP_DP * d)
         val leftRoom = camera.left - gap - start
         val rightRoom = end - camera.right - gap
-        val long = 2f * side + gap + 16f * d
+        val long = LONG_STRIP_DP * d
         return when {
             leftRoom >= side && rightRoom >= side -> CardHeader(
-                RectPx(start, row.top + inset, camera.left - gap, row.bottom - inset),
-                RectPx(camera.right + gap, row.top + inset, end, row.bottom - inset),
+                HeaderKind.SPLIT,
+                RectPx(start, bandTop, camera.left - gap, bandBottom),
+                RectPx(camera.right + gap, bandTop, end, bandBottom),
                 bodyTop,
             )
-            max(leftRoom, rightRoom) >= long -> {
-                val (leading, trailing) = if (rightRoom >= leftRoom) {
-                    strip(camera.right + gap, end, row.top + inset, row.bottom - inset)
-                } else {
-                    strip(start, camera.left - gap, row.top + inset, row.bottom - inset)
-                }
-                CardHeader(leading, trailing, bodyTop)
+            max(leftRoom, rightRoom) >= long -> if (rightRoom >= leftRoom) {
+                val (leading, trailing) = strip(camera.right + gap, end, bandTop, bandBottom)
+                CardHeader(HeaderKind.AFTER, leading, trailing, bodyTop)
+            } else {
+                val (leading, trailing) = strip(start, camera.left - gap, bandTop, bandBottom)
+                CardHeader(HeaderKind.BEFORE, leading, trailing, bodyTop)
             }
             else -> {
                 val hangTop = max(row.bottom, camera.bottom + 4f * d)
                 val hangBottom = hangTop + IslandSizing.HANGING_HEADER_DP * d
-                val (leading, trailing) = strip(row.left + pad, row.right - pad, hangTop, hangBottom)
-                CardHeader(leading, trailing, hangBottom + 2f * d)
+                val (leading, trailing) = strip(start, end, hangTop, hangBottom)
+                CardHeader(HeaderKind.HANGING, leading, trailing, max(hangBottom, (hangTop + hangBottom) / 2f + lineHalf + drop))
             }
         }
+    }
+
+    /**
+     * The narrowest span inside [full] that still gives a pop up what it asked for: its widest
+     * row, and both halves of its header beside the [camera]. Null when that is the whole card.
+     *
+     * [centred] keeps the span centred on the camera, so the pop up wraps it as evenly as the
+     * balanced pill it grew out of. Otherwise each side of the camera is as wide as what it
+     * holds. A camera at one end of the card keeps that end where it is and the span gives up
+     * the far end, towards the middle of the screen.
+     */
+    private fun huggedSpan(
+        request: LayoutRequest,
+        kind: HeaderKind,
+        full: Span,
+        camera: RectPx?,
+        centred: Boolean,
+        pad: Float,
+        d: Float,
+    ): Span? {
+        val gap = IslandSizing.HEADER_GAP_DP * d
+        val side = IslandSizing.HEADER_SIDE_DP * d
+        val lead = max(request.leadingDp * d, side)
+        val trail = max(request.trailingDp * d, side)
+        val body = request.hugWidthDp * d + 2f * pad
+        // What one strip has to be for both halves to get their share of it.
+        val strip = maxOf(lead + gap + trail, lead / STRIP_NAME_SHARE + gap, trail / (1f - STRIP_NAME_SHARE) + gap, LONG_STRIP_DP * d)
+        val middle = (full.left + full.right) / 2f
+        var left: Float
+        var right: Float
+        when {
+            kind == HeaderKind.OPEN || camera == null -> {
+                val width = max(body, strip + 2f * pad)
+                left = middle - width / 2f
+                right = middle + width / 2f
+            }
+            kind == HeaderKind.SPLIT -> {
+                left = camera.left - gap - lead - pad
+                right = camera.right + gap + trail + pad
+                if (centred) {
+                    val reach = maxOf(camera.centerX - left, right - camera.centerX, body / 2f)
+                    left = camera.centerX - reach
+                    right = camera.centerX + reach
+                } else {
+                    // The lines start at the left edge, so that edge stays with the header's name.
+                    right = max(right, left + body)
+                }
+            }
+            kind == HeaderKind.AFTER -> {
+                left = full.left
+                right = max(left + body, camera.right + gap + strip + pad)
+            }
+            kind == HeaderKind.BEFORE -> {
+                right = full.right
+                left = min(right - body, camera.left - gap - strip - pad)
+            }
+            else -> {
+                val width = max(body, strip + 2f * pad)
+                val around = 6f * d
+                left = min(middle - width / 2f, camera.left - around)
+                right = max(middle + width / 2f, camera.right + around)
+            }
+        }
+        left = max(left, full.left)
+        right = min(right, full.right)
+        // Stopped by one edge of the card, the span takes what it still needs from the other side.
+        if (right - left < body) {
+            if (right >= full.right) left = max(full.left, right - body) else if (left <= full.left) right = min(full.right, left + body)
+        }
+        return if (right - left >= full.width - 0.5f) null else Span(left, right)
     }
 
     /**

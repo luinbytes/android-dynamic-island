@@ -1,6 +1,8 @@
 package dev.luinbytes.dynamicisland.core
 
 import android.app.Application
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.snapshots.Snapshot
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -217,6 +219,160 @@ class IslandLogTest {
         // IDs this app makes up itself say nothing about anyone and stay readable.
         assertEquals("timer:abc", IslandLog.ref("timer:abc"))
         assertEquals("none", IslandLog.ref(null))
+    }
+
+    @Test
+    fun aNotificationCategoryIsOnlyLoggedWhenItIsOneOfThePlatformsOwn() {
+        // Every CATEGORY_ constant this platform version defines is written out as it is.
+        val platform = android.app.Notification::class.java.fields
+            .filter { it.name.startsWith("CATEGORY_") && it.type == String::class.java }
+            .map { it.get(null) as String }
+        assertTrue("found ${platform.size}", platform.size >= 20)
+        for (category in platform) assertEquals(category, IslandLog.category(category))
+
+        // Anything an app made up may carry a name, and is not.
+        for (made in listOf(TAG, "chat with Mum", "msg ", "MSG", "", "call:+31612345678", "x".repeat(400))) {
+            assertEquals("\"$made\"", "custom", IslandLog.category(made))
+        }
+        assertEquals("none", IslandLog.category(null))
+    }
+
+    @Test
+    fun anExceptionKeepsItsClassAndOnlyTheStartOfItsMessage() {
+        val long = "Unable to add window " + "android.view.ViewRootImpl\$W@1a2b3c ".repeat(20) + TAG
+        val text = IslandLog.failure(android.view.WindowManager.BadTokenException(long))
+
+        assertTrue(text, text.startsWith("android.view.WindowManager\$BadTokenException: Unable to add window"))
+        assertEquals("the class, a colon, a space and 80 characters", "android.view.WindowManager\$BadTokenException".length + 2 + 80, text.length)
+        assertFalse(text.contains(TAG))
+        assertEquals("java.lang.IllegalStateException", IslandLog.failure(IllegalStateException()))
+        assertEquals("java.lang.SecurityException: short", IslandLog.failure(SecurityException("short")))
+    }
+
+    @Test
+    fun theStatusWatchIgnoresEveryStateWriteButTheFewItReads() {
+        IslandLog.readHost()
+        // The state objects behind the settings, to tell a real change from a frame of animation.
+        val read = HashSet<Any>()
+        Snapshot.observe(readObserver = { read += it }) { IslandSettingsStore.settings }
+        assertEquals(1, read.size)
+
+        // What an animation does: a state of its own, written and applied frame after frame.
+        val frame = mutableStateOf(0)
+        // Whatever was written before this test has been told about, and the new state is old
+        // enough for a write to it to count as a change.
+        Snapshot.sendApplyNotifications()
+        Snapshot.takeSnapshot().dispose()
+        var seen = 0
+        var hits = 0
+        val stop = Snapshot.registerApplyObserver { changed, _ ->
+            seen++
+            if (IslandLog.hostChanged(changed)) hits++
+        }
+        try {
+            repeat(200) {
+                frame.value = it + 1
+                Snapshot.sendApplyNotifications()
+            }
+            assertEquals("every frame is seen", 200, seen)
+            assertEquals("and none of them is this log's business", 0, hits)
+
+            IslandSettingsStore.setForTest(IslandSettings(haptics = false, enabled = true))
+            Snapshot.sendApplyNotifications()
+            assertEquals("a settings change is", 1, hits)
+        } finally {
+            stop.dispose()
+        }
+        assertTrue(IslandLog.hostChanged(read))
+        assertFalse(IslandLog.hostChanged(emptySet()))
+    }
+
+    @Test
+    fun theStatusLineIsOnlyWrittenWhenWhatItSaysChanged() {
+        fun statusLines() = IslandLog.lines().count { it.contains("[status] ") }
+        IslandSettingsStore.setForTest(IslandSettings(haptics = false, layer = IslandLayer.ACCESSIBILITY))
+        IslandLog.onHost()
+        IslandLog.clear()
+
+        // A setting the line does not mention: checked, and nothing to say.
+        IslandSettingsStore.setForTest(IslandSettings(haptics = true, layer = IslandLayer.ACCESSIBILITY, popUpSeconds = 9))
+        repeat(50) { IslandLog.onHost() }
+        assertEquals(0, statusLines())
+
+        IslandSettingsStore.setForTest(IslandSettings(layer = IslandLayer.OVERLAY))
+        repeat(50) { IslandLog.onHost() }
+        assertEquals(1, statusLines())
+        assertTrue(IslandLog.lines().last().contains("layer=OVERLAY"))
+    }
+
+    @Test
+    fun anEngineLineIsOnlyWrittenWhenWhatIsShowingChanged() {
+        fun engineLines() = IslandLog.lines().count { it.contains("[engine] v") }
+        val id = "notif:0|com.example.chat|7|$TAG|10123"
+        engine.upsert(secretSource(id))
+        IslandLog.onEngine(engine.snapshot)
+        IslandLog.clear()
+
+        // A download ticking: a new revision and new words a hundred times, and nothing to say.
+        for (revision in 2L..101L) {
+            engine.upsert(secretSource(id, revision = revision, title = "$SECOND_TITLE $revision"))
+            IslandLog.onEngine(engine.snapshot)
+        }
+        assertEquals(0, engineLines())
+
+        engine.setExpanded(id, true)
+        IslandLog.onEngine(engine.snapshot)
+        IslandLog.onEngine(engine.snapshot)
+        assertEquals(1, engineLines())
+        assertTrue(IslandLog.lines().last().contains("presentation=EXPANDED"))
+        assertSilent(IslandLog.lines().joinToString("\n"))
+    }
+
+    @Test
+    fun theQuickComparisonAgreesWithTheLineItStandsInFor() {
+        // Every kind of change the engine line can show, and some it cannot. Comparing the
+        // snapshots field by field must give the answer that comparing the two lines would.
+        val id = "notif:0|com.example.chat|7|$TAG|10123"
+        val alertId = "notif-alert:0|com.example.chat|7|$TAG|10123"
+        val seen = ArrayList<IslandSnapshot>()
+        val stop = engine.addListener { seen += it }
+        seen += engine.snapshot
+        engine.upsert(secretSource(id))
+        engine.upsert(secretSource(id, revision = 2L, title = SECOND_TITLE))
+        engine.upsert(secretSource(id, revision = 3L).let { it.copy(content = it.content.copy(actions = emptyList())) })
+        engine.upsert(secretSource(id, revision = 4L).let { it.copy(content = it.content.copy(template = IslandTemplate.PROGRESS)) })
+        engine.upsert(secretSource(id, revision = 5L).copy(priority = 3))
+        engine.upsert(secretSource(id, revision = 6L).copy(publisherId = "com.example.other"))
+        engine.upsert(secretSource(id, revision = 7L).copy(lifecycle = IslandLifecycle.STALE))
+        engine.upsert(secretSource("other:b"))
+        engine.upsert(secretSource("other:b", revision = 2L).copy(kind = IslandSourceKind.TIMER))
+        engine.select("other:b")
+        engine.setExpanded("other:b", true)
+        engine.cycle(1, keepExpanded = true)
+        engine.collapse()
+        engine.setHidden(id, true)
+        engine.restoreHidden()
+        engine.postAlert(IslandAlert(alertId, content(TITLE, SUBTITLE), detail = content(TITLE, DETAIL), sourceId = id))
+        engine.postAlert(IslandAlert(alertId, content(SECOND_TITLE, SUBTITLE), detail = content(TITLE, DETAIL), sourceId = id))
+        engine.postAlert(IslandAlert(alertId, content(TITLE, SUBTITLE), detail = content(TITLE, DETAIL), durationMillis = 9_000L))
+        engine.openAlert(alertId)
+        engine.postAlert(IslandAlert("second", content(TITLE, SUBTITLE)))
+        engine.dismissAlert(alertId)
+        engine.clearAlerts()
+        engine.discard(id)
+        engine.transition("other:b", 9L, IslandLifecycle.ENDED)
+        stop()
+
+        assertTrue("a session worth checking: ${seen.size}", seen.size > 20)
+        var same = 0
+        for (a in seen) {
+            for (b in seen) {
+                val lines = IslandLog.describe(a, counters = false) == IslandLog.describe(b, counters = false)
+                assertEquals("v${a.version} against v${b.version}", lines, IslandLog.sameForLog(a, b))
+                if (lines && a !== b) same++
+            }
+        }
+        assertTrue("some pairs differ only in what the line leaves out", same > 0)
     }
 
     private companion object {

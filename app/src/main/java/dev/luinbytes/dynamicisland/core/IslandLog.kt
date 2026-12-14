@@ -11,6 +11,7 @@ import android.util.Log
 import androidx.compose.runtime.snapshots.Snapshot
 import dev.luinbytes.dynamicisland.IslandRuntime
 import dev.luinbytes.dynamicisland.overlay.IslandOverlay
+import dev.luinbytes.dynamicisland.overlay.OverlayStatus
 import java.lang.reflect.Modifier
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -30,7 +31,9 @@ import kotlin.math.roundToInt
  * Adding a line is cheap: two clock reads and four array stores under a lock. Nothing is
  * formatted until a report is asked for, and a line that repeats the one before it only bumps a
  * counter. Callers still build the message string, so nothing on a per frame path may call this:
- * log where a drag starts and ends, not while it moves.
+ * log where a drag starts and ends, not while it moves. The log holds itself to the same rule:
+ * what it watches by itself ([start]) is compared as values first, and a line is only put
+ * together once something it says has changed.
  */
 object IslandLog {
     private const val TAG = "IslandLog"
@@ -53,9 +56,32 @@ object IslandLog {
 
     private val handler by lazy { Handler(Looper.getMainLooper()) }
     private var started = false
-    private var lastEngine = ""
+
+    /** The snapshot the last "engine" line was weighed against. Always the newest one published. */
+    private var lastEngine: IslandSnapshot? = null
     private var lastHost = ""
+    private var lastHostState: HostState? = null
+
+    /**
+     * The Compose state objects [readHost] read last time: the only ones whose change can alter
+     * the "status" line. Every other state write in the process, which is every frame of every
+     * animation, is none of this log's business.
+     */
+    @Volatile
+    private var hostStates: Array<Any> = emptyArray()
+
+    @Volatile
     private var hostCheckPosted = false
+
+    /** What the "status" line says, as values that cost nothing to compare. */
+    internal data class HostState(
+        val status: OverlayStatus,
+        val screenOn: Boolean,
+        val locked: Boolean,
+        val listener: Boolean,
+        val enabled: Boolean,
+        val layer: IslandLayer,
+    )
 
     /**
      * Adds one line. Safe from any thread. [message] must not contain anything a notification
@@ -133,6 +159,37 @@ object IslandLog {
         return id.substring(0, colon + 1) + keyHash(id.substring(colon + 1))
     }
 
+    /** Every `Notification.CATEGORY_*` the platform defines, the ones for cars and other system apps included. */
+    private val platformCategories = setOf(
+        "call", "navigation", "msg", "email", "event", "promo", "alarm", "progress", "social", "err",
+        "transport", "sys", "service", "recommendation", "status", "reminder", "workout",
+        "location_sharing", "stopwatch", "missed_call", "voicemail",
+        "car_emergency", "car_warning", "car_information",
+    )
+
+    /**
+     * A notification's category as it may be logged. The category is a string the posting app
+     * chooses, and nothing stops an app from putting a name or a chat title in it, so only the
+     * platform's own values are written out. Anything else is "custom".
+     */
+    fun category(value: String?): String = when {
+        value == null -> "none"
+        value in platformCategories -> value
+        else -> "custom"
+    }
+
+    /**
+     * An exception as it may be logged: its class in full and the start of its message. The
+     * message is the system's own words about a window or a permission, cut short because a long
+     * one can go on to quote whatever it was handed.
+     */
+    fun failure(error: Throwable): String {
+        val message = error.message.orEmpty().take(FAILURE_MESSAGE_CHARS)
+        return if (message.isEmpty()) error.javaClass.name else "${error.javaClass.name}: $message"
+    }
+
+    private const val FAILURE_MESSAGE_CHARS = 80
+
     // endregion
 
     /** Starts recording engine and overlay changes. Call once, on the main thread. */
@@ -142,8 +199,10 @@ object IslandLog {
         log("app", "process started, ${device()}")
         IslandStateEngine.addListener { snapshot -> onEngine(snapshot) }
         // Overlay status, lock state and settings are Compose state: one observer sees them all.
-        Snapshot.registerApplyObserver { _, _ ->
-            if (!hostCheckPosted) {
+        // It is told of every state write in the process, so it has to be next to free: see
+        // [hostChanged]. Only a write to one of the few states the status line reads posts.
+        Snapshot.registerApplyObserver { changed, _ ->
+            if (!hostCheckPosted && hostChanged(changed)) {
                 hostCheckPosted = true
                 handler.post {
                     hostCheckPosted = false
@@ -155,22 +214,92 @@ object IslandLog {
         onHost()
     }
 
-    private fun onEngine(snapshot: IslandSnapshot) {
-        // Versions and revisions move with every tick of a download or a track; only a change
-        // in what is showing is worth a line.
-        val text = describe(snapshot, counters = false)
-        if (text == lastEngine) return
-        lastEngine = text
-        log("engine", "v${snapshot.version} $text")
+    /**
+     * True when [changed], the state objects one snapshot apply wrote to, holds one the status
+     * line reads. This runs for every animation frame anywhere in the app: a handful of set
+     * lookups, nothing allocated, nothing read, nothing posted.
+     */
+    internal fun hostChanged(changed: Set<Any>): Boolean {
+        val watched = hostStates
+        // Nothing was seen being read, which cannot be right: check rather than go deaf.
+        if (watched.isEmpty()) return true
+        for (state in watched) if (state in changed) return true
+        return false
     }
 
-    private fun onHost() {
-        val status = IslandOverlay.status
-        val settings = IslandSettingsStore.settings
+    internal fun onEngine(snapshot: IslandSnapshot) {
+        // Versions and revisions move with every tick of a download or a track; only a change
+        // in what is showing is worth a line, and only then is the line put together.
+        val previous = lastEngine
+        lastEngine = snapshot
+        if (previous != null && sameForLog(previous, snapshot)) return
+        log("engine", "v${snapshot.version} ${describe(snapshot, counters = false)}")
+    }
+
+    /**
+     * True when [describe] without counters would say the same of both, found out by comparing
+     * the fields it prints and not by printing them. Has to stay in step with [describe].
+     */
+    internal fun sameForLog(a: IslandSnapshot, b: IslandSnapshot): Boolean {
+        if (a === b) return true
+        if (a.presentation != b.presentation || a.selectedId != b.selectedId ||
+            a.selectionOrigin != b.selectionOrigin || a.expandedSourceId != b.expandedSourceId ||
+            a.queuedCount != b.queuedCount || a.alertOpened != b.alertOpened
+        ) {
+            return false
+        }
+        val alertA = a.alert
+        val alertB = b.alert
+        if (alertA !== alertB &&
+            (alertA?.id != alertB?.id || alertA?.sourceId != alertB?.sourceId || alertA?.durationMillis != alertB?.durationMillis)
+        ) {
+            return false
+        }
+        if (a.visibleIds != b.visibleIds || a.hiddenIds != b.hiddenIds) return false
+        if (a.sourcesById.size != b.sourcesById.size) return false
+        val left = a.sourcesById.values.iterator()
+        val right = b.sourcesById.values.iterator()
+        while (left.hasNext() && right.hasNext()) {
+            val x = left.next()
+            val y = right.next()
+            if (x === y) continue
+            if (x.id != y.id || x.kind != y.kind || x.lifecycle != y.lifecycle || x.priority != y.priority ||
+                x.publisherId != y.publisherId || x.content.template != y.content.template ||
+                x.content.actions.size != y.content.actions.size
+            ) {
+                return false
+            }
+        }
+        return true
+    }
+
+    /** Reads what the status line says and remembers which state objects that took. */
+    internal fun readHost(): HostState {
+        val read = ArrayList<Any>(8)
+        val state = Snapshot.observe(readObserver = { read += it }) {
+            val settings = IslandSettingsStore.settings
+            HostState(
+                status = IslandOverlay.status,
+                screenOn = IslandRuntime.screenOn,
+                locked = IslandRuntime.deviceLocked,
+                listener = IslandRuntime.listenerConnected,
+                enabled = settings.enabled,
+                layer = settings.layer,
+            )
+        }
+        hostStates = read.toTypedArray()
+        return state
+    }
+
+    internal fun onHost() {
+        // Most settings changes arrive here and change none of this: no line, and no string either.
+        val state = readHost()
+        if (state == lastHostState) return
+        lastHostState = state
+        val status = state.status
         val text = "showing=${status.showing} reason=\"${status.reason}\" geometry=\"${status.geometry}\" " +
-            "screenOn=${IslandRuntime.screenOn} locked=${IslandRuntime.deviceLocked} " +
-            "listener=${IslandRuntime.listenerConnected} enabled=${settings.enabled} layer=${settings.layer}"
-        if (text == lastHost) return
+            "screenOn=${state.screenOn} locked=${state.locked} " +
+            "listener=${state.listener} enabled=${state.enabled} layer=${state.layer}"
         lastHost = text
         log("status", text)
     }

@@ -439,6 +439,80 @@ class IslandSceneTest {
     }
 
     @Test
+    fun aDragOnAPopUpThatEndsUnderTheFingerSpringsBackAndCompletesNothing() {
+        // A swipe up armed on a pop up, and what it was for ends: the music pill takes its place.
+        start(IslandSamples.snapshot(SampleState.COMPACT_MEDIA))
+        val pill = heightOf("Compact")
+        snapshot = IslandSamples.snapshot(SampleState.ALERT_MESSAGE)
+        rest()
+        val popUp = heightOf("Pop up")
+        settled.clear()
+
+        compose.onNode(state("Pop up")).performTouchInput {
+            down(center)
+            moveBy(Offset(dp(0f), dp(-30f)))
+            moveBy(Offset(dp(0f), dp(-60f)))
+        }
+        rest(50L)
+        assertEquals("past the commit point", listOf("commit"), actions.events)
+        assertTrue("the pop up shrinks under the finger", heightOf("Pop up") < popUp)
+
+        snapshot = IslandSamples.snapshot(SampleState.COMPACT_MEDIA)
+        rest()
+        assertEquals("the body let go of the finger and went to the pill, with the finger still down", pill, heightOf("Compact"))
+        assertTrue("and came to rest there", settled.isNotEmpty())
+
+        compose.onRoot().performTouchInput { up() }
+        rest()
+        assertEquals("no swipe reached the music", listOf("commit"), actions.events)
+        assertEquals(listOf(true, false), actions.touches)
+        assertEquals("the room is given back", null, actions.reaches.last())
+        assertEquals(pill, heightOf("Compact"))
+    }
+
+    @Test
+    fun aTouchOnAPillThatIsReplacedUnderTheFingerIsNotATapOnTheNextOne() {
+        start(IslandSamples.snapshot(SampleState.COMPACT_TIMER))
+        compose.onNode(state("Compact")).performTouchInput { down(center) }
+        rest(50L)
+        snapshot = IslandSamples.snapshot(SampleState.COMPACT_MEDIA)
+        rest(100L)
+        compose.onRoot().performTouchInput { up() }
+        rest(100L)
+        assertEquals("neither a tap nor a hold", emptyList<String>(), actions.events)
+        assertEquals(listOf(true, false), actions.touches)
+
+        // The next touch is a new one, on what is there now.
+        compose.onNode(state("Compact")).performTouchInput { click() }
+        rest(100L)
+        assertEquals(listOf("tap"), actions.events)
+    }
+
+    @Test
+    fun aPullOnAPillThatIsReplacedUnderTheFingerOpensNothing() {
+        start(IslandSamples.snapshot(SampleState.COMPACT_TIMER))
+        compose.onNode(state("Compact")).performTouchInput {
+            down(center)
+            moveBy(Offset(dp(0f), dp(40f)))
+            moveBy(Offset(dp(0f), dp(60f)))
+        }
+        rest(50L)
+        assertEquals(listOf("commit"), actions.events)
+        snapshot = IslandSamples.snapshot(SampleState.COMPACT_MEDIA)
+        rest()
+        val resting = heightOf("Compact")
+        assertEquals(IslandLayouts.target(snapshot, display, settings).pill.height.toInt(), resting)
+        // The finger moves on and lets go: none of it is for the music.
+        compose.onRoot().performTouchInput {
+            moveBy(Offset(dp(0f), dp(30f)))
+            up()
+        }
+        rest()
+        assertEquals(listOf("commit"), actions.events)
+        assertEquals(resting, heightOf("Compact"))
+    }
+
+    @Test
     fun thePillAnswersATouchJustPastItsEdgeAndNotFurtherOut() {
         start(IslandSamples.snapshot(SampleState.COMPACT_TIMER))
         val body = compose.onNode(state("Compact"))

@@ -17,7 +17,7 @@ What's new. The first part of each section is for everyone; "Technical notes" is
 - The resting pill no longer blocks the status bar underneath it on the system layer.
 - Pop up haptics play only when the Island is visible, and old pop ups are dropped when the phone wakes.
 - The "+N" count now includes activities whose bubble does not fit beside the pill.
-- The Height setting now changes the Island on every cutout. The Look tab says when a notch stops the Island from moving down or getting shorter.
+- The Height setting now changes the Island on every cutout. The Look tab says when a notch stops the Island from getting shorter.
 - With Centre placement, cards keep their content clear of a corner camera.
 - "Hide in landscape" now says that it is for phones turned sideways. Tablets and unfolded foldables keep the Island.
 - Turning on "Keep running in the background" asks for the notification permission on Android 13 and newer, and Setup says when Android has not let it start.
@@ -55,6 +55,11 @@ What's new. The first part of each section is for everyone; "Technical notes" is
 - A pop up whose text is cut short shows a small handle, as a hint that you can pull it open.
 - Cards with very round corners give their content a little more room at the sides.
 - New "Copy debug report" button on the Setup tab, for when something does not show. It now records why each thing happened: every gesture, every notification Island let in or left out and the reason, timers, pop ups, and what the screen and the camera cutout look like to Island. It never includes what a notification says, the names of your headphones or timers, or which apps you blocked.
+- A swipe, tap or hold now only ever acts on the thing your finger landed on. If a call ends or a timer is cancelled while you are mid swipe, the Island springs back and nothing happens to whatever took its place.
+- A small sideways twitch as your finger leaves a pop up no longer dismisses it. A sideways flick needs real travel, like a swipe up.
+- "Move down" now works on phones that report a punch hole camera as touching the top edge. Moving the Island down takes it off the edge, by the height of the status bar at most, and the Look tab says so. This also applies to a real notch, because the phone reports both the same way.
+- Hiding in fullscreen apps is more careful: the Island is only taken away when the phone clearly says the status bar has gone, so it should no longer stay hidden for good on phones that report this wrongly.
+- The debug report no longer does any work while the Island animates, and it no longer copies a notification's category unless it is one of Android's standard ones. Error messages from the system are cut to 80 characters.
 
 ### Technical notes
 - `IslandStateEngine` keeps a `HiddenMark` per hidden source and lifts it on a title, template or call state change or a priority rise. `IslandSnapshot.hiddenIds` and `idleBecauseHidden` make the hidden set observable.
@@ -66,6 +71,12 @@ What's new. The first part of each section is for everyone; "Technical notes" is
 - `IslandSizing.ALERT_MAX_WIDTH_DP` now equals `CARD_MAX_WIDTH_DP`. A card slides towards a wrapped sensor on displays wider than a card. `IslandSizing.cardPadDp` gives 18 dp side padding when the card radius is above 32 dp.
 - The render gallery now renders every extra state on `foldableInner` and `dualHoles` too.
 - `core/IslandLog` is an in memory ring buffer (3000 lines, parallel arrays, formatted only when a report is built, consecutive repeats folded into a count) behind the debug report. `IslandLog.log(area, message)` is called at every decision point: gestures, overlay passes and window calls, notification admission, media sessions, timers and alarms, device alerts, soft dismiss, pop up queueing and expiry, service connections and settings changes. Notification keys only appear as a salted hash (`IslandLog.keyHash`, `IslandLog.ref`). The report adds the display spec, the cutout classification and the current layout rectangles. Logcat mirroring is off unless `log.tag.IslandLog` is set to `DEBUG`.
+- `IslandInteractor.touch(true)` records the target under the finger (`targetOf`: presentation plus alert or source ID). `tap`, `longPress` and `swipe` do nothing while that finger is down and the target has changed, and log "dropped". In the scene, `GestureModel.key` (the stage key) is taken at finger down; a different key cancels the touch at its next event, and a `LaunchedEffect` releases a held body at once so it springs to the new goal.
+- A sideways fling on a pop up needs `GestureRules.swipeX` (24 dp) of travel before it dismisses.
+- `IslandLog` no longer posts on every snapshot apply. `readHost` records the state objects behind the status line and `hostChanged` checks the changed set against them, with no allocation. `onHost` compares a `HostState` value and `onEngine` compares snapshots with `sameForLog` before any string is built.
+- `IslandLog.category` writes only `Notification.CATEGORY_*` values and "custom" for anything else. `IslandLog.failure` gives the exception class name and the first 80 characters of its message.
+- `IslandGeometry.detachedByOffset`: a positive `offsetYDp` on a cutout that is `attachedToTop` lays the body out as floating, with the offset clamped to the status bar height, and `IslandLayout.cutout.attachedToTop` is false for that layout. A negative offset is still ignored there. The test that pinned "a notch body stays joined whatever the vertical offset says" now pins that for a move up only.
+- `ProbeRule.judge` decides the fullscreen probe. The status bar counts as hidden only when the probe window says not visible, reports a bar height, has earlier seen the bar visible with a height, and, on API 31 and newer, `WindowManager.currentWindowMetrics` does not say the bar is visible. Each pass logs its verdict and reason under "probe".
 - New package layout: `core` (models, state engine, settings, interactor), `geometry` (pure layout from display and cutout facts), `sources` (timer, media, device, notification adapters), `overlay` (window hosts, keep alive and accessibility services) and `ui` (scene renderer and app screens).
 - `minSdk` lowered from 30 to 26. `targetSdk` and `compileSdk` stay at 36.
 - Cutouts are classified from `DisplayCutout` bounding rectangles, refined with the cutout path on API 31 and newer.

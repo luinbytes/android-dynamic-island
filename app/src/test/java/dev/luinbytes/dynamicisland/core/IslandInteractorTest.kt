@@ -277,4 +277,145 @@ class IslandInteractorTest {
         IslandInteractor.outsideTouch()
         assertNull(snapshot.expandedSourceId)
     }
+
+    @Test
+    fun aGestureMeantForACallPopUpDoesNotLandOnTheMusicWhenTheCallEnds() {
+        // The owner's case: a swipe up armed on a call pop up, the call ends under the finger,
+        // and the lift must not hide the music that shows in its place.
+        for (direction in IslandSwipe.entries) {
+            engine.reset()
+            start("case:music", IslandSourceKind.MEDIA)
+            popUp("call", more = true)
+            IslandInteractor.touch(true)
+            IslandInteractor.dragTick()
+            engine.dismissAlert("call")
+            assertEquals("the music is there now", IslandPresentation.COMPACT, snapshot.presentation)
+
+            IslandInteractor.swipe(direction)
+            IslandInteractor.touch(false)
+            assertTrue("$direction: nothing was hidden", snapshot.hiddenIds.isEmpty())
+            assertNull("$direction: nothing was opened", snapshot.expandedSourceId)
+            assertEquals("case:music", snapshot.selectedId)
+        }
+        // The same for the tap and the hold that the lift would have completed.
+        for (gesture in listOf<() -> Unit>({ IslandInteractor.tap() }, { IslandInteractor.longPress() })) {
+            engine.reset()
+            start("case:music", IslandSourceKind.MEDIA)
+            popUp("call", more = true)
+            IslandInteractor.touch(true)
+            engine.dismissAlert("call")
+            gesture()
+            IslandInteractor.touch(false)
+            assertEquals(IslandPresentation.COMPACT, snapshot.presentation)
+            assertTrue(snapshot.hiddenIds.isEmpty())
+        }
+    }
+
+    @Test
+    fun aGestureMeantForAPopUpDoesNotLandOnThePopUpThatReplacesIt() {
+        popUp("x", more = true)
+        popUp("y", more = true)
+        IslandInteractor.touch(true)
+        engine.dismissAlert("x")
+        // Nothing takes the place of the held pop up while the finger is down: the Island is empty.
+        IslandInteractor.swipe(IslandSwipe.DOWN)
+        IslandInteractor.swipe(IslandSwipe.UP)
+        IslandInteractor.touch(false)
+        assertEquals("the one that waited is untouched", "y", snapshot.alert?.id)
+        assertFalse(snapshot.alertOpened)
+    }
+
+    @Test
+    fun aGestureMeantForAnActivityThatEndedDoesNotLandOnTheNextOne() {
+        // The pill: the timer under the finger is cancelled and the music takes the pill.
+        start("case:music", IslandSourceKind.MEDIA)
+        start("case:timer", IslandSourceKind.TIMER)
+        engine.select("case:timer")
+        IslandInteractor.touch(true)
+        engine.discard("case:timer")
+        assertEquals("case:music", snapshot.selectedId)
+        IslandInteractor.swipe(IslandSwipe.UP)
+        IslandInteractor.tap()
+        IslandInteractor.touch(false)
+        assertTrue(snapshot.hiddenIds.isEmpty())
+        assertNull(snapshot.expandedSourceId)
+
+        // An open card: the same, and a swipe up does not hide the pill that is left.
+        engine.reset()
+        start("case:music", IslandSourceKind.MEDIA)
+        start("case:timer", IslandSourceKind.TIMER)
+        engine.select("case:timer")
+        engine.setExpanded("case:timer", true)
+        IslandInteractor.touch(true)
+        engine.discard("case:timer")
+        assertEquals(IslandPresentation.COMPACT, snapshot.presentation)
+        for (direction in IslandSwipe.entries) IslandInteractor.swipe(direction)
+        IslandInteractor.tap()
+        IslandInteractor.touch(false)
+        assertTrue(snapshot.hiddenIds.isEmpty())
+        assertNull(snapshot.expandedSourceId)
+
+        // The resting camera: something starts under the finger, and the tap is not for it.
+        engine.reset()
+        IslandInteractor.touch(true)
+        start("case:music", IslandSourceKind.MEDIA)
+        IslandInteractor.tap()
+        IslandInteractor.swipe(IslandSwipe.DOWN)
+        IslandInteractor.touch(false)
+        assertNull(snapshot.expandedSourceId)
+    }
+
+    @Test
+    fun theSameThingUpdatingOrGainingABubbleIsStillTheSameThing() {
+        start("case:music", IslandSourceKind.MEDIA)
+        IslandInteractor.touch(true)
+        // A new track, and a second activity that turns the lone pill into a pill with a bubble.
+        engine.upsert(IslandSource("case:music", IslandSourceKind.MEDIA, IslandLifecycle.ACTIVE, 2L, "test", 0L, 0L, content("next")))
+        start("case:other")
+        assertEquals(IslandPresentation.MULTIPLE, snapshot.presentation)
+        IslandInteractor.tap()
+        IslandInteractor.touch(false)
+        assertEquals("case:music", snapshot.expandedSourceId)
+    }
+
+    @Test
+    fun whatAFingerLandedOnIsForgottenWhenItLiftsOrIsGivenUpOn() {
+        // Lifted: the next gesture, a screen reader's with no finger at all, acts on what shows.
+        popUp("call", more = true)
+        IslandInteractor.touch(true)
+        engine.dismissAlert("call")
+        IslandInteractor.touch(false)
+        start("case:music", IslandSourceKind.MEDIA)
+        IslandInteractor.swipe(IslandSwipe.DOWN)
+        assertEquals("case:music", snapshot.expandedSourceId)
+
+        // Given up on: the screen went dark with the finger down and its lift was never seen.
+        engine.reset()
+        popUp("call", more = true)
+        IslandInteractor.touch(true)
+        IslandRuntime.noteTouch(false)
+        engine.dismissAlert("call")
+        start("case:music", IslandSourceKind.MEDIA)
+        IslandInteractor.tap()
+        assertEquals("case:music", snapshot.expandedSourceId)
+
+        // And the finger that lands after that is a new one, with a target of its own.
+        IslandInteractor.touch(true)
+        IslandInteractor.swipe(IslandSwipe.UP)
+        IslandInteractor.touch(false)
+        assertEquals(IslandPresentation.COMPACT, snapshot.presentation)
+    }
+
+    @Test
+    fun aDroppedGestureSaysSoInTheLogWithoutContent() {
+        IslandLog.clear()
+        start("case:music", IslandSourceKind.MEDIA)
+        popUp("call", more = true)
+        IslandInteractor.touch(true)
+        engine.dismissAlert("call")
+        IslandInteractor.swipe(IslandSwipe.UP)
+        IslandInteractor.touch(false)
+        val log = IslandLog.lines().joinToString("\n")
+        assertTrue(log, log.contains("[gesture] swipe UP dropped: the finger landed on ALERT call and COMPACT case:music is there now"))
+    }
 }

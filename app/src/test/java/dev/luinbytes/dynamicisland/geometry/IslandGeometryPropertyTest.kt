@@ -377,7 +377,7 @@ class IslandGeometryPropertyTest {
         val holes = GeometryFixtures.portraitPresets.filter {
             IslandGeometry.classify(it).kind == CutoutKind.CENTER_HOLE
         }
-        assertEquals(4, holes.size)
+        assertEquals(5, holes.size)
         val multiple = GeometryFixtures.requests.filter { it.mode == IslandPresentation.MULTIPLE }
         forEachLayout(holes + DevicePresets.noCutout, GeometryFixtures.unshiftedTunings, multiple) { _, _, request, layout, describe ->
             expect(layout.bubbles.size == min(request.bubbleCount, 2)) { "dropped a bubble: ${describe()}" }
@@ -412,7 +412,7 @@ class IslandGeometryPropertyTest {
     }
 
     @Test
-    fun aPopUpIsExactlyAsWideAsTheCardItOpensInto() {
+    fun aPopUpThatAsksForNoLessIsExactlyAsWideAsTheCardItOpensInto() {
         for (display in GeometryFixtures.portraitPresets) {
             val card = IslandGeometry.layout(display, GeometryTuning(), LayoutRequest(IslandPresentation.EXPANDED, bodyHeightDp = 80f))
             val popUp = IslandGeometry.layout(display, GeometryTuning(), LayoutRequest(IslandPresentation.ALERT, bodyHeightDp = 40f))
@@ -443,7 +443,7 @@ class IslandGeometryPropertyTest {
             expect(abs(body.centerX - pill.centerX) <= EPS) { "card body is not centred: ${describe()}" }
             expect(abs(body.height - request.bodyHeightDp * d) <= EPS) { "card body has the wrong height: ${describe()}" }
             expect(body.width >= 240f * d - EPS) { "card body narrower than 240 dp: ${describe()}" }
-            // 14 dp, or 18 dp where the card's corners are round enough to crowd the content.
+            // 16 dp, or 0.55 of the corner radius where that is more.
             expect(abs(body.left - pill.left - IslandSizing.cardPadDp(display) * d) <= EPS) { "card side padding is off: ${describe()}" }
             // Height hugs content: exactly the padding the content asked for, and not a pixel more.
             expect(abs(pill.bottom - body.bottom - request.bottomPadDp * d) <= EPS) { "card bottom padding is off: ${describe()}" }
@@ -455,7 +455,7 @@ class IslandGeometryPropertyTest {
             if (!under) {
                 expect(pill.width <= maxWidth * d + EPS) { "card wider than its limit: ${describe()}" }
             } else if (!shifted) {
-                expect(body.top >= sensor!!.bottom + IslandSizing.BODY_DROP_DP * d - EPS) { "card body starts less than 6 dp under the sensor: ${describe()}" }
+                expect(body.top >= sensor!!.bottom + IslandSizing.BODY_DROP_DP * d - EPS) { "card body starts less than 2 dp under the sensor: ${describe()}" }
             }
 
             expect(layout.bottomRadiusPx > 0f && layout.bottomRadiusPx <= pill.height / 2f + EPS) {
@@ -522,8 +522,10 @@ class IslandGeometryPropertyTest {
         forEachLayout(portrait + landscape, GeometryFixtures.allTunings) { _, tuning, _, layout, describe ->
             val pill = layout.pill
             val shifted = tuning.offsetXDp != 0 || tuning.offsetYDp != 0
-            expect(layout.cutout.attachedToTop == (layout.cutout.sensor?.let { it.top <= 1.5f * layout.density } ?: false)) {
-                "attachedToTop disagrees with the sensor: ${describe()}"
+            // A sensor at the edge joins the body to it, until "Move down" takes the body off the edge.
+            val atEdge = layout.cutout.sensor?.let { it.top <= 1.5f * layout.density } ?: false
+            expect(layout.cutout.attachedToTop == (atEdge && tuning.offsetYDp <= 0)) {
+                "attachedToTop disagrees with the sensor and the vertical offset: ${describe()}"
             }
             expect(layout.bottomRadiusPx > 0f && layout.bottomRadiusPx <= pill.height / 2f + EPS) {
                 "bottom radius out of range: ${describe()}"
@@ -624,8 +626,10 @@ class IslandGeometryPropertyTest {
         assertTrue("no preset reports its corners", concentric > 0)
         val base = DevicePresets.centerHole
         assertEquals(24f, IslandSizing.cardRadiusDp(base.copy(cornerRadiusPx = 0f)), 0f)
-        assertEquals(30f, IslandSizing.cardRadiusDp(base.copy(cornerRadiusPx = 40f * base.density)), 0.001f)
-        assertEquals(44f, IslandSizing.cardRadiusDp(base.copy(cornerRadiusPx = 90f * base.density)), 0f)
+        assertEquals(26f, IslandSizing.cardRadiusDp(base.copy(cornerRadiusPx = 36f * base.density)), 0.001f)
+        // Concentric would be 30 dp and 80 dp here. A card stops at 28 dp: beyond that it reads as a pill.
+        assertEquals(28f, IslandSizing.cardRadiusDp(base.copy(cornerRadiusPx = 40f * base.density)), 0.001f)
+        assertEquals(28f, IslandSizing.cardRadiusDp(base.copy(cornerRadiusPx = 90f * base.density)), 0f)
     }
 
     @Test
@@ -800,14 +804,56 @@ class IslandGeometryPropertyTest {
         assertEquals(base.leading.left + 30f * display.density, moved.leading.left, EPS)
         assertEquals(base.trailing.top + 12f * display.density, moved.trailing.top, EPS)
 
-        // A notch body stays joined to the edge whatever the vertical offset says.
-        val notch = IslandGeometry.layout(DevicePresets.teardrop, GeometryTuning(offsetYDp = 40), request)
-        assertEquals(0f, notch.pill.top, 0f)
+        // A body joined to the edge cannot move up: it stays joined.
+        val teardrop = DevicePresets.teardrop
+        val joined = IslandGeometry.layout(teardrop, GeometryTuning(), request)
+        val up = IslandGeometry.layout(teardrop, GeometryTuning(offsetYDp = -40), request)
+        assertTrue(joined.cutout.attachedToTop)
+        assertEquals(0f, up.pill.top, 0f)
+        assertEquals(joined.pill, up.pill)
 
         // Cards follow the offset vertically only.
         val card = IslandGeometry.layout(display, GeometryTuning(offsetXDp = 30, offsetYDp = 12), LayoutRequest(IslandPresentation.EXPANDED, bodyHeightDp = 84f))
         assertEquals(display.widthPx / 2f, card.pill.centerX, EPS)
         assertEquals(base.pill.top + 12f * display.density, card.pill.top, EPS)
+    }
+
+    @Test
+    fun movingDownTakesABodyOffTheEdgeItWasReportedAsJoinedTo() {
+        // A punch hole whose reported box reaches the edge reads exactly like a notch, so the
+        // way out has to work for both: any move down lets go of the edge.
+        val misreported = DevicePresets.centerHole.copy(
+            cutouts = listOf(RectPx(503f, 0f, 577f, 74f)),
+            cutoutPathBounds = null,
+            name = "Punch hole reported from the edge",
+        )
+        for (display in listOf(misreported, DevicePresets.teardrop, DevicePresets.wideNotch)) {
+            val d = display.density
+            for (request in listOf(
+                LayoutRequest(IslandPresentation.IDLE),
+                LayoutRequest(IslandPresentation.COMPACT, trailingDp = 46f),
+                LayoutRequest(IslandPresentation.EXPANDED, bodyHeightDp = 84f),
+            )) {
+                val name = "${display.name} ${request.mode}"
+                val joined = IslandGeometry.layout(display, GeometryTuning(showIdlePill = true), request)
+                assertTrue(name, joined.cutout.attachedToTop)
+                assertEquals(name, 0f, joined.pill.top, 0f)
+
+                val one = IslandGeometry.layout(display, GeometryTuning(offsetYDp = 1, showIdlePill = true), request)
+                assertFalse("$name: the layout says the body floats", one.cutout.attachedToTop)
+                assertTrue("$name: off the edge", one.pill.top >= d - EPS)
+                assertTrue("$name: with round top corners", one.topRadiusPx > 0f && one.topRadiusPx == one.bottomRadiusPx)
+
+                val ten = IslandGeometry.layout(display, GeometryTuning(offsetYDp = 10, showIdlePill = true), request)
+                assertEquals("$name: the body follows the setting", one.pill.top + 9f * d, ten.pill.top, EPS)
+
+                // The furthest it goes is the height of the status bar below where it floats unmoved.
+                val unmovedTop = one.pill.top - 1f * d
+                val far = IslandGeometry.layout(display, GeometryTuning(offsetYDp = 200, showIdlePill = true), request)
+                assertEquals(name, unmovedTop + display.statusBarHeightPx, far.pill.top, EPS)
+                assertTrue("$name: still on the screen", far.pill.bottom <= display.heightPx)
+            }
+        }
     }
 
     @Test

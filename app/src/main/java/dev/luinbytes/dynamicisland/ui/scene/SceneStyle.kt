@@ -7,10 +7,13 @@ import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
@@ -18,7 +21,11 @@ import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.PlatformTextStyle
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.drawText
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.font.DeviceFontFamilyName
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
@@ -27,6 +34,8 @@ import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.constrainHeight
+import androidx.compose.ui.unit.constrainWidth
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
@@ -163,19 +172,86 @@ internal fun SceneText(
     )
 }
 
-/** Text that fades to its new value instead of jumping, for a track or status that changes. */
+/**
+ * Running text that is cut short between words: "save me a seat near the window if…" and
+ * never "if y…". It is measured once, and a second time only when it does not fit.
+ */
+@Composable
+internal fun WordText(
+    text: String,
+    style: TextStyle,
+    modifier: Modifier = Modifier,
+    maxLines: Int = 1,
+) {
+    val measurer = rememberTextMeasurer(cacheSize = 4)
+    val laidOut = remember { mutableStateOf<TextLayoutResult?>(null) }
+    Layout(
+        content = {},
+        modifier = modifier
+            .clearAndSetSemantics { }
+            .drawBehind { laidOut.value?.let { drawText(it) } },
+    ) { _, constraints ->
+        val result = measureAtWords(measurer, text, style, maxLines, constraints.maxWidth)
+        laidOut.value = result
+        layout(constraints.constrainWidth(result.size.width), constraints.constrainHeight(result.size.height)) { }
+    }
+}
+
+/** Lays [text] out in [maxWidth] pixels and [maxLines] lines, moving a cut inside a word back to the space before it. */
+internal fun measureAtWords(measurer: TextMeasurer, text: String, style: TextStyle, maxLines: Int, maxWidth: Int): TextLayoutResult {
+    fun measure(string: String) = measurer.measure(
+        text = string,
+        style = style,
+        overflow = TextOverflow.Ellipsis,
+        softWrap = maxLines > 1,
+        maxLines = maxLines,
+        constraints = Constraints(maxWidth = maxWidth),
+    )
+    val whole = measure(text)
+    val last = whole.lineCount - 1
+    if (last < 0 || !whole.isLineEllipsized(last)) return whole
+    val trimmed = trimToWord(text, whole.getLineStart(last), whole.getLineEnd(last, visibleEnd = true)) ?: return whole
+    val again = measure(trimmed)
+    // The shorter text must be the whole of what shows now, or the cut would be marked twice.
+    return if (again.lineCount > 0 && !again.isLineEllipsized(again.lineCount - 1)) again else whole
+}
+
+/** A cut this far back would throw away too much of the line for the sake of a whole word. */
+private const val MIN_LINE_KEPT = 0.6f
+
+/**
+ * [text] cut at the last space before [cut], with an ellipsis, where [cut] is the place a line
+ * that starts at [lineStart] ran out of room. Null when the cut already falls between two words,
+ * or when the line is one long word and has no better place to cut.
+ */
+internal fun trimToWord(text: String, lineStart: Int, cut: Int): String? {
+    if (cut <= lineStart || cut >= text.length) return null
+    if (text[cut].isWhitespace() || text[cut - 1].isWhitespace()) return null
+    var space = cut - 1
+    while (space > lineStart && !text[space].isWhitespace()) space--
+    if (space <= lineStart || space - lineStart < (cut - lineStart) * MIN_LINE_KEPT) return null
+    val kept = text.substring(0, space).trimEnd { it.isWhitespace() || it in ",;:.\u2013\u2014-" }
+    if (kept.length <= lineStart) return null
+    return "$kept\u2026"
+}
+
+/**
+ * Text that fades to its new value instead of jumping, for a track or status that changes.
+ * With [words] it is running text, cut short between words and not inside one.
+ */
 @Composable
 internal fun FadingText(
     text: String,
     style: TextStyle,
     modifier: Modifier = Modifier,
     maxLines: Int = 1,
+    words: Boolean = false,
 ) {
     if (LocalReduceMotion.current) {
-        SceneText(text, style, modifier, maxLines)
+        if (words) WordText(text, style, modifier, maxLines) else SceneText(text, style, modifier, maxLines)
     } else {
         Crossfade(targetState = text, modifier = modifier, animationSpec = tween(220), label = "text") {
-            SceneText(it, style, maxLines = maxLines)
+            if (words) WordText(it, style, maxLines = maxLines) else SceneText(it, style, maxLines = maxLines)
         }
     }
 }

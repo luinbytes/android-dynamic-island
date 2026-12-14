@@ -49,6 +49,7 @@ import dev.luinbytes.dynamicisland.geometry.IslandCards
 import dev.luinbytes.dynamicisland.geometry.IslandLayout
 import dev.luinbytes.dynamicisland.geometry.IslandSizing
 import dev.luinbytes.dynamicisland.geometry.RectPx
+import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 
@@ -123,16 +124,19 @@ internal fun WingContent(stage: Stage, origin: Offset, onAction: (String) -> Uni
         }
         val chip = plan.chip
         if (chip != null && !layout.trailing.isEmpty) {
-            // The button takes the whole height of its row for the finger, not just the content band.
+            // The button takes the whole height of its row for the finger, not just the content
+            // band, and a little more where the row is shorter than a finger needs.
             val reach = min(4f * layout.density, (layout.pill.bottom - layout.trailing.bottom).coerceAtLeast(0f))
-            val slot = layout.trailing.let { RectPx(it.left, it.top - reach, it.right, it.bottom + reach) }
+            val row = layout.trailing.height + 2f * reach
+            val touch = max(row, IslandCards.CHIP_TOUCH_DP * layout.density)
+            val slot = layout.trailing.let { RectPx(it.left, it.centerY - touch / 2f, it.right, it.centerY + touch / 2f) }
             FitBox(Modifier.placeAt(slot, origin), hug(layout.trailing, layout, leading = false)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     if (plan.value != IslandAccessory.None) {
                         AccessoryView(plan.value, accent)
                         Spacer(Modifier.width(IslandCards.CHIP_GAP_DP.dp))
                     }
-                    WingChip(chip, (slot.height / layout.density).dp) { onAction(chip.id) }
+                    WingChip(chip, (row / layout.density).dp, (touch / layout.density).dp) { onAction(chip.id) }
                 }
             }
         } else if (plan.value != IslandAccessory.None && !layout.trailing.isEmpty) {
@@ -255,14 +259,53 @@ private fun Bubble(data: BubbleData?, origin: Offset, pillCenterX: Float, onTap:
     ) {
         // A ring only where there is an amount to show. Music gets the glyph and the hairline.
         val progress = shown.content.progress
+        val badge = bubbleBadge(shown.badge, sizeDp.value)
         if (progress is IslandProgress.Fraction || progress is IslandProgress.Timed) {
-            ProgressRing(progress, accent, sizeDp - 6.dp, stroke = 2.dp, track = SceneColors.Ink.copy(alpha = 0.12f))
+            val track = SceneColors.Ink.copy(alpha = 0.12f)
+            if (badge == BubbleBadge.CORNER) {
+                // The ring opens where the badge sits, so the badge never hides how far it has got.
+                ProgressRing(progress, accent, sizeDp - 6.dp, stroke = 2.dp, track = track, startAngle = BadgeGapEnd, sweep = 360f - BadgeGap)
+            } else {
+                ProgressRing(progress, accent, sizeDp - 6.dp, stroke = 2.dp, track = track)
+            }
         }
-        CompactIcon(shown.content, accent, if (shown.content.artwork != null) sizeDp * 0.5f else 16.dp)
-        // Inside the circle's own box, so it never hangs below the row or into the pill.
-        if (shown.badge > 0) CountBadge(shown.badge, Modifier.align(Alignment.BottomEnd))
+        if (badge == BubbleBadge.CONTENT) {
+            // Too small for a glyph and a badge: the count is what the bubble has to say.
+            SceneText("+${shown.badge.coerceAtMost(99)}", SceneType.style(12.sp, FontWeight.Medium, lineHeight = 16.sp))
+        } else {
+            CompactIcon(shown.content, accent, if (shown.content.artwork != null) sizeDp * 0.5f else 16.dp)
+            // Inside the circle's own box, so it never hangs below the row or into the pill.
+            if (badge == BubbleBadge.CORNER) CountBadge(shown.badge, Modifier.align(Alignment.BottomEnd))
+        }
     }
 }
+
+/** How a bubble says that more activities are running than are drawn. */
+internal enum class BubbleBadge {
+    /** Nothing more is running. */
+    NONE,
+
+    /** A small "+N" over the bottom corner of the bubble, beside its glyph. */
+    CORNER,
+
+    /** The "+N" is all the bubble shows: it is too small to carry a glyph as well. */
+    CONTENT,
+}
+
+/** A bubble narrower than this has no room for its glyph and a badge that does not cover it. */
+internal const val BUBBLE_BADGE_MIN_DP = 34f
+
+internal fun bubbleBadge(count: Int, sizeDp: Float): BubbleBadge = when {
+    count <= 0 -> BubbleBadge.NONE
+    sizeDp < BUBBLE_BADGE_MIN_DP -> BubbleBadge.CONTENT
+    else -> BubbleBadge.CORNER
+}
+
+/** The part of a bubble's ring that is left open for the badge in its bottom corner, in degrees. */
+private const val BadgeGap = 104f
+
+/** Where that opening ends and the ring starts, clockwise from three o'clock: just past six. */
+private const val BadgeGapEnd = 45f + BadgeGap / 2f
 
 /** "+N": how many more activities are running than are drawn. */
 @Composable

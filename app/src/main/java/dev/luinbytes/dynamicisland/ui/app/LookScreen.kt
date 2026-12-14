@@ -192,10 +192,11 @@ private fun LazyListScope.controls(
             default = 0f,
             valueText = signed(settings.offsetYDp),
             onChange = { value -> update { it.copy(offsetYDp = value.roundToInt()) } },
-            enabled = !joinedHere,
+            // A camera joined to the top edge cannot be told from a punch hole reported as one,
+            // so the slider stays live and the note says what it does there.
             note = when {
-                joinedHere -> joinedNote(here.kind)
-                joinedShown -> "The phone shown has a notch joined to the top edge, so this does nothing in the preview."
+                joinedHere -> joinedNote(settings.offsetYDp)
+                joinedShown -> "The phone shown has its camera joined to the top edge. Moving up does nothing there, and moving down takes the Island off the edge."
                 else -> null
             },
         )
@@ -355,15 +356,18 @@ private fun LazyListScope.controls(
 }
 
 /**
- * Why "Move down" is off on this phone. Only a notch really is part of the top edge. A punch hole
- * lands here when the phone reports the area around its camera as reaching the edge, and saying
- * it has a notch would be wrong.
+ * What "Move down" does on a phone whose camera is reported as reaching the top edge. That is
+ * true of a notch, and it is also what some phones say about a punch hole, and the two cannot be
+ * told apart. The Island starts out joined to the edge. Moving it down takes it off the edge, by
+ * the height of the status bar at most. Moving it up does nothing.
  */
-private fun joinedNote(kind: CutoutKind): String = when (kind) {
-    CutoutKind.NOTCH, CutoutKind.WIDE_NOTCH ->
-        "This phone's notch is joined to the top edge, so the Island cannot move up or down."
+private fun joinedNote(offsetYDp: Int): String = when {
+    offsetYDp > 0 ->
+        "Taken off the top edge. It moves down as far as the status bar is tall and no further. Set this back to 0 to join the edge again."
+    offsetYDp < 0 ->
+        "This phone reports its camera as touching the top edge, so the Island cannot move up. Move it down to take it off the edge."
     else ->
-        "This phone reports its camera as touching the top edge, so the Island stays joined to it and cannot move up or down."
+        "This phone reports its camera as touching the top edge, so the Island is joined to it. If the camera is a punch hole, move down to take the Island off the edge."
 }
 
 /** The cutout in plain words, and whether Centre placement is leaving a corner camera alone. */

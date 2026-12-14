@@ -49,6 +49,8 @@ object IslandLayouts {
             opened = snapshot.alertOpened,
             headerWidthDp = if (card) IslandGeometry.cardHeaderWidthDp(display, tuning, mode) else Float.MAX_VALUE,
             headerValueWidthDp = if (card) IslandGeometry.cardHeaderValueWidthDp(display, tuning, mode) else Float.MAX_VALUE,
+            // Measured, not estimated: a pop up is cut to the width of its longest line.
+            measure = if (card) PlatformTextWidth.at(display.density) else TextWidth.Estimate,
         )
         return IslandGeometry.layout(display, tuning, request)
     }

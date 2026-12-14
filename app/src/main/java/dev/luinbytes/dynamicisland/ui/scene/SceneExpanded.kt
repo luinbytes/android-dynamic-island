@@ -95,6 +95,12 @@ private const val GrabberRiseDp = 5f
 private val MinLabelRoom = 64.dp
 private val MinNoteRoom = 48.dp
 private val HeaderIconGap = IslandCards.HEADER_ICON_GAP_DP.dp
+
+/**
+ * The empty edge a small icon keeps inside its own box. The header icon is moved out by this
+ * much, so its ink and not its box lines up with the first letter of every line under it.
+ */
+private val IconEdge = 1.5.dp
 private val HeaderValueGap = 8.dp
 private val MinValueRoom = 36.dp
 
@@ -152,6 +158,8 @@ private fun CardHeader(plan: CardPlan, layout: IslandLayout, origin: Offset, acc
         val value = measurables[4].measure(loose)
         val valueGap = HeaderValueGap.roundToPx()
         val iconGap = if (icon.width > 0) HeaderIconGap.roundToPx() else 0
+        // Only at the card's own left edge. After a camera at the start of the row there is no line to meet.
+        val edge = if (icon.width > 0 && layout.leading.left <= layout.body.left + 0.5f) IconEdge.roundToPx() else 0
 
         // The detail first: it is short, and it is the part that changes.
         val valueRoom = if (split) width - holeEnd else max(MinValueRoom.roundToPx(), (width * 0.45f).roundToInt())
@@ -161,7 +169,7 @@ private fun CardHeader(plan: CardPlan, layout: IslandLayout, origin: Offset, acc
         val valueLeft = width - valueShown
 
         val startEnd = if (split) holeStart else valueLeft - if (valueShown > 0) valueGap else 0
-        val room = startEnd - icon.width - iconGap
+        val room = startEnd - icon.width - iconGap + edge
         val wanted = if (!named || plan.label.isBlank()) 0 else measurables[1].maxIntrinsicWidth(height)
         val label = when {
             wanted == 0 || room <= 0 -> null
@@ -182,7 +190,7 @@ private fun CardHeader(plan: CardPlan, layout: IslandLayout, origin: Offset, acc
                 label != null && noteWanted <= beside -> {
                     separator = measurables[2].measure(loose)
                     note = measurables[3].measure(Constraints(maxWidth = beside))
-                    noteX = icon.width + iconGap + label.width + separator.width
+                    noteX = icon.width + iconGap - edge + label.width + separator.width
                 }
                 // Past the camera, where the row is empty, before it is cut short on this side.
                 beyond >= min(noteWanted, MinNoteRoom.roundToPx()) && beyond >= beside -> {
@@ -192,14 +200,14 @@ private fun CardHeader(plan: CardPlan, layout: IslandLayout, origin: Offset, acc
                 label != null && beside >= MinNoteRoom.roundToPx() -> {
                     separator = measurables[2].measure(loose)
                     note = measurables[3].measure(Constraints(maxWidth = beside))
-                    noteX = icon.width + iconGap + label.width + separator.width
+                    noteX = icon.width + iconGap - edge + label.width + separator.width
                 }
             }
         }
         layout(width, height) {
             fun centred(placeable: Placeable) = (height - placeable.height) / 2
-            if (icon.width > 0) icon.place(0, centred(icon))
-            label?.place(icon.width + iconGap, centred(label))
+            if (icon.width > 0) icon.place(-edge, centred(icon))
+            label?.place(icon.width + iconGap - edge, centred(label))
             note?.let { placed ->
                 separator?.let { it.place(noteX - it.width, centred(it)) }
                 placed.place(noteX, centred(placed))
@@ -219,8 +227,8 @@ private fun CardHeader(plan: CardPlan, layout: IslandLayout, origin: Offset, acc
 @Composable
 private fun LabelRow(plan: CardPlan, accent: Color) {
     Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
-        IslandIconView(plan.icon, accent, IslandSizing.HEADER_ICON_DP.dp)
-        Spacer(Modifier.width(HeaderIconGap))
+        IslandIconView(plan.icon, accent, IslandSizing.HEADER_ICON_DP.dp, Modifier.offset(x = -IconEdge))
+        Spacer(Modifier.width(HeaderIconGap - IconEdge))
         FadingText(plan.label, SceneType.Header, Modifier.weight(1f, fill = false))
         plan.note?.let {
             val quiet = SceneType.Header.copy(color = SceneColors.InkTertiary)
@@ -258,8 +266,8 @@ private fun TitleLines(plan: CardPlan, modifier: Modifier = Modifier) {
     // Unbounded: the row is exactly as tall as these lines, and a pixel lost to rounding must
     // not cost the text its second line.
     Column(modifier.wrapContentHeight(unbounded = true)) {
-        plan.title?.let { FadingText(it, SceneType.Title) }
-        plan.text?.let { FadingText(it, SceneType.Body, maxLines = plan.textLines.coerceAtLeast(1)) }
+        plan.title?.let { FadingText(it, SceneType.Title, words = true) }
+        plan.text?.let { FadingText(it, SceneType.Body, maxLines = plan.textLines.coerceAtLeast(1), words = true) }
     }
 }
 

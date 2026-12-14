@@ -79,7 +79,7 @@ class CutoutClassificationTest {
 
     @Test
     fun everyPresetIsCoveredByThisTest() {
-        assertEquals(14, DevicePresets.all.size)
+        assertEquals(15, DevicePresets.all.size)
         assertEquals("preset names are unique", DevicePresets.all.size, DevicePresets.all.map { it.name }.toSet().size)
         for (display in DevicePresets.all) {
             assertFalse(display.name, display.isLandscape)
@@ -224,7 +224,7 @@ class CutoutClassificationTest {
         // A timer card is one row of round buttons and the large clock, and nothing else.
         val card = IslandSizing.request(IslandPresentation.EXPANDED, timer, 0)
         assertEquals(IslandCards.TOUCH_ROW_DP, card.bodyHeightDp, 0f)
-        assertEquals("the touch slack of the buttons counts as padding", 8f, card.bottomPadDp, 0f)
+        assertEquals("the touch slack of the buttons counts as padding", IslandSizing.CARD_BOTTOM_PAD_DP - 4f, card.bottomPadDp, 0f)
 
         assertEquals(IslandPresentation.IDLE, IslandSizing.request(IslandPresentation.IDLE, null, 0).mode)
         assertTrue("a card with nothing to show never drops a body", IslandSizing.request(IslandPresentation.EXPANDED, null, 0).isWing)

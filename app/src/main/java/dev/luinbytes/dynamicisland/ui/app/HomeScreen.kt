@@ -60,21 +60,15 @@ import androidx.compose.ui.unit.dp
 import dev.luinbytes.dynamicisland.R
 import dev.luinbytes.dynamicisland.TimerSnapshot
 import dev.luinbytes.dynamicisland.TimerState
-import dev.luinbytes.dynamicisland.core.IslandAlert
-import dev.luinbytes.dynamicisland.core.IslandContent
-import dev.luinbytes.dynamicisland.core.IslandGlyph
-import dev.luinbytes.dynamicisland.core.IslandHaptic
-import dev.luinbytes.dynamicisland.core.IslandIcon
 import dev.luinbytes.dynamicisland.core.IslandLayer
 import dev.luinbytes.dynamicisland.core.IslandLifecycle
-import dev.luinbytes.dynamicisland.core.IslandPalette
 import dev.luinbytes.dynamicisland.core.IslandSettings
 import dev.luinbytes.dynamicisland.core.IslandSettingsStore
 import dev.luinbytes.dynamicisland.core.IslandSource
 import dev.luinbytes.dynamicisland.core.IslandStateEngine
-import dev.luinbytes.dynamicisland.core.IslandTemplate
 import dev.luinbytes.dynamicisland.overlay.IslandOverlay
 import dev.luinbytes.dynamicisland.sources.TimerSource
+import dev.luinbytes.dynamicisland.ui.scene.IslandSamples
 import kotlinx.coroutines.delay
 
 private val PresetMinutes = listOf(1, 3, 5, 10, 15, 30)
@@ -94,20 +88,7 @@ private fun startTimer(durationMillis: Long, label: String, notify: (String) -> 
 
 private fun sendTestPopUp(notify: (String) -> Unit) {
     try {
-        IslandStateEngine.postAlert(
-            IslandAlert(
-                id = "app:test-pop-up",
-                content = IslandContent(
-                    template = IslandTemplate.STATUS,
-                    icon = IslandIcon.Glyph(IslandGlyph.BELL),
-                    accent = IslandPalette.INFO,
-                    title = "Test pop up",
-                    subtitle = "This is how new alerts appear",
-                ),
-                durationMillis = 4_000L,
-                haptic = IslandHaptic.LIGHT,
-            ),
-        )
+        IslandStateEngine.postAlert(IslandSamples.testPopUp())
     } catch (_: RuntimeException) {
         notify("Could not send the test pop up. Try again.")
     }

@@ -319,7 +319,7 @@ object NotificationSource : IslandAdapter {
             }
             Decision.PopUp -> {
                 logDecision(packageName, key, "pop up", "new and urgent") {
-                    "importance=${facts.importance} category=${facts.category?.take(24)} conversation=${facts.isConversation}"
+                    "importance=${facts.importance} category=${IslandLog.category(facts.category)} conversation=${facts.isConversation}"
                 }
                 endActivity(key)
                 raisePopUp(extracted)
@@ -332,7 +332,7 @@ object NotificationSource : IslandAdapter {
                     decision.reason,
                 ) {
                     "ongoing=${facts.isOngoing} promoted=${facts.promoted} importance=${facts.importance} " +
-                        "category=${facts.category?.take(24)} newPost=$isNewPost canBeForced=${decision.canBeForced}"
+                        "category=${IslandLog.category(facts.category)} newPost=$isNewPost canBeForced=${decision.canBeForced}"
                 }
                 endActivity(key)
                 // Hidden while locked covers the pop up as well as the activity.

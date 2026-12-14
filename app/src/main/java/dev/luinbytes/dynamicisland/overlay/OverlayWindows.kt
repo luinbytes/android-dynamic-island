@@ -56,10 +56,7 @@ internal object WindowOps {
     } catch (error: RuntimeException) {
         Log.w(TAG, "Window $what failed", error)
         // The system's own words about a window, such as a missing permission or a dead token.
-        IslandLog.log(
-            "window",
-            "$what FAILED on ${host.layer}: ${error.javaClass.simpleName} ${error.message.orEmpty().take(160)}",
-        )
+        IslandLog.log("window", "$what FAILED on ${host.layer}: ${IslandLog.failure(error)}")
         false
     }
 
@@ -157,17 +154,17 @@ internal class ProbeWindow(val host: WindowHost, private val onChange: () -> Uni
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                 val visible = insets.isVisible(WindowInsets.Type.statusBars())
                 val barHeight = insets.getInsetsIgnoringVisibility(WindowInsets.Type.statusBars()).top
-                if (visible) seenVisible = true
-                val state = "statusBarVisible=$visible barHeight=$barHeight seenVisible=$seenVisible layer=${host.layer}"
+                // Asked only when this window says hidden, which is rare: it is a call to the system.
+                val display = if (visible) null else displaySaysVisible()
+                val verdict = ProbeRule.judge(visible, barHeight, seenVisible, display)
+                seenVisible = verdict.seenVisible
+                val state = "statusBarVisible=$visible barHeight=$barHeight seenVisible=$seenVisible " +
+                    "displaySaysVisible=${display ?: "not asked"} verdict=${verdict.reason} layer=${host.layer}"
                 if (state != lastState) {
                     lastState = state
                     IslandLog.log("probe", state)
                 }
-                // Only a bar this window has watched disappear counts as hidden. Some windows are
-                // never told about the status bar at all (seen on Android 17 through the
-                // accessibility layer, where it reads as hidden from the first pass), and
-                // believing them would keep the Island off screen for good.
-                report(!visible && seenVisible && barHeight > 0)
+                report(verdict.hidden)
             } else {
                 report(statusBarHidden)
             }
@@ -203,6 +200,21 @@ internal class ProbeWindow(val host: WindowHost, private val onChange: () -> Uni
         WindowOps.remove(host, view)
     }
 
+    /**
+     * The status bar's visibility as the display itself has it, asked through the window manager
+     * and not through this window's own insets. Null where it cannot be asked: before API 31,
+     * where the answer was put together differently, or when the call fails.
+     */
+    private fun displaySaysVisible(): Boolean? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return null
+        return try {
+            host.windowManager.currentWindowMetrics.windowInsets.isVisible(WindowInsets.Type.statusBars())
+        } catch (error: RuntimeException) {
+            IslandLog.log("probe", "display could not be asked: ${IslandLog.failure(error)}")
+            null
+        }
+    }
+
     private fun report(hidden: Boolean) {
         // The first inset pass also matters when nothing changed: it is when the API 28 cutout
         // becomes readable.
@@ -212,5 +224,45 @@ internal class ProbeWindow(val host: WindowHost, private val onChange: () -> Uni
         IslandLog.log("probe", "status bar hidden=$hidden first=$first")
         statusBarHidden = hidden
         onChange()
+    }
+}
+
+/**
+ * Decides, from one inset pass of the probe window, whether the status bar is hidden. Kept apart
+ * from the window so it can be checked without one.
+ *
+ * Calling a visible bar hidden takes the Island off the screen, perhaps for good, and is the
+ * worse mistake by far: missing a fullscreen app only leaves the Island over a video. So the bar
+ * counts as hidden only when everything agrees:
+ * - This window says it is not visible.
+ * - This window is told about the status bar at all (a bar height above zero). Some windows are
+ *   not, and to them every bar reads as not visible.
+ * - This window has watched the bar being visible, with a height, before. One that reads hidden
+ *   from its first real pass was never shown the bar's state (seen on Android 17 through the
+ *   accessibility layer). The pass a new window gets before the system has told it anything
+ *   reads "visible" with no height, and does not count as having watched.
+ * - The display, where it can be asked, does not say the bar is visible. A window whose own
+ *   view of the bar went stale after one good pass is caught here.
+ */
+internal object ProbeRule {
+    data class Verdict(val hidden: Boolean, val seenVisible: Boolean, val reason: String)
+
+    /**
+     * @param visible whether this pass says the status bar is visible
+     * @param barHeight the bar's height in this pass whatever its visibility, zero when the
+     * window is not told about the bar
+     * @param seenVisible what the last verdict returned, false for the first pass
+     * @param displaySaysVisible the display's own answer, or null when it was not or could not be asked
+     */
+    fun judge(visible: Boolean, barHeight: Int, seenVisible: Boolean, displaySaysVisible: Boolean?): Verdict {
+        val told = barHeight > 0
+        val seen = seenVisible || (visible && told)
+        return when {
+            visible -> Verdict(false, seen, if (told) "visible" else "visible, but this window is not told about the bar")
+            !told -> Verdict(false, seen, "not hidden: this window is not told about the bar")
+            !seen -> Verdict(false, seen, "not hidden: this window never saw the bar visible")
+            displaySaysVisible == true -> Verdict(false, seen, "not hidden: the display says the bar is visible")
+            else -> Verdict(true, seen, if (displaySaysVisible == null) "hidden, display not asked" else "hidden, display agrees")
+        }
     }
 }

@@ -324,6 +324,23 @@ internal object Cases {
 
     val messageAlert = IslandAlert("case:alert", message.copy(sensitive = false, accessory = IslandAccessory.None))
 
+    /** A pop up from an app, with a name, a title and a few words: far narrower than a card. */
+    val shortAlert = IslandAlert(
+        "case:short",
+        IslandContent(
+            template = IslandTemplate.MESSAGE,
+            icon = IslandIcon.Glyph(IslandGlyph.MESSAGE),
+            accent = IslandPalette.INFO,
+            title = "Sam",
+            subtitle = "On my way",
+            appLabel = "Messages",
+        ),
+    )
+    val shortAlertWithButton = shortAlert.copy(
+        id = "case:short-button",
+        content = shortAlert.content.copy(actions = listOf(IslandAction("reply", "Reply", role = IslandActionRole.PRIMARY))),
+    )
+
     /** A message pop up as it arrives, with what pulling it open adds: the whole text and the buttons. */
     val messageAlertWithMore = messageAlert.copy(
         id = "case:more",

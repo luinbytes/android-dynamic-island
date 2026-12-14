@@ -23,14 +23,51 @@ enum class IslandSwipe { LEFT, RIGHT, UP, DOWN }
  * A pop up expands into the card of the activity behind it. One without an activity, such as a
  * message, opens in place to its full text and buttons. [IslandSnapshot.pulledOpen] describes the
  * same outcomes for the renderer and has to stay in step with this object.
+ *
+ * A gesture belongs to what the finger landed on. [touch] remembers that when the finger goes
+ * down, and a tap, a hold or a swipe that arrives while it is still down does nothing when
+ * something else has taken its place: the call that ended under a swipe must not pass the swipe
+ * on to the music that shows in its stead. A gesture with no finger down, such as a screen
+ * reader's action, acts on what is showing.
  */
 object IslandInteractor {
     /** True once the finger that is down has felt the tick for the gesture it is making. */
     private var ticked = false
 
+    /** What a gesture acts on: which kind of thing is showing, and which one. */
+    internal data class Target(val presentation: IslandPresentation, val id: String?) {
+        override fun toString() = "$presentation ${IslandLog.ref(id)}"
+    }
+
+    /** What was showing when the finger that is down landed. Null with no finger down. */
+    private var landedOn: Target? = null
+
+    /** The thing a gesture on [snapshot] would act on. A pill is the same pill with or without bubbles beside it. */
+    internal fun targetOf(snapshot: IslandSnapshot): Target = when (snapshot.presentation) {
+        IslandPresentation.ALERT -> Target(IslandPresentation.ALERT, snapshot.alert?.id)
+        IslandPresentation.EXPANDED -> Target(IslandPresentation.EXPANDED, snapshot.expandedSourceId)
+        IslandPresentation.COMPACT, IslandPresentation.MULTIPLE -> Target(IslandPresentation.COMPACT, snapshot.selectedId)
+        IslandPresentation.IDLE -> Target(IslandPresentation.IDLE, null)
+    }
+
+    /**
+     * False when a finger is down and what it landed on has ended or been replaced under it. The
+     * gesture [what] then does nothing at all: it was never meant for what is showing now.
+     */
+    private fun stillUnderFinger(what: String, snapshot: IslandSnapshot): Boolean {
+        val landed = landedOn ?: return true
+        // A finger the runtime gave up on, when the screen went dark, holds nothing any more.
+        if (!IslandRuntime.touching) return true
+        val now = targetOf(snapshot)
+        if (now == landed) return true
+        IslandLog.log("gesture", "$what dropped: the finger landed on $landed and $now is there now")
+        return false
+    }
+
     /** A tap on the pill, the card background or an alert. */
     fun tap() {
         val snapshot = IslandStateEngine.snapshot
+        if (!stillUnderFinger("tap", snapshot)) return
         IslandRuntime.noteInteraction()
         note("tap", snapshot, "tapAction=${IslandSettingsStore.settings.tapAction}")
         when (snapshot.presentation) {
@@ -48,6 +85,7 @@ object IslandInteractor {
 
     /** Touch and hold expands a pill or a pop up, whatever a tap is set to do. */
     fun longPress() {
+        if (!stillUnderFinger("long press", IslandStateEngine.snapshot)) return
         note("long press", IslandStateEngine.snapshot)
         pullOpen()
     }
@@ -96,6 +134,7 @@ object IslandInteractor {
 
     fun swipe(direction: IslandSwipe) {
         val snapshot = IslandStateEngine.snapshot
+        if (!stillUnderFinger("swipe $direction", snapshot)) return
         IslandRuntime.noteInteraction()
         note("swipe $direction", snapshot)
         when (snapshot.presentation) {
@@ -122,12 +161,19 @@ object IslandInteractor {
 
     /**
      * A finger went down on the Island ([down] true) or the last one lifted, whatever the gesture
-     * turns out to be. While it is down nothing times out, closes or is replaced under it.
+     * turns out to be. While it is down nothing times out, closes or is replaced under it, and
+     * what it landed on is the only thing its gesture can act on.
      */
     fun touch(down: Boolean) {
         // The tick belongs to one touch. A drag that was armed and then taken back must not
         // silence the next gesture, which may come from a screen reader with no finger at all.
         ticked = false
+        // Taken before the runtime hears of it: a second report of the same finger changes nothing.
+        if (!down) {
+            landedOn = null
+        } else if (landedOn == null || !IslandRuntime.touching) {
+            landedOn = targetOf(IslandStateEngine.snapshot)
+        }
         IslandRuntime.noteTouch(down)
     }
 

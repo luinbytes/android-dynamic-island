@@ -60,6 +60,7 @@ class IslandSceneGalleryTest {
 
     private val presets = linkedMapOf(
         "centerHole" to DevicePresets.centerHole,
+        "pixel9ProXl" to DevicePresets.pixel9ProXl,
         "centerHoleCoarse" to DevicePresets.centerHoleCoarse,
         "smallCenterHole" to DevicePresets.smallCenterHole,
         "centerPill" to DevicePresets.centerPill,
@@ -144,6 +145,13 @@ class IslandSceneGalleryTest {
             Shot("g0-alert-with-more", opened.copy(alertOpened = false)),
             Shot("g1-alert-opened", opened),
             Shot("g2-large-text-alert-opened", opened, fontScale = 1.5f),
+            // Exactly what the "Test pop up" button on the home screen posts.
+            Shot("i0-test-pop-up", Cases.snapshot(IslandPresentation.ALERT, emptyList(), alert = IslandSamples.testPopUp())),
+            Shot("i1-test-pop-up-hugging", Cases.snapshot(IslandPresentation.ALERT, emptyList(), alert = IslandSamples.testPopUp()), IslandSettings(balancedSides = false)),
+            Shot("i2-test-pop-up-large-text", Cases.snapshot(IslandPresentation.ALERT, emptyList(), alert = IslandSamples.testPopUp()), fontScale = 1.5f),
+            Shot("i3-pop-up-short", Cases.snapshot(IslandPresentation.ALERT, emptyList(), alert = Cases.shortAlert)),
+            Shot("i4-pop-up-one-button", Cases.snapshot(IslandPresentation.ALERT, emptyList(), alert = Cases.shortAlertWithButton)),
+            Shot("i5-pop-up-glow", Cases.snapshot(IslandPresentation.ALERT, emptyList(), alert = IslandSamples.testPopUp()), IslandSettings(accentGlow = true)),
         )
     }
 
@@ -159,7 +167,7 @@ class IslandSceneGalleryTest {
         compose.setContent {
             key(generation) { SceneFrame(display, shot.snapshot, shot.settings, RecordingActions(), shot.locked, fontScale = shot.fontScale) }
         }
-        val extraPresets = setOf("centerHole", "centerPill", "leftHole", "rightPill", "teardrop", "wideNotch", "tallNotch", "noCutout", "compactPhone", "foldableInner", "dualHoles")
+        val extraPresets = setOf("centerHole", "pixel9ProXl", "centerPill", "leftHole", "rightPill", "teardrop", "wideNotch", "tallNotch", "noCutout", "compactPhone", "foldableInner", "dualHoles")
         for ((key, preset) in presets) {
             if (only.isNotEmpty() && key !in only) continue
             val shots = samples() + if (key in extraPresets) extras() else emptyList()

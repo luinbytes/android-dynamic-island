@@ -2,7 +2,7 @@ package dev.luinbytes.dynamicisland.geometry
 
 /**
  * Representative displays for the in-app preview and for tests. The numbers are typical for each
- * cutout family, not measurements of a named retail device.
+ * cutout family, not measurements of a named retail device, except [pixel9ProXl].
  */
 object DevicePresets {
 
@@ -32,6 +32,22 @@ object DevicePresets {
         cutouts = listOf(RectPx(503f, 30f, 577f, 104f)),
         path = RectPx(503f, 30f, 577f, 104f),
         cornerDp = 40f,
+    )
+
+    /**
+     * The owner's phone, a Pixel 9 Pro XL: 1344 x 2992 at 3.0x with a 199 px status bar and a
+     * round hole in the centre. The size and place of the hole and the corner radius are taken
+     * from a screenshot, not from the device's own report.
+     */
+    val pixel9ProXl = DisplaySpec(
+        widthPx = 1344,
+        heightPx = 2992,
+        density = 3f,
+        statusBarHeightPx = 199,
+        cutouts = listOf(RectPx(626f, 54f, 718f, 146f)),
+        cutoutPathBounds = RectPx(626f, 54f, 718f, 146f),
+        name = "Pixel 9 Pro XL",
+        cornerRadiusPx = 57f * 3f,
     )
 
     /** Round hole in the centre whose bounding box is stretched up to the display edge. */
@@ -125,6 +141,7 @@ object DevicePresets {
 
     val all: List<DisplaySpec> = listOf(
         centerHole,
+        pixel9ProXl,
         centerHoleCoarse,
         smallCenterHole,
         centerPill,

@@ -188,6 +188,11 @@ fun IslandScene(
 
 /** What a touch on the body needs to know about it, worked out afresh for every composition. */
 private class GestureModel(
+    /**
+     * Which thing this is: [Stage.key] for an activity or a pop up. A touch belongs to the thing
+     * it landed on, and is called off when another key shows up under the finger.
+     */
+    val key: String,
     val context: GestureContext,
     /** The shape a pull down grows towards, or null when it leads nowhere. */
     val opened: BodyShape?,
@@ -280,6 +285,7 @@ private fun SceneRoot(
     val model = when {
         stage != null -> gestureModel(stage, snapshot, target, home, reach, rules)
         restoring -> GestureModel(
+            key = RESTORE_KEY,
             context = GestureContext(GestureSurface.RESTORE),
             opened = null,
             closed = BodyShape.of(target),
@@ -298,6 +304,17 @@ private fun SceneRoot(
     val currentModel = rememberUpdatedState(model)
     val currentOrigin = rememberUpdatedState(touchOrigin ?: { origin })
     val pressed = remember { mutableStateOf(false) }
+    // The thing under a finger ended or was replaced: a call hung up, a timer was cancelled. The
+    // drag was for what is gone, so the body lets go of the finger at once and springs to where
+    // the new thing rests. The touch itself hears of it at its next event and completes nothing.
+    LaunchedEffect(model?.key) {
+        pressed.value = false
+        if (motion.dragging) {
+            IslandLog.log("gesture", "drag let go: what was under the finger changed")
+            preview.value = null
+            motion.release(committed = false)
+        }
+    }
     val pressScale by animateFloatAsState(
         targetValue = if (pressed.value && showing) 0.97f else 1f,
         animationSpec = if (reduceMotion) tween(120) else spring(dampingRatio = 0.55f, stiffness = 600f),
@@ -401,6 +418,9 @@ private fun SceneRoot(
     }
 }
 
+/** The [GestureModel.key] of the resting pill that stands in for everything swiped away. */
+private const val RESTORE_KEY = "RESTORE"
+
 /** How long what a drag was turning the body into stays up after the finger lifts, waiting for the real thing. */
 private const val PREVIEW_LINGER_MS = 500L
 
@@ -437,6 +457,7 @@ private fun gestureModel(
     val card = surface != GestureSurface.PILL && !stage.isWing
     val bounds = listOfNotNull(opened?.bounds, reach.closed?.layout?.bounds).fold(target.bounds) { acc, rect -> acc.union(rect) }
     return GestureModel(
+        key = stage.key,
         context = GestureContext(
             surface = surface,
             pullTravel = pullTravel,
@@ -646,6 +667,13 @@ private fun Modifier.islandGestures(
                     withTimeoutOrNull((holdAt - lastUptime).coerceAtLeast(1L)) { awaitPointerEvent() }
                 } else {
                     awaitPointerEvent()
+                }
+                // Never act on a thing the finger did not land on: see GestureModel.key.
+                if (model.value?.key != touched.key) {
+                    gesture.onCancel()
+                    ending = "cancel: what was under the finger changed, now ${model.value?.context?.surface ?: "nothing"}"
+                    event?.changes?.forEach { if (it.id == down.id) it.consume() }
+                    break
                 }
                 if (event == null) {
                     val held = gesture.onHold()

@@ -25,33 +25,47 @@ object IslandSizing {
     const val CARD_MARGIN_DP = 10f
     const val CARD_MAX_WIDTH_DP = 400f
 
-    /** A pop up is exactly as wide as the card it opens into. */
+    /** A pop up is never wider than the card it opens into, and only as wide as its longest line needs. */
     const val ALERT_MAX_WIDTH_DP = CARD_MAX_WIDTH_DP
 
-    /** Card corner radius where the display does not report its own corners. */
-    const val CARD_RADIUS_DP = 34f
+    /**
+     * The roundest a card's corners get, and their radius where the display does not report its
+     * own corners. A card is a card, not a pill: display sized corners on a short card would
+     * turn its ends into half circles.
+     */
+    const val MAX_CARD_RADIUS_DP = 28f
+    const val CARD_RADIUS_DP = MAX_CARD_RADIUS_DP
     const val MIN_CARD_RADIUS_DP = 24f
-    const val MAX_CARD_RADIUS_DP = 44f
 
-    /** Black either side of the card content. */
-    const val CARD_PAD_DP = 14f
+    /** A card's corners never take more than this share of its height. Only a pill is a stadium. */
+    const val CARD_RADIUS_HEIGHT_SHARE = 0.4f
 
-    /** The same, in a card whose corners are round enough to crowd content at 14 dp. */
-    const val ROUND_CARD_PAD_DP = 18f
-    const val ROUND_CARD_RADIUS_DP = 32f
+    /** The least black either side of the card content. */
+    const val CARD_PAD_DP = 16f
 
-    /** Black either side of the content of a card on this display. */
-    fun cardPadDp(display: DisplaySpec): Float =
-        if (cardRadiusDp(display) > ROUND_CARD_RADIUS_DP) ROUND_CARD_PAD_DP else CARD_PAD_DP
+    /** The side padding as a share of the corner radius, so content never sits in the curve's shoulder. */
+    const val CARD_PAD_RADIUS_SHARE = 0.55f
+
+    /**
+     * Black either side of the content of a card on this display. Every row of the card, the
+     * header included, starts and ends at this distance from the card's edges.
+     */
+    fun cardPadDp(display: DisplaySpec): Float = max(CARD_PAD_DP, CARD_PAD_RADIUS_SHARE * cardRadiusDp(display))
 
     /** Black between a pulled in card and the far side of the camera it reaches out to. */
     const val CARD_SENSOR_PAD_DP = 8f
 
-    /** Black under the last thing drawn in a card. */
-    const val CARD_BOTTOM_PAD_DP = 12f
+    /** Black under the last thing drawn in a card: the side padding less 2 dp, which reads as the same. */
+    const val CARD_BOTTOM_PAD_DP = CARD_PAD_DP - 2f
 
-    /** How far under the sensor the card content starts. */
-    const val BODY_DROP_DP = 6f
+    /** The least black between the sensor and the card content under it. */
+    const val BODY_DROP_DP = 2f
+
+    /** Between the header line and the first line under it, where the sensor does not ask for more. */
+    const val HEADER_TO_BODY_DP = 4f
+
+    /** The least room either half of a card's header gets: an icon and a few letters, or a clock. */
+    const val HEADER_SIDE_DP = 36f
 
     /** Between two rows of a card. */
     const val ROW_GAP_DP = 8f
@@ -91,7 +105,11 @@ object IslandSizing {
     fun fontScale(system: Float): Float =
         if (system.isNaN()) 1f else system.coerceIn(MIN_FONT_SCALE, MAX_FONT_SCALE)
 
-    /** Card corners that run parallel to the display's own, where the display reports them. */
+    /**
+     * Card corners that run parallel to the display's own, where the display reports them, but
+     * never rounder than [MAX_CARD_RADIUS_DP]. [IslandGeometry.layout] also keeps the radius
+     * under [CARD_RADIUS_HEIGHT_SHARE] of the height of the card it lays out.
+     */
     fun cardRadiusDp(display: DisplaySpec): Float {
         val corner = display.cornerRadiusPx ?: return CARD_RADIUS_DP
         return (corner / display.density - CARD_MARGIN_DP).coerceIn(MIN_CARD_RADIUS_DP, MAX_CARD_RADIUS_DP)
@@ -188,6 +206,8 @@ object IslandSizing {
      * @param opened true for a pop up the user pulled open. See [IslandCards.plan].
      * @param headerWidthDp the room beside the camera for a card's icon and name. See
      * [IslandGeometry.cardHeaderWidthDp].
+     * @param measure how wide a line of text really is, which decides how narrow a pop up can
+     * be. Without one the estimate of [textWidthDp] stands in.
      */
     fun request(
         mode: IslandPresentation,
@@ -200,6 +220,7 @@ object IslandSizing {
         opened: Boolean = false,
         headerWidthDp: Float = Float.MAX_VALUE,
         headerValueWidthDp: Float = Float.MAX_VALUE,
+        measure: TextWidth = TextWidth.Estimate,
     ): LayoutRequest = when (mode) {
         IslandPresentation.IDLE -> LayoutRequest(mode)
         IslandPresentation.COMPACT, IslandPresentation.MULTIPLE -> LayoutRequest(
@@ -218,7 +239,22 @@ object IslandSizing {
                     leadingDp = wingLeadingDp(plan.label, fontScale),
                     trailingDp = wingTrailingDp(plan, fontScale, nowElapsedRealtime),
                 )
-                else -> LayoutRequest(mode, bodyHeightDp = plan.bodyHeightDp, bottomPadDp = plan.bottomPadDp)
+                else -> {
+                    // A pop up is a glance: only as wide as its longest line. Pulled open it is a card.
+                    val hug = if (mode == IslandPresentation.ALERT && !opened) {
+                        IslandCards.hug(plan, content, fontScale, measure, nowElapsedRealtime)
+                    } else {
+                        null
+                    }
+                    LayoutRequest(
+                        mode = mode,
+                        leadingDp = hug?.leadingDp ?: ICON_DP,
+                        trailingDp = hug?.trailingDp ?: ICON_DP,
+                        bodyHeightDp = plan.bodyHeightDp,
+                        bottomPadDp = plan.bottomPadDp,
+                        hugWidthDp = hug?.bodyDp ?: 0f,
+                    )
+                }
             }
         }
     }

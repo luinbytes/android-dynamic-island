@@ -234,16 +234,20 @@ internal fun PillButtonRow(
     }
 }
 
-/** The one button of a status, at the end of a wing. [height] is its touch target: the whole row. */
+/**
+ * The one button of a status, at the end of a wing. To the eye it is a pill as tall as the [row]
+ * allows, up to [IslandCards.CHIP_DP]. To the finger it is [touch] tall: the whole row, and at
+ * least [IslandCards.CHIP_TOUCH_DP] even where the row itself is shorter.
+ */
 @Composable
-internal fun WingChip(action: IslandAction, height: Dp, onClick: () -> Unit) {
+internal fun WingChip(action: IslandAction, row: Dp, touch: Dp, onClick: () -> Unit) {
     val interaction = remember { MutableInteractionSource() }
     val scale = pressScale(interaction, pressed = 0.94f)
     val pressed by interaction.collectIsPressedAsState()
     val (fill, ink) = buttonColors(if (action.role == IslandActionRole.PRIMARY) IslandActionRole.NORMAL else action.role, Color.Unspecified, pressed)
     Box(
         modifier = Modifier
-            .height(height)
+            .height(touch)
             .widthIn(min = TouchTarget)
             .sceneButton(action, interaction, onClick)
             .graphicsLayer {
@@ -255,7 +259,7 @@ internal fun WingChip(action: IslandAction, height: Dp, onClick: () -> Unit) {
     ) {
         Row(
             modifier = Modifier
-                .height(min(IslandCards.CHIP_DP, height.value - 2f).dp)
+                .height(chipHeightDp(row.value).dp)
                 .background(fill, CircleShape)
                 .padding(horizontal = IslandCards.CHIP_PAD_DP.dp),
             horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -266,6 +270,9 @@ internal fun WingChip(action: IslandAction, height: Dp, onClick: () -> Unit) {
         }
     }
 }
+
+/** How tall the button of a wing is to the eye in a row [rowDp] tall: a hair of black above and below it. */
+internal fun chipHeightDp(rowDp: Float): Float = min(IslandCards.CHIP_DP, rowDp - 2f)
 
 @Composable
 private fun RowScope.PillButton(action: IslandAction, accent: Color, alone: Boolean, onClick: () -> Unit) {

@@ -11,6 +11,7 @@ import dev.luinbytes.dynamicisland.core.IslandAlert
 import dev.luinbytes.dynamicisland.core.IslandContent
 import dev.luinbytes.dynamicisland.core.IslandDetails
 import dev.luinbytes.dynamicisland.core.IslandGlyph
+import dev.luinbytes.dynamicisland.core.IslandHaptic
 import dev.luinbytes.dynamicisland.core.IslandIcon
 import dev.luinbytes.dynamicisland.core.IslandLifecycle
 import dev.luinbytes.dynamicisland.core.IslandPalette
@@ -51,6 +52,23 @@ enum class SampleState(val label: String, /** Shown as on a locked phone, with p
  * start real music or a real call. Never published to the engine.
  */
 object IslandSamples {
+    /**
+     * The pop up the "Test pop up" button on the home screen posts. It lives here so the render
+     * gallery draws exactly what the button shows.
+     */
+    fun testPopUp() = IslandAlert(
+        id = "app:test-pop-up",
+        content = IslandContent(
+            template = IslandTemplate.STATUS,
+            icon = IslandIcon.Glyph(IslandGlyph.BELL),
+            accent = IslandPalette.INFO,
+            title = "Test pop up",
+            subtitle = "This is how new alerts appear",
+        ),
+        durationMillis = 4_000L,
+        haptic = IslandHaptic.LIGHT,
+    )
+
     fun timer(now: Long = SystemClock.elapsedRealtime()) = IslandContent(
         template = IslandTemplate.TIMER,
         icon = IslandIcon.Glyph(IslandGlyph.TIMER),

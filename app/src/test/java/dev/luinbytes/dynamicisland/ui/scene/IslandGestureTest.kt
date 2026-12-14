@@ -427,6 +427,26 @@ class IslandGestureTest {
     }
 
     @Test
+    fun aSidewaysTwitchNeverDismissesAPopUp() {
+        // The pop up starts to follow the finger at 8, and a finger leaving the glass reads as
+        // fast. Short of 24 it has gone nowhere, whichever way and however fast.
+        for (dx in listOf(9f, 15f, 23f, -9f, -15f, -23f)) {
+            val twitch = gesture(GestureSurface.POP_UP).apply { onMove(dx, 0f) }
+            assertEquals("the body does follow it", DragKind.SLIDE, twitch.drag?.kind)
+            val speed = if (dx > 0f) 3_000f else -3_000f
+            assertEquals("$dx", GestureEnd.None, twitch.onLift(dx, 0f, speed, 0f))
+        }
+        val meant = gesture(GestureSurface.POP_UP).apply { onMove(-24f, 0f) }
+        assertEquals("a real flick still does", GestureEnd.Swipe(IslandSwipe.LEFT), meant.onLift(-24f, 0f, -900f, 0f))
+        val slow = gesture(GestureSurface.POP_UP).apply { onMove(-24f, 0f) }
+        assertEquals("too slow, and short of the commit point", GestureEnd.None, slow.onLift(-24f, 0f, -300f, 0f))
+        val back = gesture(GestureSurface.POP_UP).apply { onMove(-30f, 0f) }
+        assertEquals("flung back the way it came", GestureEnd.None, back.onLift(-30f, 0f, 900f, 0f))
+        val far = gesture(GestureSurface.POP_UP).apply { onMove(60f, 0f) }
+        assertEquals("far enough needs no speed", GestureEnd.Swipe(IslandSwipe.RIGHT), far.onLift(60f, 0f, 0f, 0f))
+    }
+
+    @Test
     fun aPopUpNeverSlidesFurtherThanItsReach() {
         val gesture = gesture(GestureSurface.POP_UP)
         gesture.onMove(4_000f, 0f)
