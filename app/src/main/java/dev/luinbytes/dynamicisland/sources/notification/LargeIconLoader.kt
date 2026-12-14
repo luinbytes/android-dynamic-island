@@ -6,8 +6,13 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.Icon
+import android.os.Build
 import android.os.Handler
 import java.util.concurrent.Executors
+import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.SynchronousQueue
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
 
 /**
  * Turns another app's [Icon] into a small bitmap away from the main thread. An icon can point at
@@ -16,6 +21,10 @@ import java.util.concurrent.Executors
  * One load runs per id at a time. Asking again for the same id while one is running replaces the
  * request, so a notification that updates quickly never builds a backlog. Main thread only,
  * apart from the decoding itself.
+ *
+ * An icon that points at a content URI is read from the other app's process, which can take
+ * seconds or never answer. Those are loaded on their own few threads and given up on after a
+ * deadline, so one stuck app cannot hold up anybody else's picture.
  */
 internal class LargeIconLoader(private val context: Context, private val mainHandler: Handler) {
     private class Request(var icon: Icon, var onLoaded: (Bitmap?) -> Unit, var superseded: Boolean = false)
@@ -23,6 +32,15 @@ internal class LargeIconLoader(private val context: Context, private val mainHan
     private val executor = Executors.newSingleThreadExecutor { task ->
         Thread(task, "island-icons").apply { isDaemon = true }
     }
+
+    /** For icons that are read from another app. No queue: when every thread is stuck, the load fails at once. */
+    private val remoteExecutor = ThreadPoolExecutor(
+        0,
+        MAX_REMOTE_LOADS,
+        REMOTE_IDLE_SECONDS,
+        TimeUnit.SECONDS,
+        SynchronousQueue(),
+    ) { task -> Thread(task, "island-remote-icons").apply { isDaemon = true } }
     private val requests = HashMap<String, Request>()
 
     /** [onLoaded] runs on the main thread with null when the icon could not be loaded. */
@@ -46,18 +64,49 @@ internal class LargeIconLoader(private val context: Context, private val mainHan
     private fun run(id: String, request: Request) {
         request.superseded = false
         val icon = request.icon
-        executor.execute {
-            val bitmap = decode(icon)
-            mainHandler.post {
-                if (requests[id] !== request) return@post
-                if (request.superseded) {
-                    run(id, request)
-                } else {
-                    requests.remove(id)
-                    request.onLoaded(bitmap)
+        // Main thread only. Whichever of the decode and the deadline comes first ends this run.
+        var finished = false
+        val finish = { bitmap: Bitmap? ->
+            if (!finished) {
+                finished = true
+                if (requests[id] === request) {
+                    if (request.superseded) {
+                        run(id, request)
+                    } else {
+                        requests.remove(id)
+                        request.onLoaded(bitmap)
+                    }
                 }
             }
         }
+        if (!readsFromAnotherApp(icon)) {
+            executor.execute {
+                val bitmap = decode(icon)
+                mainHandler.post { finish(bitmap) }
+            }
+            return
+        }
+        val deadline = Runnable { finish(null) }
+        try {
+            remoteExecutor.execute {
+                val bitmap = decode(icon)
+                mainHandler.post {
+                    mainHandler.removeCallbacks(deadline)
+                    finish(bitmap)
+                }
+            }
+        } catch (_: RejectedExecutionException) {
+            mainHandler.post { finish(null) }
+            return
+        }
+        mainHandler.postDelayed(deadline, REMOTE_TIMEOUT_MS)
+    }
+
+    /** Before Android 9 an icon does not say what it is, so every icon is treated as remote. */
+    private fun readsFromAnotherApp(icon: Icon): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return true
+        val type = icon.type
+        return type == Icon.TYPE_URI || type == TYPE_URI_ADAPTIVE_BITMAP
     }
 
     // The project has no KTX dependency; the platform calls are the same thing.
@@ -102,5 +151,11 @@ internal class LargeIconLoader(private val context: Context, private val mainHan
 
     private companion object {
         const val MAX_SIZE = 192
+        const val MAX_REMOTE_LOADS = 3
+        const val REMOTE_IDLE_SECONDS = 30L
+        const val REMOTE_TIMEOUT_MS = 3_000L
+
+        /** Icon.TYPE_URI_ADAPTIVE_BITMAP, which only has a name from API 30. */
+        const val TYPE_URI_ADAPTIVE_BITMAP = 6
     }
 }

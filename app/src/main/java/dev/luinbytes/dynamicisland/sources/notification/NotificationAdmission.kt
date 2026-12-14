@@ -27,8 +27,11 @@ object NotificationAdmission {
         /** A short banner that disappears on its own. */
         data object PopUp : Decision
 
-        /** [reason] is shown on the diagnostics screen and never contains notification text. */
-        data class Ignore(val reason: String) : Decision
+        /**
+         * [reason] is shown on the diagnostics screen and never contains notification text.
+         * [canBeForced] is set when the "Always show" rule for the app would have let it in.
+         */
+        data class Ignore(val reason: String, val canBeForced: Boolean = false) : Decision
     }
 
     private val liveCategories = setOf(
@@ -36,7 +39,6 @@ object NotificationAdmission {
         Notification.CATEGORY_STOPWATCH,
         Notification.CATEGORY_WORKOUT,
         Notification.CATEGORY_LOCATION_SHARING,
-        Notification.CATEGORY_TRANSPORT,
         Notification.CATEGORY_PROGRESS,
     )
 
@@ -45,8 +47,10 @@ object NotificationAdmission {
         settings: IslandSettings,
         isNewPost: Boolean,
         ownPackage: String,
+        lockScreen: LockScreenFacts = LockScreenFacts(),
     ): Decision {
         neverShown(facts, settings, ownPackage)?.let { return Decision.Ignore(it) }
+        if (hiddenWhileLocked(facts, lockScreen)) return Decision.Ignore("hidden on the lock screen")
 
         if (isCall(facts)) {
             if (!settings.callsEnabled) return Decision.Ignore("calls are turned off")
@@ -82,10 +86,20 @@ object NotificationAdmission {
         settings.isBlocked(facts.packageName) -> "you blocked this app"
         facts.isSuspended -> "app is paused"
         facts.isGroupSummary -> "group summary"
-        facts.hasMediaSession || facts.isMediaStyle -> "media is shown from the player"
+        // The transport category means playback controls, whatever layout the player draws.
+        facts.hasMediaSession || facts.isMediaStyle || facts.category == Notification.CATEGORY_TRANSPORT ->
+            "media is shown from the player"
         facts.visibility == Notification.VISIBILITY_SECRET -> "marked secret"
         else -> null
     }
+
+    /**
+     * The user asked Android to keep this off the lock screen, for the whole device or for the
+     * notification's channel. It is held back only while locked and comes back after unlocking.
+     */
+    fun hiddenWhileLocked(facts: NotificationFacts, lockScreen: LockScreenFacts): Boolean =
+        lockScreen.locked &&
+            (!lockScreen.showNotifications || facts.effectiveVisibility == Notification.VISIBILITY_SECRET)
 
     /**
      * A missed-call reminder can carry the call category too. Only something that is happening
@@ -97,15 +111,17 @@ object NotificationAdmission {
 
     private fun liveActivity(facts: NotificationFacts, settings: IslandSettings): Decision {
         if (!settings.liveNotificationsEnabled) return Decision.Ignore("live activities are turned off")
-        if (!facts.promoted) {
+        // The user's own rule for the app comes before anything guessed from the notification.
+        val forced = facts.packageName in settings.alwaysShowPackages
+        if (!facts.promoted && !forced) {
             if (facts.importance in 0..NotificationFacts.IMPORTANCE_MIN) {
-                return Decision.Ignore("minimised by the system")
+                return Decision.Ignore("minimised by the system", canBeForced = true)
             }
             val live = facts.hasProgress ||
                 facts.hasChronometer ||
                 facts.category in liveCategories ||
-                facts.packageName in settings.alwaysShowPackages
-            if (!live) return Decision.Ignore("ongoing, but nothing live to show")
+                facts.requestsPromotion
+            if (!live) return Decision.Ignore("ongoing, but nothing live to show", canBeForced = true)
         }
         return when {
             facts.category == Notification.CATEGORY_NAVIGATION ->

@@ -54,6 +54,8 @@ object TimerSource : IslandAdapter {
     private val published = HashMap<String, IslandContent>()
     private val deadlines = HashMap<String, Long>()
     private var previousStates = emptyMap<String, TimerState>()
+    // Timers whose finish was already announced in this process, so an alarm does not repeat it.
+    private val announced = HashSet<String>()
     private val retryHandler = Handler(Looper.getMainLooper())
     private val retry = Runnable { reconcileAlarms() }
 
@@ -92,8 +94,12 @@ object TimerSource : IslandAdapter {
     fun onAlarm(context: Context, timerId: String) {
         val snapshots = repository.snapshot()
         reconcileAlarms()
-        snapshots.firstOrNull { it.id == timerId && it.state == TimerState.FINISHED }
-            ?.let { TimerAlarmScheduler.postCompletion(context, it) }
+        val finished = snapshots.firstOrNull { it.id == timerId && it.state == TimerState.FINISHED } ?: return
+        TimerAlarmScheduler.postCompletion(context, finished)
+        // A process started by this alarm finds the timer already finished and never observes the
+        // change, so announce here. Only the timer whose alarm just fired is announced: an old
+        // finished timer must not pop up again on every process start.
+        if (finished.id !in announced) announceFinished(finished)
     }
 
     internal fun onNotificationAction(
@@ -222,6 +228,7 @@ object TimerSource : IslandAdapter {
             val revision = (revisions.remove(sourceId) ?: 0L) + 1L
             published.remove(sourceId)
             deadlines.remove(removed)
+            announced.remove(removed)
             IslandStateEngine.remove(sourceId, revision)
         }
         previousStates = states
@@ -291,6 +298,7 @@ object TimerSource : IslandAdapter {
     }
 
     private fun announceFinished(timer: TimerSnapshot) {
+        announced.add(timer.id)
         IslandStateEngine.postAlert(
             IslandAlert(
                 id = "timer-finished:${timer.id}",
@@ -306,7 +314,12 @@ object TimerSource : IslandAdapter {
                 sourceId = "timer:${timer.id}",
             ),
         )
-        if (IslandSettingsStore.settings.timerSound) TimerChime.play(appContext)
+        // The finished notification brings its own sound; the chime is for when it cannot.
+        if (IslandSettingsStore.settings.timerSound &&
+            !TimerAlarmScheduler.completionNotificationSounds(appContext)
+        ) {
+            TimerChime.play(appContext)
+        }
     }
 
     fun formatDuration(millis: Long): String {

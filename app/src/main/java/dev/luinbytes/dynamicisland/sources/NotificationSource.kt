@@ -3,13 +3,17 @@ package dev.luinbytes.dynamicisland.sources
 import android.annotation.SuppressLint
 import android.app.KeyguardManager
 import android.app.Notification
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ApplicationInfo
 import android.graphics.Bitmap
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.provider.Settings
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import dev.luinbytes.dynamicisland.core.DiagnosticLine
@@ -28,6 +32,7 @@ import dev.luinbytes.dynamicisland.core.IslandSourceKind
 import dev.luinbytes.dynamicisland.core.IslandStateEngine
 import dev.luinbytes.dynamicisland.sources.notification.ExtractedNotification
 import dev.luinbytes.dynamicisland.sources.notification.LargeIconLoader
+import dev.luinbytes.dynamicisland.sources.notification.LockScreenFacts
 import dev.luinbytes.dynamicisland.sources.notification.NotificationAdmission
 import dev.luinbytes.dynamicisland.sources.notification.NotificationAdmission.Decision
 import dev.luinbytes.dynamicisland.sources.notification.NotificationCards
@@ -60,6 +65,13 @@ object NotificationSource : IslandAdapter {
     private const val MAX_SEEN = 256
     private const val MAX_LABELS = 200
     private const val MAX_REASONS = 6
+
+    /** How long a pop up waits for its contact photo before it is shown without one. */
+    private const val POP_UP_PHOTO_WAIT_MS = 150L
+
+    // Android's own lock screen switches. They have no public names, so reading them may fail.
+    private const val LOCK_SCREEN_SHOW_NOTIFICATIONS = "lock_screen_show_notifications"
+    private const val LOCK_SCREEN_ALLOW_PRIVATE = "lock_screen_allow_private_notifications"
 
     /** One activity backed by one live notification. */
     private class Record(val key: String, val packageName: String, val startedAtMillis: Long) {
@@ -105,8 +117,30 @@ object NotificationSource : IslandAdapter {
     private var seenCount = 0L
     private var shownCount = 0L
 
+    /** What the lock screen allowed when notifications were last looked at. */
+    private var lockScreen = LockScreenFacts()
+    private var lockReceiverRegistered = false
+
+    /** Locking hides what the user keeps off the lock screen; unlocking brings it back. */
+    private val lockReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            if (service != null && readLockScreen() != lockScreen) reconcile()
+        }
+    }
+
     override fun start(context: Context) {
-        appContext = context.applicationContext
+        val app = context.applicationContext
+        appContext = app
+        if (lockReceiverRegistered) return
+        lockReceiverRegistered = true
+        app.registerReceiver(
+            lockReceiver,
+            IntentFilter().apply {
+                addAction(Intent.ACTION_SCREEN_OFF)
+                addAction(Intent.ACTION_SCREEN_ON)
+                addAction(Intent.ACTION_USER_PRESENT)
+            },
+        )
     }
 
     // region Listener
@@ -127,7 +161,13 @@ object NotificationSource : IslandAdapter {
 
     fun onNotificationPosted(sbn: StatusBarNotification, rankingMap: NotificationListenerService.RankingMap?) {
         if (service == null) return
+        val lock = readLockScreen()
+        val lockChanged = lock != lockScreen
+        lockScreen = lock
         process(sbn, NotificationExtractor.ranking(rankingMap, sbn.key), fromSnapshot = false)
+        // The device locked, or a lock screen choice changed, without a broadcast reaching us
+        // first. Done after the post, so the snapshot does not make this notification old news.
+        if (lockChanged) reconcile()
     }
 
     fun onNotificationRemoved(
@@ -141,10 +181,11 @@ object NotificationSource : IslandAdapter {
         if (service == null) return
         val settings = IslandSettingsStore.settings
         val own = ownPackage()
+        val lock = lockScreen
         for (record in records.values.toList()) {
             val facts = record.facts.withRanking(NotificationExtractor.ranking(rankingMap, record.key))
             if (facts == record.facts) continue
-            when (val decision = NotificationAdmission.decide(facts, settings, isNewPost = false, ownPackage = own)) {
+            when (val decision = NotificationAdmission.decide(facts, settings, isNewPost = false, own, lock)) {
                 is Decision.Activity -> show(record, facts, record.parts, decision)
                 is Decision.Ignore -> {
                     endActivity(record.key)
@@ -154,9 +195,14 @@ object NotificationSource : IslandAdapter {
             }
         }
         for ((key, popUp) in popUps.entries.toList()) {
-            if (NotificationExtractor.ranking(rankingMap, key).isSuspended) {
+            val ranking = NotificationExtractor.ranking(rankingMap, key)
+            popUp.facts = popUp.facts.withRanking(ranking)
+            if (ranking.isSuspended) {
                 endPopUp(key)
                 noteIgnored(popUp.packageName, "app is paused")
+            } else if (NotificationAdmission.hiddenWhileLocked(popUp.facts, lock)) {
+                endPopUp(key)
+                noteIgnored(popUp.packageName, "hidden on the lock screen")
             }
         }
     }
@@ -192,8 +238,13 @@ object NotificationSource : IslandAdapter {
         seen.keys.retainAll(activeKeys)
 
         val settings = IslandSettingsStore.settings
+        val lock = readLockScreen()
+        lockScreen = lock
         for ((key, popUp) in popUps.entries.toList()) {
-            val allowed = key in activeKeys && settings.notificationAlertsEnabled && !settings.isBlocked(popUp.packageName)
+            val allowed = key in activeKeys &&
+                settings.notificationAlertsEnabled &&
+                !settings.isBlocked(popUp.packageName) &&
+                !NotificationAdmission.hiddenWhileLocked(popUp.facts, lock)
             if (!allowed) endPopUp(key)
         }
         for (sbn in active) process(sbn, NotificationExtractor.ranking(ranking, sbn.key), fromSnapshot = true)
@@ -223,7 +274,7 @@ object NotificationSource : IslandAdapter {
         }
 
         val settings = IslandSettingsStore.settings
-        when (val decision = NotificationAdmission.decide(facts, settings, isNewPost, ownPackage())) {
+        when (val decision = NotificationAdmission.decide(facts, settings, isNewPost, ownPackage(), lockScreen)) {
             is Decision.Activity -> {
                 val record = records[key] ?: Record(key, packageName, sbn.postTime).also {
                     records[key] = it
@@ -238,6 +289,10 @@ object NotificationSource : IslandAdapter {
             }
             is Decision.Ignore -> {
                 endActivity(key)
+                // Hidden while locked covers the pop up as well as the activity.
+                if (NotificationAdmission.hiddenWhileLocked(facts, lockScreen)) endPopUp(key)
+                // Listed under Activities, so the user can choose "Always show" for the app.
+                if (decision.canBeForced) IslandAppRegistry.record(packageName)
                 noteIgnored(packageName, decision.reason)
             }
         }
@@ -285,6 +340,7 @@ object NotificationSource : IslandAdapter {
             appLabel = appLabel(record.packageName, record.parts.appInfo),
             image = record.image,
             chronometerBase = record.chronometerBase,
+            hidePrivateContent = !lockScreen.allowPrivateContent,
         )
     }
 
@@ -370,11 +426,13 @@ object NotificationSource : IslandAdapter {
 
         val parts = extracted.parts
         val label = appLabel(facts.packageName, parts.appInfo)
+        val alertId = ALERT_PREFIX + key
+        val hidePrivateContent = !lockScreen.allowPrivateContent
         val post = { image: Bitmap? ->
             IslandStateEngine.postAlert(
                 IslandAlert(
-                    id = ALERT_PREFIX + key,
-                    content = NotificationCards.popUp(facts, parts, label, image),
+                    id = alertId,
+                    content = NotificationCards.popUp(facts, parts, label, image, hidePrivateContent),
                     durationMillis = MESSAGE_POP_UP_MS,
                     // The system has already buzzed for this notification.
                     haptic = IslandHaptic.NONE,
@@ -386,9 +444,28 @@ object NotificationSource : IslandAdapter {
         val loader = iconLoader()
         if (photo == null || loader == null) {
             post(null)
-        } else {
-            // Waiting a few milliseconds for the photo beats showing the banner and swapping its icon.
-            loader.load(ALERT_PREFIX + key, photo) { image -> if (popUps[key] === entry) post(image) }
+            return
+        }
+        // Waiting a moment for the photo beats showing the banner and swapping its icon, but the
+        // photo comes from another app and may be slow or never arrive, so the wait is short.
+        var posted = false
+        val withoutPhoto = Runnable {
+            if (!posted && popUps[key] === entry) {
+                posted = true
+                post(null)
+            }
+        }
+        handler.postDelayed(withoutPhoto, POP_UP_PHOTO_WAIT_MS)
+        loader.load(alertId, photo) { image ->
+            handler.removeCallbacks(withoutPhoto)
+            if (popUps[key] !== entry) return@load
+            if (!posted) {
+                posted = true
+                post(image)
+            } else if (image != null && IslandStateEngine.snapshot.alert?.id == alertId) {
+                // The photo arrived late and the banner is still up: add it in place.
+                post(image)
+            }
         }
     }
 
@@ -506,6 +583,26 @@ object NotificationSource : IslandAdapter {
     }
 
     private fun ownPackage(): String = appContext?.packageName.orEmpty()
+
+    /**
+     * Reads the lock state and the user's lock screen choices. When a choice cannot be read,
+     * private details are hidden, which is the safe side to be wrong on.
+     */
+    private fun readLockScreen(): LockScreenFacts {
+        val context = appContext ?: return LockScreenFacts()
+        // The choices are read while unlocked too, so a card is already right when the device locks.
+        return LockScreenFacts(
+            locked = isLocked(context),
+            showNotifications = secureSwitch(context, LOCK_SCREEN_SHOW_NOTIFICATIONS, missing = true, unreadable = true),
+            allowPrivateContent = secureSwitch(context, LOCK_SCREEN_ALLOW_PRIVATE, missing = false, unreadable = false),
+        )
+    }
+
+    private fun secureSwitch(context: Context, name: String, missing: Boolean, unreadable: Boolean): Boolean = try {
+        Settings.Secure.getInt(context.contentResolver, name, if (missing) 1 else 0) != 0
+    } catch (_: RuntimeException) {
+        unreadable
+    }
 
     private fun iconLoader(): LargeIconLoader? =
         icons ?: appContext?.let { context -> LargeIconLoader(context, handler).also { icons = it } }

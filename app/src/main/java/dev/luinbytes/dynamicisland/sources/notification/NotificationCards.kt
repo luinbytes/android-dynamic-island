@@ -31,6 +31,8 @@ object NotificationCards {
      * @param image the loaded contact photo or content image, when this card uses one
      * @param chronometerBase the notification's time as an elapsedRealtime instant, when it
      * shows a chronometer
+     * @param hidePrivateContent the user chose to hide sensitive content on the lock screen, so
+     * every card is redacted there whatever its notification declares
      */
     fun activity(
         decision: NotificationAdmission.Decision.Activity,
@@ -39,14 +41,21 @@ object NotificationCards {
         appLabel: String?,
         image: Bitmap?,
         chronometerBase: Long?,
+        hidePrivateContent: Boolean = false,
     ): IslandContent =
         if (decision.kind == IslandSourceKind.CALL) {
             call(facts, parts, appLabel, image, chronometerBase)
         } else {
-            live(decision, facts, parts, appLabel, image, chronometerBase)
+            live(decision, facts, parts, appLabel, image, chronometerBase, hidePrivateContent)
         }
 
-    fun popUp(facts: NotificationFacts, parts: NotificationParts, appLabel: String?, image: Bitmap?): IslandContent =
+    fun popUp(
+        facts: NotificationFacts,
+        parts: NotificationParts,
+        appLabel: String?,
+        image: Bitmap?,
+        hidePrivateContent: Boolean = false,
+    ): IslandContent =
         IslandContent(
             template = IslandTemplate.MESSAGE,
             icon = when {
@@ -57,7 +66,7 @@ object NotificationCards {
             title = facts.alertTitle ?: appLabel ?: facts.packageName,
             subtitle = facts.alertText,
             appLabel = appLabel,
-            sensitive = facts.visibility != Notification.VISIBILITY_PUBLIC,
+            sensitive = isSensitive(facts, hidePrivateContent),
             canOpen = true,
         )
 
@@ -116,6 +125,7 @@ object NotificationCards {
         appLabel: String?,
         image: Bitmap?,
         chronometerBase: Long?,
+        hidePrivateContent: Boolean,
     ): IslandContent {
         val progress = progressOf(facts)
         return IslandContent(
@@ -132,10 +142,13 @@ object NotificationCards {
             accessory = accessoryOf(facts, progress, chronometerBase),
             progress = progress,
             actions = parts.buttons.take(MAX_LIVE_ACTIONS).map { IslandAction(actionId(it), it.label) },
-            sensitive = facts.visibility != Notification.VISIBILITY_PUBLIC,
+            sensitive = isSensitive(facts, hidePrivateContent),
             canOpen = facts.hasContentIntent,
         )
     }
+
+    private fun isSensitive(facts: NotificationFacts, hidePrivateContent: Boolean): Boolean =
+        hidePrivateContent || facts.effectiveVisibility != Notification.VISIBILITY_PUBLIC
 
     fun progressOf(facts: NotificationFacts): IslandProgress? = when {
         facts.indeterminate -> IslandProgress.Indeterminate
@@ -186,13 +199,16 @@ object NotificationCards {
         return if (c <= 0.04045) c / 12.92 else ((c + 0.055) / 1.055).pow(2.4)
     }
 
-    /** Guesses what a button on a call notification does when the app did not use CallStyle. */
-    fun guessCallRole(semanticAction: Int, label: String): CallActionRole {
+    /**
+     * Guesses what a button on a call notification does when the app did not use CallStyle. Only
+     * the label is used: the "call" semantic action means placing a call, such as "Call back",
+     * which is the opposite of answering one.
+     */
+    fun guessCallRole(label: String): CallActionRole {
         val words = label.lowercase()
         return when {
             END_WORDS.any { it in words } -> CallActionRole.END
             ANSWER_WORDS.any { it in words } -> CallActionRole.ANSWER
-            semanticAction == SEMANTIC_ACTION_CALL -> CallActionRole.ANSWER
             else -> CallActionRole.OTHER
         }
     }
@@ -202,8 +218,6 @@ object NotificationCards {
     private fun appIcon(facts: NotificationFacts, parts: NotificationParts): IslandIcon =
         parts.smallIcon?.let { IslandIcon.Platform(it, facts.packageName) } ?: IslandIcon.App(facts.packageName)
 
-    /** Notification.Action.SEMANTIC_ACTION_CALL. */
-    private const val SEMANTIC_ACTION_CALL = 10
     private val ANSWER_WORDS = listOf("answer", "accept", "pick up")
     private val END_WORDS = listOf("decline", "reject", "hang up", "end call", "dismiss", "ignore")
 }

@@ -34,7 +34,8 @@ class NotificationAdmissionTest {
         facts: NotificationFacts,
         settings: IslandSettings = this.settings,
         isNewPost: Boolean = true,
-    ) = NotificationAdmission.decide(facts, settings, isNewPost, own)
+        lockScreen: LockScreenFacts = LockScreenFacts(),
+    ) = NotificationAdmission.decide(facts, settings, isNewPost, own, lockScreen)
 
     private fun assertIgnored(decision: Decision) =
         assertTrue("expected Ignore but was $decision", decision is Decision.Ignore)
@@ -77,9 +78,63 @@ class NotificationAdmissionTest {
     }
 
     @Test
+    fun playbackControlsWithACustomLayoutAreMediaToo() {
+        // "Transport" is the playback controls category, not transit.
+        assertIgnored(decide(ongoing { copy(category = Notification.CATEGORY_TRANSPORT) }))
+        assertIgnored(decide(ongoing { copy(category = Notification.CATEGORY_TRANSPORT, showChronometer = true, whenMillis = 5_000L) }))
+    }
+
+    @Test
     fun secretNotificationsAreIgnored() {
         assertIgnored(decide(facts(importance = 4) { copy(visibility = Notification.VISIBILITY_SECRET) }))
         assertIgnored(decide(ongoing { copy(visibility = Notification.VISIBILITY_SECRET, progressMax = 100) }))
+    }
+
+    @Test
+    fun channelsHiddenOnTheLockScreenAreHeldBackOnlyWhileLocked() {
+        val hidden: NotificationFacts.() -> NotificationFacts = {
+            copy(visibility = Notification.VISIBILITY_PUBLIC, lockscreenVisibilityOverride = Notification.VISIBILITY_SECRET)
+        }
+        val locked = LockScreenFacts(locked = true)
+        assertIgnored(decide(facts(importance = 4).hidden(), lockScreen = locked))
+        assertIgnored(decide(ongoing { copy(progressMax = 100).hidden() }, lockScreen = locked))
+        assertIgnored(decide(ongoing { copy(category = Notification.CATEGORY_CALL).hidden() }, lockScreen = locked))
+        assertEquals(Decision.PopUp, decide(facts(importance = 4).hidden()))
+        assertActivity(IslandSourceKind.PROGRESS, IslandTemplate.PROGRESS, decide(ongoing { copy(progressMax = 100).hidden() }))
+        // A channel the user only redacts is still shown.
+        val redacted = facts(importance = 4) { copy(lockscreenVisibilityOverride = Notification.VISIBILITY_PRIVATE) }
+        assertEquals(Decision.PopUp, decide(redacted, lockScreen = locked))
+    }
+
+    @Test
+    fun nothingIsShownWhileLockedWhenLockScreenNotificationsAreOff() {
+        val off = LockScreenFacts(locked = true, showNotifications = false)
+        val public: NotificationFacts.() -> NotificationFacts = { copy(visibility = Notification.VISIBILITY_PUBLIC) }
+        assertIgnored(decide(facts(importance = 4).public(), lockScreen = off))
+        assertIgnored(decide(ongoing { copy(progressMax = 100).public() }, lockScreen = off))
+        assertEquals(Decision.PopUp, decide(facts(importance = 4).public(), lockScreen = off.copy(locked = false)))
+    }
+
+    @Test
+    fun effectiveVisibilityIsTheStricterOfAppAndUser() {
+        val base = facts()
+        assertEquals(Notification.VISIBILITY_PUBLIC, base.copy(visibility = Notification.VISIBILITY_PUBLIC).effectiveVisibility)
+        assertEquals(
+            Notification.VISIBILITY_PRIVATE,
+            base.copy(
+                visibility = Notification.VISIBILITY_PUBLIC,
+                lockscreenVisibilityOverride = Notification.VISIBILITY_PRIVATE,
+            ).effectiveVisibility,
+        )
+        assertEquals(
+            Notification.VISIBILITY_PRIVATE,
+            base.copy(
+                visibility = Notification.VISIBILITY_PRIVATE,
+                lockscreenVisibilityOverride = Notification.VISIBILITY_PUBLIC,
+            ).effectiveVisibility,
+        )
+        val ranked = base.withRanking(RankingFacts(lockscreenVisibilityOverride = Notification.VISIBILITY_SECRET))
+        assertEquals(Notification.VISIBILITY_SECRET, ranked.effectiveVisibility)
     }
 
     @Test
@@ -237,7 +292,6 @@ class NotificationAdmissionTest {
             Notification.CATEGORY_STOPWATCH,
             Notification.CATEGORY_WORKOUT,
             Notification.CATEGORY_LOCATION_SHARING,
-            Notification.CATEGORY_TRANSPORT,
         )) {
             assertActivity(IslandSourceKind.LIVE_UPDATE, IslandTemplate.STATUS, decide(ongoing { copy(category = category) }))
         }
@@ -255,13 +309,47 @@ class NotificationAdmissionTest {
         assertActivity(IslandSourceKind.LIVE_UPDATE, IslandTemplate.STATUS, decide(ongoing(), favourite))
         // Still only what is ongoing: an ordinary notification from a favourite is not an activity.
         assertIgnored(decide(facts(importance = 3), favourite))
+        // The master switch still wins.
+        assertIgnored(decide(ongoing(), favourite.copy(liveNotificationsEnabled = false)))
+    }
+
+    @Test
+    fun ongoingNotificationsThatAlwaysShowWouldAdmitAreMarked() {
+        val plain = decide(ongoing())
+        assertTrue(plain is Decision.Ignore && plain.canBeForced)
+        val minimised = decide(ongoing { copy(progressMax = 2, importance = NotificationFacts.IMPORTANCE_MIN) })
+        assertTrue(minimised is Decision.Ignore && minimised.canBeForced)
+        for (other in listOf(
+            decide(facts(importance = 3)),
+            decide(ongoing(), settings.copy(blockedPackages = setOf("com.example.app"))),
+            decide(ongoing { copy(isSuspended = true) }),
+            decide(ongoing { copy(visibility = Notification.VISIBILITY_SECRET) }),
+            decide(ongoing(), settings.copy(liveNotificationsEnabled = false)),
+        )) {
+            assertTrue("expected a plain Ignore but was $other", other is Decision.Ignore && !other.canBeForced)
+        }
+    }
+
+    @Test
+    fun aRequestForPromotionIsOnlyAHint() {
+        val asks: NotificationFacts.() -> NotificationFacts = { copy(requestsPromotion = true) }
+        assertActivity(IslandSourceKind.LIVE_UPDATE, IslandTemplate.STATUS, decide(ongoing().asks()))
+        // It cannot lift a minimised notification, or turn one that can be swiped away into an activity.
+        assertIgnored(decide(ongoing { copy(importance = NotificationFacts.IMPORTANCE_MIN).asks() }))
+        assertIgnored(decide(facts(importance = 3).asks()))
+        assertEquals(Decision.PopUp, decide(facts(importance = 4).asks()))
     }
 
     @Test
     fun minimisedNotificationsNeedPromotion() {
         val min: NotificationFacts.() -> NotificationFacts = { copy(importance = NotificationFacts.IMPORTANCE_MIN) }
         assertIgnored(decide(ongoing { copy(progress = 1, progressMax = 2).min() }))
-        assertIgnored(decide(ongoing().min(), settings.copy(alwaysShowPackages = setOf("com.example.app"))))
+        // The user's "Always show" rule for the app is the other way in.
+        assertActivity(
+            IslandSourceKind.LIVE_UPDATE,
+            IslandTemplate.STATUS,
+            decide(ongoing().min(), settings.copy(alwaysShowPackages = setOf("com.example.app"))),
+        )
         assertActivity(
             IslandSourceKind.PROGRESS,
             IslandTemplate.PROGRESS,

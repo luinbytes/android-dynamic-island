@@ -78,7 +78,9 @@ fun Onboarding() {
     val layerGranted = access.layerGranted(settings.layer)
 
     fun finish() {
-        IslandSettingsStore.update { it.copy(onboardingDone = true, enabled = AppAccess.state.layerGranted(it.layer)) }
+        // Always on after setup, including after Skip. Without the permission the home screen
+        // says what is missing, and the Island appears the moment it is granted.
+        IslandSettingsStore.update { it.copy(onboardingDone = true, enabled = true) }
     }
     BackHandler(enabled = page > PAGE_WELCOME) { page-- }
 

@@ -34,7 +34,10 @@ data class NotificationFacts(
     val showWhen: Boolean = false,
     val isGroupSummary: Boolean = false,
     val hasMediaSession: Boolean = false,
+    /** What the posting app declared. Use [effectiveVisibility] to decide what may be shown. */
     val visibility: Int = Notification.VISIBILITY_PRIVATE,
+    /** The user's own lock screen choice for this channel, or [VISIBILITY_NO_OVERRIDE]. */
+    val lockscreenVisibilityOverride: Int = VISIBILITY_NO_OVERRIDE,
     val color: Int = 0,
     val importance: Int = IMPORTANCE_UNKNOWN,
     val matchesInterruptionFilter: Boolean = true,
@@ -44,8 +47,13 @@ data class NotificationFacts(
     val callType: Int = CALL_TYPE_UNKNOWN,
     /** The call can be answered from the notification, so it is still ringing. */
     val hasAnswerIntent: Boolean = false,
-    /** An Android 16 Live Update: the app asked for, or was granted, promoted ongoing status. */
+    /** An Android 16 Live Update: the system granted the notification promoted ongoing status. */
     val promoted: Boolean = false,
+    /**
+     * The app asked for promotion on a version of Android that cannot grant it. Only a hint that
+     * the notification is live; the app wrote it, so it never overrides the other rules.
+     */
+    val requestsPromotion: Boolean = false,
     val shortCriticalText: String? = null,
     val actionCount: Int = 0,
     val hasContentIntent: Boolean = false,
@@ -63,6 +71,17 @@ data class NotificationFacts(
 
     val isRinging: Boolean get() = callType == CALL_TYPE_INCOMING || hasAnswerIntent
 
+    /**
+     * The stricter of what the app declared and what the user chose for the channel. The values
+     * are ordered public, private, secret from high to low, so the stricter one is the smaller.
+     */
+    val effectiveVisibility: Int
+        get() = if (lockscreenVisibilityOverride == VISIBILITY_NO_OVERRIDE) {
+            visibility
+        } else {
+            minOf(visibility, lockscreenVisibilityOverride)
+        }
+
     val alertTitle: String? get() = conversationTitle.orNullIfBlank() ?: title.orNullIfBlank()
 
     val alertText: String? get() = latestMessage.orNullIfBlank() ?: text.orNullIfBlank()
@@ -78,6 +97,7 @@ data class NotificationFacts(
         matchesInterruptionFilter = ranking.matchesInterruptionFilter,
         isSuspended = ranking.isSuspended,
         isConversation = ranking.isConversation,
+        lockscreenVisibilityOverride = ranking.lockscreenVisibilityOverride,
     )
 
     companion object {
@@ -85,6 +105,9 @@ data class NotificationFacts(
         const val IMPORTANCE_UNKNOWN = -1000
         const val IMPORTANCE_MIN = 1
         const val IMPORTANCE_HIGH = 4
+
+        /** NotificationManager.VISIBILITY_NO_OVERRIDE: the user left the channel's lock screen setting alone. */
+        const val VISIBILITY_NO_OVERRIDE = -1000
 
         const val CALL_TYPE_UNKNOWN = 0
         const val CALL_TYPE_INCOMING = 1
@@ -106,6 +129,19 @@ data class RankingFacts(
     val matchesInterruptionFilter: Boolean = true,
     val isSuspended: Boolean = false,
     val isConversation: Boolean = false,
+    val lockscreenVisibilityOverride: Int = NotificationFacts.VISIBILITY_NO_OVERRIDE,
+)
+
+/**
+ * What the device allows on its lock screen right now. Notifications are only held back or
+ * redacted while [locked]; the two switches are the user's choices in Android's settings.
+ */
+data class LockScreenFacts(
+    val locked: Boolean = false,
+    /** Off when the user chose to show no notifications at all on the lock screen. */
+    val showNotifications: Boolean = true,
+    /** Off when the user chose to hide sensitive content on the lock screen. */
+    val allowPrivateContent: Boolean = true,
 )
 
 /**

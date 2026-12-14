@@ -95,6 +95,23 @@ class NotificationCardsTest {
     }
 
     @Test
+    fun theUsersLockScreenChoiceMakesAPublicNotificationSensitive() {
+        val public = base.copy(visibility = Notification.VISIBILITY_PUBLIC)
+        val channel = public.copy(lockscreenVisibilityOverride = Notification.VISIBILITY_PRIVATE)
+        assertTrue(card(live, channel).sensitive)
+        assertTrue(NotificationCards.popUp(channel, NotificationParts(), "Example", null).sensitive)
+        assertFalse(NotificationCards.popUp(public, NotificationParts(), "Example", null).sensitive)
+        // The device-wide "hide sensitive content" choice covers every card.
+        assertTrue(
+            NotificationCards.activity(live, public, NotificationParts(), "Example", null, null, hidePrivateContent = true)
+                .sensitive,
+        )
+        assertTrue(
+            NotificationCards.popUp(public, NotificationParts(), "Example", null, hidePrivateContent = true).sensitive,
+        )
+    }
+
+    @Test
     fun navigationUsesTheNavigationAccent() {
         val navigation = Decision.Activity(IslandSourceKind.NAVIGATION, IslandTemplate.STATUS)
         assertEquals(IslandPalette.NAVIGATION, card(navigation, base.copy(color = 0xFF00FF00.toInt())).accent)
@@ -127,13 +144,15 @@ class NotificationCardsTest {
 
     @Test
     fun callRoleIsGuessedFromTheLabel() {
-        assertEquals(CallActionRole.ANSWER, NotificationCards.guessCallRole(0, "Answer"))
-        assertEquals(CallActionRole.ANSWER, NotificationCards.guessCallRole(0, "ACCEPT"))
-        assertEquals(CallActionRole.END, NotificationCards.guessCallRole(0, "Decline"))
-        assertEquals(CallActionRole.END, NotificationCards.guessCallRole(0, "Hang up"))
-        assertEquals(CallActionRole.END, NotificationCards.guessCallRole(10, "End call"))
-        assertEquals(CallActionRole.ANSWER, NotificationCards.guessCallRole(10, "Video"))
-        assertEquals(CallActionRole.OTHER, NotificationCards.guessCallRole(0, "Speaker"))
+        assertEquals(CallActionRole.ANSWER, NotificationCards.guessCallRole("Answer"))
+        assertEquals(CallActionRole.ANSWER, NotificationCards.guessCallRole("ACCEPT"))
+        assertEquals(CallActionRole.END, NotificationCards.guessCallRole("Decline"))
+        assertEquals(CallActionRole.END, NotificationCards.guessCallRole("Hang up"))
+        assertEquals(CallActionRole.END, NotificationCards.guessCallRole("End call"))
+        assertEquals(CallActionRole.OTHER, NotificationCards.guessCallRole("Speaker"))
+        // Placing a call is not answering one.
+        assertEquals(CallActionRole.OTHER, NotificationCards.guessCallRole("Call back"))
+        assertEquals(CallActionRole.OTHER, NotificationCards.guessCallRole("Video"))
     }
 
     @Test

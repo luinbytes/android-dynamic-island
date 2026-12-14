@@ -10,6 +10,8 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.drawable.Icon
+import android.media.AudioAttributes
+import android.media.RingtoneManager
 import android.net.Uri
 import android.os.Build
 import android.os.SystemClock
@@ -42,8 +44,10 @@ internal enum class TimerNotificationAction {
  * API 31+ uses exact alarms only while [AlarmManager.canScheduleExactAlarms] is true, with a
  * separate inexact backup that survives exact-alarm access revocation. Otherwise this uses
  * [AlarmManager.setAndAllowWhileIdle], which may be delayed by doze or system alarm limits.
- * Notifications use a low-importance channel and never change an existing
- * channel's settings. This class only reads permission state; it never requests permissions.
+ * Running and paused notifications use a quiet low-importance channel. The finished notification
+ * uses its own high-importance channel with sound and vibration, because the importance of an
+ * existing channel cannot be raised. Existing channels are never changed or deleted.
+ * This class only reads permission state; it never requests permissions.
  */
 object TimerAlarmScheduler {
     private data class SchedulerRecord(
@@ -56,6 +60,8 @@ object TimerAlarmScheduler {
         val manager: NotificationManager?,
         val available: Boolean,
         val reason: String?,
+        /** False when the user turned off the finished channel; the countdown can still be shown. */
+        val completionAvailable: Boolean = available,
     )
 
     private val lock = Any()
@@ -175,20 +181,21 @@ object TimerAlarmScheduler {
                     if (timer.createdOrder !in record.completionAttempts) {
                         cancelTimerNotification(notificationAccess.manager, timer.createdOrder)
                         if (!attemptCompletion(appContext, timer, notificationAccess, record) &&
-                            notificationAccess.available
+                            notificationAccess.completionAvailable
                         ) {
                             notificationsFailed = true
                         }
                     } else {
                         val manager = notificationAccess.manager
                         if (
-                            notificationAccess.available && manager != null &&
+                            notificationAccess.completionAvailable && manager != null &&
                             hasActiveTimerNotification(manager, timer.createdOrder)
                         ) {
                             // Replace any pre-generation Clear action on an existing completion
                             // notification. Only update notifications Android still considers active:
                             // a dismissed completion must not be resurrected by reconciliation.
-                            if (!postCompletionNotification(appContext, manager, timer)) {
+                            // This is a quiet refresh: the sound already played on the first post.
+                            if (!postCompletionNotification(appContext, manager, timer, alert = false)) {
                                 notificationsFailed = true
                             }
                         }
@@ -204,6 +211,7 @@ object TimerAlarmScheduler {
             else if (scheduled < running) add("Some timer alarms could not be scheduled")
             if (fallbackUsed) add("Exact alarms unavailable; inexact delivery may be delayed")
             if (!notificationAccess.available) add(notificationAccess.reason ?: "Timer notifications unavailable")
+            else if (!notificationAccess.completionAvailable) add("Timer finished notifications are turned off")
             if (notificationsFailed) add("A timer notification could not be posted")
             if (!recordStored) add("Timer alarm identities could not be persisted")
             if (isEmpty()) add("Exact timer alarms scheduled")
@@ -247,14 +255,41 @@ object TimerAlarmScheduler {
         access: NotificationAccess,
         record: SchedulerRecord,
     ): Boolean {
-        if (!access.available || access.manager == null) {
+        if (!access.completionAvailable || access.manager == null) {
             // Do not surface an old completion when the user enables alerts much later.
             record.completionAttempts.add(timer.createdOrder)
             return false
         }
-        val posted = postCompletionNotification(context, access.manager, timer)
+        // The countdown shares this ID on the quiet channel. Remove it first so the finished
+        // notification is a fresh post on its own channel and alerts.
+        cancelTimerNotification(access.manager, timer.createdOrder)
+        val posted = postCompletionNotification(context, access.manager, timer, alert = true)
         if (posted) record.completionAttempts.add(timer.createdOrder)
         return posted
+    }
+
+    /**
+     * True when the finished notification is allowed to make its own sound, so an in-app chime
+     * would play on top of it. Reads state only and never creates a channel.
+     */
+    internal fun completionNotificationSounds(context: Context): Boolean = synchronized(lock) {
+        val appContext = context.applicationContext
+        try {
+            val manager = appContext.getSystemService(NotificationManager::class.java)
+                ?: return@synchronized false
+            if (!alertsEnabled(appContext) || !manager.areNotificationsEnabled()) return@synchronized false
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                appContext.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) !=
+                PackageManager.PERMISSION_GRANTED
+            ) {
+                return@synchronized false
+            }
+            val channel = manager.getNotificationChannel(COMPLETION_CHANNEL_ID)
+                ?: return@synchronized false
+            channel.importance >= NotificationManager.IMPORTANCE_DEFAULT && channel.sound != null
+        } catch (_: RuntimeException) {
+            false
+        }
     }
 
     internal fun cancelAlarm(context: Context, timerId: String) {
@@ -369,7 +404,31 @@ object TimerAlarmScheduler {
         if (channel == null || channel.importance == NotificationManager.IMPORTANCE_NONE) {
             return NotificationAccess(manager, false, "Timer notification channel is disabled")
         }
-        return NotificationAccess(manager, true, null)
+        var completion = manager.getNotificationChannel(COMPLETION_CHANNEL_ID)
+        if (completion == null) {
+            manager.createNotificationChannel(
+                NotificationChannel(
+                    COMPLETION_CHANNEL_ID,
+                    COMPLETION_CHANNEL_NAME,
+                    NotificationManager.IMPORTANCE_HIGH,
+                ).apply {
+                    description = "Sound and vibration when a timer ends"
+                    setSound(
+                        RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION),
+                        AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_NOTIFICATION_EVENT)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                            .build(),
+                    )
+                    enableVibration(true)
+                    lockscreenVisibility = Notification.VISIBILITY_PRIVATE
+                },
+            )
+            completion = manager.getNotificationChannel(COMPLETION_CHANNEL_ID)
+        }
+        val completionAvailable =
+            completion != null && completion.importance != NotificationManager.IMPORTANCE_NONE
+        return NotificationAccess(manager, true, null, completionAvailable)
     }
 
     private fun postRunningNotification(
@@ -414,8 +473,10 @@ object TimerAlarmScheduler {
         context: Context,
         manager: NotificationManager,
         timer: TimerSnapshot,
+        alert: Boolean,
     ): Boolean {
-        val notification = baseBuilder(context, timer)
+        val notification = baseBuilder(context, timer, COMPLETION_CHANNEL_ID)
+            .setOnlyAlertOnce(!alert)
             .setContentTitle("Timer finished")
             .setContentText(timer.label)
             .setShowWhen(false)
@@ -427,8 +488,12 @@ object TimerAlarmScheduler {
         return notify(manager, timer.createdOrder, notification)
     }
 
-    private fun baseBuilder(context: Context, timer: TimerSnapshot): Notification.Builder =
-        Notification.Builder(context, CHANNEL_ID)
+    private fun baseBuilder(
+        context: Context,
+        timer: TimerSnapshot,
+        channelId: String = CHANNEL_ID,
+    ): Notification.Builder =
+        Notification.Builder(context, channelId)
             .setSmallIcon(R.drawable.ic_island)
             .setContentIntent(contentIntent(context, timer))
             .setCategory(Notification.CATEGORY_ALARM)
@@ -594,6 +659,9 @@ object TimerAlarmScheduler {
     private const val KEY_ALERTS_ENABLED = "timer_alerts_enabled"
     private const val CHANNEL_ID = "app_owned_timers"
     private const val CHANNEL_NAME = "Timers"
+    // A separate ID because the importance of the quiet channel above cannot be raised in place.
+    private const val COMPLETION_CHANNEL_ID = "timer_finished_v1"
+    private const val COMPLETION_CHANNEL_NAME = "Timer finished"
     private const val NOTIFICATION_ID_BASE = 500_000_000
     private const val NOTIFICATION_ID_RANGE = (Int.MAX_VALUE.toLong() - NOTIFICATION_ID_BASE) / 2L
 

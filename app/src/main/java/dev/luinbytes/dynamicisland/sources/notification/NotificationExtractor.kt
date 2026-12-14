@@ -51,10 +51,22 @@ object NotificationExtractor {
                 matchesInterruptionFilter = ranking.matchesInterruptionFilter(),
                 isSuspended = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && ranking.isSuspended,
                 isConversation = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && ranking.isConversation,
+                lockscreenVisibilityOverride = lockscreenOverride(ranking),
             )
         } catch (_: RuntimeException) {
             RankingFacts()
         }
+    }
+
+    /** The user's lock screen choice for the notification's channel. */
+    private fun lockscreenOverride(ranking: NotificationListenerService.Ranking): Int {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) return ranking.lockscreenVisibilityOverride
+        // The same value under its older name, which the current SDK no longer declares.
+        return try {
+            NotificationListenerService.Ranking::class.java.getMethod("getVisibilityOverride").invoke(ranking) as? Int
+        } catch (_: ReflectiveOperationException) {
+            null
+        } ?: NotificationFacts.VISIBILITY_NO_OVERRIDE
     }
 
     private fun read(sbn: StatusBarNotification, ranking: RankingFacts): ExtractedNotification {
@@ -74,6 +86,7 @@ object NotificationExtractor {
         val hangUp = if (callStyle) extras.parcelable<PendingIntent>(EXTRA_HANG_UP_INTENT) else null
         val actions = n.actions?.toList().orEmpty()
         val buttons = buttons(actions)
+        val live = n.flags and LIVE_FLAGS != 0
 
         var progressMax = extras.getInt(Notification.EXTRA_PROGRESS_MAX, 0)
         val indeterminate = extras.getBoolean(Notification.EXTRA_PROGRESS_INDETERMINATE, false)
@@ -84,7 +97,7 @@ object NotificationExtractor {
         val facts = NotificationFacts(
             key = sbn.key,
             packageName = sbn.packageName,
-            isOngoing = n.flags and LIVE_FLAGS != 0,
+            isOngoing = live,
             isClearable = sbn.isClearable,
             flags = n.flags,
             category = n.category,
@@ -110,13 +123,18 @@ object NotificationExtractor {
             matchesInterruptionFilter = ranking.matchesInterruptionFilter,
             isSuspended = ranking.isSuspended,
             isConversation = ranking.isConversation,
+            lockscreenVisibilityOverride = ranking.lockscreenVisibilityOverride,
             callType = if (callStyle) extras.getInt(EXTRA_CALL_TYPE, 0) else NotificationFacts.CALL_TYPE_UNKNOWN,
+            // Without CallStyle an answer button is a guess from its label, so the notification
+            // also has to behave like a call that is happening: ongoing, or shown full screen.
             hasAnswerIntent = answer != null ||
                 (!callStyle && n.category == Notification.CATEGORY_CALL &&
+                    (live || n.fullScreenIntent != null) &&
                     buttons.any { it.callRole == CallActionRole.ANSWER }),
-            // The flag bit means nothing before Android 16; the request extra is honoured anywhere.
-            promoted = (Build.VERSION.SDK_INT >= 36 && n.flags and NotificationFacts.FLAG_PROMOTED_ONGOING != 0) ||
-                extras.getBoolean(EXTRA_REQUEST_PROMOTED, false),
+            // From Android 16 the system decides, and the user can refuse it per app. Before that
+            // the flag bit means nothing and the app's own request is only a hint.
+            promoted = Build.VERSION.SDK_INT >= 36 && n.flags and NotificationFacts.FLAG_PROMOTED_ONGOING != 0,
+            requestsPromotion = Build.VERSION.SDK_INT < 36 && extras.getBoolean(EXTRA_REQUEST_PROMOTED, false),
             shortCriticalText = extras.text(EXTRA_SHORT_CRITICAL_TEXT),
             actionCount = actions.size,
             hasContentIntent = n.contentIntent != null,
@@ -142,8 +160,7 @@ object NotificationExtractor {
         actions.mapIndexedNotNull { index, action ->
             if (action?.actionIntent == null || !action.remoteInputs.isNullOrEmpty()) return@mapIndexedNotNull null
             val label = action.title.clean() ?: return@mapIndexedNotNull null
-            val semantic = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) action.semanticAction else 0
-            NotificationButton(index, label, NotificationCards.guessCallRole(semantic, label))
+            NotificationButton(index, label, NotificationCards.guessCallRole(label))
         }
 
     private fun largeIcon(n: Notification): Icon? {
