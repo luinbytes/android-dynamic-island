@@ -11,6 +11,7 @@ import android.view.View
 import android.view.WindowInsets
 import android.view.WindowManager
 import dev.luinbytes.dynamicisland.core.IslandLayer
+import dev.luinbytes.dynamicisland.core.IslandLog
 import dev.luinbytes.dynamicisland.geometry.DisplaySpec
 import dev.luinbytes.dynamicisland.geometry.RectPx
 import kotlin.math.ceil
@@ -135,6 +136,8 @@ internal class ProbeWindow(val host: WindowHost, private val onChange: () -> Uni
     private val view = View(host.context)
     private var added = false
     private var insetsSeen = false
+    private var seenVisible = false
+    private var lastState = ""
 
     var statusBarHidden = false
         private set
@@ -147,7 +150,19 @@ internal class ProbeWindow(val host: WindowHost, private val onChange: () -> Uni
         if (added) return true
         view.setOnApplyWindowInsetsListener { v, insets ->
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                report(!insets.isVisible(WindowInsets.Type.statusBars()))
+                val visible = insets.isVisible(WindowInsets.Type.statusBars())
+                val barHeight = insets.getInsetsIgnoringVisibility(WindowInsets.Type.statusBars()).top
+                if (visible) seenVisible = true
+                val state = "statusBarVisible=$visible barHeight=$barHeight seenVisible=$seenVisible layer=${host.layer}"
+                if (state != lastState) {
+                    lastState = state
+                    IslandLog.log("probe", state)
+                }
+                // Only a bar this window has watched disappear counts as hidden. Some windows are
+                // never told about the status bar at all (seen on Android 17 through the
+                // accessibility layer, where it reads as hidden from the first pass), and
+                // believing them would keep the Island off screen for good.
+                report(!visible && seenVisible && barHeight > 0)
             } else {
                 report(statusBarHidden)
             }
