@@ -60,7 +60,11 @@ data class DisplaySpec(
     val cutoutPathBounds: RectPx? = null,
     val name: String = "",
 ) {
-    val isLandscape: Boolean get() = widthPx > heightPx
+    /**
+     * A phone turned on its side. Tablets and unfolded foldables are wide in their natural
+     * orientation and have room for the Island, so they do not count.
+     */
+    val isLandscape: Boolean get() = widthPx > heightPx && heightPx / density < 600f
 
     fun dp(value: Float): Float = value * density
 }

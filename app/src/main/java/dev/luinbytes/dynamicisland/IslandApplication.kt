@@ -185,7 +185,7 @@ object IslandRuntime {
             shownAlert = alert
             if (alert != null) {
                 handler.postDelayed(expireAlert, alert.durationMillis)
-                if (screenOn) haptic(alert.haptic)
+                if (screenOn && IslandSettingsStore.settings.enabled) haptic(alert.haptic)
             }
         }
         if (snapshot.expandedSourceId != expandedId) {

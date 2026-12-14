@@ -249,7 +249,7 @@ data class IslandAlert(
 
 /**
  * One immutable render input. The collections are unmodifiable copies. [sourcesById] holds every
- * known record, including terminal ones with content scrubbed. [visibleIds] holds at most three
+ * live record; ended ones are removed. [visibleIds] holds at most three
  * eligible IDs; the first is the selected activity shown in the pill.
  */
 data class IslandSnapshot(

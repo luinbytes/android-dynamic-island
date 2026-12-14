@@ -90,7 +90,8 @@ class CutoutClassificationTest {
     fun landscapeNeverWrapsACutout() {
         for (display in DevicePresets.all) {
             val turned = DevicePresets.landscape(display)
-            assertTrue(turned.isLandscape)
+            // Only a phone on its side counts as landscape: tablets and unfolded foldables stay put.
+            assertEquals(turned.name, turned.heightPx / turned.density < 600f, turned.isLandscape)
             assertEquals(1, turned.rotation)
             assertEquals(display.heightPx, turned.widthPx)
             assertEquals(display.cutouts.size, turned.cutouts.size)

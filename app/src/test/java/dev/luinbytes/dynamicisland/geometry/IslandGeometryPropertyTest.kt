@@ -20,7 +20,11 @@ import org.junit.Test
 class IslandGeometryPropertyTest {
 
     private val portrait = GeometryFixtures.portraitPresets + GeometryFixtures.randomDisplays()
-    private val landscape = portrait.map(DevicePresets::landscape)
+    private val turned = portrait.map(DevicePresets::landscape)
+
+    /** Phones on their side. Wide displays (tablets, unfolded foldables) are not landscape. */
+    private val landscape = turned.filter { it.isLandscape }
+    private val wideTurned = turned.filterNot { it.isLandscape }
 
     /** Collects violations so one run reports every broken case, not just the first. */
     private class Report {
@@ -452,6 +456,16 @@ class IslandGeometryPropertyTest {
                     expect(abs(layout.pill.centerX - display.widthPx / 2f) <= EPS) { "landscape body is not centred: ${describe()}" }
                 }
             }
+        }
+    }
+
+    @Test
+    fun wideDisplaysStayVisibleWhenTurned() {
+        org.junit.Assert.assertTrue(landscape.isNotEmpty() && wideTurned.isNotEmpty())
+        forEachLayout(wideTurned, GeometryFixtures.allTunings) { display, tuning, request, layout, describe ->
+            expect(display.heightPx / display.density >= 600f) { "fixture is not wide: ${describe()}" }
+            val wanted = request.mode != IslandPresentation.IDLE || tuning.showIdlePill
+            expect(layout.visible == wanted) { "wide display hidden when turned: ${describe()}" }
         }
     }
 
