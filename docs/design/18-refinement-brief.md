@@ -1,0 +1,80 @@
+# Island visual refinement brief
+
+Owner feedback after using it on a Pixel: "looks a bit chunky in places, a lot of dead space. A notification
+needs to feel first party to the phone and deeply integrated, especially with Pixel live activities."
+
+Evidence from the render gallery (app/build/island-gallery, regenerate with -Pisland.gallery):
+- Cards leave the whole camera row empty and start content under it (alert, message, status, locked message).
+- The locked message card is a huge box holding one word. The charging alert is a tall card for one line.
+- Status card repeats itself ("Torch / On" plus "On" in the corner).
+- Compact pills have slack between the leading icon and the camera; coloured neon rims read as third party.
+
+## Principles
+1. The camera row is prime space, never padding. In every card and alert the row beside the sensor carries
+   app identity on the left (small app icon + app name) and the key value or accessory on the right.
+2. Height hugs content. No minimum card heights beyond what the content needs. Body starts 6 dp under the
+   sensor, 12 dp bottom padding, 14 dp side padding. Row gap 6 to 8 dp.
+3. One line alerts are WING alerts: the pill widens at row height (icon + title left of the camera, value
+   right). Only alerts with a second line or actions drop a card, and that card uses the camera row as header.
+4. Nothing is said twice. No duplicate value in header and body.
+5. Locked or redacted content collapses to a wing ("Messages" left, "1 new" right), never an empty card.
+6. First party look: restrained. Default rim is a hairline (1 dp, about 10 percent white), no coloured bloom.
+   Accent colour lives in the icon, the key value and progress. "Accent glow" setting keeps a subtle glow
+   for people who want it, default off.
+7. Typography: use the platform's own face. Try Typeface "google-sans-text" / "google-sans" (present on
+   Pixel) and fall back to the default sans. Tabular figures for timers and percentages. Sizes: title 15 sp
+   medium, secondary 13 sp, header label 12 sp, compact pill 13 sp medium.
+8. Buttons follow Material 3: tonal pills 36 dp high for text actions, 40 dp circles for transport.
+   On API 31+ neutral containers take Material You system colours (system_neutral / system_accent),
+   so the Island matches the phone's theme. Setting "Match phone colours", default on.
+9. Expanded card corners are concentric with the display corners where RoundedCorner is available (API 31+),
+   otherwise the current radius. Compact pill stays a stadium.
+10. Compact pill: leading icon 4 dp from the sensor edge side padding 8 dp; trailing text hugs. Pill is as
+    narrow as content allows; never wider than content needs.
+
+## Live updates (Android 16 promoted ongoing notifications) and progress notifications
+- Compact pill mirrors the status bar chip: app small icon (monochrome, tinted with the notification colour)
+  leading; trailing is, in order of preference: shortCriticalText ("android.shortCriticalText"), a
+  chronometer from `when` (count up or down per "android.chronometerCountDown"), progress ring, nothing.
+- Expanded card mirrors the notification shade's live update: header app icon + app name (+ sub text),
+  title, text, then the progress bar.
+- Notification.ProgressStyle (API 36, template "android.app.Notification$ProgressStyle"): read segments
+  (length, colour), points (position, colour), progress, indeterminate, styledByProgress, tracker icon,
+  start icon, end icon. Draw a segmented bar with gaps, points as dots, tracker icon riding the bar, start
+  and end icons at the ends. Fall back to the plain bar from EXTRA_PROGRESS / EXTRA_PROGRESS_MAX.
+- Use the notification's `color` as the accent when set and legible on black (lift dark colours).
+- Large icon (if any) sits trailing in the card, 40 dp rounded.
+- Up to three actions as tonal pills; honour the action order from the app.
+- BigTextStyle text allowed two lines; everything else one line each.
+- Everything must still pass lock screen redaction rules already in the code.
+
+## Guard rails
+- Geometry invariants and their property tests must keep holding (sensor never covered by content, nothing
+  off screen, all 14 presets and random displays). Update expectations only where this brief changes intent.
+- Every cutout shape still works: centre hole, corner hole, pill, notch, wide notch, dual, none.
+- Large font scale (gallery "e" states) must not clip.
+- Touch targets at least 40 dp even when the visuals are smaller.
+- No dashes as punctuation in any user facing text.
+
+## Interaction model (owner: "it needs to feel intuitive... they hold it and drag it down to expand")
+Every instinct should land on something sensible, and the Island should follow the finger, not wait for
+the gesture to end.
+- Pull down on a pill, bubble or pop up: expands it. Finger tracked: the body grows with the drag with a
+  rubber band, commits past about 40 percent of the travel or on a downward fling, springs back otherwise.
+  Light haptic tick at the commit point. A pop up pulled down becomes the full card for its activity, or,
+  for a plain notification, its full text (up to 4 lines) plus its actions.
+- Tap a pill: expand (the same thing Android 16's status bar chip does). Tap the body of an expanded card:
+  open the app. Tap a pop up: open the app, like a heads up notification. Setting keeps "tap opens app".
+- Touch and hold a pill or pop up: expand, with a haptic, so the iPhone habit works too.
+- Swipe up on a card or pop up: collapse or dismiss, finger tracked. Swipe sideways on a pop up: dismiss it.
+  Swipe sideways on a pill: next or previous activity. Tap a side bubble: switch to it.
+- Touch outside: collapse. While a finger is down nothing times out, collapses or gets replaced under it;
+  a new pop up waits until the finger lifts.
+- Hit areas: the touch target extends at least 8 dp past the visible pill and is never less than 48 dp
+  tall for controls, but must not swallow status bar gestures: a drag that starts outside the Island still
+  opens the notification shade. With nothing showing, the Island takes no touches at all.
+- Corner and off centre cutouts: same gestures, cards open towards the screen centre. Landscape: same.
+- Reach: actions sit on the bottom edge of the card, closest to the thumb. Destructive or call actions
+  never sit where the expand gesture ends, to avoid accidental taps (ignore taps for 250 ms after a card
+  finishes expanding under a finger).
+- TalkBack: every gesture has an accessibility action equivalent (expand, collapse, dismiss, open).
