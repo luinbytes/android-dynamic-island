@@ -37,7 +37,7 @@ object IslandInteractor {
                     IslandTapAction.OPEN_APP -> if (!IslandRuntime.open(id)) expand(id)
                 }
             }
-            IslandPresentation.IDLE -> Unit
+            IslandPresentation.IDLE -> restoreHidden(snapshot)
         }
     }
 
@@ -82,7 +82,7 @@ object IslandInteractor {
                 IslandSwipe.UP -> hideSelected(snapshot)
                 IslandSwipe.DOWN -> snapshot.selectedId?.let(::expand)
             }
-            IslandPresentation.IDLE -> Unit
+            IslandPresentation.IDLE -> if (direction == IslandSwipe.DOWN) restoreHidden(snapshot)
         }
     }
 
@@ -111,6 +111,12 @@ object IslandInteractor {
 
     private fun expand(sourceId: String) {
         if (IslandStateEngine.setExpanded(sourceId, true)) IslandRuntime.haptic(IslandHaptic.LIGHT)
+    }
+
+    /** A tap or pull down on the camera area, while everything is hidden, brings it all back. */
+    private fun restoreHidden(snapshot: IslandSnapshot) {
+        if (!snapshot.idleBecauseHidden) return
+        if (IslandStateEngine.restoreHidden()) IslandRuntime.haptic(IslandHaptic.LIGHT)
     }
 
     private fun hideSelected(snapshot: IslandSnapshot) {

@@ -21,7 +21,11 @@ object IslandLayouts {
             content = primaryContent(snapshot),
             bubbleCount = snapshot.bubbleIds.size,
         )
-        return IslandGeometry.layout(display, GeometryTuning.from(settings), request)
+        val tuning = GeometryTuning.from(settings).let { tuning ->
+            // With everything swiped away the resting pill stays up as the place to pull it back from.
+            if (snapshot.idleBecauseHidden) tuning.copy(showIdlePill = true) else tuning
+        }
+        return IslandGeometry.layout(display, tuning, request)
     }
 
     /** Where the Island rests when nothing is shown; entrances grow out of this rectangle. */

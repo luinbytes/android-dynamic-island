@@ -23,8 +23,10 @@ What's new. The first part of each section is for everyone; "Technical notes" is
 - Turning on "Keep running in the background" asks for the notification permission on Android 13 and newer, and Setup says when Android has not let it start.
 - "Display over other apps" is recognised straight away on Android 8.0.
 - Notifications that Android hides on the lock screen stay out of the Island while the phone is locked. "Always show" now brings in every ongoing notification from the chosen app.
+- Swiping something out of the Island no longer hides it for good. It comes back on its own when it changes in a way worth seeing (a new song, music playing again after a pause, a timer finishing, a call being answered) or after the screen goes off and on. Swiping away the only thing showing now takes a longer swipe or a quick flick, and when everything is hidden a tap or pull down on the camera brings it back.
 
 ### Technical notes
+- `IslandStateEngine` keeps a `HiddenMark` per hidden source and lifts it on a title, template or call state change or a priority rise. `IslandSnapshot.hiddenIds` and `idleBecauseHidden` make the hidden set observable. Sideways swipe thresholds live in `SwipeRules`.
 - New package layout: `core` (models, state engine, settings, interactor), `geometry` (pure layout from display and cutout facts), `sources` (timer, media, device, notification adapters), `overlay` (window hosts, keep alive and accessibility services) and `ui` (scene renderer and app screens).
 - `minSdk` lowered from 30 to 26. `targetSdk` and `compileSdk` stay at 36.
 - Cutouts are classified from `DisplayCutout` bounding rectangles, refined with the cutout path on API 31 and newer.

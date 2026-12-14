@@ -43,6 +43,8 @@ import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.ui.input.pointer.util.addPointerInputChange
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -64,7 +66,6 @@ import dev.luinbytes.dynamicisland.core.IslandSnapshot
 import dev.luinbytes.dynamicisland.core.IslandSwipe
 import dev.luinbytes.dynamicisland.core.IslandTapAction
 import dev.luinbytes.dynamicisland.geometry.IslandLayout
-import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /** Gestures reported by the scene. Called on the main thread. */
@@ -147,6 +148,8 @@ private fun SceneRoot(
     val showing = stage != null
     val goal = when {
         showing -> BodyGoal.of(target, presence = 1f)
+        // Everything was swiped away: the resting pill stays up as the place to pull it back from.
+        snapshot.idleBecauseHidden && target.visible -> BodyGoal.of(target, presence = 1f)
         // Nothing to show: rest around the camera, or shrink into it and let go.
         else -> BodyGoal.of(home, presence = if (home.visible) 1f else 0f)
     }
@@ -162,6 +165,8 @@ private fun SceneRoot(
 
     val currentActions = rememberUpdatedState(actions)
     val currentStage = rememberUpdatedState(stage)
+    // A sideways swipe on the only compact activity hides it rather than switching.
+    val loneActivity = rememberUpdatedState(stage?.family == StageFamily.COMPACT && snapshot.eligibleCount <= 1)
     val pressed = remember { mutableStateOf(false) }
     val pressScale by animateFloatAsState(
         targetValue = if (pressed.value && showing) 0.97f else 1f,
@@ -247,7 +252,13 @@ private fun SceneRoot(
                             Modifier
                                 .islandSemantics(stage, snapshot, settings, currentActions)
                                 .focusable()
-                                .islandGestures(pressed, currentActions)
+                                .islandGestures(pressed, currentActions, loneActivity)
+                        } else if (snapshot.idleBecauseHidden && target.visible) {
+                            // The camera area stands in for what the user swiped away: a pull
+                            // down or a tap on it brings it back.
+                            Modifier
+                                .restoreSemantics(currentActions)
+                                .islandGestures(pressed, currentActions, loneActivity)
                         } else {
                             Modifier
                         },
@@ -368,46 +379,77 @@ private fun Modifier.touchReports(actions: State<IslandSceneActions>): Modifier 
 /**
  * One gesture, one callback: a tap, a hold, or a swipe in one of four directions. The first
  * that qualifies wins and the rest of the touch is ignored.
+ *
+ * While [deliberateSideways] is true a sideways swipe hides the only activity there is, so it
+ * has to be meant: a longer travel or a fling (see [SwipeRules]). Until then the finger is still
+ * free to turn the gesture into a pull down, and lifting it early does nothing at all.
  */
 private fun Modifier.islandGestures(
     pressed: MutableState<Boolean>,
     actions: State<IslandSceneActions>,
+    deliberateSideways: State<Boolean>,
 ): Modifier = pointerInput(Unit) {
-    val swipeX = 24.dp.toPx()
-    val swipeY = 20.dp.toPx()
+    val rules = SwipeRules(
+        swipeX = SwipeRules.SWIPE_X_DP.dp.toPx(),
+        swipeY = SwipeRules.SWIPE_Y_DP.dp.toPx(),
+        deliberateX = SwipeRules.DELIBERATE_X_DP.dp.toPx(),
+        flingX = SwipeRules.FLING_X_DP_PER_S.dp.toPx(),
+    )
     awaitEachGesture {
         val down = awaitFirstDown()
         pressed.value = true
+        val deliberate = deliberateSideways.value
+        val velocity = VelocityTracker().apply { addPointerInputChange(down) }
+        val longPressAt = down.uptimeMillis + viewConfiguration.longPressTimeoutMillis
+        var lastUptime = down.uptimeMillis
+        var moved = false
         try {
-            val finished = withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
-                while (true) {
-                    val event = awaitPointerEvent()
-                    val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                    if (change.isConsumed) break
-                    val dx = change.position.x - down.position.x
-                    val dy = change.position.y - down.position.y
-                    val swipe = when {
-                        abs(dx) >= swipeX && abs(dx) > abs(dy) -> if (dx < 0f) IslandSwipe.LEFT else IslandSwipe.RIGHT
-                        abs(dy) >= swipeY && abs(dy) >= abs(dx) -> if (dy < 0f) IslandSwipe.UP else IslandSwipe.DOWN
-                        else -> null
-                    }
-                    if (swipe != null) {
-                        change.consume()
-                        actions.value.onSwipe(swipe)
-                        break
-                    }
-                    if (!change.pressed) {
-                        change.consume()
-                        actions.value.onTap()
-                        break
-                    }
+            while (true) {
+                // Once the finger has travelled, holding still is no longer a touch and hold.
+                val event = if (moved) {
+                    awaitPointerEvent()
+                } else {
+                    withTimeoutOrNull((longPressAt - lastUptime).coerceAtLeast(1L)) { awaitPointerEvent() }
                 }
-                true
+                if (event == null) {
+                    actions.value.onLongPress()
+                    break
+                }
+                val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                if (change.isConsumed) break
+                lastUptime = change.uptimeMillis
+                velocity.addPointerInputChange(change)
+                val dx = change.position.x - down.position.x
+                val dy = change.position.y - down.position.y
+                if (!change.pressed) {
+                    change.consume()
+                    val fling = rules.onLift(dx, dy, velocity.calculateVelocity().x, deliberate)
+                    when {
+                        fling != null -> actions.value.onSwipe(fling)
+                        rules.isTap(dx, dy) -> actions.value.onTap()
+                    }
+                    break
+                }
+                val swipe = rules.onMove(dx, dy, deliberate)
+                if (swipe != null) {
+                    change.consume()
+                    actions.value.onSwipe(swipe)
+                    break
+                }
+                if (!rules.isTap(dx, dy)) moved = true
             }
-            if (finished == null) actions.value.onLongPress()
         } finally {
             pressed.value = false
         }
+    }
+}
+
+private fun Modifier.restoreSemantics(actions: State<IslandSceneActions>): Modifier = semantics {
+    contentDescription = "Hidden by you"
+    role = Role.Button
+    onClick("Bring back hidden") {
+        actions.value.onTap()
+        true
     }
 }
 

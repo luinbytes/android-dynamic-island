@@ -356,6 +356,8 @@ data class IslandSnapshot(
     val alert: IslandAlert?,
     /** Eligible activities that did not get a visible slot. */
     val queuedCount: Int,
+    /** Live sources the user swiped away. They come back by themselves; see [IslandStateEngine.setHidden]. */
+    val hiddenIds: Set<String> = emptySet(),
 ) {
     val selected: IslandSource? get() = selectedId?.let(sourcesById::get)
 
@@ -363,6 +365,12 @@ data class IslandSnapshot(
     val bubbleIds: List<String> get() = visibleIds.drop(1)
 
     val eligibleCount: Int get() = visibleIds.size + queuedCount
+
+    /** True when nothing shows only because the user hid it, so a pull on the camera would bring it back. */
+    val idleBecauseHidden: Boolean
+        get() = presentation == IslandPresentation.IDLE && hiddenIds.any { id ->
+            sourcesById[id]?.lifecycle.let { it == IslandLifecycle.ACTIVE || it == IslandLifecycle.STALE }
+        }
 }
 
 /** Routes taps and control presses back to the adapter that published a source. */
