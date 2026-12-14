@@ -33,6 +33,7 @@ import dev.luinbytes.dynamicisland.sources.DeviceSource
 import dev.luinbytes.dynamicisland.sources.MediaSource
 import dev.luinbytes.dynamicisland.sources.NotificationSource
 import dev.luinbytes.dynamicisland.sources.TimerSource
+import java.util.IdentityHashMap
 
 class IslandApplication : Application() {
     override fun onCreate() {
@@ -53,7 +54,9 @@ object IslandRuntime {
 
     /** When [shownAlert] is due to leave, on the clock that keeps counting while the phone sleeps. */
     private var alertDeadline = 0L
-    private var screenOffAt = 0L
+
+    /** When each pop up, showing or waiting, was posted, on the same clock. A replaced pop up is news again. */
+    private val alertPostedAt = IdentityHashMap<IslandAlert, Long>()
 
     /** The card that is open and on screen. Null while a pop up covers it. */
     private var expandedId: String? = null
@@ -159,15 +162,12 @@ object IslandRuntime {
         val power = appContext.getSystemService(PowerManager::class.java)
         val keyguard = appContext.getSystemService(KeyguardManager::class.java)
         val wasOn = screenOn
-        val now = SystemClock.elapsedRealtime()
         screenOn = !screenOff && power?.isInteractive != false
         deviceLocked = keyguard?.isKeyguardLocked == true
         if (!screenOn || deviceLocked) IslandStateEngine.collapse()
-        if (wasOn && !screenOn) screenOffAt = now
         if (screenOn) {
-            val wokeUp = !wasOn
-            dropStaleAlerts(if (wokeUp) now - screenOffAt else 0L)
-            if (wokeUp) adapters.forEach { adapter -> guarded { adapter.onScreenOn() } }
+            dropStaleAlerts()
+            if (!wasOn) adapters.forEach { adapter -> guarded { adapter.onScreenOn() } }
         }
         if (initialized) IslandOverlay.sync()
     }
@@ -175,16 +175,16 @@ object IslandRuntime {
     /**
      * Handler delays stop counting while the phone is in deep sleep, so a pop up posted with the
      * screen off would otherwise still be waiting to play when the phone is next woken, however
-     * long ago that was. The deadline is on the sleep-proof clock; anything past it goes now.
+     * long ago that was. The deadline is on the sleep-proof clock; a pop up past it goes now,
+     * and so does anything behind it that has waited too long to still be news. A pop up that
+     * only just arrived stays: an incoming call is posted moments before it wakes the screen.
      */
-    private fun dropStaleAlerts(screenWasOffForMs: Long) {
-        val alert = shownAlert ?: return
-        if (SystemClock.elapsedRealtime() < alertDeadline) return
-        if (screenWasOffForMs >= STALE_QUEUE_MS) {
-            // Everything queued behind it is just as old.
-            IslandStateEngine.clearAlerts()
-        } else {
-            IslandStateEngine.dismissAlert(alert.id)
+    private fun dropStaleAlerts() {
+        val overdue = shownAlert ?: return
+        val now = SystemClock.elapsedRealtime()
+        if (now < alertDeadline) return
+        IslandStateEngine.dismissAlerts { alert ->
+            alert === overdue || now - (alertPostedAt[alert] ?: now) >= STALE_ALERT_MS
         }
     }
 
@@ -230,11 +230,15 @@ object IslandRuntime {
 
     private fun onSnapshot(snapshot: IslandSnapshot) {
         val alert = snapshot.alert
+        val pending = IslandStateEngine.alerts
+        val now = SystemClock.elapsedRealtime()
+        alertPostedAt.keys.retainAll { known -> pending.any { it === known } }
+        pending.forEach { if (it !in alertPostedAt) alertPostedAt[it] = now }
         if (alert !== shownAlert) {
             handler.removeCallbacks(expireAlert)
             shownAlert = alert
             if (alert != null) {
-                alertDeadline = SystemClock.elapsedRealtime() + alert.durationMillis
+                alertDeadline = now + alert.durationMillis
                 handler.postDelayed(expireAlert, alert.durationMillis)
                 announce(alert)
             }
@@ -325,8 +329,8 @@ object IslandRuntime {
     /** Pop ups from [TimerSource] for a timer that has just finished start with this. */
     private const val TIMER_FINISHED_PREFIX = "timer-finished:"
 
-    /** Longer than a full queue of pop ups takes to play; after this much sleep none is still news. */
-    private const val STALE_QUEUE_MS = 30_000L
+    /** Longer than a full queue of pop ups takes to play; one that has waited this long slept through its turn. */
+    private const val STALE_ALERT_MS = 30_000L
 
     /** One misbehaving adapter must not take the others, or the process, down with it. */
     private inline fun <T> guarded(block: () -> T): T? = try {

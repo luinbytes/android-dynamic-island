@@ -26,6 +26,7 @@ import dev.luinbytes.dynamicisland.geometry.CutoutKind
 import dev.luinbytes.dynamicisland.geometry.CutoutSide
 import dev.luinbytes.dynamicisland.geometry.DisplayProbe
 import dev.luinbytes.dynamicisland.geometry.DisplaySpec
+import dev.luinbytes.dynamicisland.geometry.IslandGeometry
 import dev.luinbytes.dynamicisland.geometry.IslandLayout
 import dev.luinbytes.dynamicisland.geometry.IslandLayouts
 import kotlin.math.roundToInt
@@ -386,9 +387,14 @@ object IslandOverlay {
         return WindowHost(IslandLayer.OVERLAY, context, manager).also { overlayHost = it }
     }
 
+    /**
+     * The camera as the phone reports it, not as the placement setting treats it: Centre placement
+     * lays out as if there were none, and the status must not claim the phone has none.
+     */
     private fun describe(display: DisplaySpec, home: IslandLayout): String {
-        val cutout = home.cutout
-        val shape = when (cutout.kind) {
+        val cutout = IslandGeometry.classify(display)
+        val centred = home.cutout.kind == CutoutKind.NONE && cutout.kind != CutoutKind.NONE
+        val camera = when (cutout.kind) {
             CutoutKind.NONE -> "No camera cutout"
             CutoutKind.CENTER_HOLE -> "Centre punch hole"
             CutoutKind.CENTER_PILL -> "Centre pill cutout"
@@ -399,6 +405,7 @@ object IslandOverlay {
         val density = display.density.takeIf { it > 0f } ?: 1f
         val width = (home.pill.width / density).roundToInt()
         val height = (home.pill.height / density).roundToInt()
+        val shape = if (centred) "$camera, Island centred" else camera
         return "$shape, ${display.widthPx} x ${display.heightPx}, pill $width x $height dp"
     }
 

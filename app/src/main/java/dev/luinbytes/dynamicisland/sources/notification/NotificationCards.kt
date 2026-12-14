@@ -5,11 +5,14 @@ import android.graphics.Bitmap
 import dev.luinbytes.dynamicisland.core.IslandAccessory
 import dev.luinbytes.dynamicisland.core.IslandAction
 import dev.luinbytes.dynamicisland.core.IslandActionRole
+import dev.luinbytes.dynamicisland.core.IslandChronometer
 import dev.luinbytes.dynamicisland.core.IslandContent
+import dev.luinbytes.dynamicisland.core.IslandDetails
 import dev.luinbytes.dynamicisland.core.IslandGlyph
 import dev.luinbytes.dynamicisland.core.IslandIcon
 import dev.luinbytes.dynamicisland.core.IslandPalette
 import dev.luinbytes.dynamicisland.core.IslandProgress
+import dev.luinbytes.dynamicisland.core.IslandSegmentedProgress
 import dev.luinbytes.dynamicisland.core.IslandSourceKind
 import dev.luinbytes.dynamicisland.core.IslandTemplate
 import kotlin.math.pow
@@ -24,39 +27,47 @@ object NotificationCards {
     private const val MAX_LIVE_ACTIONS = 3
     private const val MAX_CALL_ACTIONS = 2
 
+    // Notification.ProgressStyle draws no more than this, however much the app lists.
+    private const val MAX_PROGRESS_SEGMENTS = 10
+    private const val MAX_PROGRESS_POINTS = 4
+
     /** Dark enough that text in this colour would be hard to read on the black Island. */
     private const val MIN_LUMINANCE = 0.22
 
     /**
-     * @param image the loaded contact photo or content image, when this card uses one
+     * @param images the notification's pictures, as far as they are loaded
      * @param chronometerBase the notification's time as an elapsedRealtime instant, when it
      * shows a chronometer
-     * @param hidePrivateContent the user chose to hide sensitive content on the lock screen, so
-     * every card is redacted there whatever its notification declares
+     * @param lockScreen what the lock screen allows right now. It decides whether the card is
+     * marked sensitive, and while the device is locked a sensitive card is built without its
+     * [IslandDetails], so nothing private is even handed to the renderer.
      */
     fun activity(
         decision: NotificationAdmission.Decision.Activity,
         facts: NotificationFacts,
         parts: NotificationParts,
         appLabel: String?,
-        image: Bitmap?,
+        images: NotificationImages,
         chronometerBase: Long?,
-        hidePrivateContent: Boolean = false,
+        lockScreen: LockScreenFacts = LockScreenFacts(),
     ): IslandContent =
         if (decision.kind == IslandSourceKind.CALL) {
-            call(facts, parts, appLabel, image, chronometerBase)
+            call(facts, parts, appLabel, images.main, chronometerBase)
         } else {
-            live(decision, facts, parts, appLabel, image, chronometerBase, hidePrivateContent)
+            live(decision, facts, parts, appLabel, images, chronometerBase, lockScreen)
         }
 
+    /** @param image the sender's photo, when the notification is a conversation and it is loaded */
     fun popUp(
         facts: NotificationFacts,
         parts: NotificationParts,
         appLabel: String?,
         image: Bitmap?,
-        hidePrivateContent: Boolean = false,
-    ): IslandContent =
-        IslandContent(
+        lockScreen: LockScreenFacts = LockScreenFacts(),
+    ): IslandContent {
+        val sensitive = isSensitive(facts, lockScreen)
+        val subtitle = facts.alertText
+        return IslandContent(
             template = IslandTemplate.MESSAGE,
             icon = when {
                 image != null -> IslandIcon.Image(image, circular = true)
@@ -64,11 +75,21 @@ object NotificationCards {
             },
             accent = readableOnBlack(facts.color),
             title = facts.alertTitle ?: appLabel ?: facts.packageName,
-            subtitle = facts.alertText,
+            subtitle = subtitle,
             appLabel = appLabel,
-            sensitive = isSensitive(facts, hidePrivateContent),
+            sensitive = sensitive,
             canOpen = true,
+            details = if (lockScreen.locked && sensitive) {
+                null
+            } else {
+                IslandDetails(
+                    appIcon = appIcon(facts, parts),
+                    headerText = facts.subText.orNullIfBlank().takeIf { it != subtitle },
+                    longText = facts.bigText.orNullIfBlank(),
+                )
+            },
         )
+    }
 
     private fun call(
         facts: NotificationFacts,
@@ -123,32 +144,51 @@ object NotificationCards {
         facts: NotificationFacts,
         parts: NotificationParts,
         appLabel: String?,
-        image: Bitmap?,
+        images: NotificationImages,
         chronometerBase: Long?,
-        hidePrivateContent: Boolean,
+        lockScreen: LockScreenFacts,
     ): IslandContent {
+        val navigation = decision.kind == IslandSourceKind.NAVIGATION
+        val accent = if (navigation) IslandPalette.NAVIGATION else readableOnBlack(facts.color)
+        val appIcon = appIcon(facts, parts)
         val progress = progressOf(facts)
+        val bigText = facts.bigText.orNullIfBlank()
+        val subText = facts.subText.orNullIfBlank()
+        val subtitle = facts.text.orNullIfBlank() ?: bigText ?: subText
+        val sensitive = isSensitive(facts, lockScreen)
+        // A navigation app's large icon is the next turn, which is what the pill should lead with.
+        val turnArrow = images.main.takeIf { navigation }
         return IslandContent(
             template = decision.template,
-            icon = if (image != null) IslandIcon.Image(image) else appIcon(facts, parts),
-            accent = if (decision.kind == IslandSourceKind.NAVIGATION) {
-                IslandPalette.NAVIGATION
-            } else {
-                readableOnBlack(facts.color)
-            },
+            icon = if (turnArrow != null) IslandIcon.Image(turnArrow) else appIcon,
+            accent = accent,
             title = facts.title.orNullIfBlank() ?: appLabel ?: facts.packageName,
-            subtitle = facts.text.orNullIfBlank() ?: facts.subText.orNullIfBlank(),
+            subtitle = subtitle,
             appLabel = appLabel,
             accessory = accessoryOf(facts, progress, chronometerBase),
             progress = progress,
             actions = parts.buttons.take(MAX_LIVE_ACTIONS).map { IslandAction(actionId(it), it.label) },
-            sensitive = isSensitive(facts, hidePrivateContent),
+            sensitive = sensitive,
             canOpen = facts.hasContentIntent,
+            details = if (lockScreen.locked && sensitive) {
+                null
+            } else {
+                IslandDetails(
+                    appIcon = appIcon,
+                    // Nothing is said twice: sub text that had to stand in for the text stays there.
+                    headerText = subText.takeIf { it != subtitle },
+                    longText = bigText,
+                    largeIcon = images.main.takeUnless { navigation },
+                    chronometer = chronometerBase?.let { IslandChronometer(it, facts.chronometerCountDown) },
+                    segmentedProgress = segmentedProgressOf(facts, accent, images),
+                )
+            },
         )
     }
 
-    private fun isSensitive(facts: NotificationFacts, hidePrivateContent: Boolean): Boolean =
-        hidePrivateContent || facts.effectiveVisibility != Notification.VISIBILITY_PUBLIC
+    /** Sensitive unless the app and the user both allow the content on the lock screen. */
+    private fun isSensitive(facts: NotificationFacts, lockScreen: LockScreenFacts): Boolean =
+        lockScreen.hidesPrivateContent || facts.effectiveVisibility != Notification.VISIBILITY_PUBLIC
 
     fun progressOf(facts: NotificationFacts): IslandProgress? = when {
         facts.indeterminate -> IslandProgress.Indeterminate
@@ -157,7 +197,67 @@ object NotificationCards {
         else -> null
     }
 
-    /** The most specific thing wins: what the app says is critical, then a clock, then a ring. */
+    /**
+     * A Notification.ProgressStyle bar as the platform would draw it, or null for any other
+     * notification. The rules are the platform's own:
+     *
+     * - The bar is as long as its segments, or 100 when the app listed none.
+     * - More than ten segments become one, in their shared colour when they have one.
+     * - Points at either end of the bar or outside it are dropped, and only the first four count.
+     * - The position is held inside the bar.
+     * - An indeterminate bar is one segment in the first segment's colour, with no points.
+     *
+     * A colour the app left unset becomes [accent]; any other is lifted until it reads on black.
+     */
+    fun segmentedProgressOf(
+        facts: NotificationFacts,
+        accent: Int,
+        images: NotificationImages = NotificationImages(),
+    ): IslandSegmentedProgress? {
+        val style = facts.progressStyle ?: return null
+        val max = facts.progressMax.takeIf { it > 0 } ?: NotificationFacts.DEFAULT_PROGRESS_MAX
+        val colour = { color: Int -> if (color ushr 24 == 0) accent else readableOnBlack(color) }
+        val listed = style.segments.filter { it.length > 0 }
+        val undivided = { color: Int -> listOf(IslandSegmentedProgress.Segment(max, colour(color))) }
+        if (facts.indeterminate) {
+            return IslandSegmentedProgress(
+                segments = undivided(listed.firstOrNull()?.color ?: 0),
+                max = max,
+                indeterminate = true,
+                styledByProgress = style.styledByProgress,
+                trackerIcon = images.progressTracker,
+                startIcon = images.progressStart,
+                endIcon = images.progressEnd,
+            )
+        }
+        // Segments that do not add up to the bar are not all of them, so they cannot be drawn to scale.
+        val drawable = listed.isNotEmpty() &&
+            listed.size <= MAX_PROGRESS_SEGMENTS &&
+            listed.sumOf { it.length.toLong() } == max.toLong()
+        return IslandSegmentedProgress(
+            segments = if (drawable) {
+                listed.map { IslandSegmentedProgress.Segment(it.length, colour(it.color)) }
+            } else {
+                val first = listed.firstOrNull()?.color ?: 0
+                undivided(if (listed.all { it.color == first }) first else 0)
+            },
+            points = style.points
+                .filter { it.position in 1 until max }
+                .take(MAX_PROGRESS_POINTS)
+                .map { IslandSegmentedProgress.Point(it.position, colour(it.color)) },
+            progress = facts.progress.coerceIn(0, max),
+            max = max,
+            styledByProgress = style.styledByProgress,
+            trackerIcon = images.progressTracker,
+            startIcon = images.progressStart,
+            endIcon = images.progressEnd,
+        )
+    }
+
+    /**
+     * The compact pill's trailing element, chosen the way Android 16's status bar chip chooses:
+     * what the app says is critical, then its running clock, then a ring for its progress.
+     */
     fun accessoryOf(facts: NotificationFacts, progress: IslandProgress?, chronometerBase: Long?): IslandAccessory {
         val critical = facts.shortCriticalText.orNullIfBlank()
         return when {

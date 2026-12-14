@@ -3,6 +3,7 @@ package dev.luinbytes.dynamicisland.sources.notification
 import android.app.Notification
 import android.app.PendingIntent
 import android.content.pm.ApplicationInfo
+import android.graphics.Bitmap
 import android.graphics.drawable.Icon
 
 /**
@@ -22,12 +23,16 @@ data class NotificationFacts(
     val title: String? = null,
     val text: String? = null,
     val subText: String? = null,
+    /** BigTextStyle's full text, when the notification has one. */
+    val bigText: String? = null,
     val conversationTitle: String? = null,
     /** The newest MessagingStyle message, when there is one. */
     val latestMessage: String? = null,
     val progress: Int = 0,
     val progressMax: Int = 0,
     val indeterminate: Boolean = false,
+    /** What a ProgressStyle notification adds to the three values above. Null for every other style. */
+    val progressStyle: ProgressStyleFacts? = null,
     val showChronometer: Boolean = false,
     val chronometerCountDown: Boolean = false,
     val whenMillis: Long = 0L,
@@ -120,8 +125,29 @@ data class NotificationFacts(
         const val TEMPLATE_MEDIA = "android.app.Notification\$MediaStyle"
         const val TEMPLATE_DECORATED_MEDIA = "android.app.Notification\$DecoratedMediaCustomViewStyle"
         const val TEMPLATE_PROGRESS = "android.app.Notification\$ProgressStyle"
+
+        /** ProgressStyle's own length for a bar the app did not divide into segments. */
+        const val DEFAULT_PROGRESS_MAX = 100
     }
 }
+
+/**
+ * A Notification.ProgressStyle bar as the app wrote it: nothing merged, clamped or recoloured yet.
+ * [NotificationCards.segmentedProgressOf] applies the platform's rules to it.
+ */
+data class ProgressStyleFacts(
+    /** In the app's order. Only segments with a length above zero are kept. */
+    val segments: List<ProgressSegmentFacts> = emptyList(),
+    /** In the app's order. Only points at zero or beyond are kept. */
+    val points: List<ProgressPointFacts> = emptyList(),
+    val styledByProgress: Boolean = true,
+)
+
+/** [color] is the app's ARGB colour, or 0 when it left the choice to the system. */
+data class ProgressSegmentFacts(val length: Int, val color: Int = 0)
+
+/** [color] is the app's ARGB colour, or 0 when it left the choice to the system. */
+data class ProgressPointFacts(val position: Int, val color: Int = 0)
 
 /** The part of a notification's facts that the system can change without a new post. */
 data class RankingFacts(
@@ -130,6 +156,15 @@ data class RankingFacts(
     val isSuspended: Boolean = false,
     val isConversation: Boolean = false,
     val lockscreenVisibilityOverride: Int = NotificationFacts.VISIBILITY_NO_OVERRIDE,
+)
+
+/** The pictures of one notification once they are loaded. Each is null until then, or when there is none. */
+data class NotificationImages(
+    /** A caller's photo, a navigation app's turn arrow, or the large icon of anything else. */
+    val main: Bitmap? = null,
+    val progressTracker: Bitmap? = null,
+    val progressStart: Bitmap? = null,
+    val progressEnd: Bitmap? = null,
 )
 
 /**
@@ -142,7 +177,10 @@ data class LockScreenFacts(
     val showNotifications: Boolean = true,
     /** Off when the user chose to hide sensitive content on the lock screen. */
     val allowPrivateContent: Boolean = true,
-)
+) {
+    /** The user chose to hide sensitive content, so every card is redacted on the lock screen. */
+    val hidesPrivateContent: Boolean get() = !allowPrivateContent
+}
 
 /**
  * The platform objects that belong to one notification: what to draw and what to send when the
@@ -153,6 +191,10 @@ class NotificationParts(
     val smallIcon: Icon? = null,
     val largeIcon: Icon? = null,
     val personIcon: Icon? = null,
+    /** ProgressStyle's tracker, start and end icons. */
+    val progressTrackerIcon: Icon? = null,
+    val progressStartIcon: Icon? = null,
+    val progressEndIcon: Icon? = null,
     val contentIntent: PendingIntent? = null,
     /** Indexed exactly like Notification.actions, so "action:<index>" stays unambiguous. */
     val actions: List<Notification.Action?> = emptyList(),

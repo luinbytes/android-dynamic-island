@@ -114,6 +114,11 @@ object MediaSource : IslandAdapter {
         if (shouldObserve()) adapter?.reconcile()
     }
 
+    override fun onScreenOn() {
+        // The recheck that ends a pause's grace period is a handler delay, which slept with the phone.
+        evaluate()
+    }
+
     override fun performAction(sourceId: String, actionId: String): Boolean {
         val (token, facts) = sessionFor(sourceId) ?: return false
         val transport = when (actionId) {

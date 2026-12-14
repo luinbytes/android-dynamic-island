@@ -220,8 +220,10 @@ internal class IslandWindow(
             return true
         }
         val resting = current.target.bounds.toWindowRect(REST_MARGIN_DP * current.display.density, current.display)
-        if (resting == rect) return true
-        layoutParams.place(resting, layoutParams.isSecure, layoutParams.takesTouches)
+        // After the envelope gave way to hugging, the flag has never been set: go by what the
+        // last render decided, not by what the window happens to carry.
+        if (resting == rect && touchable == layoutParams.takesTouches) return true
+        layoutParams.place(resting, layoutParams.isSecure, touchable)
         if (!WindowOps.update(host, root, layoutParams)) return false
         rect = resting
         scene = Scene(current, Offset(rect.left.toFloat(), rect.top.toFloat()))

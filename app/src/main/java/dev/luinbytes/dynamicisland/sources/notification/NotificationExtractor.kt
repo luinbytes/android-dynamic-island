@@ -22,17 +22,29 @@ object NotificationExtractor {
     private const val EXTRA_REQUEST_PROMOTED = "android.requestPromotedOngoing"
     private const val EXTRA_SHORT_CRITICAL_TEXT = "android.shortCriticalText"
     private const val EXTRA_PROGRESS_SEGMENTS = "android.progressSegments"
+    private const val EXTRA_PROGRESS_POINTS = "android.progressPoints"
+    private const val EXTRA_STYLED_BY_PROGRESS = "android.styledByProgress"
+    private const val EXTRA_PROGRESS_TRACKER_ICON = "android.progressTrackerIcon"
+    private const val EXTRA_PROGRESS_START_ICON = "android.progressStartIcon"
+    private const val EXTRA_PROGRESS_END_ICON = "android.progressEndIcon"
     private const val EXTRA_CALL_TYPE = "android.callType"
     private const val EXTRA_CALL_PERSON = "android.callPerson"
     private const val EXTRA_ANSWER_INTENT = "android.answerIntent"
     private const val EXTRA_DECLINE_INTENT = "android.declineIntent"
     private const val EXTRA_HANG_UP_INTENT = "android.hangUpIntent"
     private const val EXTRA_APP_INFO = "android.appInfo"
+
+    // The keys ProgressStyle uses inside each segment and point bundle.
     private const val SEGMENT_LENGTH = "length"
+    private const val POINT_POSITION = "position"
+    private const val ELEMENT_COLOR = "colorInt"
     private const val MESSAGE_TEXT = "text"
 
-    /** ProgressStyle's own default when an app sets a position but no segments. */
-    private const val DEFAULT_PROGRESS_MAX = 100
+    /**
+     * How many segments or points of one bar are kept. The platform draws at most ten segments
+     * and four points, so anything near this is already past what it would show.
+     */
+    private const val MAX_PROGRESS_ELEMENTS = 32
 
     /** Returns null when the notification cannot be read, for example a bundle that fails to unparcel. */
     fun extract(sbn: StatusBarNotification, ranking: RankingFacts): ExtractedNotification? = try {
@@ -88,10 +100,15 @@ object NotificationExtractor {
         val buttons = buttons(actions)
         val live = n.flags and LIVE_FLAGS != 0
 
-        var progressMax = extras.getInt(Notification.EXTRA_PROGRESS_MAX, 0)
         val indeterminate = extras.getBoolean(Notification.EXTRA_PROGRESS_INDETERMINATE, false)
-        if (progressMax <= 0 && template == NotificationFacts.TEMPLATE_PROGRESS) {
-            progressMax = segmentTotal(extras).takeIf { it > 0 } ?: DEFAULT_PROGRESS_MAX
+        val progressBar = if (template == NotificationFacts.TEMPLATE_PROGRESS) progressBar(extras) else null
+        val progressMax = when {
+            // The bar is as long as its segments, whatever the app wrote beside them.
+            progressBar != null -> progressBar.max
+            template == NotificationFacts.TEMPLATE_PROGRESS ->
+                extras.getInt(Notification.EXTRA_PROGRESS_MAX, 0).takeIf { it > 0 }
+                    ?: NotificationFacts.DEFAULT_PROGRESS_MAX
+            else -> extras.getInt(Notification.EXTRA_PROGRESS_MAX, 0)
         }
 
         val facts = NotificationFacts(
@@ -105,11 +122,13 @@ object NotificationExtractor {
             title = callerName ?: extras.text(Notification.EXTRA_TITLE),
             text = extras.text(Notification.EXTRA_TEXT),
             subText = extras.text(Notification.EXTRA_SUB_TEXT),
+            bigText = extras.text(Notification.EXTRA_BIG_TEXT),
             conversationTitle = extras.text(Notification.EXTRA_CONVERSATION_TITLE),
             latestMessage = latestMessage(extras),
             progress = extras.getInt(Notification.EXTRA_PROGRESS, 0),
             progressMax = progressMax,
             indeterminate = indeterminate,
+            progressStyle = progressBar?.style,
             showChronometer = extras.getBoolean(Notification.EXTRA_SHOW_CHRONOMETER, false),
             chronometerCountDown = extras.getBoolean(Notification.EXTRA_CHRONOMETER_COUNT_DOWN, false),
             whenMillis = n.`when`,
@@ -144,6 +163,9 @@ object NotificationExtractor {
             smallIcon = n.smallIcon,
             largeIcon = largeIcon(n),
             personIcon = callerIcon,
+            progressTrackerIcon = if (progressBar != null) extras.icon(EXTRA_PROGRESS_TRACKER_ICON) else null,
+            progressStartIcon = if (progressBar != null) extras.icon(EXTRA_PROGRESS_START_ICON) else null,
+            progressEndIcon = if (progressBar != null) extras.icon(EXTRA_PROGRESS_END_ICON) else null,
             contentIntent = n.contentIntent,
             actions = actions,
             answerIntent = answer,
@@ -176,12 +198,61 @@ object NotificationExtractor {
         return (messages.lastOrNull() as? Bundle)?.getCharSequence(MESSAGE_TEXT).clean()
     }
 
-    private fun segmentTotal(extras: Bundle): Int {
-        @Suppress("DEPRECATION")
-        val segments = extras.get(EXTRA_PROGRESS_SEGMENTS) as? List<*> ?: return 0
-        return segments.fold(0) { total, segment ->
-            total + ((segment as? Bundle)?.getInt(SEGMENT_LENGTH, 0)?.coerceAtLeast(0) ?: 0)
+    /** A ProgressStyle bar and its full length, which also counts the segments past the kept ones. */
+    private class ProgressBar(val style: ProgressStyleFacts, val max: Int)
+
+    /**
+     * Reads what Notification.ProgressStyle wrote into the extras, the way the platform reads it
+     * back: segments without a length and points before the start are dropped, and the bar is as
+     * long as its segments. Returns null when it cannot be read, which leaves the plain bar.
+     */
+    private fun progressBar(extras: Bundle): ProgressBar? = try {
+        var total = 0L
+        val segments = ArrayList<ProgressSegmentFacts>()
+        for (bundle in extras.bundles(EXTRA_PROGRESS_SEGMENTS)) {
+            val length = bundle.int(SEGMENT_LENGTH)
+            if (length <= 0) continue
+            total += length
+            if (segments.size < MAX_PROGRESS_ELEMENTS) segments += ProgressSegmentFacts(length, bundle.int(ELEMENT_COLOR))
         }
+        val points = ArrayList<ProgressPointFacts>()
+        for (bundle in extras.bundles(EXTRA_PROGRESS_POINTS)) {
+            val position = bundle.int(POINT_POSITION, -1)
+            if (position < 0) continue
+            points += ProgressPointFacts(position, bundle.int(ELEMENT_COLOR))
+            if (points.size == MAX_PROGRESS_ELEMENTS) break
+        }
+        // A total past what an int holds is the platform's cue to draw an undivided bar.
+        val fits = total in 1L..Int.MAX_VALUE
+        ProgressBar(
+            style = ProgressStyleFacts(
+                segments = if (fits) segments else emptyList(),
+                points = points,
+                styledByProgress = extras.getBoolean(EXTRA_STYLED_BY_PROGRESS, true),
+            ),
+            max = if (fits) total.toInt() else NotificationFacts.DEFAULT_PROGRESS_MAX,
+        )
+    } catch (_: RuntimeException) {
+        null
+    }
+
+    /** The bundles of a list extra. Anything that is not a list of bundles reads as empty. */
+    private fun Bundle.bundles(key: String): List<Bundle> {
+        @Suppress("DEPRECATION")
+        return (get(key) as? List<*>)?.filterIsInstance<Bundle>().orEmpty()
+    }
+
+    /** An int that is only believed when the value really is one. */
+    private fun Bundle.int(key: String, missing: Int = 0): Int {
+        @Suppress("DEPRECATION")
+        return get(key) as? Int ?: missing
+    }
+
+    /** An icon the card can do without, so one that cannot be read is simply absent. */
+    private fun Bundle.icon(key: String): Icon? = try {
+        parcelable<Icon>(key)
+    } catch (_: RuntimeException) {
+        null
     }
 
     private fun Bundle.text(key: String): String? = getCharSequence(key).clean()

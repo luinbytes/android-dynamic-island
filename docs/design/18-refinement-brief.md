@@ -78,3 +78,14 @@ the gesture to end.
   never sit where the expand gesture ends, to avoid accidental taps (ignore taps for 250 ms after a card
   finishes expanding under a finger).
 - TalkBack: every gesture has an accessibility action equivalent (expand, collapse, dismiss, open).
+
+## Hiding must never strand an activity (owner hit this: music playing, nothing in the Island)
+- Swiping an activity away is a soft dismiss, not a permanent hide. It comes back by itself when it
+  meaningfully changes (new track, playback resumed after a pause, a timer finishing, a call state change,
+  a new live update stage) and, at the latest, after the screen has been off and on again.
+- A sideways swipe on the only activity must be deliberate: require a longer travel (at least 56 dp) or a
+  fling, so a sloppy tap or the start of a pull down never hides it.
+- The home screen keeps listing hidden activities with a Show button, and the status line under "Island"
+  says "Hidden by you. Swipe down on the camera to bring it back" when everything eligible is hidden,
+  instead of "Waiting for something to show". A pull down or tap on the camera area (the resting home
+  rectangle) restores hidden activities.

@@ -8,6 +8,7 @@ import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.Icon
 import android.os.Build
 import android.os.Handler
+import java.lang.reflect.Method
 import java.util.concurrent.Executors
 import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.SynchronousQueue
@@ -102,11 +103,25 @@ internal class LargeIconLoader(private val context: Context, private val mainHan
         mainHandler.postDelayed(deadline, REMOTE_TIMEOUT_MS)
     }
 
-    /** Before Android 9 an icon does not say what it is, so every icon is treated as remote. */
+    /** An icon whose type cannot be read is treated as remote, the safe assumption. */
     private fun readsFromAnotherApp(icon: Icon): Boolean {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return true
-        val type = icon.type
+        val type = typeOf(icon) ?: return true
         return type == Icon.TYPE_URI || type == TYPE_URI_ADAPTIVE_BITMAP
+    }
+
+    /**
+     * Before Android 9 the type is there but not public. Asking for it by name is allowed on
+     * those versions, and it keeps a plain bitmap from waiting behind other apps' pictures.
+     */
+    private fun typeOf(icon: Icon): Int? {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) return icon.type
+        return try {
+            legacyType?.invoke(icon) as? Int
+        } catch (_: ReflectiveOperationException) {
+            null
+        } catch (_: RuntimeException) {
+            null
+        }
     }
 
     // The project has no KTX dependency; the platform calls are the same thing.
@@ -157,5 +172,16 @@ internal class LargeIconLoader(private val context: Context, private val mainHan
 
         /** Icon.TYPE_URI_ADAPTIVE_BITMAP, which only has a name from API 30. */
         const val TYPE_URI_ADAPTIVE_BITMAP = 6
+
+        /** Icon.getType as Android 8 has it: present, hidden, and not yet off limits. */
+        val legacyType: Method? by lazy {
+            try {
+                Icon::class.java.getMethod("getType")
+            } catch (_: ReflectiveOperationException) {
+                null
+            } catch (_: RuntimeException) {
+                null
+            }
+        }
     }
 }

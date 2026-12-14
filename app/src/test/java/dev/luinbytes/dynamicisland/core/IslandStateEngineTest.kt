@@ -863,6 +863,56 @@ class IslandStateEngineTest {
     }
 
     @Test
+    fun alertsListsTheShowingOneFirst() {
+        assertTrue(engine.alerts.isEmpty())
+        val one = alert("one")
+        val two = alert("two")
+        engine.postAlert(one)
+        engine.postAlert(two)
+        assertEquals(listOf(one, two), engine.alerts)
+        assertSame(one, engine.alerts.first())
+        val updated = alert("one", title = "again")
+        engine.postAlert(updated)
+        assertSame(updated, engine.alerts.first())
+        engine.dismissAlert("one")
+        assertEquals(listOf(two), engine.alerts)
+    }
+
+    @Test
+    fun dismissAlertsEndsOnlyTheOnesPickedOut() {
+        engine.postAlert(alert("stale"))
+        engine.postAlert(alert("old"))
+        engine.postAlert(alert("call"))
+        val before = snapshot.version
+        assertFalse(engine.dismissAlerts { false })
+        assertEquals(before, snapshot.version)
+
+        assertTrue(engine.dismissAlerts { it.id != "call" })
+        assertEquals("call", snapshot.alert?.id)
+        assertEquals(listOf("call"), engine.alerts.map { it.id })
+        assertEquals(IslandPresentation.ALERT, snapshot.presentation)
+
+        assertTrue(engine.dismissAlerts { true })
+        assertNull(snapshot.alert)
+        assertEquals(IslandPresentation.IDLE, snapshot.presentation)
+    }
+
+    @Test
+    fun aCardCollapsedUnderAPopUpDoesNotComeBack() {
+        engine.upsert(source("a"))
+        engine.setExpanded("a", true)
+        engine.postAlert(alert("ping", sourceId = "a"))
+        assertEquals(IslandPresentation.ALERT, snapshot.presentation)
+        assertEquals("a", snapshot.expandedSourceId)
+
+        assertTrue(engine.collapse())
+        assertEquals(IslandPresentation.ALERT, snapshot.presentation)
+        engine.dismissAlert("ping")
+        assertEquals(IslandPresentation.COMPACT, snapshot.presentation)
+        assertNull(snapshot.expandedSourceId)
+    }
+
+    @Test
     fun invalidAlertsAreRefused() {
         assertThrows(IllegalArgumentException::class.java) { engine.postAlert(alert(" ")) }
         assertThrows(IllegalArgumentException::class.java) {

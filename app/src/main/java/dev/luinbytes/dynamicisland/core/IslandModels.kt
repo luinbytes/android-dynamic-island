@@ -112,6 +112,96 @@ sealed interface IslandProgress {
     data class Timed(val startElapsedRealtime: Long, val endElapsedRealtime: Long) : IslandProgress
 }
 
+/**
+ * A bar made of coloured stretches with markers on it, as Android 16's `Notification.ProgressStyle`
+ * draws a ride, a delivery or a route with traffic. Plain values in the bar's own units, already
+ * checked by the adapter, so a renderer can draw it as it stands:
+ *
+ * - [segments] is never empty and every length is above zero. They are laid end to end from the
+ *   start of the bar in list order, with a small gap between neighbours, each as wide as its share
+ *   of [max]. A bar the app did not divide is one segment as long as the bar.
+ * - [max] is the sum of the segment lengths and is above zero.
+ * - [progress] is within 0..[max]; [fraction] is the same thing as a share of the bar.
+ * - [points] holds at most four markers, each strictly inside the bar (0 < position < [max]), in
+ *   the app's order. Each is a dot centred on its position, drawn over the segments.
+ * - Every colour is an opaque ARGB value that reads on the black Island.
+ *
+ * While [indeterminate] the position means nothing: there is one segment, no points, and the bar
+ * animates in that segment's colour. The icons are still valid.
+ */
+data class IslandSegmentedProgress(
+    val segments: List<Segment>,
+    val points: List<Point> = emptyList(),
+    val progress: Int = 0,
+    val max: Int = segments.sumOf { it.length },
+    val indeterminate: Boolean = false,
+    /**
+     * True when the bar itself shows how far along it is: the stretch before [progress] is drawn
+     * at full strength and the stretch after it faded, as are the points not yet reached. False
+     * when every segment keeps its full colour, such as traffic along a route, and only the
+     * tracker shows the position.
+     */
+    val styledByProgress: Boolean = true,
+    /** Rides along the bar centred on [progress], such as a car. Drawn as it is, never tinted. */
+    val trackerIcon: Bitmap? = null,
+    /** Sits before the start of the bar, such as the pick up place. Drawn as it is. */
+    val startIcon: Bitmap? = null,
+    /** Sits after the end of the bar, such as the destination. Drawn as it is. */
+    val endIcon: Bitmap? = null,
+) {
+    /** One stretch of the bar. [length] is in the same units as [max]. */
+    data class Segment(val length: Int, val color: Int)
+
+    /** One marker on the bar. [position] is in the same units as [max]. */
+    data class Point(val position: Int, val color: Int)
+
+    /** How far along the bar is, from 0 to 1. */
+    val fraction: Float get() = if (max > 0) (progress.toFloat() / max).coerceIn(0f, 1f) else 0f
+}
+
+/**
+ * A clock the notification asked for. It counts up from [baseElapsedRealtime], or down to it when
+ * [countsDown]. The renderer keeps it moving, as it does for [IslandAccessory.Stopwatch] and
+ * [IslandAccessory.Countdown].
+ */
+data class IslandChronometer(val baseElapsedRealtime: Long, val countsDown: Boolean = false)
+
+/**
+ * What a mirrored notification carries beyond the basics, for the expanded card to lay out the
+ * way the notification shade does: a header of [appIcon], app name and [headerText], then the
+ * title and text with [largeIcon] trailing, then the progress bar and the actions.
+ *
+ * Everything here is as private as the notification's text. The adapter leaves the whole object
+ * out while the device is locked and the content is sensitive, and anything else that redacts a
+ * card must clear it as well.
+ */
+data class IslandDetails(
+    /**
+     * The publishing app's own small icon, monochrome and tinted with the accent. It is here as
+     * well as in [IslandContent.icon] because a card may lead with a picture instead.
+     */
+    val appIcon: IslandIcon? = null,
+    /** A short line that belongs after the app name in the header, such as an account name. */
+    val headerText: String? = null,
+    /**
+     * The full text where the notification has more to say than [IslandContent.subtitle]. Drawn
+     * in place of the subtitle where two lines fit; the subtitle stays the one line version.
+     */
+    val longText: String? = null,
+    /** The notification's large icon, for the trailing edge of the card. Never tinted. */
+    val largeIcon: Bitmap? = null,
+    /**
+     * The notification's clock, for the card. The compact pill reads [IslandContent.accessory]
+     * instead, which holds the same clock unless the app named something more urgent.
+     */
+    val chronometer: IslandChronometer? = null,
+    /**
+     * The progress bar in full. [IslandContent.progress] always holds the same position as a
+     * plain fraction, so a renderer that only draws a plain bar or a ring needs nothing from here.
+     */
+    val segmentedProgress: IslandSegmentedProgress? = null,
+)
+
 /** The small element on the trailing side of the compact pill. */
 sealed interface IslandAccessory {
     data object None : IslandAccessory
@@ -185,6 +275,8 @@ data class IslandContent(
     val sensitive: Boolean = false,
     /** True when tapping can open a destination in the owning app. */
     val canOpen: Boolean = false,
+    /** The richer parts of a mirrored notification. Null for everything the Island makes itself. */
+    val details: IslandDetails? = null,
 )
 
 /**

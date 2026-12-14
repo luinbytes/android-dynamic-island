@@ -156,7 +156,8 @@ private fun LazyListScope.controls(
     item(key = "position") {
         // These settings act on this phone, so only this phone's cutout may switch one off. A
         // preset that ignores one gets a note instead, so the preview is not a puzzle.
-        val joinedHere = IslandGeometry.classify(thisDisplay, settings.placement).attachedToTop
+        val here = IslandGeometry.classify(thisDisplay, settings.placement)
+        val joinedHere = here.attachedToTop
         val joinedShown = IslandGeometry.classify(display, settings.placement).attachedToTop
         SectionTitle("Position and size")
         Segmented(
@@ -190,7 +191,7 @@ private fun LazyListScope.controls(
             onChange = { value -> update { it.copy(offsetYDp = value.roundToInt()) } },
             enabled = !joinedHere,
             note = when {
-                joinedHere -> "This phone's notch is joined to the top edge, so the Island cannot move up or down."
+                joinedHere -> joinedNote(here.kind)
                 joinedShown -> "The phone shown has a notch joined to the top edge, so this does nothing in the preview."
                 else -> null
             },
@@ -312,6 +313,18 @@ private fun LazyListScope.controls(
             description = "Keep the Island out of anything that captures the screen.",
         )
     }
+}
+
+/**
+ * Why "Move down" is off on this phone. Only a notch really is part of the top edge. A punch hole
+ * lands here when the phone reports the area around its camera as reaching the edge, and saying
+ * it has a notch would be wrong.
+ */
+private fun joinedNote(kind: CutoutKind): String = when (kind) {
+    CutoutKind.NOTCH, CutoutKind.WIDE_NOTCH ->
+        "This phone's notch is joined to the top edge, so the Island cannot move up or down."
+    else ->
+        "This phone reports its camera as touching the top edge, so the Island stays joined to it and cannot move up or down."
 }
 
 /** The cutout in plain words, and whether Centre placement is leaving a corner camera alone. */

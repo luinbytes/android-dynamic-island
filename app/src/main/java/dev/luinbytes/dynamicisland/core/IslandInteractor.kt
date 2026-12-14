@@ -19,6 +19,8 @@ object IslandInteractor {
             IslandPresentation.ALERT -> {
                 val alert = snapshot.alert ?: return
                 val sourceId = alert.sourceId
+                // A card left open under the pop up must not come back over the app being opened.
+                if (sourceId != null) IslandStateEngine.collapse()
                 IslandStateEngine.dismissAlert(alert.id)
                 if (sourceId != null) IslandRuntime.open(sourceId)
             }
@@ -90,9 +92,9 @@ object IslandInteractor {
      */
     fun touch(down: Boolean) = IslandRuntime.noteTouch(down)
 
-    /** A touch landed outside the Island's window. */
+    /** A touch landed outside the Island's window. Closes the open card, also one waiting under a pop up. */
     fun outsideTouch() {
-        if (IslandStateEngine.snapshot.presentation == IslandPresentation.EXPANDED) IslandStateEngine.collapse()
+        IslandStateEngine.collapse()
     }
 
     fun action(sourceId: String, actionId: String): Boolean {

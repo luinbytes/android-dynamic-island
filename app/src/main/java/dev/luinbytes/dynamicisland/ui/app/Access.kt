@@ -14,6 +14,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.PowerManager
 import android.provider.Settings
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -142,12 +143,21 @@ object AppAccess {
     }
 }
 
-/** Opens the Android screen for each access. Every launch survives a missing Settings screen. */
+/**
+ * Opens the Android screen for each access. Every launch survives a missing Settings screen.
+ *
+ * @param keepRunningWaits true while "Keep running in the background" was switched on and is
+ *   waiting for the notification prompt. The activity can be recreated while the prompt is up,
+ *   so the caller keeps this in saved state, where the answer still finds it.
+ */
 class AccessActions(
     private val context: Context,
     private val notify: (String) -> Unit,
-    private val requestNotificationPermission: () -> Unit,
+    private val keepRunningWaits: MutableState<Boolean>,
 ) {
+    /** Shows Android's notification prompt. False when the prompt could not be shown, so no answer will come. */
+    var requestNotificationPermission: () -> Boolean = { false }
+
     private val packageUri: Uri get() = Uri.fromParts("package", context.packageName, null)
 
     fun openOverlay() {
@@ -199,9 +209,9 @@ class AccessActions(
             return
         }
         AppAccess.wantsTimerAlerts = true
-        val needsRuntimeGrant = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-            context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-        if (needsRuntimeGrant) requestNotificationPermission() else openAppNotifications()
+        // One prompt, one answer: from here on it belongs to timer alerts.
+        keepRunningWaits.value = false
+        if (needsNotificationGrant()) requestNotificationPermission() else openAppNotifications()
     }
 
     /**
@@ -209,28 +219,23 @@ class AccessActions(
      * and from Android 13 that needs a permission nothing else may have asked for yet.
      */
     fun setKeepRunning(enabled: Boolean) {
-        val needsRuntimeGrant = enabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-            context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         // Ask first and switch on when the prompt is answered, so the service posts its
-        // notification with the permission already settled. A second try never waits again.
-        if (needsRuntimeGrant && !keepRunningWaits) {
-            keepRunningWaits = true
-            requestNotificationPermission()
-            return
+        // notification with the permission already settled. A second try never waits again,
+        // and neither does a prompt that could not be shown.
+        if (enabled && needsNotificationGrant() && !keepRunningWaits.value) {
+            keepRunningWaits.value = true
+            if (requestNotificationPermission()) return
         }
-        keepRunningWaits = false
+        keepRunningWaits.value = false
         IslandSettingsStore.update { it.copy(persistentService = enabled) }
     }
-
-    /** "Keep running in the background" was switched on and is waiting for the notification prompt. */
-    private var keepRunningWaits = false
 
     /** The runtime prompt answered. When Android no longer shows it, the app's own settings are the way in. */
     fun onNotificationPermissionResult(granted: Boolean) {
         AppAccess.refresh(context)
-        if (keepRunningWaits) {
+        if (keepRunningWaits.value) {
             // The service keeps Island alive either way; without the permission Android only hides its notification.
-            keepRunningWaits = false
+            keepRunningWaits.value = false
             IslandSettingsStore.update { it.copy(persistentService = true) }
             return
         }
@@ -242,6 +247,9 @@ class AccessActions(
             AppAccess.wantsTimerAlerts = false
         }
     }
+
+    private fun needsNotificationGrant(): Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+        context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
 
     fun openAppNotifications() {
         open(

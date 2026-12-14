@@ -9,6 +9,7 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.ApplicationInfo
 import android.graphics.Bitmap
+import android.graphics.drawable.Icon
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -38,6 +39,7 @@ import dev.luinbytes.dynamicisland.sources.notification.NotificationAdmission.De
 import dev.luinbytes.dynamicisland.sources.notification.NotificationCards
 import dev.luinbytes.dynamicisland.sources.notification.NotificationExtractor
 import dev.luinbytes.dynamicisland.sources.notification.NotificationFacts
+import dev.luinbytes.dynamicisland.sources.notification.NotificationImages
 import dev.luinbytes.dynamicisland.sources.notification.NotificationParts
 import dev.luinbytes.dynamicisland.sources.notification.PublishPacer
 import dev.luinbytes.dynamicisland.sources.notification.RankingFacts
@@ -79,7 +81,7 @@ object NotificationSource : IslandAdapter {
         lateinit var parts: NotificationParts
         lateinit var decision: Decision.Activity
         lateinit var content: IslandContent
-        var image: Bitmap? = null
+        var images = NotificationImages()
         var ringing = false
         var revision = 0L
         var published: IslandContent? = null
@@ -310,7 +312,7 @@ object NotificationSource : IslandAdapter {
             record.chronometerBase = SystemClock.elapsedRealtime() - (System.currentTimeMillis() - facts.whenMillis)
         }
         rebuild(record)
-        requestImage(record)
+        requestImages(record)
         requestPublish(record)
 
         val alertId = ALERT_PREFIX + record.key
@@ -338,37 +340,73 @@ object NotificationSource : IslandAdapter {
             facts = record.facts,
             parts = record.parts,
             appLabel = appLabel(record.packageName, record.parts.appInfo),
-            image = record.image,
+            images = record.images,
             chronometerBase = record.chronometerBase,
-            hidePrivateContent = !lockScreen.allowPrivateContent,
+            lockScreen = lockScreen,
         )
     }
 
-    /** A contact photo for a call, or the turn arrow a navigation app puts in the large icon. */
-    private fun requestImage(record: Record) {
-        val icon = when (record.decision.kind) {
-            IslandSourceKind.CALL -> record.parts.personIcon ?: record.parts.largeIcon
-            IslandSourceKind.NAVIGATION -> record.parts.largeIcon
-            else -> null
-        }
+    /** One picture of a notification: which icon it is loaded from and where the bitmap is kept. */
+    private enum class ImageSlot(
+        val idPrefix: String,
+        val icon: (Record) -> Icon?,
+        val get: (NotificationImages) -> Bitmap?,
+        val set: (NotificationImages, Bitmap?) -> NotificationImages,
+    ) {
+        /** A contact photo for a call; for anything else the large icon, which a navigation app uses for the turn arrow. */
+        MAIN(
+            idPrefix = "",
+            icon = { record ->
+                val parts = record.parts
+                if (record.decision.kind == IslandSourceKind.CALL) parts.personIcon ?: parts.largeIcon else parts.largeIcon
+            },
+            get = { it.main },
+            set = { images, bitmap -> images.copy(main = bitmap) },
+        ),
+        PROGRESS_TRACKER(
+            idPrefix = "tracker:",
+            icon = { it.parts.progressTrackerIcon },
+            get = { it.progressTracker },
+            set = { images, bitmap -> images.copy(progressTracker = bitmap) },
+        ),
+        PROGRESS_START(
+            idPrefix = "start:",
+            icon = { it.parts.progressStartIcon },
+            get = { it.progressStart },
+            set = { images, bitmap -> images.copy(progressStart = bitmap) },
+        ),
+        PROGRESS_END(
+            idPrefix = "end:",
+            icon = { it.parts.progressEndIcon },
+            get = { it.progressEnd },
+            set = { images, bitmap -> images.copy(progressEnd = bitmap) },
+        ),
+    }
+
+    /** Loads every picture the card uses. Each arrives on its own and republishes the card. */
+    private fun requestImages(record: Record) {
         val loader = iconLoader()
-        if (icon == null || loader == null) {
-            icons?.cancel(record.key)
-            if (record.image != null) {
-                record.image = null
-                rebuild(record)
+        for (slot in ImageSlot.entries) {
+            val id = slot.idPrefix + record.key
+            val icon = slot.icon(record)
+            if (icon == null || loader == null) {
+                icons?.cancel(id)
+                if (slot.get(record.images) != null) {
+                    record.images = slot.set(record.images, null)
+                    rebuild(record)
+                }
+                continue
             }
-            return
-        }
-        loader.load(record.key, icon) { bitmap ->
-            if (records[record.key] !== record) return@load
-            val current = record.image
-            // Every post carries a fresh copy of the same picture; only a different one is news.
-            val unchanged = if (bitmap == null || current == null) bitmap == current else current.sameAs(bitmap)
-            if (!unchanged) {
-                record.image = bitmap
-                rebuild(record)
-                requestPublish(record)
+            loader.load(id, icon) { bitmap ->
+                if (records[record.key] !== record) return@load
+                val current = slot.get(record.images)
+                // Every post carries a fresh copy of the same picture; only a different one is news.
+                val unchanged = if (bitmap == null || current == null) bitmap == current else current.sameAs(bitmap)
+                if (!unchanged) {
+                    record.images = slot.set(record.images, bitmap)
+                    rebuild(record)
+                    requestPublish(record)
+                }
             }
         }
     }
@@ -427,12 +465,12 @@ object NotificationSource : IslandAdapter {
         val parts = extracted.parts
         val label = appLabel(facts.packageName, parts.appInfo)
         val alertId = ALERT_PREFIX + key
-        val hidePrivateContent = !lockScreen.allowPrivateContent
+        val lock = lockScreen
         val post = { image: Bitmap? ->
             IslandStateEngine.postAlert(
                 IslandAlert(
                     id = alertId,
-                    content = NotificationCards.popUp(facts, parts, label, image, hidePrivateContent),
+                    content = NotificationCards.popUp(facts, parts, label, image, lock),
                     durationMillis = MESSAGE_POP_UP_MS,
                     // The system has already buzzed for this notification.
                     haptic = IslandHaptic.NONE,
@@ -483,7 +521,7 @@ object NotificationSource : IslandAdapter {
     private fun endActivity(key: String) {
         val record = records.remove(key) ?: return
         handler.removeCallbacks(record.flush)
-        icons?.cancel(key)
+        ImageSlot.entries.forEach { icons?.cancel(it.idPrefix + key) }
         if (record.ringing) IslandStateEngine.dismissAlert(ALERT_PREFIX + key)
         IslandStateEngine.discard(SOURCE_PREFIX + key)
     }
@@ -627,6 +665,7 @@ object NotificationSource : IslandAdapter {
         title = null,
         text = null,
         subText = null,
+        bigText = null,
         conversationTitle = null,
         latestMessage = null,
         shortCriticalText = null,

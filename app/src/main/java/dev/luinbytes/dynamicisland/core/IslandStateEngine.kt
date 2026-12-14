@@ -189,6 +189,9 @@ object IslandStateEngine {
 
     val hiddenSourceIds: Set<String> get() = hiddenIds.toSet()
 
+    /** Every alert that has not gone yet: the one showing first, then the ones waiting their turn. */
+    val alerts: List<IslandAlert> get() = alertQueue.toList()
+
     /**
      * Shows a momentary banner. An alert with the same ID as the current or a queued one replaces
      * it in place. The oldest queued alerts are dropped once the queue is full.
@@ -222,6 +225,14 @@ object IslandStateEngine {
     fun dismissAlertsFor(sourceId: String): Boolean {
         threadGuard()
         if (!alertQueue.removeAll { it.sourceId == sourceId }) return false
+        publish()
+        return true
+    }
+
+    /** Ends every alert that [predicate] picks out, showing or queued. */
+    fun dismissAlerts(predicate: (IslandAlert) -> Boolean): Boolean {
+        threadGuard()
+        if (!alertQueue.removeAll(predicate)) return false
         publish()
         return true
     }

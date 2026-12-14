@@ -107,20 +107,22 @@ fun IslandApp(timerLink: String?, onTimerLinkShown: () -> Unit) {
                 }
             }
         }
-        var actionsRef by remember { mutableStateOf<AccessActions?>(null) }
+        val keepRunningWaits = rememberSaveable { mutableStateOf(false) }
+        // The actions come before the launcher, so an answer that was waiting for a recreated
+        // activity, and is handed over the moment the launcher registers, always finds them.
+        val actions = remember { AccessActions(context, notify, keepRunningWaits) }
         val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-            actionsRef?.onNotificationPermissionResult(granted)
+            actions.onNotificationPermissionResult(granted)
         }
-        val actions = remember {
-            AccessActions(context, notify) {
-                try {
-                    permission.launch(Manifest.permission.POST_NOTIFICATIONS)
-                } catch (_: RuntimeException) {
-                    notify("Could not ask for notifications. Allow them for Island in the Settings app.")
-                }
+        actions.requestNotificationPermission = {
+            try {
+                permission.launch(Manifest.permission.POST_NOTIFICATIONS)
+                true
+            } catch (_: RuntimeException) {
+                notify("Could not ask for notifications. Allow them for Island in the Settings app.")
+                false
             }
         }
-        LaunchedEffect(actions) { actionsRef = actions }
 
         val onboarding = !IslandSettingsStore.settings.onboardingDone
         CompositionLocalProvider(LocalAccessActions provides actions, LocalNotify provides notify) {
