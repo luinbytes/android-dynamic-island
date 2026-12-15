@@ -25,7 +25,7 @@ Island puts a small black pill around your front camera and fills it with whatev
 | **Pop ups** | A brief banner for a new message, plugging in, low battery, ring and silent, Do Not Disturb, and headphones connecting. |
 | **Flashlight and charging** | A pill while the flashlight is on, with a button to turn it off. Charging can stay visible too if you like. |
 
-Up to three activities show at once: one in the pill and the others as small bubbles beside it. Tap a bubble to bring it forward.
+Up to three activities show at once: one in the pill and the others as small bubbles beside it. Tap a bubble to bring it forward. An app with several activities running, such as two deliveries or three downloads, takes one place only, so it does not push other apps out. The rest are counted in the "+N" badge and are a sideways swipe away.
 
 ### Gestures
 
@@ -87,7 +87,8 @@ Installed from a file rather than a store? Recent Android versions hide these pe
 ## Good to know
 
 - In the Standard layer Android draws the status bar on top of the pill and keeps overlays off the lock screen. Use the System layer if that bothers you.
-- On the System layer, hiding in fullscreen apps works best when *display over other apps* is allowed too. Without it Island asks the screen once a second, so it can be up to a second late.
+- While a video or game hides the status bar, the **In fullscreen apps** setting on the Look tab decides what the Island does: *Hide* takes it away, *Important only* keeps calls, finished timers and directions and holds back everything else, and *Show* leaves it alone. A message that is held back still arrives as Android's own banner and stays in your notifications. On a phone turned sideways, *Hide in landscape* comes first.
+- On the System layer, noticing fullscreen apps works best when *display over other apps* is allowed too. Without it Island asks the screen once a second, so it can be up to a second late.
 - Some screens, such as payment and permission prompts, ask Android to hide overlays. Island steps aside and comes back afterwards.
 - Island makes no sound of its own. When a timer ends, your clock app rings as it always does.
 - The Home tab has two buttons to try things out: one shows a test activity for a minute and the other sends a test pop up. Neither needs music, a call or another app.

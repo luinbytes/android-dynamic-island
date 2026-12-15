@@ -88,6 +88,18 @@ class IslandSceneGalleryTest {
             Shot(name, Cases.snapshot(IslandPresentation.EXPANDED, listOf(content)), locked = locked)
         fun pill(name: String, content: dev.luinbytes.dynamicisland.core.IslandContent) =
             Shot(name, Cases.snapshot(IslandPresentation.COMPACT, listOf(content)))
+        fun device(
+            name: String,
+            popUp: String,
+            settings: IslandSettings = IslandSettings(),
+            fontScale: Float = 1f,
+            modesEra: Boolean = false,
+        ) = Shot(
+            name,
+            Cases.snapshot(IslandPresentation.ALERT, emptyList(), alert = IslandSamples.devicePopUps(modesEra).getValue(popUp)),
+            settings,
+            fontScale = fontScale,
+        )
         return listOf(
             card("b0-progress", IslandSamples.download()),
             card("b1-progress-actions", Cases.downloadWithActions),
@@ -156,6 +168,26 @@ class IslandSceneGalleryTest {
             pill("j0-test-activity-pill", IslandSamples.testActivity()),
             card("j1-test-activity-card", IslandSamples.testActivity()),
             Shot("j2-test-activity-large-text", Cases.snapshot(IslandPresentation.EXPANDED, listOf(IslandSamples.testActivity())), fontScale = 1.5f),
+            // The phone's own pop ups, worded by the policy the app runs.
+            device("k0-airplane-on", "airplane-on"),
+            device("k1-airplane-off", "airplane-off"),
+            device("k2-airplane-large-text", "airplane-on", fontScale = 1.5f),
+            device("k3-saver-on", "saver-on"),
+            device("k4-wifi-off", "wifi-off"),
+            device("k5-bluetooth-on", "bluetooth-on"),
+            // The widest wing the phone can raise, at a larger font.
+            device("k6-focus-silence", "focus-silence", fontScale = 1.15f),
+            device("k7-focus-off", "focus-off"),
+            device("k8-mode-on", "focus-on", modesEra = true),
+            // One word: the tightest wing there is.
+            device("k9-ringer-silent", "ringer-silent"),
+            device("l0-ringer-silent-hugging", "ringer-silent", IslandSettings(balancedSides = false)),
+            device("l1-ringer-vibrate", "ringer-vibrate"),
+            device("l2-not-charging", "not-charging"),
+            card("l3-charging-card", IslandSamples.chargingCard()),
+            Shot("l4-charging-card-large-text", Cases.snapshot(IslandPresentation.EXPANDED, listOf(IslandSamples.chargingCard())), fontScale = 1.5f),
+            card("l5-holding-card", IslandSamples.holdingCard()),
+            pill("l6-charging-pill", IslandSamples.chargingCard()),
         )
     }
 

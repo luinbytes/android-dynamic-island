@@ -3,7 +3,10 @@ package dev.luinbytes.dynamicisland.sources.device
 import dev.luinbytes.dynamicisland.core.IslandGlyph
 import dev.luinbytes.dynamicisland.core.IslandHaptic
 import dev.luinbytes.dynamicisland.core.IslandPalette
+import dev.luinbytes.dynamicisland.core.IslandAccessory
+import dev.luinbytes.dynamicisland.core.IslandProgress
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -22,9 +25,35 @@ class DeviceAlertPolicyTest {
         dnd: Boolean? = null,
         toggles: DeviceAlertToggles = on,
         advanceMs: Long = 5_000L,
+        // The plug in banner now waits for the battery to say it takes charge. These readings
+        // are of a phone that says so in the same breath as the plug, unless a test says otherwise.
+        charging: Boolean? = powered,
+        focus: FocusLevel? = dnd?.let { if (it) FocusLevel.PRIORITY else FocusLevel.OFF },
+        airplane: Boolean? = null,
+        saver: Boolean? = null,
+        wifi: Boolean? = null,
+        bluetooth: Boolean? = null,
+        to: DeviceAlertPolicy = policy,
     ): List<DeviceAlertSpec> {
         clock += advanceMs
-        return policy.onReading(DeviceReading(percent, powered, full, ringer, dnd), toggles, clock)
+        val reading = DeviceReading(
+            batteryPercent = percent,
+            powered = powered,
+            batteryFull = full,
+            ringer = ringer,
+            focus = focus,
+            charging = charging,
+            airplaneMode = airplane,
+            powerSave = saver,
+            wifiOn = wifi,
+            bluetoothOn = bluetooth,
+        )
+        return to.onReading(reading, toggles, clock)
+    }
+
+    private fun settle(toggles: DeviceAlertToggles = on, afterMs: Long = DeviceAlertPolicy.SETTLE_MS): DeviceAlertSpec? {
+        clock += afterMs
+        return policy.onSettle(toggles, clock)
     }
 
     @Test
@@ -196,59 +225,379 @@ class DeviceAlertPolicyTest {
         assertEquals(IslandGlyph.MOON, turnedOn.glyph)
         assertEquals(IslandPalette.FOCUS, turnedOn.accent)
         assertTrue(read(dnd = true).isEmpty())
-        assertEquals("Off", read(dnd = false).single().subtitle)
+        val turnedOff = read(dnd = false).single()
+        assertEquals("Off", turnedOff.subtitle)
+        // Accent is for what is on. "Off" in purple would be colour outside the brief's rule.
+        assertEquals(IslandPalette.WHITE, turnedOff.accent)
         assertTrue(read(dnd = false, toggles = on.copy(focus = false)).isEmpty())
     }
 
     @Test
-    fun ringerEchoOfDoNotDisturbIsNotASecondAlert() {
-        read(ringer = RingerMode.RING, dnd = false)
-        // Android reports the ringer as silent while Do Not Disturb is on.
-        val together = read(ringer = RingerMode.SILENT, dnd = true)
-        assertEquals(listOf(DeviceAlertPolicy.ID_FOCUS), together.map { it.id })
+    fun focusLevelsAreNamedAndALevelToLevelChangeAlertsOnce() {
+        read(focus = FocusLevel.OFF)
+        val alarms = read(focus = FocusLevel.ALARMS).single()
+        assertEquals("Do Not Disturb", alarms.title)
+        assertEquals("Alarms only", alarms.subtitle)
+        assertEquals(IslandPalette.FOCUS, alarms.accent)
+        assertEquals(DeviceAlertPolicy.ID_FOCUS, alarms.id)
+        assertTrue(read(focus = FocusLevel.ALARMS).isEmpty())
 
-        // The same echo arriving as a separate broadcast a moment later.
-        val off = read(ringer = RingerMode.SILENT, dnd = false)
-        assertEquals(listOf(DeviceAlertPolicy.ID_FOCUS), off.map { it.id })
-        assertTrue(read(ringer = RingerMode.RING, dnd = false, advanceMs = 200L).isEmpty())
-
-        // A real change later on is still reported.
-        assertEquals("Vibrate", read(ringer = RingerMode.VIBRATE, dnd = false).single().title)
+        val silence = read(focus = FocusLevel.NONE).single()
+        assertEquals("Total silence", silence.subtitle)
+        assertEquals("On", read(focus = FocusLevel.PRIORITY).single().subtitle)
+        // A filter Android does not explain leaves everything as it was.
+        assertTrue(read(focus = null).isEmpty())
+        assertTrue(read(focus = FocusLevel.PRIORITY).isEmpty())
+        assertEquals("Off", read(focus = FocusLevel.OFF).single().subtitle)
     }
 
     @Test
-    fun audioOutputConnectAndDisconnect() {
-        val connected = policy.onAudioOutput("Pixel Buds", AudioOutputKind.HEADPHONES, true, on, 1_000L)
-        assertNotNull(connected)
-        assertEquals("Pixel Buds", connected!!.title)
-        assertEquals("Connected", connected.subtitle)
-        assertEquals(IslandGlyph.HEADPHONES, connected.glyph)
-        assertEquals(IslandPalette.INFO, connected.accent)
-
-        val gone = policy.onAudioOutput("Pixel Buds", AudioOutputKind.HEADPHONES, false, on, 60_000L)
-        assertEquals("Disconnected", gone!!.subtitle)
-        assertEquals(connected.id, gone.id)
-
-        val speaker = policy.onAudioOutput("Kitchen", AudioOutputKind.SPEAKER, true, on, 90_000L)
-        assertEquals(IslandGlyph.SPEAKER, speaker!!.glyph)
+    fun fromAndroid15OnThePopUpSaysModeBecauseAndroidDoesNotSayWhichOne() {
+        val modes = DeviceAlertPolicy(modesEra = true)
+        read(focus = FocusLevel.OFF, to = modes)
+        val started = read(focus = FocusLevel.PRIORITY, to = modes).single()
+        assertEquals("Mode", started.title)
+        assertEquals("On", started.subtitle)
+        assertEquals(IslandGlyph.MOON, started.glyph)
+        assertEquals("Total silence", read(focus = FocusLevel.NONE, to = modes).single().subtitle)
+        assertEquals("Alarms only", read(focus = FocusLevel.ALARMS, to = modes).single().subtitle)
+        val ended = read(focus = FocusLevel.OFF, to = modes).single()
+        assertEquals("Mode", ended.title)
+        assertEquals("Off", ended.subtitle)
+        assertEquals(IslandPalette.WHITE, ended.accent)
     }
 
     @Test
-    fun severalSystemDevicesForOneHeadsetCollapseIntoOneAlert() {
-        assertNotNull(policy.onAudioOutput("Pixel Buds", AudioOutputKind.HEADPHONES, true, on, 1_000L))
-        assertNull(policy.onAudioOutput("Pixel Buds", AudioOutputKind.HEADPHONES, true, on, 1_300L))
-        assertNull(policy.onAudioOutput("Pixel Buds", AudioOutputKind.HEADPHONES, true, on, 2_200L))
-        // Past the window it is a new event, as is a different device or direction inside it.
-        assertNotNull(policy.onAudioOutput("Pixel Buds", AudioOutputKind.HEADPHONES, true, on, 3_300L))
-        assertNotNull(policy.onAudioOutput("Car", AudioOutputKind.HEADPHONES, true, on, 3_400L))
-        assertNotNull(policy.onAudioOutput("Car", AudioOutputKind.HEADPHONES, false, on, 3_500L))
+    fun ringerEchoOfALevelToLevelChangeIsNotASecondAlert() {
+        read(ringer = RingerMode.SILENT, focus = FocusLevel.PRIORITY)
+        // Total silence to off, with the ringer following in its own broadcast a moment later.
+        assertEquals(listOf(DeviceAlertPolicy.ID_FOCUS), read(ringer = RingerMode.SILENT, focus = FocusLevel.NONE).map { it.id })
+        assertEquals(listOf(DeviceAlertPolicy.ID_FOCUS), read(ringer = RingerMode.SILENT, focus = FocusLevel.ALARMS).map { it.id })
+        assertTrue(read(ringer = RingerMode.VIBRATE, focus = FocusLevel.ALARMS, advanceMs = 300L).isEmpty())
+        // Past the window the ringer speaks for itself again.
+        assertEquals("Ring", read(ringer = RingerMode.RING, focus = FocusLevel.ALARMS).single().title)
+    }
+
+    // Charging: the plug in banner waits for the battery.
+
+    @Test
+    fun connectingWithTheBatteryAlreadyChargingSaysChargingAtOnce() {
+        read(percent = 54, powered = false, full = false)
+        assertEquals("Charging", read(percent = 54, powered = true, full = false, charging = true).single().title)
+        assertFalse(policy.awaitingSettle)
+        assertNull(settle())
     }
 
     @Test
-    fun audioAlertRespectsItsToggle() {
-        val off = on.copy(audio = false)
-        assertNull(policy.onAudioOutput("Pixel Buds", AudioOutputKind.HEADPHONES, true, off, 1_000L))
-        // The second system device of the same connection must not slip through afterwards.
-        assertNull(policy.onAudioOutput("Pixel Buds", AudioOutputKind.HEADPHONES, true, on, 1_200L))
+    fun connectingBeforeTheBatteryChargesWaitsThenSaysChargingOnce() {
+        read(percent = 54, powered = false, full = false)
+        // The plug is in; the status still says discharging, as it does for a moment on most phones.
+        assertTrue(read(percent = 54, powered = true, full = false, charging = false).isEmpty())
+        assertTrue(policy.awaitingSettle)
+        val alert = read(percent = 54, powered = true, full = false, charging = true, advanceMs = 400L).single()
+        assertEquals("Charging", alert.title)
+        assertEquals("54%", alert.label)
+        assertEquals(IslandPalette.CHARGE, alert.accent)
+        assertFalse(policy.awaitingSettle)
+        // The deadline passing afterwards adds nothing.
+        assertNull(settle())
+        assertTrue(read(percent = 55, powered = true, full = false, charging = true).isEmpty())
+    }
+
+    @Test
+    fun aPhoneThatHoldsItsChargeSaysNotChargingOnceTheWaitIsOver() {
+        read(percent = 80, powered = false, full = false)
+        assertTrue(read(percent = 80, powered = true, full = false, charging = false).isEmpty())
+        val alert = settle()!!
+        assertEquals("Not charging", alert.title)
+        assertEquals("80%", alert.label)
+        assertEquals(IslandGlyph.BOLT, alert.glyph)
+        assertEquals(IslandPalette.WHITE, alert.accent)
+        assertEquals(DeviceAlertPolicy.ID_POWER, alert.id)
+        // Only once, and not again when the hold ends later.
+        assertNull(settle())
+        assertFalse(policy.awaitingSettle)
+        assertTrue(read(percent = 80, powered = true, full = false, charging = true).isEmpty())
+        assertTrue(read(percent = 80, powered = true, full = false, charging = false).isEmpty())
+    }
+
+    @Test
+    fun aBatteryThatNeverReportsItsStatusStillSaysCharging() {
+        read(percent = 40, powered = false)
+        assertTrue(read(percent = 40, powered = true, charging = null).isEmpty())
+        // Nothing said it is not charging, and the plug is in.
+        assertEquals("Charging", settle()!!.title)
+    }
+
+    @Test
+    fun unpluggingBeforeTheWaitIsOverSaysNothing() {
+        read(percent = 54, powered = false)
+        assertTrue(read(percent = 54, powered = true, charging = false).isEmpty())
+        assertTrue(read(percent = 54, powered = false, charging = false, advanceMs = 500L).isEmpty())
+        assertFalse(policy.awaitingSettle)
+        assertNull(settle())
+    }
+
+    @Test
+    fun chargingAlertsOffSilencesTheWaitAsWell() {
+        val off = on.copy(charging = false)
+        read(percent = 54, powered = false)
+        assertTrue(read(percent = 54, powered = true, charging = false, toggles = off).isEmpty())
+        assertNull(settle(off))
+        assertNull(settle())
+
+        read(percent = 54, powered = false)
+        assertTrue(read(percent = 54, powered = true, charging = false, toggles = off).isEmpty())
+        assertTrue(read(percent = 54, powered = true, charging = true, toggles = off, advanceMs = 300L).isEmpty())
+        assertNull(settle())
+    }
+
+    @Test
+    fun aFullBatteryPluggedInBeforeItsStatusSettlesSaysFullAndNothingElse() {
+        read(percent = 100, powered = false, full = false)
+        assertEquals("Fully charged", read(percent = 100, powered = true, full = false, charging = false).single().title)
+        assertNull(settle())
+    }
+
+    @Test
+    fun fullInSaysTheTimeLeftInWholeMinutesAndHours() {
+        assertNull(fullIn(null))
+        assertNull(fullIn(-1L))
+        assertNull(fullIn(0L))
+        assertNull(fullIn(59_000L))
+        assertEquals("Full in 1 min", fullIn(60_000L))
+        assertEquals("Full in 43 min", fullIn(43 * 60_000L))
+        // Rounded up: a minute that has started is still to come.
+        assertEquals("Full in 43 min", fullIn(42 * 60_000L + 1L))
+        assertEquals("Full in 1 hr", fullIn(60 * 60_000L))
+        assertEquals("Full in 1 hr", fullIn(59 * 60_000L + 30_000L))
+        assertEquals("Full in 1 hr 12 min", fullIn(72 * 60_000L))
+        assertEquals("Full in 2 hr", fullIn(120 * 60_000L))
+    }
+
+    @Test
+    fun chargingCardSaysThePercentageOnceAndTheTimeLeftWhenKnown() {
+        val card = chargingContent(percent = 62, full = false, charging = true, wireless = false, remainingMs = 43 * 60_000L)
+        assertEquals("Charging", card.title)
+        assertEquals("Full in 43 min", card.subtitle)
+        assertEquals(IslandAccessory.Label("62%"), card.accessory)
+        assertEquals(IslandProgress.Fraction(0.62f), card.progress)
+        assertEquals(IslandPalette.CHARGE, card.accent)
+        assertNull(card.details)
+
+        val pad = chargingContent(percent = 62, full = false, charging = true, wireless = true, remainingMs = null)
+        assertEquals("Wireless", pad.details?.headerText)
+        assertNull("no estimate, no line", pad.subtitle)
+
+        val holding = chargingContent(percent = 80, full = false, charging = false, wireless = false, remainingMs = 10 * 60_000L)
+        assertEquals("Not charging", holding.title)
+        assertNull("a phone that holds has no time until full", holding.subtitle)
+        assertEquals(IslandPalette.WHITE, holding.accent)
+
+        val full = chargingContent(percent = 100, full = false, charging = false, wireless = false, remainingMs = 5 * 60_000L)
+        assertEquals("Fully charged", full.title)
+        assertNull(full.subtitle)
+        assertEquals("Fully charged", chargingContent(99, full = true, charging = true, wireless = false, remainingMs = null).title)
+
+        // An unknown status is not a reason to say "Not charging".
+        assertEquals("Charging", chargingContent(50, full = false, charging = null, wireless = false, remainingMs = null).title)
+        assertEquals(IslandAccessory.Glyph(IslandGlyph.BOLT), chargingContent(null, false, true, false, null).accessory)
+    }
+
+    // Airplane mode and Battery Saver.
+
+    @Test
+    fun airplaneModeAlertsOncePerChangeAndNeverForTheStateItFinds() {
+        assertTrue(read(airplane = true).isEmpty())
+        assertTrue(read(airplane = true).isEmpty())
+        val off = read(airplane = false).single()
+        assertEquals("Airplane mode", off.title)
+        assertEquals("Off", off.label)
+        assertNull(off.subtitle)
+        assertEquals(IslandGlyph.AIRPLANE, off.glyph)
+        assertEquals(IslandPalette.WHITE, off.accent)
+        assertEquals(IslandHaptic.LIGHT, off.haptic)
+        assertEquals(3_000L, off.durationMillis)
+        assertEquals(DeviceAlertPolicy.ID_CONNECTION, off.id)
+
+        val turnedOn = read(airplane = true).single()
+        assertEquals("On", turnedOn.label)
+        assertEquals(IslandPalette.AIRPLANE, turnedOn.accent)
+        assertTrue(read(airplane = true).isEmpty())
+    }
+
+    @Test
+    fun anUnknownSwitchIsNotAChange() {
+        assertTrue(read(airplane = null, saver = null, wifi = null, bluetooth = null).isEmpty())
+        assertTrue(read(airplane = false, saver = false, wifi = true, bluetooth = true).isEmpty())
+        assertTrue(read().isEmpty())
+        assertTrue(read(airplane = false, saver = false, wifi = true, bluetooth = true).isEmpty())
+    }
+
+    @Test
+    fun airplaneAndSaverAlertsRespectTheirTogglesAndStillTrackState() {
+        val off = on.copy(airplane = false, batterySaver = false)
+        read(airplane = false, saver = false)
+        assertTrue(read(airplane = true, saver = true, toggles = off).isEmpty())
+        // Back on: the change that was not shown is not replayed, the next one is.
+        assertTrue(read(airplane = true, saver = true).isEmpty())
+        assertEquals(listOf("Airplane mode", "Battery Saver"), read(airplane = false, saver = false).map { it.title })
+    }
+
+    @Test
+    fun batterySaverAlertsOncePerChange() {
+        read(percent = 60, powered = false, saver = false)
+        val turnedOn = read(percent = 60, powered = false, saver = true).single()
+        assertEquals("Battery Saver", turnedOn.title)
+        assertEquals("On", turnedOn.label)
+        assertEquals(IslandGlyph.BATTERY_SAVER, turnedOn.glyph)
+        assertEquals(IslandPalette.WARNING, turnedOn.accent)
+        assertEquals(DeviceAlertPolicy.ID_SAVER, turnedOn.id)
+        assertTrue(read(percent = 60, powered = false, saver = true).isEmpty())
+        val turnedOff = read(percent = 60, powered = false, saver = false).single()
+        assertEquals("Off", turnedOff.label)
+        assertEquals(IslandPalette.WHITE, turnedOff.accent)
+        assertTrue(policy.withdrawn.isEmpty())
+    }
+
+    @Test
+    fun batterySaverThatFollowsTheChargerIsNotNews() {
+        read(percent = 30, powered = false, saver = true)
+        // Plugged in, and Battery Saver ends by itself: in one reading, and a moment later.
+        assertEquals(listOf("Charging"), read(percent = 30, powered = true, saver = false).map { it.title })
+        read(percent = 30, powered = false, saver = false)
+        assertTrue(read(percent = 30, powered = false, saver = true, advanceMs = 2_000L).isEmpty())
+        assertEquals(listOf("Charging"), read(percent = 30, powered = true, saver = true).map { it.title })
+        assertTrue(read(percent = 30, powered = true, saver = false, advanceMs = 1_500L).isEmpty())
+        assertTrue(policy.withdrawn.isEmpty())
+        // After the window it is somebody pressing the switch.
+        assertEquals("Battery Saver", read(percent = 30, powered = true, saver = true, advanceMs = 2_001L).single().title)
+    }
+
+    @Test
+    fun batterySaverThatWasAnnouncedJustBeforeTheChargerIsTakenBack() {
+        // The two broadcasts come in either order. Saver first: it is shown, then withdrawn.
+        read(percent = 30, powered = true, saver = false)
+        assertEquals("Battery Saver", read(percent = 30, powered = true, saver = true).single().title)
+        assertTrue(read(percent = 30, powered = false, saver = true, advanceMs = 800L).isEmpty())
+        assertEquals(listOf(DeviceAlertPolicy.ID_SAVER), policy.withdrawn)
+        // Taken back once, not on every reading after.
+        assertTrue(read(percent = 30, powered = false, saver = true, advanceMs = 100L).isEmpty())
+        assertTrue(policy.withdrawn.isEmpty())
+
+        // The other direction: saver off, then the plug.
+        assertEquals("Off", read(percent = 30, powered = false, saver = false).single().label)
+        assertEquals(listOf("Charging"), read(percent = 30, powered = true, saver = false, advanceMs = 2_000L).map { it.title })
+        assertEquals(listOf(DeviceAlertPolicy.ID_SAVER), policy.withdrawn)
+
+        // A plug long after the banner leaves it alone.
+        assertEquals("On", read(percent = 30, powered = true, saver = true).single().label)
+        read(percent = 30, powered = false, saver = true, advanceMs = 2_001L)
+        assertTrue(policy.withdrawn.isEmpty())
+    }
+
+    @Test
+    fun batterySaverTurningOnWithTheLowBatteryWarningIsNotASecondAlert() {
+        read(percent = 21, powered = false, saver = false)
+        // In one reading, with the crossing.
+        assertEquals(listOf("Low battery"), read(percent = 20, powered = false, saver = true).map { it.title })
+        read(percent = 20, powered = false, saver = false, advanceMs = 60_000L)
+        // A moment after the crossing, also with battery warnings switched off.
+        read(percent = 11, powered = false, saver = false)
+        assertTrue(read(percent = 10, powered = false, saver = false, toggles = on.copy(battery = false)).isEmpty())
+        assertTrue(read(percent = 10, powered = false, saver = true, advanceMs = 2_000L).isEmpty())
+        // Turning it off again is the user's doing, and so is turning it on later.
+        assertEquals("Off", read(percent = 10, powered = false, saver = false, advanceMs = 1_000L).single().label)
+        assertEquals("On", read(percent = 10, powered = false, saver = true, advanceMs = 2_001L).single().label)
+    }
+
+    @Test
+    fun batterySaverAnnouncedJustBeforeTheLowBatteryWarningIsTakenBack() {
+        read(percent = 21, powered = false, saver = false)
+        assertEquals("Battery Saver", read(percent = 21, powered = false, saver = true).single().title)
+        assertEquals(listOf("Low battery"), read(percent = 20, powered = false, saver = true, advanceMs = 900L).map { it.title })
+        assertEquals(listOf(DeviceAlertPolicy.ID_SAVER), policy.withdrawn)
+    }
+
+    // Wi-Fi and Bluetooth, which only speak when asked to.
+
+    private val radios = on.copy(connectivity = true)
+
+    @Test
+    fun wifiAndBluetoothPopUpsAreOffUnlessAskedFor() {
+        assertFalse(DeviceAlertToggles().connectivity)
+        read(wifi = true, bluetooth = true)
+        assertTrue(read(wifi = false, bluetooth = true).isEmpty())
+        assertTrue(read(wifi = false, bluetooth = false).isEmpty())
+        // Asked for later: what changed meanwhile is not replayed.
+        assertTrue(read(wifi = false, bluetooth = false, toggles = radios).isEmpty())
+        assertEquals("Wi-Fi", read(wifi = true, bluetooth = false, toggles = radios).single().title)
+    }
+
+    @Test
+    fun wifiAndBluetoothAlertOncePerSwitchChange() {
+        read(wifi = true, bluetooth = false, toggles = radios)
+        val wifiOff = read(wifi = false, bluetooth = false, toggles = radios).single()
+        assertEquals("Wi-Fi", wifiOff.title)
+        assertEquals("Off", wifiOff.label)
+        assertNull(wifiOff.subtitle)
+        assertEquals(IslandGlyph.WIFI, wifiOff.glyph)
+        assertEquals(IslandPalette.WHITE, wifiOff.accent)
+        assertEquals(DeviceAlertPolicy.ID_CONNECTION, wifiOff.id)
+        assertTrue(read(wifi = false, bluetooth = false, toggles = radios).isEmpty())
+
+        val bluetoothOn = read(wifi = false, bluetooth = true, toggles = radios).single()
+        assertEquals("Bluetooth", bluetoothOn.title)
+        assertEquals("On", bluetoothOn.label)
+        assertEquals(IslandGlyph.BLUETOOTH, bluetoothOn.glyph)
+        assertEquals(IslandPalette.INFO, bluetoothOn.accent)
+
+        // A switch that is turning says nothing, and what it settles on is compared to before.
+        assertTrue(read(wifi = null, bluetooth = null, toggles = radios).isEmpty())
+        assertTrue(read(wifi = false, bluetooth = true, toggles = radios).isEmpty())
+        assertEquals("Wi-Fi", read(wifi = true, bluetooth = null, toggles = radios).single().title)
+    }
+
+    @Test
+    fun bothSwitchesChangingInOneReadingGiveOneAlert() {
+        read(wifi = true, bluetooth = true, toggles = radios)
+        assertEquals("Wi-Fi", read(wifi = false, bluetooth = false, toggles = radios).single().title)
+        // Both are tracked: neither is reported again.
+        assertTrue(read(wifi = false, bluetooth = false, toggles = radios).isEmpty())
+    }
+
+    @Test
+    fun radiosThatFollowAirplaneModeAreItsEchoNotNews() {
+        read(airplane = false, wifi = true, bluetooth = true, toggles = radios)
+        assertEquals(listOf("Airplane mode"), read(airplane = true, wifi = true, bluetooth = true, toggles = radios).map { it.title })
+        assertTrue(read(airplane = true, wifi = false, bluetooth = true, toggles = radios, advanceMs = 700L).isEmpty())
+        assertTrue(read(airplane = true, wifi = false, bluetooth = false, toggles = radios, advanceMs = 2_300L).isEmpty())
+        // Android 15 can keep a radio on through airplane mode; switching it later is the user.
+        assertEquals("Bluetooth", read(airplane = true, wifi = false, bluetooth = true, toggles = radios, advanceMs = 3_001L).single().title)
+
+        // In one reading, and with the airplane banner itself switched off.
+        assertEquals(listOf("Airplane mode"), read(airplane = false, wifi = true, bluetooth = true, toggles = radios).map { it.title })
+        val quiet = radios.copy(airplane = false)
+        assertTrue(read(airplane = true, wifi = true, bluetooth = true, toggles = quiet).isEmpty())
+        assertTrue(read(airplane = true, wifi = false, bluetooth = true, toggles = quiet, advanceMs = 500L).isEmpty())
+        assertEquals("Wi-Fi", read(airplane = true, wifi = true, bluetooth = true, toggles = quiet).single().title)
+    }
+
+    @Test
+    fun aRadioThatMovesFirstSharesItsPlaceWithTheAirplaneBannerThatFollows() {
+        read(airplane = false, wifi = true, toggles = radios)
+        val wifi = read(airplane = false, wifi = false, toggles = radios).single()
+        val airplane = read(airplane = true, wifi = false, toggles = radios, advanceMs = 300L).single()
+        // The same ID, so the engine replaces the first with the second in place.
+        assertEquals(wifi.id, airplane.id)
+        assertEquals("Airplane mode", airplane.title)
+    }
+
+    @Test
+    fun forgettingTheSwitchesMakesTheNextReadingAStartingPoint() {
+        read(wifi = true, bluetooth = true, toggles = radios)
+        policy.forgetConnectivity()
+        assertTrue(read(wifi = false, bluetooth = false, toggles = radios).isEmpty())
+        assertEquals("Bluetooth", read(wifi = false, bluetooth = true, toggles = radios).single().title)
     }
 }
