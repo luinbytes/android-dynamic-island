@@ -470,5 +470,30 @@ class IslandTypedReplyTest {
         assertFalse(log.contains("Bring") || log.contains("tickets") || log.contains("On my way") || log.contains("Running late"))
     }
 
+    @Test
+    fun aReadyAnswerIsNotSentOnceReplyFromPopUpsIsOff() {
+        engine.postAlert(message(suggestions = listOf("On my way")))
+        assertTrue(engine.openAlert("alert"))
+        IslandSettingsStore.setForTest(IslandSettings(haptics = false, quickReply = false))
+
+        assertFalse(IslandInteractor.reply("case:chat", "action:0", "On my way", fromChoice = true))
+        assertTrue(owner.replies.isEmpty())
+    }
+
+    @Test
+    fun switchingReplyFromPopUpsOffTakesTheAnswersOffWhatIsShowingAndWaiting() {
+        engine.postAlert(message(suggestions = listOf("On my way")))
+        engine.postAlert(message(id = "second", suggestions = listOf("Yes")))
+        assertTrue(engine.openAlert("alert"))
+
+        IslandRuntime.dropRepliesFromAlerts()
+
+        assertEquals(listOf("alert", "second"), engine.alerts.map { it.id })
+        assertTrue(engine.alerts.all { it.detail != null && it.detail?.reply == null })
+        assertNull(snapshot.alert?.detail?.reply)
+        // The buttons the app gave stay.
+        assertEquals(2, snapshot.alert?.detail?.actions?.size)
+    }
+
     // endregion
 }

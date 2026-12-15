@@ -254,6 +254,11 @@ object IslandRuntime {
      * through the button its card names: an answer never goes to something that is not on screen.
      */
     fun reply(sourceId: String, actionId: String, text: String, fromChoice: Boolean): Boolean {
+        // A pop up made while the switch was on may still be drawn with its answers for a moment.
+        if (!IslandSettingsStore.settings.quickReply) {
+            IslandLog.log("route", "reply refused: Reply from pop ups is off")
+            return false
+        }
         val snapshot = IslandStateEngine.snapshot
         val offered = snapshot.alert?.takeIf { it.sourceId == sourceId && snapshot.alertOpened }?.detail?.reply
         if (offered == null || offered.actionId != actionId) {
@@ -749,13 +754,31 @@ object IslandRuntime {
     private fun onSettingsChanged(previous: IslandSettings, current: IslandSettings) {
         IslandLog.log("settings", "changed: ${IslandLog.describeChange(previous, current)}")
         // Switched off: an open reply field closes. Switched on again: the keyboard gets another try.
-        if (previous.quickReply && !current.quickReply) IslandStateEngine.endReply()
+        if (previous.quickReply && !current.quickReply) {
+            IslandStateEngine.endReply()
+            dropRepliesFromAlerts()
+        }
         if (!previous.quickReply && current.quickReply) IslandOverlay.retryReplyKeyboard()
         adapters.forEach { adapter -> guarded { adapter.onSettingsChanged(previous, current) } }
         if (previous.persistentService != current.persistentService || previous.enabled != current.enabled) {
             IslandKeepAliveService.sync(appContext)
         }
         IslandOverlay.sync()
+    }
+
+    /**
+     * "Reply from pop ups" was switched off: the pop ups that are showing or waiting were made
+     * with the switch on and still carry their ready answers and their reply field. Each is put
+     * back in its place without them, so none is offered by a feature that is off.
+     */
+    internal fun dropRepliesFromAlerts() {
+        val carrying = IslandStateEngine.alerts.filter { it.detail?.reply != null }
+        carrying.forEach { alert ->
+            val posted = alertPostedAt[alert]
+            val without = alert.copy(detail = alert.detail?.copy(reply = null))
+            if (IslandStateEngine.postAlert(without) && posted != null) alertPostedAt[without] = posted
+        }
+        if (carrying.isNotEmpty()) IslandLog.log("settings", "answers taken off ${carrying.size} pop up(s): Reply from pop ups is off")
     }
 
     /** Ordinary touch feedback. Best effort: a phone without a vibrator stays quiet. */
