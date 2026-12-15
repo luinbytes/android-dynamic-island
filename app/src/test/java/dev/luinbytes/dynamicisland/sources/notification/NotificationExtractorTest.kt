@@ -326,10 +326,12 @@ class NotificationExtractorTest {
 
     @Test
     fun contextualButtonsComeAfterTheOthersAndKeepTheirPlaceAsIndex() {
+        // The platform refuses a contextual action without a picture.
+        val picture = Icon.createWithBitmap(Bitmap.createBitmap(4, 4, Bitmap.Config.ARGB_8888))
         val notification = builder()
-            .addAction(button("Open the map").setContextual(true).build())
+            .addAction(button("Open the map", picture).setContextual(true).build())
             .addAction(button("Pause").build())
-            .addAction(button("Call them").setContextual(true).build())
+            .addAction(button("Call them", picture).setContextual(true).build())
             .addAction(button("Cancel").build())
             .build()
         val extracted = extract(notification)
@@ -390,7 +392,7 @@ class NotificationExtractorTest {
         val source = java.io.File("src/main/java/dev/luinbytes/dynamicisland/sources/notification/NotificationExtractor.kt")
         org.junit.Assume.assumeTrue("run from the app module", source.isFile)
         val code = source.readText()
-        for (forbidden in listOf("smartActions", "getSmartActions", "smartReplies", "getSmartReplies", "WearableExtender(", "CarExtender(", "invisible")) {
+        for (forbidden in listOf("smartActions", "getSmartActions", "smartReplies", "getSmartReplies", "WearableExtender(", "CarExtender(", "invisible_actions", "getInvisibleActions", "android.car.EXTENSIONS", "android.wearable.EXTENSIONS")) {
             assertFalse("the extractor reads $forbidden", code.contains(forbidden))
         }
     }
