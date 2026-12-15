@@ -268,6 +268,11 @@ object NotificationSource : IslandAdapter {
                 // Do Not Disturb came on over a pop up that is showing or still waiting its turn.
                 logDecision(popUp.packageName, key, "pop up ended", "silenced by Do Not Disturb")
                 endPopUp(key)
+            } else if (popUp.facts.importance < NotificationFacts.IMPORTANCE_HIGH) {
+                // Its channel was turned down: a new post there would no longer pop up, so
+                // the one showing or still waiting its turn does not either.
+                logDecision(popUp.packageName, key, "pop up ended", "not urgent enough to pop up")
+                endPopUp(key)
             } else if (ranking.isSuspended) {
                 logDecision(popUp.packageName, key, "pop up ended", "app is paused")
                 endPopUp(key)
@@ -374,6 +379,9 @@ object NotificationSource : IslandAdapter {
                 endPopUp(key)
             } else if (!facts.matchesInterruptionFilter) {
                 logDecision(packageName, key, "pop up ended", "silenced by Do Not Disturb")
+                endPopUp(key)
+            } else if (facts.importance < NotificationFacts.IMPORTANCE_HIGH) {
+                logDecision(packageName, key, "pop up ended", "not urgent enough to pop up")
                 endPopUp(key)
             }
         }

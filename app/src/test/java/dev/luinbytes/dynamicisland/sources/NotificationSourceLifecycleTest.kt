@@ -320,6 +320,18 @@ class NotificationSourceLifecycleTest {
     }
 
     @Test
+    fun aPopUpGoesWhenItsChannelIsTurnedDown() {
+        post(rides, message(Notification.VISIBILITY_PUBLIC))
+        assertNotNull(engine.snapshot.alert)
+        NotificationSource.rankingForTest = RankingFacts(importance = 3)
+        NotificationSource.onNotificationRankingUpdate(
+            org.robolectric.shadow.api.Shadow.newInstanceOf(android.service.notification.NotificationListenerService.RankingMap::class.java),
+        )
+        assertNull(engine.snapshot.alert)
+        assertTrue("nothing is left waiting either", engine.alerts.isEmpty())
+    }
+
+    @Test
     fun aPopUpGoesWhenAQuietRepostArrivesUnderDoNotDisturb() {
         post(rides, message(Notification.VISIBILITY_PUBLIC))
         assertNotNull(engine.snapshot.alert)
