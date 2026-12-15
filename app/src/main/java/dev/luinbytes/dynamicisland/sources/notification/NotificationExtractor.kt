@@ -3,6 +3,7 @@ package dev.luinbytes.dynamicisland.sources.notification
 import android.app.Notification
 import android.app.PendingIntent
 import android.app.Person
+import android.app.RemoteInput
 import android.content.pm.ApplicationInfo
 import android.graphics.drawable.Icon
 import android.os.Build
@@ -64,9 +65,23 @@ object NotificationExtractor {
                 isSuspended = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && ranking.isSuspended,
                 isConversation = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && ranking.isConversation,
                 lockscreenVisibilityOverride = lockscreenOverride(ranking),
+                smartReplies = smartReplies(ranking),
             )
         } catch (_: RuntimeException) {
             RankingFacts()
+        }
+    }
+
+    /**
+     * The answers the phone's notification assistant suggests, where it has one (Android 10 on).
+     * Read fresh with every ranking and only ever handed to the pop up being built.
+     */
+    private fun smartReplies(ranking: NotificationListenerService.Ranking): List<String> {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return emptyList()
+        return try {
+            ranking.smartReplies.asSequence().mapNotNull { it?.toString()?.trim()?.takeIf(String::isNotEmpty) }.take(MAX_REPLIES).toList()
+        } catch (_: RuntimeException) {
+            emptyList()
         }
     }
 
@@ -178,16 +193,17 @@ object NotificationExtractor {
             hangUpIntent = hangUp,
             buttons = buttons,
             appInfo = extras.parcelable<ApplicationInfo>(EXTRA_APP_INFO),
+            reply = replyOf(actions),
         )
         return ExtractedNotification(facts, parts)
     }
 
     /**
-     * Buttons that work with one tap. Anything that wants typed input belongs in the app.
+     * Buttons that work with one tap. One that wants an answer is read apart, see [replyOf].
      *
      * Only the notification's own visible actions are read. The actions an app adds for a watch
-     * or a car, its invisible actions and the replies and actions the phone itself suggests in
-     * the ranking are never read: the app did not offer those as buttons on this notification.
+     * or a car, its invisible actions and the actions the phone itself suggests in the ranking
+     * are never read: the app did not offer those as buttons on this notification.
      *
      * The app's order is kept, with the buttons it marked as contextual after the others, the
      * way the shade shows them. Each button keeps its place in Notification.actions as its index.
@@ -206,6 +222,56 @@ object NotificationExtractor {
             )
             // A stable sort: each half keeps the order the app gave it.
         }.sortedBy { it.contextual }
+
+    /**
+     * The notification's reply button: the first visible action with a text input that takes
+     * typed text or offers ready answers. Any further such action stays unread, as before.
+     *
+     * An answer travels as an addition to the action's intent. An intent the app made immutable
+     * ignores additions, so the answer would vanish without a word: such a button is not used
+     * (Android 12 on, where this can be asked).
+     */
+    internal fun replyOf(actions: List<Notification.Action?>): ReplyFacts? {
+        for ((index, action) in actions.withIndex()) {
+            val intent = action?.actionIntent ?: continue
+            val input = replyInput(action) ?: continue
+            val label = action.title.clean() ?: return null
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && intent.isImmutable) return null
+            return ReplyFacts(
+                index = index,
+                label = label,
+                hint = input.label.clean()?.take(MAX_HINT),
+                freeForm = input.allowFreeFormInput,
+                choiceCount = input.choices?.size ?: 0,
+                allowGenerated = action.allowGeneratedReplies,
+                editBeforeSend = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
+                    input.editChoicesBeforeSending == RemoteInput.EDIT_CHOICES_BEFORE_SENDING_ENABLED,
+                semantic = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) action.semanticAction else NotificationButton.SEMANTIC_NONE,
+                contextual = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && action.isContextual,
+            )
+        }
+        return null
+    }
+
+    /** The text input of [action] an answer goes into: one that takes typed text or has ready answers. */
+    internal fun replyInput(action: Notification.Action?): RemoteInput? = try {
+        action?.remoteInputs?.firstOrNull { it != null && (it.allowFreeFormInput || !it.choices.isNullOrEmpty()) }
+    } catch (_: RuntimeException) {
+        null
+    }
+
+    /**
+     * The ready answers the app put on its reply input, as it wrote them. Read when a pop up is
+     * drawn and kept nowhere else.
+     */
+    internal fun replyChoices(action: Notification.Action?): List<String> = try {
+        replyInput(action)?.choices?.mapNotNull { it?.toString() }.orEmpty()
+    } catch (_: RuntimeException) {
+        emptyList()
+    }
+
+    private const val MAX_REPLIES = 3
+    private const val MAX_HINT = 60
 
     private fun largeIcon(n: Notification): Icon? {
         n.getLargeIcon()?.let { return it }

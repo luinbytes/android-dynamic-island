@@ -11,6 +11,7 @@ import dev.luinbytes.dynamicisland.core.IslandDetails
 import dev.luinbytes.dynamicisland.core.IslandGlyph
 import dev.luinbytes.dynamicisland.core.IslandIcon
 import dev.luinbytes.dynamicisland.core.IslandPalette
+import dev.luinbytes.dynamicisland.core.IslandReply
 import dev.luinbytes.dynamicisland.core.IslandProgress
 import dev.luinbytes.dynamicisland.core.IslandSegmentedProgress
 import dev.luinbytes.dynamicisland.core.IslandSourceKind
@@ -104,13 +105,92 @@ object NotificationCards {
      * What [glance], a pop up made by [popUp], shows once it is pulled open: the same card with
      * the notification's buttons, and room for its text to run on. Null when there is neither
      * text nor a button to add, and on a locked device that must not show the text.
+     *
+     * A notification that takes an answer also gets its [IslandContent.reply], see [replyOf],
+     * and its Reply button stands among the others at the place the app gave it. That button is
+     * only drawn where the app takes typed text: an app that takes nothing but its own ready
+     * answers is answered through those.
      */
-    fun popUpDetail(glance: IslandContent, parts: NotificationParts, lockScreen: LockScreenFacts = LockScreenFacts()): IslandContent? {
+    fun popUpDetail(
+        glance: IslandContent,
+        parts: NotificationParts,
+        lockScreen: LockScreenFacts = LockScreenFacts(),
+        replies: ReplyOptions = ReplyOptions(),
+    ): IslandContent? {
         if (lockScreen.locked && glance.sensitive) return null
-        val actions = parts.buttons.take(MAX_LIVE_ACTIONS).map { actionOf(it, parts, glance.details?.appIcon.packageName()) }
-        if (actions.isEmpty() && glance.subtitle.isNullOrBlank() && glance.details?.longText == null) return null
-        return glance.copy(actions = actions)
+        val packageName = glance.details?.appIcon.packageName()
+        val facts = parts.reply?.takeIf { replies.enabled }
+        val replyButton = facts?.takeIf { it.freeForm }?.let {
+            Triple(it.contextual, it.index, IslandAction(id = ACTION_PREFIX + it.index, label = it.label, glyph = IslandGlyph.REPLY))
+        }
+        val actions = (parts.buttons.map { Triple(it.contextual, it.index, actionOf(it, parts, packageName)) } + listOfNotNull(replyButton))
+            // The app's order, with the buttons it marked as fitting the moment after the others.
+            .sortedWith(compareBy({ it.first }, { it.second }))
+            .take(MAX_LIVE_ACTIONS)
+            .map { it.third }
+        val reply = replyOf(parts, lockScreen, replies)
+        if (actions.isEmpty() && reply?.suggestions.isNullOrEmpty() && glance.subtitle.isNullOrBlank() && glance.details?.longText == null) {
+            return null
+        }
+        return glance.copy(actions = actions, reply = reply)
     }
+
+    /**
+     * What decides whether a pop up offers answers.
+     *
+     * @param enabled the user's "Reply from pop ups" switch
+     * @param phoneSuggestions the user's "Show the phone's suggested replies" switch
+     * @param smartReplies what the phone's notification assistant suggests for this very post
+     */
+    class ReplyOptions(
+        val enabled: Boolean = true,
+        val phoneSuggestions: Boolean = true,
+        val smartReplies: List<String> = emptyList(),
+    )
+
+    /**
+     * The answers a pulled open pop up offers, or null when it offers none.
+     *
+     * - Never on a locked phone, private or not: an answer is sent in the user's name.
+     * - Never with the switch off, or for a notification without a usable reply button.
+     * - The app's own ready answers come first, as the app wrote them. The phone's suggestions
+     *   follow, only when the app allows generated replies on that button and the user left
+     *   the second switch on.
+     * - Short ones only ([MAX_SUGGESTION_CHARS]), each once, at most [MAX_SUGGESTIONS].
+     * - An app that asks for a ready answer to be edited before it is sent gets no ready
+     *   answers here: there is no field to edit one in, and its Reply button opens the app.
+     */
+    internal fun replyOf(parts: NotificationParts, lockScreen: LockScreenFacts, replies: ReplyOptions): IslandReply? {
+        val facts = parts.reply ?: return null
+        if (lockScreen.locked || !replies.enabled) return null
+        val suggestions = if (facts.editBeforeSend) {
+            emptyList()
+        } else {
+            val own = NotificationExtractor.replyChoices(parts.actions.getOrNull(facts.index))
+            val phone = if (facts.allowGenerated && replies.phoneSuggestions) replies.smartReplies else emptyList()
+            (own + phone).asSequence()
+                .map { it.trim() }
+                .filter { it.isNotEmpty() && it.length <= MAX_SUGGESTION_CHARS && '\n' !in it }
+                .distinct()
+                .take(MAX_SUGGESTIONS)
+                .toList()
+        }
+        // Nothing to type into yet and nothing to tap: no reply at all.
+        if (!facts.freeForm && suggestions.isEmpty()) return null
+        return IslandReply(
+            actionId = ACTION_PREFIX + facts.index,
+            hint = facts.hint,
+            freeForm = facts.freeForm,
+            suggestions = suggestions,
+            editBeforeSend = facts.editBeforeSend,
+        )
+    }
+
+    /** The most ready answers a pop up offers. */
+    const val MAX_SUGGESTIONS = 3
+
+    /** A ready answer longer than this is a sentence to read, not a button to tap. */
+    const val MAX_SUGGESTION_CHARS = 40
 
     private fun call(
         facts: NotificationFacts,
@@ -270,7 +350,8 @@ object NotificationCards {
         if (!actionId.startsWith(ACTION_PREFIX)) return true
         val index = actionId.removePrefix(ACTION_PREFIX).toIntOrNull() ?: return false
         val drawn = shown.actions.firstOrNull { it.id == actionId } ?: return false
-        return parts.buttons.firstOrNull { it.index == index }?.label == drawn.label
+        val there = parts.buttons.firstOrNull { it.index == index }?.label ?: parts.reply?.takeIf { it.index == index }?.label
+        return there == drawn.label
     }
 
     private fun live(

@@ -21,6 +21,28 @@ object IslandSizing {
     /** Between leading and trailing content where no sensor separates them. */
     const val CONTENT_GAP_DP = 8f
     const val BUBBLE_GAP_DP = 6f
+
+    /** The icon of a bubble. Smaller than the pill's, so a round bubble keeps black around it. */
+    const val BUBBLE_ICON_DP = 16f
+
+    /** Between the icon and the reading of a bubble that carries one. */
+    const val BUBBLE_TEXT_GAP_DP = 4f
+
+    /**
+     * The widest a bubble gets when it spells out what its activity is doing. What needs more
+     * stays a circle: a row of side shapes wider than the pill they belong to reads as chunky.
+     */
+    const val MAX_BUBBLE_CAPSULE_DP = 72f
+
+    /**
+     * Beside a centred camera, a widened bubble ends at least this far from the nearer side of
+     * the screen. That is where the phone draws its clock and its status icons, and a circle is
+     * all that may reach in there.
+     */
+    const val STATUS_KEEP_OUT_DP = 72f
+
+    /** A bubble spells out a label of at most this many characters. Android's own status chip has the same rule. */
+    const val BUBBLE_LABEL_MAX_CHARS = 6
     const val SCREEN_MARGIN_DP = 4f
     const val CARD_MARGIN_DP = 10f
     const val CARD_MAX_WIDTH_DP = 400f
@@ -190,6 +212,28 @@ object IslandSizing {
         is IslandAccessory.Glyph -> ICON_DP
     }
 
+    /**
+     * How wide the first bubble is when it shows [accessory] beside its icon, or zero when it
+     * stays a circle: for anything that is not a clock or a short label, and for a reading that
+     * would need more than [MAX_BUBBLE_CAPSULE_DP]. The black at both ends is the pill's own.
+     */
+    fun bubbleCapsuleWidthDp(
+        accessory: IslandAccessory,
+        fontScale: Float = 1f,
+        nowElapsedRealtime: Long? = null,
+    ): Float {
+        val spelled = when (accessory) {
+            is IslandAccessory.Countdown, is IslandAccessory.Stopwatch -> true
+            is IslandAccessory.Frozen -> accessory.text.isNotBlank()
+            is IslandAccessory.Label -> accessory.text.isNotBlank() && accessory.text.length <= BUBBLE_LABEL_MAX_CHARS
+            else -> false
+        }
+        if (!spelled) return 0f
+        val width = END_PAD_DP + BUBBLE_ICON_DP + BUBBLE_TEXT_GAP_DP +
+            accessoryWidthDp(accessory, fontScale, nowElapsedRealtime) + END_PAD_DP
+        return if (width <= MAX_BUBBLE_CAPSULE_DP) width else 0f
+    }
+
     /** Width of a widened pill's leading side: the icon and the name beside it. */
     fun wingLeadingDp(label: String, fontScale: Float = 1f): Float {
         if (label.isBlank()) return ICON_DP
@@ -217,6 +261,8 @@ object IslandSizing {
      * [IslandGeometry.cardHeaderWidthDp].
      * @param measure how wide a line of text really is, which decides how narrow a pop up can
      * be. Without one the estimate of [textWidthDp] stands in.
+     * @param firstBubbleWidthDp how wide the first bubble would like to be, from
+     * [bubbleCapsuleWidthDp]. Zero for a circle.
      */
     fun request(
         mode: IslandPresentation,
@@ -230,6 +276,7 @@ object IslandSizing {
         headerWidthDp: Float = Float.MAX_VALUE,
         headerValueWidthDp: Float = Float.MAX_VALUE,
         measure: TextWidth = TextWidth.Estimate,
+        firstBubbleWidthDp: Float = 0f,
     ): LayoutRequest = when (mode) {
         IslandPresentation.IDLE -> LayoutRequest(mode)
         IslandPresentation.COMPACT, IslandPresentation.MULTIPLE -> LayoutRequest(
@@ -237,6 +284,7 @@ object IslandSizing {
             leadingDp = ICON_DP,
             trailingDp = content?.let { accessoryWidthDp(it.accessory, fontScale, nowElapsedRealtime) } ?: 0f,
             bubbleCount = bubbleCount.coerceIn(0, 2),
+            firstBubbleWidthDp = if (bubbleCount > 0) firstBubbleWidthDp else 0f,
         )
         IslandPresentation.EXPANDED, IslandPresentation.ALERT -> {
             val plan = content?.let {

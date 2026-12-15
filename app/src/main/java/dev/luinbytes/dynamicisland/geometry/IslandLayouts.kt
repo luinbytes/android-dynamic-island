@@ -51,8 +51,27 @@ object IslandLayouts {
             headerValueWidthDp = if (card) IslandGeometry.cardHeaderValueWidthDp(display, tuning, mode) else Float.MAX_VALUE,
             // Measured, not estimated: a pop up is cut to the width of its longest line.
             measure = if (card) PlatformTextWidth.at(display.density) else TextWidth.Estimate,
+            firstBubbleWidthDp = if (card) 0f else firstBubbleWidthDp(snapshot, locked, display.fontScale, nowElapsedRealtime),
         )
         return IslandGeometry.layout(display, tuning, request)
+    }
+
+    /**
+     * How wide the first bubble would like to be to show what its activity is doing, in dp, or
+     * zero for a circle. It reads the content as it is drawn, so a private activity on a locked
+     * phone, whose reading is taken out, stays a circle. A bubble that has to carry the count of
+     * the activities that got no place stays a circle too: the count sits where the reading would.
+     */
+    fun firstBubbleWidthDp(
+        snapshot: IslandSnapshot,
+        locked: Boolean,
+        fontScale: Float,
+        nowElapsedRealtime: Long,
+    ): Float {
+        val ids = snapshot.bubbleIds
+        val first = ids.firstOrNull()?.let(snapshot.sourcesById::get) ?: return 0f
+        if (ids.size == 1 && snapshot.queuedCount > 0) return 0f
+        return IslandSizing.bubbleCapsuleWidthDp(first.content.forDisplay(locked).accessory, fontScale, nowElapsedRealtime)
     }
 
     /**

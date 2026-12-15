@@ -130,6 +130,11 @@ data class LayoutRequest(
     val hugWidthDp: Float = 0f,
     /** The least height the row of a wing needs for what it carries. Zero for the usual row. */
     val minRowDp: Float = 0f,
+    /**
+     * How wide the first bubble would like to be to carry a reading beside its icon. Zero asks
+     * for a circle. It is granted only where it costs nothing: see [IslandGeometry.layout].
+     */
+    val firstBubbleWidthDp: Float = 0f,
 ) {
     /**
      * A card or pop up with nothing to put under the camera row. It is laid out as a pill that
@@ -162,7 +167,10 @@ data class IslandLayout(
     val trailing: RectPx,
     /** Card content under the camera row. Empty in pills and wings. */
     val body: RectPx,
-    /** Detached circles for the other visible activities. */
+    /**
+     * The other visible activities, detached beside the body. Circles, except that the first may
+     * be a capsule as tall as the others and wider: see [LayoutRequest.firstBubbleWidthDp].
+     */
     val bubbles: List<RectPx>,
     val cutout: CutoutInfo,
     val density: Float,
@@ -416,7 +424,7 @@ object IslandGeometry {
                 body = body.offset(ddx, ddy),
                 // Placed against the body's final position, so a nudged body cannot push a bubble
                 // off the screen.
-                bubbles = bubbles(display, cutout, shifted, bubbleCount),
+                bubbles = bubbles(display, cutout, shifted, bubbleCount, request.firstBubbleWidthDp),
                 cutout = cutout,
                 density = d,
                 fontScale = IslandSizing.fontScale(display.fontScale),
@@ -999,7 +1007,20 @@ object IslandGeometry {
         return probe.trailing.width / display.density
     }
 
-    private fun bubbles(display: DisplaySpec, cutout: CutoutInfo, pill: RectPx, count: Int): List<RectPx> {
+    /**
+     * Where the bubbles go beside [pill]. Circles first: they decide how many activities can be
+     * shown, and the body is sized against them alone, so a wider first bubble never moves it.
+     * The first bubble then widens to [firstWidthDp] only where that costs no bubble, stays
+     * under [IslandSizing.MAX_BUBBLE_CAPSULE_DP] and, beside a centred camera, stays out of the
+     * [IslandSizing.STATUS_KEEP_OUT_DP] at either side of the screen.
+     */
+    private fun bubbles(
+        display: DisplaySpec,
+        cutout: CutoutInfo,
+        pill: RectPx,
+        count: Int,
+        firstWidthDp: Float = 0f,
+    ): List<RectPx> {
         if (count <= 0) return emptyList()
         val wanted = count.coerceAtMost(2)
         val d = display.density
@@ -1009,9 +1030,23 @@ object IslandGeometry {
         val placed = placeBubbles(display, cutout, pill, wanted, full)
         // A smaller bubble is better than hiding that another activity is running.
         val small = IslandSizing.MIN_PILL_HEIGHT_DP * display.density
-        if (placed.size == wanted || small >= full) return placed
-        val reduced = placeBubbles(display, cutout, pill, wanted, small)
-        return if (reduced.size > placed.size) reduced else placed
+        val circles = if (placed.size == wanted || small >= full) {
+            placed
+        } else {
+            placeBubbles(display, cutout, pill, wanted, small).takeIf { it.size > placed.size } ?: placed
+        }
+
+        val capsule = firstWidthDp * d
+        // Only at the full height, and only where every activity still gets its own bubble.
+        if (capsule <= full || firstWidthDp > IslandSizing.MAX_BUBBLE_CAPSULE_DP || placed.size < wanted) return circles
+        val widened = placeBubbles(display, cutout, pill, wanted, full, firstWidth = capsule)
+        if (widened.size < wanted) return circles
+        if (cutout.side == CutoutSide.CENTER) {
+            val keepOut = IslandSizing.STATUS_KEEP_OUT_DP * d
+            val first = widened[0]
+            if (first.left < keepOut || first.right > display.widthPx - keepOut) return circles
+        }
+        return widened
     }
 
     private fun placeBubbles(
@@ -1020,6 +1055,7 @@ object IslandGeometry {
         pill: RectPx,
         count: Int,
         size: Float,
+        firstWidth: Float = size,
     ): List<RectPx> {
         val d = display.density
         val margin = IslandSizing.SCREEN_MARGIN_DP * d
@@ -1030,28 +1066,29 @@ object IslandGeometry {
         var leftEdge = pill.left
         val result = ArrayList<RectPx>(count)
 
-        fun placeRight(): Boolean {
-            if (rightEdge + gap + size > screenW - margin) return false
-            result += RectPx(rightEdge + gap, top, rightEdge + gap + size, top + size)
-            rightEdge += gap + size
+        fun placeRight(width: Float): Boolean {
+            if (rightEdge + gap + width > screenW - margin) return false
+            result += RectPx(rightEdge + gap, top, rightEdge + gap + width, top + size)
+            rightEdge += gap + width
             return true
         }
 
-        fun placeLeft(): Boolean {
-            if (leftEdge - gap - size < margin) return false
-            result += RectPx(leftEdge - gap - size, top, leftEdge - gap, top + size)
-            leftEdge -= gap + size
+        fun placeLeft(width: Float): Boolean {
+            if (leftEdge - gap - width < margin) return false
+            result += RectPx(leftEdge - gap - width, top, leftEdge - gap, top + size)
+            leftEdge -= gap + width
             return true
         }
 
         repeat(count) { index ->
+            val width = if (index == 0) firstWidth else size
             // Centred bodies alternate sides; corner bodies stack inward.
             val preferRight = when (cutout.side) {
                 CutoutSide.LEFT -> true
                 CutoutSide.RIGHT -> false
                 CutoutSide.CENTER -> index % 2 == 0
             }
-            if (preferRight) placeRight() || placeLeft() else placeLeft() || placeRight()
+            if (preferRight) placeRight(width) || placeLeft(width) else placeLeft(width) || placeRight(width)
         }
         return result
     }

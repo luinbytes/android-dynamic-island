@@ -213,6 +213,42 @@ data class RankingFacts(
     val isSuspended: Boolean = false,
     val isConversation: Boolean = false,
     val lockscreenVisibilityOverride: Int = NotificationFacts.VISIBILITY_NO_OVERRIDE,
+    /**
+     * Up to three answers the phone's own notification assistant suggests for this post. They
+     * are handed from the post to the pop up that is built for it and kept nowhere: never in
+     * [NotificationFacts], never in the log.
+     */
+    val smartReplies: List<String> = emptyList(),
+) {
+    /** How many answers the phone suggested, never which: this is what a log line may print. */
+    override fun toString(): String =
+        "RankingFacts(importance=$importance, matchesInterruptionFilter=$matchesInterruptionFilter, isSuspended=$isSuspended, " +
+            "isConversation=$isConversation, lockscreenVisibilityOverride=$lockscreenVisibilityOverride, smartReplies=${smartReplies.size})"
+}
+
+/**
+ * The reply button of a notification in plain form: which action it is and what its text input
+ * accepts. The ready answers themselves are not copied here. They stay in the action at [index]
+ * of [NotificationParts.actions] and are read at the moment a pop up is drawn.
+ *
+ * @param index the place of the action in Notification.actions
+ * @param label the app's own words on the button
+ * @param hint what the app wants shown in an empty field
+ * @param freeForm true when the app takes typed text and not only one of its choices
+ * @param choiceCount how many ready answers the app supplied
+ * @param allowGenerated true when the app lets the phone suggest answers for this button
+ * @param editBeforeSend true when the app asks that a ready answer is edited before it is sent
+ */
+data class ReplyFacts(
+    val index: Int,
+    val label: String,
+    val hint: String? = null,
+    val freeForm: Boolean = true,
+    val choiceCount: Int = 0,
+    val allowGenerated: Boolean = true,
+    val editBeforeSend: Boolean = false,
+    val semantic: Int = NotificationButton.SEMANTIC_NONE,
+    val contextual: Boolean = false,
 )
 
 /** The pictures of one notification once they are loaded. Each is null until then, or when there is none. */
@@ -262,6 +298,8 @@ class NotificationParts(
     val buttons: List<NotificationButton> = emptyList(),
     /** The posting app as the system described it, which works even when the app is not visible to us. */
     val appInfo: ApplicationInfo? = null,
+    /** The one action that takes a typed or chosen answer, when the notification has one that can be used. */
+    val reply: ReplyFacts? = null,
 )
 
 enum class CallActionRole { ANSWER, END, OTHER }
