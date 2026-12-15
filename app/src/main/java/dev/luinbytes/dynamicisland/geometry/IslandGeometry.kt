@@ -3,6 +3,7 @@ package dev.luinbytes.dynamicisland.geometry
 import dev.luinbytes.dynamicisland.core.IslandPlacement
 import dev.luinbytes.dynamicisland.core.IslandPresentation
 import dev.luinbytes.dynamicisland.core.IslandSettings
+import dev.luinbytes.dynamicisland.core.LandscapeMode
 import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.max
@@ -78,7 +79,7 @@ data class DisplaySpec(
      * Tablets and unfolded foldables are wide in their natural orientation and have room for the
      * Island, so they never count, whichever way they are held. This is deliberate and it has two
      * consequences: their top cutout is still classified and wrapped when they are wide, and
-     * [GeometryTuning.hideInLandscape] does not hide the Island on them. Anything that describes
+     * [GeometryTuning.landscapeMode] changes nothing on them. Anything that describes
      * that setting to the user should say it applies to phones.
      */
     val isLandscape: Boolean get() = widthPx > heightPx && heightPx / density < 600f
@@ -107,6 +108,29 @@ enum class CutoutKind {
 }
 
 enum class CutoutSide { CENTER, LEFT, RIGHT }
+
+/**
+ * A punch hole camera on the short edge of a phone turned on its side, which is the left or
+ * the right edge of the display as it is held. See [IslandGeometry.sideCutout].
+ */
+data class SideCutout(
+    /** The hole itself, in the display's current rotation. */
+    val sensor: RectPx,
+    /** The edge it sits by: [CutoutSide.LEFT] or [CutoutSide.RIGHT], never the centre. */
+    val side: CutoutSide,
+)
+
+/** Which way the body runs. */
+enum class IslandOrientation {
+    /** Along the top edge: content left and right of the camera. Every layout but the slim one. */
+    HORIZONTAL,
+
+    /**
+     * Upright beside a side camera, for [LandscapeMode.SLIM]: [IslandLayout.leading] is the slot
+     * above the camera and [IslandLayout.trailing] the slot below it. No body and no bubbles.
+     */
+    VERTICAL,
+}
 
 /** The classified top cutout. [sensor] is the area the Island must always keep covered. */
 data class CutoutInfo(
@@ -187,7 +211,11 @@ data class IslandLayout(
     val density: Float,
     /** The text scale the heights were worked out for. The renderer draws its text at this scale. */
     val fontScale: Float = 1f,
+    val orientation: IslandOrientation = IslandOrientation.HORIZONTAL,
 ) {
+    /** True for the slim upright capsule beside a side camera. */
+    val isVertical: Boolean get() = orientation == IslandOrientation.VERTICAL
+
     /** Everything that can receive a touch or be drawn, for sizing the window. */
     val bounds: RectPx get() = bubbles.fold(pill) { acc, bubble -> acc.union(bubble) }
 }
@@ -216,11 +244,14 @@ data class GeometryTuning(
      */
     val balancedSides: Boolean = true,
     /**
-     * Hides the Island on a phone turned on its side. Follows [DisplaySpec.isLandscape], so it has
-     * no effect on tablets and unfolded foldables.
+     * What shows on a phone turned on its side. Follows [DisplaySpec.isLandscape], so it has no
+     * effect on tablets and unfolded foldables.
      */
-    val hideInLandscape: Boolean = true,
+    val landscapeMode: LandscapeMode = LandscapeMode.HIDE,
 ) {
+    /** True when nothing at all shows on a phone turned on its side. */
+    val hideInLandscape: Boolean get() = landscapeMode == LandscapeMode.HIDE
+
     companion object {
         fun from(settings: IslandSettings) = GeometryTuning(
             placement = settings.placement,
@@ -230,7 +261,7 @@ data class GeometryTuning(
             heightScale = settings.heightScale,
             showIdlePill = settings.showIdlePill,
             balancedSides = settings.balancedSides,
-            hideInLandscape = settings.hideInLandscape,
+            landscapeMode = settings.landscapeMode,
         )
     }
 }
@@ -261,6 +292,9 @@ data class GeometryTuning(
  *   [IslandSizing.CARD_RADIUS_HEIGHT_SHARE] of its height. Its header and every row under it
  *   share one left edge and one right edge, [IslandSizing.cardPadDp] in from the card's own.
  * - A card with nothing to put under that row is a wing: the pill widens and stays one row tall.
+ * - A phone turned on its side shows nothing ([LandscapeMode.HIDE]), the floating pill of a
+ *   display without a camera ([LandscapeMode.FULL]), or the slim upright capsule of [slim]
+ *   around a punch hole on the short edge ([LandscapeMode.SLIM]).
  */
 object IslandGeometry {
 
@@ -346,7 +380,144 @@ object IslandGeometry {
     fun detachedByOffset(cutout: CutoutInfo, tuning: GeometryTuning): Boolean =
         cutout.attachedToTop && tuning.offsetYDp > 0
 
+    /** How far a punch hole has to stand off the edge to count as one, in dp. */
+    private const val SIDE_HOLE_OFF_EDGE_DP = 2f
+
+    /** The longest side a punch hole may have. Anything longer is a pill and gets no capsule. */
+    const val SIDE_HOLE_MAX_DP = 48f
+
+    /** How far in from the left or right edge the centre of a side camera may lie, as a share of the width. */
+    private const val SIDE_BAND = 0.15f
+
+    /** Black either side of the hole in the slim capsule. */
+    const val SLIM_AROUND_DP = 5f
+
+    /** The slim capsule is never narrower than this, however small the hole. */
+    const val SLIM_MIN_WIDTH_DP = 30f
+
+    /** Between the hole and the slot above or below it. Tight, like the icon beside a camera in a pill. */
+    const val SLIM_SLOT_GAP_DP = 3f
+
+    /** Between a slot and the round end of the capsule, so a square icon stays inside the curve. */
+    const val SLIM_END_PAD_DP = 5f
+
+    /** The least the capsule keeps to the edges of the screen. */
+    private const val SLIM_EDGE_DP = 1f
+
+    /**
+     * The punch hole camera on the short edge of a phone turned on its side, or null.
+     *
+     * Null on anything that is not [DisplaySpec.isLandscape], when no cutout has its centre in
+     * the left or right [SIDE_BAND] of the display, and when both edges have one. The cutouts
+     * on the edge are read the way [classify] reads the top edge of an upright phone, so a hole
+     * whose report reaches the edge is found here exactly when it is found there. What is left
+     * counts as a hole when it stands at least [SIDE_HOLE_OFF_EDGE_DP] off the edge and is no
+     * longer than [SIDE_HOLE_MAX_DP]: a notch, a wide pill and two cameras side by side do not.
+     */
+    fun sideCutout(display: DisplaySpec): SideCutout? {
+        if (!display.isLandscape) return null
+        val width = display.widthPx.toFloat()
+        val height = display.heightPx.toFloat()
+        val usable = display.cutouts.filterNot { it.isEmpty }
+        val onLeft = usable.filter { it.centerX <= width * SIDE_BAND }
+        val onRight = usable.filter { it.centerX >= width * (1f - SIDE_BAND) }
+        if (onLeft.isEmpty() == onRight.isEmpty()) return null
+        val left = onLeft.isNotEmpty()
+        val bounding = (if (left) onLeft else onRight).reduce(RectPx::union)
+
+        // The same display with the camera edge up, so the one reading of a top cutout serves here.
+        fun upright(r: RectPx) = if (left) {
+            RectPx(height - r.bottom, r.left, height - r.top, r.right)
+        } else {
+            RectPx(r.top, width - r.right, r.bottom, width - r.left)
+        }
+        fun turned(r: RectPx) = if (left) {
+            RectPx(r.top, height - r.right, r.bottom, height - r.left)
+        } else {
+            RectPx(width - r.bottom, r.left, width - r.top, r.right)
+        }
+        val standing = display.copy(
+            widthPx = display.heightPx,
+            heightPx = display.widthPx,
+            cutouts = listOf(upright(bounding)),
+            cutoutPathBounds = display.cutoutPathBounds?.takeUnless { it.isEmpty }?.let(::upright),
+        )
+        val sensor = refineSensor(standing, upright(bounding))
+        if (sensor.isEmpty) return null
+        if (sensor.top < display.dp(SIDE_HOLE_OFF_EDGE_DP)) return null
+        if (max(sensor.width, sensor.height) > display.dp(SIDE_HOLE_MAX_DP)) return null
+        return SideCutout(turned(sensor), if (left) CutoutSide.LEFT else CutoutSide.RIGHT)
+    }
+
+    /**
+     * True when [layout] gives the slim upright capsule on this display: a phone on its side,
+     * [LandscapeMode.SLIM], and a punch hole on the short edge that the capsule fits around.
+     */
+    fun isSlim(display: DisplaySpec, tuning: GeometryTuning): Boolean =
+        display.isLandscape && tuning.landscapeMode == LandscapeMode.SLIM && slimCapsule(display) != null
+
+    /**
+     * The slim capsule and the hole it is centred on, or null where there is no such hole or
+     * the capsule would not fit on the screen around it. It is never moved to make it fit: a
+     * capsule that is not centred on its camera looks broken, so there is none instead.
+     */
+    private fun slimCapsule(display: DisplaySpec): Pair<RectPx, RectPx>? {
+        val hole = sideCutout(display)?.sensor ?: return null
+        val d = display.density
+        val width = max(hole.width + 2f * SLIM_AROUND_DP * d, SLIM_MIN_WIDTH_DP * d)
+        val reach = hole.height / 2f + (SLIM_SLOT_GAP_DP + IslandSizing.ICON_DP + SLIM_END_PAD_DP) * d
+        val capsule = RectPx(hole.centerX - width / 2f, hole.centerY - reach, hole.centerX + width / 2f, hole.centerY + reach)
+        val edge = SLIM_EDGE_DP * d
+        val fits = capsule.left >= edge && capsule.top >= edge &&
+            capsule.right <= display.widthPx - edge && capsule.bottom <= display.heightPx - edge
+        return if (fits) capsule to hole else null
+    }
+
+    /**
+     * The slim layout of [LandscapeMode.SLIM], or null where [slimCapsule] has none.
+     *
+     * An upright stadium centred on the hole: the hole and [SLIM_AROUND_DP] either side wide
+     * (at least [SLIM_MIN_WIDTH_DP]), and tall enough for one [IslandSizing.ICON_DP] slot above
+     * the hole and one below. Whatever is asked for comes out as this one shape: there is no
+     * card, no wing and no bubble beside a side camera, so [IslandLayout.mode] is
+     * [IslandPresentation.COMPACT] for every request but the resting one. At rest it is not
+     * drawn, and its body is the ring around the hole that the capsule grows out of.
+     *
+     * The fine adjustment and the size settings do not apply. They were made by eye on the
+     * upright phone, and the capsule has one right place: around the hole.
+     */
+    private fun slim(display: DisplaySpec, request: LayoutRequest): IslandLayout? {
+        val (capsule, hole) = slimCapsule(display) ?: return null
+        val d = display.density
+        val idle = request.mode == IslandPresentation.IDLE
+        val pill = if (idle) hole.inset(-2f * d, -2f * d) else capsule
+        val gap = SLIM_SLOT_GAP_DP * d
+        val slot = IslandSizing.ICON_DP * d
+        val radius = min(pill.width, pill.height) / 2f
+        return IslandLayout(
+            mode = if (idle) IslandPresentation.IDLE else IslandPresentation.COMPACT,
+            visible = !idle,
+            pill = pill,
+            topRadiusPx = radius,
+            bottomRadiusPx = radius,
+            sensor = hole,
+            leading = if (idle) RectPx.Zero else RectPx(pill.left, hole.top - gap - slot, pill.right, hole.top - gap),
+            trailing = if (idle) RectPx.Zero else RectPx(pill.left, hole.bottom + gap, pill.right, hole.bottom + gap + slot),
+            body = RectPx.Zero,
+            bubbles = emptyList(),
+            // Nothing along the top edge is wrapped on a phone on its side.
+            cutout = classify(display, IslandPlacement.AUTO),
+            density = d,
+            fontScale = IslandSizing.fontScale(display.fontScale),
+            orientation = IslandOrientation.VERTICAL,
+        )
+    }
+
     fun layout(display: DisplaySpec, tuning: GeometryTuning, request: LayoutRequest): IslandLayout {
+        if (display.isLandscape && tuning.landscapeMode == LandscapeMode.SLIM) {
+            // Without a hole to stand around, slim shows nothing: the layout below, hidden.
+            slim(display, request)?.let { return it }
+        }
         val reported = classify(display, tuning.placement)
         val detached = detachedByOffset(reported, tuning)
         val cutout = if (detached) reported.copy(attachedToTop = false) else reported
@@ -396,7 +567,7 @@ object IslandGeometry {
                 min(tuning.offsetYDp * d, display.statusBarHeightPx.toFloat())
             else -> tuning.offsetYDp * d
         }
-        val hidden = display.isLandscape && tuning.hideInLandscape
+        val hidden = display.isLandscape && tuning.landscapeMode != LandscapeMode.FULL
 
         fun finish(
             pill: RectPx,

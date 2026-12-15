@@ -157,6 +157,24 @@ object DevicePresets {
         dualHoles,
     )
 
+    /**
+     * The same display turned the other way, with its cutouts on the right edge, as a phone
+     * reports them at `Surface.ROTATION_270`.
+     */
+    fun landscapeReversed(portrait: DisplaySpec): DisplaySpec {
+        fun turn(r: RectPx) = RectPx(portrait.heightPx - r.bottom, r.left, portrait.heightPx - r.top, r.right)
+        return portrait.copy(
+            widthPx = portrait.heightPx,
+            heightPx = portrait.widthPx,
+            rotation = 3,
+            cutouts = portrait.cutouts.map(::turn),
+            cutoutPathBounds = portrait.cutoutPathBounds?.let(::turn),
+            // Nothing here says where the indicator goes on a turned phone.
+            privacyIndicator = null,
+            name = "${portrait.name} (landscape, camera right)",
+        )
+    }
+
     /** The same display turned to landscape, with its cutouts moved to the left edge. */
     fun landscape(portrait: DisplaySpec): DisplaySpec = portrait.copy(
         widthPx = portrait.heightPx,

@@ -35,6 +35,10 @@ object IslandLayouts {
             // With everything swiped away the resting pill stays up as the place to pull it back from.
             if (snapshot.idleBecauseHidden) tuning.copy(showIdlePill = true) else tuning
         }
+        // Beside a side camera there is one shape, whatever is showing: no card and no pop up.
+        if (snapshot.presentation != IslandPresentation.IDLE && IslandGeometry.isSlim(display, tuning)) {
+            return IslandGeometry.layout(display, tuning, LayoutRequest(IslandPresentation.COMPACT, bubbleCount = 0))
+        }
         val mode = snapshot.presentation
         val content = primaryContent(snapshot, locked)
         val card = mode == IslandPresentation.EXPANDED || mode == IslandPresentation.ALERT
@@ -87,6 +91,8 @@ object IslandLayouts {
         locked: Boolean = false,
         nowElapsedRealtime: Long = SystemClock.elapsedRealtime(),
     ): IslandReach {
+        // The slim capsule answers a tap only: a drag leads nowhere, so there is nowhere to preview.
+        if (IslandGeometry.isSlim(display, GeometryTuning.from(settings))) return IslandReach.None
         fun preview(of: IslandSnapshot?): IslandPreview? = of
             ?.let { IslandPreview(it, target(it, display, settings, locked, nowElapsedRealtime)) }
             ?.takeIf { it.layout.visible && !it.layout.pill.isEmpty }
