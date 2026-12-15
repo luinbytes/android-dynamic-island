@@ -1,11 +1,24 @@
 package dev.luinbytes.dynamicisland.sources.device
 
+import dev.luinbytes.dynamicisland.core.IslandAccessory
+import dev.luinbytes.dynamicisland.core.IslandAlert
+import dev.luinbytes.dynamicisland.core.IslandContent
+import dev.luinbytes.dynamicisland.core.IslandDetails
 import dev.luinbytes.dynamicisland.core.IslandLog
 import dev.luinbytes.dynamicisland.core.IslandGlyph
 import dev.luinbytes.dynamicisland.core.IslandHaptic
+import dev.luinbytes.dynamicisland.core.IslandIcon
 import dev.luinbytes.dynamicisland.core.IslandPalette
+import dev.luinbytes.dynamicisland.core.IslandProgress
+import dev.luinbytes.dynamicisland.core.IslandTemplate
 
 internal enum class RingerMode { SILENT, VIBRATE, RING }
+
+/**
+ * How much Android lets through. It is all the system tells another app: the same four values
+ * whether Do Not Disturb, Bedtime, Driving or any other mode set them, and never which one.
+ */
+internal enum class FocusLevel { OFF, PRIORITY, ALARMS, NONE }
 
 internal enum class AudioOutputKind { HEADPHONES, SPEAKER }
 
@@ -16,7 +29,14 @@ internal data class DeviceReading(
     val powered: Boolean? = null,
     val batteryFull: Boolean? = null,
     val ringer: RingerMode? = null,
-    val doNotDisturb: Boolean? = null,
+    val focus: FocusLevel? = null,
+    /** The battery reports that it is taking charge, or is full. False while it only holds. */
+    val charging: Boolean? = null,
+    val airplaneMode: Boolean? = null,
+    val powerSave: Boolean? = null,
+    /** The switch only: fully on or fully off. Null while it is turning, or when not watched. */
+    val wifiOn: Boolean? = null,
+    val bluetoothOn: Boolean? = null,
 )
 
 /** Which kinds of pop up the user has left on. State is tracked either way. */
@@ -26,6 +46,10 @@ internal data class DeviceAlertToggles(
     val ringer: Boolean = true,
     val focus: Boolean = true,
     val audio: Boolean = true,
+    val airplane: Boolean = true,
+    val batterySaver: Boolean = true,
+    /** Wi-Fi and Bluetooth switches. The weakest of the lot, so it is off unless asked for. */
+    val connectivity: Boolean = false,
 )
 
 /** A banner to show, in plain values so it can be checked without a device. */
@@ -41,33 +65,152 @@ internal data class DeviceAlertSpec(
     val durationMillis: Long = 3_000L,
 )
 
+/** The pop up for this banner, exactly as the Island shows it. */
+internal fun DeviceAlertSpec.toAlert() = IslandAlert(
+    id = id,
+    content = IslandContent(
+        template = IslandTemplate.STATUS,
+        icon = IslandIcon.Glyph(glyph),
+        accent = accent,
+        title = title,
+        subtitle = subtitle,
+        accessory = label?.let { IslandAccessory.Label(it) } ?: IslandAccessory.None,
+    ),
+    durationMillis = durationMillis,
+    haptic = haptic,
+)
+
+/**
+ * "Full in 43 min" or "Full in 1 hr 12 min" from Android's own estimate, minutes rounded up.
+ * Null when there is no estimate or it is under a minute: then the line is simply not there.
+ */
+internal fun fullIn(remainingMs: Long?): String? {
+    if (remainingMs == null || remainingMs < 60_000L) return null
+    val minutes = (remainingMs + 59_999L) / 60_000L
+    val hours = minutes / 60L
+    val rest = minutes % 60L
+    return when {
+        hours == 0L -> "Full in $rest min"
+        rest == 0L -> "Full in $hours hr"
+        else -> "Full in $hours hr $rest min"
+    }
+}
+
+/**
+ * The card for "Keep charging visible". The percentage is said once, beside the camera; the line
+ * under the name is the time left, when Android can estimate it and the battery is taking charge.
+ *
+ * @param charging false when power is connected but the battery only holds (a charge limit,
+ * adaptive charging, too hot). Unknown counts as charging: the plug is the better witness.
+ * @param wireless true on a charging pad, which the header says after the name
+ */
+internal fun chargingContent(
+    percent: Int?,
+    full: Boolean,
+    charging: Boolean?,
+    wireless: Boolean,
+    remainingMs: Long?,
+): IslandContent {
+    val done = full || percent == 100
+    val holding = !done && charging == false
+    val label = percent?.let { "$it%" }
+    return IslandContent(
+        template = IslandTemplate.STATUS,
+        icon = IslandIcon.Glyph(IslandGlyph.BOLT),
+        accent = if (holding) IslandPalette.WHITE else IslandPalette.CHARGE,
+        title = when {
+            done -> "Fully charged"
+            holding -> "Not charging"
+            else -> "Charging"
+        },
+        subtitle = if (done || holding) null else fullIn(remainingMs),
+        accessory = label?.let { IslandAccessory.Label(it) } ?: IslandAccessory.Glyph(IslandGlyph.BOLT),
+        progress = percent?.let { IslandProgress.Fraction(it / 100f) },
+        details = if (wireless) IslandDetails(headerText = "Wireless") else null,
+    )
+}
+
 /**
  * Decides which device changes deserve a banner. It only ever reacts to a change from one known
  * value to another, so the state found at start-up, or a value the system briefly withholds,
  * never produces one. No Android types: the caller feeds readings and a monotonic clock.
+ *
+ * @param modesEra true on Android 15 and newer, where Bedtime, Driving and other modes share
+ * the switch that used to be Do Not Disturb alone. The pop up then says "Mode", because which
+ * one it was is not something Android tells another app.
  */
-internal class DeviceAlertPolicy {
+internal class DeviceAlertPolicy(private val modesEra: Boolean = false) {
     private var percent: Int? = null
     private var powered: Boolean? = null
+    private var charging: Boolean? = null
     private var ringer: RingerMode? = null
-    private var doNotDisturb: Boolean? = null
-    private var doNotDisturbChangedAt: Long? = null
+    private var focus: FocusLevel? = null
+    private var focusChangedAt: Long? = null
+    private var airplane: Boolean? = null
+    private var airplaneChangedAt: Long? = null
+    private var saver: Boolean? = null
+    private var wifi: Boolean? = null
+    private var bluetooth: Boolean? = null
+
+    /** When external power was last connected or pulled. Battery Saver follows it by itself. */
+    private var poweredChangedAt: Long? = null
+    private var lowBatteryAt: Long? = null
+
+    /** When a Battery Saver banner was last raised, and when one that said "On" was. */
+    private var saverAlertAt: Long? = null
+    private var saverOnAlertAt: Long? = null
+
+    /** Set while power is connected and the battery has not yet said whether it takes charge. */
+    private var connectPendingAt: Long? = null
 
     /** Whether "Fully charged" was already said, or was already true, since power was connected. */
     private var fullAnnounced = false
     private val lowArmed = HashMap<Int, Boolean>()
     private var lastAudio: AudioEvent? = null
+    private val withdrawnNow = ArrayList<String>(1)
 
     private data class AudioEvent(val name: String, val connected: Boolean, val atMs: Long)
 
+    /**
+     * Banners the last [onReading] takes back, by ID: one that was right when raised and that a
+     * later reading showed to be the echo of something else. The caller ends them, showing or queued.
+     */
+    val withdrawn: List<String> get() = withdrawnNow
+
+    /**
+     * True from the moment power is connected until the battery says it is charging, or
+     * [onSettle] gives up waiting. The caller calls [onSettle] [SETTLE_MS] after it turned true.
+     */
+    val awaitingSettle: Boolean get() = connectPendingAt != null
+
     fun onReading(reading: DeviceReading, toggles: DeviceAlertToggles, nowMs: Long): List<DeviceAlertSpec> {
+        withdrawnNow.clear()
         val alerts = ArrayList<DeviceAlertSpec>(2)
-        power(reading, toggles)?.let(alerts::add)
-        lowBattery(reading, toggles)?.let(alerts::add)
+        power(reading, toggles, nowMs)?.let(alerts::add)
+        lowBattery(reading, toggles, nowMs)?.let(alerts::add)
         // Read before the ringer: Do Not Disturb drags the ringer mode along with it.
         focus(reading, toggles, nowMs)?.let(alerts::add)
         ringer(reading, toggles, nowMs)?.let(alerts::add)
+        // Read before the radios: airplane mode drags them along with it.
+        airplane(reading, toggles, nowMs)?.let(alerts::add)
+        saver(reading, toggles, nowMs)?.let(alerts::add)
+        connectivity(reading, toggles, nowMs)?.let(alerts::add)
         return alerts
+    }
+
+    /**
+     * Power was connected [SETTLE_MS] ago and the battery never said it was charging: the phone
+     * is holding its charge, so the banner says that instead of claiming to charge. Says nothing
+     * when the wait is already over, so it is safe to call late or twice.
+     */
+    fun onSettle(toggles: DeviceAlertToggles, nowMs: Long): DeviceAlertSpec? {
+        val since = connectPendingAt ?: return null
+        connectPendingAt = null
+        if (powered != true) return null
+        if (!toggles.charging) return suppressed(ID_POWER, "charging alerts are off")
+        IslandLog.log("device", "power settled after ${nowMs - since} ms charging=$charging")
+        // No status at all is not a reason to say "Not charging": the plug is in.
+        return if (charging == false) notCharging() else chargingSpec()
     }
 
     /**
@@ -99,10 +242,16 @@ internal class DeviceAlertPolicy {
         )
     }
 
-    private fun power(reading: DeviceReading, toggles: DeviceAlertToggles): DeviceAlertSpec? {
+    private fun power(reading: DeviceReading, toggles: DeviceAlertToggles, nowMs: Long): DeviceAlertSpec? {
         val now = reading.powered ?: return null
         val before = powered
         powered = now
+        reading.charging?.let { charging = it }
+        if (before != null && before != now) {
+            poweredChangedAt = nowMs
+            // Battery Saver switches itself off on power and may come back when it is pulled.
+            if (saverAlertAt.within(nowMs, SAVER_ECHO_MS)) withdraw(ID_SAVER, "power changed just after")
+        }
         val level = reading.batteryPercent ?: percent
         val full = now && (reading.batteryFull == true || (level != null && level >= 100))
 
@@ -112,12 +261,21 @@ internal class DeviceAlertPolicy {
         }
         if (!now) {
             fullAnnounced = false
+            connectPendingAt = null
+            charging = reading.charging
             return null
         }
         val justConnected = !before
+        // The plug shows up a moment before the battery says it takes charge. What the reading
+        // before the plug said about charging is stale, so only this reading counts.
+        if (justConnected) {
+            charging = reading.charging
+            connectPendingAt = nowMs
+        }
         return when {
             full && !fullAnnounced -> {
                 fullAnnounced = true
+                connectPendingAt = null
                 if (!toggles.charging) return suppressed(ID_POWER, "charging alerts are off")
                 DeviceAlertSpec(
                     id = ID_POWER,
@@ -127,19 +285,38 @@ internal class DeviceAlertPolicy {
                     accent = IslandPalette.CHARGE,
                 )
             }
-            justConnected && toggles.charging -> DeviceAlertSpec(
-                id = ID_POWER,
-                title = "Charging",
-                label = level?.let { "$it%" },
-                glyph = IslandGlyph.BOLT,
-                accent = IslandPalette.CHARGE,
-            )
-            justConnected -> suppressed(ID_POWER, "charging alerts are off")
+            connectPendingAt != null && (full || reading.charging == true) -> {
+                connectPendingAt = null
+                // Full and already said so in this connection: nothing new to say.
+                if (full) return null
+                if (!toggles.charging) return suppressed(ID_POWER, "charging alerts are off")
+                chargingSpec()
+            }
+            justConnected -> {
+                IslandLog.log("device", "power connected, waiting for the battery to say it is charging")
+                null
+            }
             else -> null
         }
     }
 
-    private fun lowBattery(reading: DeviceReading, toggles: DeviceAlertToggles): DeviceAlertSpec? {
+    private fun chargingSpec() = DeviceAlertSpec(
+        id = ID_POWER,
+        title = "Charging",
+        label = percent?.let { "$it%" },
+        glyph = IslandGlyph.BOLT,
+        accent = IslandPalette.CHARGE,
+    )
+
+    private fun notCharging() = DeviceAlertSpec(
+        id = ID_POWER,
+        title = "Not charging",
+        label = percent?.let { "$it%" },
+        glyph = IslandGlyph.BOLT,
+        accent = IslandPalette.WHITE,
+    )
+
+    private fun lowBattery(reading: DeviceReading, toggles: DeviceAlertToggles, nowMs: Long): DeviceAlertSpec? {
         val now = reading.batteryPercent ?: return null
         val first = percent == null
         percent = now
@@ -157,6 +334,9 @@ internal class DeviceAlertPolicy {
             }
         }
         val threshold = crossed ?: return null
+        lowBatteryAt = nowMs
+        // Android turns Battery Saver on at the same levels. Said a moment ago, it now steps aside.
+        if (saverOnAlertAt.within(nowMs, SAVER_ECHO_MS)) withdraw(ID_SAVER, "low battery crossed just after")
         if (!toggles.battery) return suppressed(ID_BATTERY, "battery alerts are off, crossed $threshold")
         return DeviceAlertSpec(
             id = ID_BATTERY,
@@ -170,18 +350,24 @@ internal class DeviceAlertPolicy {
     }
 
     private fun focus(reading: DeviceReading, toggles: DeviceAlertToggles, nowMs: Long): DeviceAlertSpec? {
-        val now = reading.doNotDisturb ?: return null
-        val before = doNotDisturb
-        doNotDisturb = now
+        val now = reading.focus ?: return null
+        val before = focus
+        focus = now
         if (before == null || before == now) return null
-        doNotDisturbChangedAt = nowMs
+        focusChangedAt = nowMs
         if (!toggles.focus) return suppressed(ID_FOCUS, "focus alerts are off")
         return DeviceAlertSpec(
             id = ID_FOCUS,
-            title = "Do Not Disturb",
-            subtitle = if (now) "On" else "Off",
+            title = if (modesEra) "Mode" else "Do Not Disturb",
+            // As the second line, which a one line status lifts beside the camera.
+            subtitle = when (now) {
+                FocusLevel.OFF -> "Off"
+                FocusLevel.PRIORITY -> "On"
+                FocusLevel.ALARMS -> "Alarms only"
+                FocusLevel.NONE -> "Total silence"
+            },
             glyph = IslandGlyph.MOON,
-            accent = IslandPalette.FOCUS,
+            accent = if (now == FocusLevel.OFF) IslandPalette.WHITE else IslandPalette.FOCUS,
         )
     }
 
@@ -193,14 +379,89 @@ internal class DeviceAlertPolicy {
         if (!toggles.ringer) return suppressed(ID_RINGER, "ringer alerts are off")
         // Android reports the ringer as silent for as long as Do Not Disturb is on, and flips it
         // back when it ends. That is the same event as the Do Not Disturb banner, not a second one.
-        val focusChangedAt = doNotDisturbChangedAt
-        if (focusChangedAt != null && nowMs - focusChangedAt in 0L..FOCUS_ECHO_MS) {
+        if (focusChangedAt.within(nowMs, FOCUS_ECHO_MS)) {
             return suppressed(ID_RINGER, "echo of Do Not Disturb changing")
         }
         return when (now) {
             RingerMode.SILENT -> DeviceAlertSpec(ID_RINGER, "Silent", glyph = IslandGlyph.BELL_OFF, accent = IslandPalette.DANGER)
             RingerMode.VIBRATE -> DeviceAlertSpec(ID_RINGER, "Vibrate", glyph = IslandGlyph.VIBRATE, accent = IslandPalette.WARNING)
             RingerMode.RING -> DeviceAlertSpec(ID_RINGER, "Ring", glyph = IslandGlyph.BELL, accent = IslandPalette.WHITE)
+        }
+    }
+
+    private fun airplane(reading: DeviceReading, toggles: DeviceAlertToggles, nowMs: Long): DeviceAlertSpec? {
+        val now = reading.airplaneMode ?: return null
+        val before = airplane
+        airplane = now
+        if (before == null || before == now) return null
+        // Kept whether or not the banner is wanted: the radios that follow are echoes either way.
+        airplaneChangedAt = nowMs
+        if (!toggles.airplane) return suppressed(ID_CONNECTION, "airplane alerts are off")
+        return DeviceAlertSpec(
+            id = ID_CONNECTION,
+            title = "Airplane mode",
+            label = onOff(now),
+            glyph = IslandGlyph.AIRPLANE,
+            accent = if (now) IslandPalette.AIRPLANE else IslandPalette.WHITE,
+        )
+    }
+
+    private fun saver(reading: DeviceReading, toggles: DeviceAlertToggles, nowMs: Long): DeviceAlertSpec? {
+        val now = reading.powerSave ?: return null
+        val before = saver
+        saver = now
+        if (before == null || before == now) return null
+        if (!toggles.batterySaver) return suppressed(ID_SAVER, "battery saver alerts are off")
+        // Plugging in ends Battery Saver and pulling the plug may bring it back. Nobody pressed anything.
+        if (poweredChangedAt.within(nowMs, SAVER_ECHO_MS)) return suppressed(ID_SAVER, "follows the charger")
+        // Android turns it on at a low level by itself, and the low battery banner just said so.
+        if (now && lowBatteryAt.within(nowMs, SAVER_ECHO_MS)) return suppressed(ID_SAVER, "follows the low battery warning")
+        saverAlertAt = nowMs
+        saverOnAlertAt = if (now) nowMs else null
+        return DeviceAlertSpec(
+            id = ID_SAVER,
+            title = "Battery Saver",
+            label = onOff(now),
+            glyph = IslandGlyph.BATTERY_SAVER,
+            accent = if (now) IslandPalette.WARNING else IslandPalette.WHITE,
+        )
+    }
+
+    /** The Wi-Fi and Bluetooth switches. One banner a reading at most, Wi-Fi first. */
+    private fun connectivity(reading: DeviceReading, toggles: DeviceAlertToggles, nowMs: Long): DeviceAlertSpec? {
+        val wifiBefore = wifi
+        val bluetoothBefore = bluetooth
+        reading.wifiOn?.let { wifi = it }
+        reading.bluetoothOn?.let { bluetooth = it }
+        val wifiNow = wifi.takeIf { reading.wifiOn != null && wifiBefore != null && wifiBefore != it }
+        val bluetoothNow = bluetooth.takeIf { reading.bluetoothOn != null && bluetoothBefore != null && bluetoothBefore != it }
+        if (wifiNow == null && bluetoothNow == null) return null
+        if (!toggles.connectivity) return suppressed(ID_CONNECTION, "wifi and bluetooth alerts are off")
+        // Airplane mode switches the radios with it and has its own banner.
+        if (airplaneChangedAt.within(nowMs, AIRPLANE_ECHO_MS)) return suppressed(ID_CONNECTION, "echo of airplane mode changing")
+        val isWifi = wifiNow != null
+        val on = wifiNow ?: bluetoothNow ?: return null
+        return DeviceAlertSpec(
+            // Shared with airplane mode, so whichever comes last replaces the other in place.
+            id = ID_CONNECTION,
+            title = if (isWifi) "Wi-Fi" else "Bluetooth",
+            label = onOff(on),
+            glyph = if (isWifi) IslandGlyph.WIFI else IslandGlyph.BLUETOOTH,
+            accent = if (on) IslandPalette.INFO else IslandPalette.WHITE,
+        )
+    }
+
+    private fun onOff(on: Boolean) = if (on) "On" else "Off"
+
+    /** True when [nowMs] is no more than [windowMs] after this moment. Never for an unset one. */
+    private fun Long?.within(nowMs: Long, windowMs: Long): Boolean = this != null && nowMs - this in 0L..windowMs
+
+    private fun withdraw(id: String, why: String) {
+        IslandLog.log("device", "alert withdrawn $id: $why")
+        withdrawnNow += id
+        if (id == ID_SAVER) {
+            saverAlertAt = null
+            saverOnAlertAt = null
         }
     }
 
@@ -215,7 +476,20 @@ internal class DeviceAlertPolicy {
         const val ID_RINGER = "system-alert:ringer"
         const val ID_FOCUS = "system-alert:focus"
         const val ID_AUDIO = "system-alert:audio"
+
+        /** Airplane mode, Wi-Fi and Bluetooth: one place, the newest wins. */
+        const val ID_CONNECTION = "system-alert:connection"
+        const val ID_SAVER = "system-alert:saver"
         const val AUDIO_DEBOUNCE_MS = 1_000L
+
+        /** How long after the plug the battery gets to say that it is charging. */
+        const val SETTLE_MS = 1_500L
+
+        /** Battery Saver flipping this soon around a charger or low battery event is that event. */
+        const val SAVER_ECHO_MS = 2_000L
+
+        /** Wi-Fi or Bluetooth flipping this soon after airplane mode is airplane mode. */
+        const val AIRPLANE_ECHO_MS = 3_000L
 
         private const val FOCUS_ECHO_MS = 1_000L
         private const val CRITICAL_THRESHOLD = 10

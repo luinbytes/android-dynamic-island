@@ -387,6 +387,8 @@ object NotificationSource : IslandAdapter {
                     // The phone is already ringing and vibrating.
                     haptic = IslandHaptic.NONE,
                     sourceId = SOURCE_PREFIX + record.key,
+                    // A call still shows over a fullscreen app set to "Important only".
+                    urgent = true,
                 ),
             )
         } else if (record.ringing && !facts.isRinging) {

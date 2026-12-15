@@ -575,4 +575,7 @@ object IslandPalette {
     const val INFO: Int = 0xFF64D2FF.toInt()
     const val NAVIGATION: Int = 0xFF0A84FF.toInt()
     const val FOCUS: Int = 0xFFBF5AF2.toInt()
+
+    /** Airplane mode while it is on: the amber the phone's own switch uses. */
+    const val AIRPLANE: Int = 0xFFFF9F0A.toInt()
 }

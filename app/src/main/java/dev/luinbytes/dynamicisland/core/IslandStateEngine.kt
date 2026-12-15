@@ -15,10 +15,12 @@ import java.util.Collections
  * ID. Tombstones are bounded: the oldest are forgotten once [MAX_TOMBSTONES] is exceeded.
  */
 object IslandStateEngine {
-    const val POLICY_VERSION: String = "android-v3"
+    const val POLICY_VERSION: String = "android-v4"
     const val MAX_VISIBLE_SOURCES: Int = 3
     private const val MAX_TOMBSTONES = 512
     private const val MAX_QUEUED_ALERTS = 4
+    /** How [dev.luinbytes.dynamicisland.sources.NotificationSource] starts the ID of every source it publishes. */
+    private const val NOTIFICATION_ID_PREFIX = "notif:"
 
     /** Replaced in unit tests, where there is no main looper. */
     @Volatile
@@ -38,6 +40,15 @@ object IslandStateEngine {
     private var expandedSourceId: String? = null
     /** The pop up the user pulled open. See [openAlert]. */
     private var openedAlertId: String? = null
+
+    /** Sources below this priority are kept out of the Island for now. See [setFloor]. */
+    private var floor = 0
+    /** Sources kept out of the Island by ID for now. See [setWithheld]. */
+    private var withheld: Set<String> = emptySet()
+    /** What the user had chosen when the display filter took it away, to give it back afterwards. */
+    private var parkedSelectionId: String? = null
+    /** What the last "groups" log line said, so it is written only when the grouping changes. */
+    private var loggedGroups = ""
 
     /** True while a finger is down on the Island. See [setHeld]. */
     private var held = false
@@ -155,6 +166,8 @@ object IslandStateEngine {
         )
         selectedSourceId = newId
         selectionOrigin = newOrigin
+        // A new choice replaces the one the display filter was keeping for later.
+        parkedSelectionId = null
         if (expandedSourceId != selectedSourceId) {
             expandedSourceId = if (keepExpanded && expandedSourceId != null) selectedSourceId else null
         }
@@ -243,6 +256,56 @@ object IslandStateEngine {
 
     val hiddenSourceIds: Set<String> get() = hiddenIds.keys.toSet()
 
+    /**
+     * The display filter, part one: only sources with at least [minPriority] may show, and only
+     * [IslandAlert.urgent] pop ups, until the floor is lowered again. Zero lets everything show.
+     *
+     * Nothing is lost while the floor is up. Filtered sources stay in the snapshot's
+     * `sourcesById`, keep their hidden marks and are not reported as hidden by the user. A
+     * choice the user made that the floor takes away is remembered and given back when it may
+     * show again. Pop ups that are not urgent are let go, the ones waiting and the one showing:
+     * Android still shows its own banner over a fullscreen app, and the notification stays in
+     * the shade.
+     *
+     * Publishes a snapshot when the value changes, so a snapshot listener must not call this
+     * from inside its own callback with a value that depends on the snapshot it was handed.
+     */
+    fun setFloor(minPriority: Int): Boolean {
+        threadGuard()
+        val next = minPriority.coerceAtLeast(0)
+        if (next == floor) return false
+        val raised = next > floor
+        IslandLog.log("engine", "floor $floor to $next")
+        floor = next
+        if (raised) {
+            val before = alertQueue.size
+            if (alertQueue.removeAll { !it.urgent }) {
+                IslandLog.log("alert", "dismissed ${before - alertQueue.size} below the floor, left=${alertQueue.size}")
+            }
+        }
+        publish()
+        return true
+    }
+
+    /** The priority floor in force. See [setFloor]. */
+    val priorityFloor: Int get() = floor
+
+    /**
+     * The display filter, part two: the sources with these IDs stay out of the Island until the
+     * set changes, on the same terms as [setFloor]. An ID that names no source is harmless.
+     */
+    fun setWithheld(ids: Set<String>): Boolean {
+        threadGuard()
+        if (ids == withheld) return false
+        withheld = ids.toSet()
+        IslandLog.log("engine", "withheld ${withheld.map { IslandLog.ref(it) }}")
+        publish()
+        return true
+    }
+
+    /** The IDs kept out by [setWithheld]. */
+    val withheldIds: Set<String> get() = withheld
+
     /** Every alert that has not gone yet: the one showing first, then the ones waiting their turn. */
     val alerts: List<IslandAlert> get() = alertQueue.toList()
 
@@ -252,11 +315,18 @@ object IslandStateEngine {
      *
      * An open card stays expanded underneath: the banner takes over the presentation, and the
      * card is back as soon as the last alert has gone.
+     *
+     * While a priority floor is up ([setFloor]) only an [IslandAlert.urgent] alert is taken.
+     * Returns false for one that was let go.
      */
-    fun postAlert(alert: IslandAlert) {
+    fun postAlert(alert: IslandAlert): Boolean {
         threadGuard()
         require(alert.id.isNotBlank()) { "Alert ID must not be blank" }
         require(alert.durationMillis > 0L) { "Alert duration must be positive" }
+        if (floor > 0 && !alert.urgent) {
+            IslandLog.log("alert", "not shown ${IslandLog.ref(alert.id)} for=${IslandLog.ref(alert.sourceId)}: below the floor $floor")
+            return false
+        }
         val index = alertQueue.indexOfFirst { it.id == alert.id }
         if (index >= 0) {
             alertQueue[index] = alert
@@ -274,6 +344,7 @@ object IslandStateEngine {
             }
         }
         publish()
+        return true
     }
 
     /**
@@ -358,6 +429,10 @@ object IslandStateEngine {
         openedAlertId = null
         held = false
         heldAlertId = null
+        floor = 0
+        withheld = emptySet()
+        parkedSelectionId = null
+        loggedGroups = ""
         publish()
     }
 
@@ -392,20 +467,37 @@ object IslandStateEngine {
 
     private fun publish() {
         val eligible = orderedEligibleSources()
+        unparkSelection(eligible)
         val retainedSelection = selectedSourceId?.takeIf { id -> eligible.any { it.id == id } }
         // Under a finger the pill keeps the activity it has, for as long as that one lasts.
         val follow = selectionOrigin == IslandSelectionOrigin.AUTOMATIC && !held
         if (follow || retainedSelection == null) {
+            val lost = selectedSourceId
+            if (retainedSelection == null && lost != null && selectionOrigin == IslandSelectionOrigin.USER && isFilteredOut(lost)) {
+                parkedSelectionId = lost
+                IslandLog.log("engine", "the filter took the chosen ${IslandLog.ref(lost)}, kept for later")
+            }
+            // The first in the order is always the leader of its group.
             selectedSourceId = eligible.firstOrNull()?.id
             selectionOrigin = IslandSelectionOrigin.AUTOMATIC
         }
 
+        // One place per app: the selected source stands for its group, whether it leads it or
+        // the user swiped to it, and every other group is shown by its leader, the first of it
+        // in the order. The rest are counted in the queue and stay one sideways swipe away.
         val selectedId = selectedSourceId
         val visible = buildList {
-            if (selectedId != null) add(selectedId)
-            eligible.asSequence().map { it.id }.filterNot { it == selectedId }
-                .take(MAX_VISIBLE_SOURCES - size).forEach(::add)
+            val taken = HashSet<String>()
+            if (selectedId != null) {
+                add(selectedId)
+                eligible.firstOrNull { it.id == selectedId }?.let { taken += groupKey(it) }
+            }
+            for (source in eligible) {
+                if (size >= MAX_VISIBLE_SOURCES) break
+                if (taken.add(groupKey(source))) add(source.id)
+            }
         }
+        logGroups(eligible)
 
         if (expandedSourceId != selectedId || selectedId == null) expandedSourceId = null
         val alert = if (held) alertQueue.firstOrNull { it.id == heldAlertId } else alertQueue.firstOrNull()
@@ -441,17 +533,64 @@ object IslandStateEngine {
     /**
      * Ordering policy [POLICY_VERSION]: higher priority first, then the most recently started,
      * then ID for stability. A user selection is retained while its source stays eligible, so a
-     * new event never silently replaces what the user chose.
+     * new event never silently replaces what the user chose. This is the full list, for
+     * selecting and for swiping through; which of it takes a place is decided in [publish].
+     * Sources under the priority floor or withheld by ID are left out ([setFloor], [setWithheld]).
      */
     private fun orderedEligibleSources(): List<IslandSource> = sourceRecords.values
         .asSequence()
-        .filter { it.lifecycle.isEligible() && it.id !in hiddenIds }
+        .filter { it.lifecycle.isEligible() && it.id !in hiddenIds && it.priority >= floor && it.id !in withheld }
         .sortedWith(
             compareByDescending<IslandSource> { it.priority }
                 .thenByDescending { it.startedAtMillis }
                 .thenBy { it.id },
         )
         .toList()
+
+    /**
+     * What shares one place in the pill and bubbles. Notifications of one app are one group and
+     * the media sessions of one app are another, so a player's music and its download both
+     * show. Everything else, such as the torch and charging, is a group of its own.
+     */
+    internal fun groupKey(source: IslandSource): String = when {
+        source.kind == IslandSourceKind.MEDIA -> "media:" + source.publisherId
+        source.id.startsWith(NOTIFICATION_ID_PREFIX) -> "app:" + source.publisherId
+        else -> source.id
+    }
+
+    /** True when only the display filter keeps this source out: it is live and not swiped away. */
+    private fun isFilteredOut(id: String): Boolean {
+        val source = sourceRecords[id] ?: return false
+        if (!source.lifecycle.isEligible() || id in hiddenIds) return false
+        return source.priority < floor || id in withheld
+    }
+
+    /** Gives the user's choice back once the display filter lets it show again. */
+    private fun unparkSelection(eligible: List<IslandSource>) {
+        val parked = parkedSelectionId ?: return
+        val source = sourceRecords[parked]
+        when {
+            // Ended, lost its content or swiped away meanwhile: there is nothing to give back.
+            source == null || !source.lifecycle.isEligible() || parked in hiddenIds -> parkedSelectionId = null
+            // Still filtered, or a finger is down: nothing changes under it.
+            held || eligible.none { it.id == parked } -> Unit
+            else -> {
+                parkedSelectionId = null
+                selectedSourceId = parked
+                selectionOrigin = IslandSelectionOrigin.USER
+                IslandLog.log("engine", "the chosen ${IslandLog.ref(parked)} may show again, selected")
+            }
+        }
+    }
+
+    /** One line when the groups with more than one activity change. Group keys are package names. */
+    private fun logGroups(eligible: List<IslandSource>) {
+        val shared = eligible.groupingBy(::groupKey).eachCount().filterValues { it > 1 }
+        val line = if (shared.isEmpty()) "" else shared.entries.joinToString(" ") { "${it.key}=${it.value}" }
+        if (line == loggedGroups) return
+        loggedGroups = line
+        IslandLog.log("engine", if (line.isEmpty()) "groups: every activity has its own place" else "groups sharing one place: $line")
+    }
 
     private fun refused(what: String, id: String, why: String): Boolean {
         IslandLog.log("engine", "$what refused for ${IslandLog.ref(id)}: $why")

@@ -13,8 +13,10 @@ import android.view.Gravity
 import android.view.View
 import android.view.WindowInsets
 import android.view.WindowManager
+import dev.luinbytes.dynamicisland.core.FullscreenMode
 import dev.luinbytes.dynamicisland.core.IslandLayer
 import dev.luinbytes.dynamicisland.core.IslandLog
+import dev.luinbytes.dynamicisland.core.IslandPriority
 import dev.luinbytes.dynamicisland.geometry.DisplaySpec
 import dev.luinbytes.dynamicisland.geometry.RectPx
 import java.lang.ref.WeakReference
@@ -479,4 +481,30 @@ internal object ProbeRule {
      */
     fun probeLayer(islandLayer: IslandLayer, canDrawOverlays: Boolean): IslandLayer =
         if (canDrawOverlays) IslandLayer.OVERLAY else islandLayer
+
+    /**
+     * What the "In fullscreen apps" setting asks for right now.
+     *
+     * @property blocked nothing may be drawn at all
+     * @property floor the lowest priority that may show, for `IslandStateEngine.setFloor`. Zero lets everything show.
+     */
+    data class FullscreenPlan(val blocked: Boolean, val floor: Int)
+
+    /**
+     * Hide takes the Island away while the status bar is hidden. Important only keeps it, for
+     * calls, a finished timer and directions: everything from [IslandPriority.NAVIGATION] up.
+     * Show changes nothing. With the status bar showing no mode changes anything.
+     */
+    fun fullscreenPlan(mode: FullscreenMode, statusBarHidden: Boolean): FullscreenPlan = when {
+        !statusBarHidden -> FullscreenPlan(blocked = false, floor = 0)
+        mode == FullscreenMode.HIDE -> FullscreenPlan(blocked = true, floor = 0)
+        mode == FullscreenMode.IMPORTANT -> FullscreenPlan(blocked = false, floor = IslandPriority.NAVIGATION)
+        else -> FullscreenPlan(blocked = false, floor = 0)
+    }
+
+    /**
+     * Whether the probe window is wanted at all. Only Show has no use for the status bar. API 28
+     * has no other way to read the cutout than through a window at the display origin.
+     */
+    fun needsProbe(mode: FullscreenMode, sdk: Int): Boolean = mode != FullscreenMode.SHOW || sdk == Build.VERSION_CODES.P
 }

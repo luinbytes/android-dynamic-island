@@ -20,6 +20,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import dev.luinbytes.dynamicisland.IslandRuntime
 import dev.luinbytes.dynamicisland.core.IslandLayer
+import dev.luinbytes.dynamicisland.core.IslandPresentation
 import dev.luinbytes.dynamicisland.core.IslandSettings
 import dev.luinbytes.dynamicisland.core.IslandSettingsStore
 import dev.luinbytes.dynamicisland.core.IslandStateEngine
@@ -68,7 +69,7 @@ data class OverlayStatus(
  * | Screen off | Removes both windows. |
  * | Locked | Overlay layer: removes the Island window. System layer: keeps it when "show on lock screen" is on. |
  * | Unlocked, screen on | Re-adds whatever the rules above allow. |
- * | Status bar hidden (fullscreen) | The probe reports it; the Island window is removed at once. The probe stays and brings it back when the bars return. |
+ * | Status bar hidden (fullscreen) | The probe reports it. "Hide": the Island window is removed at once. "Important only": the engine is given a priority floor, so only calls, a finished timer and directions are left to draw, and the resting pill is not drawn. "Show": nothing changes. The probe stays and undoes this when the bars return. |
  * | Rotation, fold, density change | Display and layouts are read again; the window is re-placed from scratch for the new geometry. |
  * | Overlay permission revoked | Removes both windows. Status: "Allow display over other apps". |
  * | Accessibility service connects | Windows on the overlay host are removed first, then re-added on the service. Never two Island windows. |
@@ -86,6 +87,9 @@ object IslandOverlay {
 
     /** The status line while everything eligible has been swiped away. */
     const val HIDDEN_BY_YOU = "Hidden by you. Swipe down on the camera to bring it back"
+
+    /** The status line while a fullscreen app is up, "Important only" is chosen and nothing important is running. */
+    const val IMPORTANT_ONLY = "Fullscreen app. Only calls, finished timers and directions show"
 
     /** Long enough for a newly added Island window to have drawn its first frame. */
     private const val KEEP_ALIVE_RETRY_DELAY_MS = 500L
@@ -290,8 +294,37 @@ object IslandOverlay {
         !IslandRuntime.screenOn -> "Hidden while the screen is off"
         IslandRuntime.deviceLocked && (host.layer == IslandLayer.OVERLAY || !settings.showOnLockScreen) ->
             "Hidden while the screen is locked"
-        settings.hideInFullscreen && probe?.statusBarHidden == true -> "Hidden in fullscreen"
+        fullscreenPlan(settings).blocked -> "Hidden in fullscreen"
         else -> null
+    }
+
+    /** What the "In fullscreen apps" setting asks for with the status bar as the probe has it now. */
+    private fun fullscreenPlan(settings: IslandSettings): ProbeRule.FullscreenPlan =
+        ProbeRule.fullscreenPlan(settings.fullscreenMode, probe?.statusBarHidden == true)
+
+    /**
+     * Hands the engine the priority floor for "Important only", and takes it back with zero
+     * whenever that no longer holds: the status bar returned, the mode changed, the probe went,
+     * or nothing may be drawn anyway. Otherwise the preview inside the app would stay filtered.
+     *
+     * The engine publishes a snapshot when the floor changes and this object listens to
+     * snapshots. That is safe because the listener only posts a pass and never runs one inline,
+     * and because the engine ignores a value it already has, so the one extra pass that follows
+     * finds nothing to change. This is only ever called from [pass].
+     */
+    private fun applyFloor(floor: Int) {
+        try {
+            if (IslandStateEngine.setFloor(floor)) {
+                IslandLog.log(
+                    "overlay",
+                    "fullscreen floor=$floor mode=${IslandSettingsStore.settings.fullscreenMode} " +
+                        "statusBarHidden=${probe?.statusBarHidden} probe=${probe != null}",
+                )
+            }
+        } catch (error: RuntimeException) {
+            Log.w(TAG, "Could not set the fullscreen floor", error)
+            IslandLog.log("overlay", "fullscreen floor FAILED: ${IslandLog.failure(error)}")
+        }
     }
 
     private fun pass() {
@@ -360,6 +393,9 @@ object IslandOverlay {
         lastHome = home
 
         val blocked = blockedReason(settings, host)
+        // Before the snapshot is read below, so this pass already lays out what is left.
+        val floor = if (blocked == null && host != null) fullscreenPlan(settings).floor else 0
+        applyFloor(floor)
         if (blocked != null || host == null) {
             lastTarget = null
             outcome("blocked", blocked.orEmpty(), null)
@@ -369,9 +405,17 @@ object IslandOverlay {
         }
 
         val snapshot = IslandStateEngine.snapshot
-        val target = IslandLayouts.target(snapshot, display, settings, locked)
+        // Over a fullscreen app only what is important is drawn, so no resting pill: with
+        // nothing to show the target is the invisible home and the window goes.
+        val quiet = floor > 0 && snapshot.presentation == IslandPresentation.IDLE
+        val target = if (quiet) {
+            IslandLayouts.home(display, settings.copy(showIdlePill = false))
+        } else {
+            IslandLayouts.target(snapshot, display, settings, locked)
+        }
         val idleReason = when {
             display.isLandscape && settings.hideInLandscape -> "Hidden in landscape"
+            quiet -> IMPORTANT_ONLY
             snapshot.idleBecauseHidden -> HIDDEN_BY_YOU
             else -> "Waiting for something to show"
         }
@@ -406,6 +450,7 @@ object IslandOverlay {
 
         val reason = when {
             !target.visible -> idleReason
+            quiet -> IMPORTANT_ONLY
             snapshot.idleBecauseHidden -> HIDDEN_BY_YOU
             fellBack -> "Showing over apps. Turn on the Island system layer in Accessibility settings to show above the status bar"
             else -> "Showing"
@@ -536,9 +581,8 @@ object IslandOverlay {
 
     // region Helpers
 
-    /** API 28 has no other way to read the cutout than through a window at the display origin. */
     private fun needsProbe(settings: IslandSettings): Boolean =
-        settings.hideInFullscreen || Build.VERSION.SDK_INT == Build.VERSION_CODES.P
+        ProbeRule.needsProbe(settings.fullscreenMode, Build.VERSION.SDK_INT)
 
     /** Where the probe goes while the Island is on [island]: see [ProbeRule.probeLayer]. */
     private fun probeHost(context: Context, island: WindowHost): WindowHost {

@@ -134,11 +134,10 @@ data class IslandSettings(
     val alwaysShowPackages: Set<String> = emptySet(),
 ) {
     /**
-     * True when the Island steps aside whole while an app is fullscreen. Until "Important only"
-     * has its filter in the engine, that mode hides as well, which is what the app did before
-     * the mode existed. The package that builds the filter narrows this to [FullscreenMode.HIDE].
+     * True when the Island steps aside whole while an app is fullscreen. "Important only" does
+     * not: there the engine keeps out everything under a priority floor and the rest still shows.
      */
-    val hideInFullscreen: Boolean get() = fullscreenMode != FullscreenMode.SHOW
+    val hideInFullscreen: Boolean get() = fullscreenMode == FullscreenMode.HIDE
 
     fun isBlocked(packageName: String): Boolean = packageName in blockedPackages
 }
