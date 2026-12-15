@@ -50,6 +50,7 @@ import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -59,6 +60,7 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
@@ -259,6 +261,11 @@ internal fun RoundActionButton(
  * 48 dp tall to the finger. A button on its own hugs its label and starts at the left edge the
  * text above it starts at. It is tonal: the filled style is for the one affirmative button
  * among several.
+ *
+ * The small drawings are all there or all left out. Where [widthDp], the width of the row, is
+ * too little for one of the buttons to show its drawing beside its whole label, the row shows
+ * words only: a label cut short to make room for a picture says less, and a row with a drawing
+ * on one button and none on its neighbour looks like a mistake.
  */
 @Composable
 internal fun PillButtonRow(
@@ -267,22 +274,50 @@ internal fun PillButtonRow(
     onAction: (String) -> Unit,
     modifier: Modifier = Modifier,
     pending: Set<String> = emptySet(),
+    widthDp: Float = Float.MAX_VALUE,
 ) {
+    val shown = actions.take(3)
+    val glyphs = pillGlyphsFit(shown, widthDp)
     Row(
         modifier = modifier.fillMaxWidth().height(TouchTarget),
-        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.Start),
+        horizontalArrangement = Arrangement.spacedBy(PillRowGap, Alignment.Start),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        val shown = actions.take(3)
         shown.forEach { action ->
             // By its ID, so a button whose label the app swaps (Pause to Resume) stays the same
             // button and only its words fade over.
             key(action.id) {
-                PillButton(action, accent, alone = shown.size == 1, pending = action.id in pending, onClick = { onAction(action.id) })
+                PillButton(
+                    action = if (glyphs) action else action.copy(glyph = null),
+                    accent = accent,
+                    alone = shown.size == 1,
+                    pending = action.id in pending,
+                    onClick = { onAction(action.id) },
+                )
             }
         }
     }
 }
+
+/** True when every button of a row that is [widthDp] wide has room for its drawing beside its whole label. */
+@Composable
+private fun pillGlyphsFit(shown: List<IslandAction>, widthDp: Float): Boolean {
+    // One button hugs its label, so it always has the room.
+    if (shown.size < 2 || shown.none { it.glyph != null } || widthDp == Float.MAX_VALUE) return true
+    val measurer = rememberTextMeasurer(cacheSize = 4)
+    val density = LocalDensity.current
+    val labels = shown.map { it.label to (it.glyph != null) }
+    return remember(labels, widthDp, density.density, density.fontScale) {
+        val slot = (widthDp - PillRowGap.value * (shown.size - 1)) / shown.size
+        shown.filter { it.glyph != null }.all { action ->
+            val label = measurer.measure(action.label, SceneType.Button, softWrap = false, maxLines = 1, density = density).size.width / density.density
+            label + PillGlyph.value + PillGlyphGap.value + 2 * PillSidePad.value <= slot + 0.5f
+        }
+    }
+}
+
+private val PillRowGap = 8.dp
+private val PillSidePad = 12.dp
 
 /**
  * The one button of a status, at the end of a wing. To the eye it is a pill as tall as the [row]
@@ -346,7 +381,7 @@ private fun RowScope.PillButton(action: IslandAction, accent: Color, alone: Bool
             modifier = (if (alone) Modifier.widthIn(min = IslandCards.LONE_BUTTON_MIN_DP.dp) else Modifier.fillMaxWidth())
                 .requiredHeight(PillButtonHeight)
                 .background(fill, CircleShape)
-                .padding(horizontal = if (alone) IslandCards.LONE_BUTTON_PAD_DP.dp else 12.dp),
+                .padding(horizontal = if (alone) IslandCards.LONE_BUTTON_PAD_DP.dp else PillSidePad),
             contentAlignment = Alignment.Center,
         ) {
             PillLabel(action, ink)
@@ -359,15 +394,16 @@ private val PillGlyphGap = 6.dp
 
 /**
  * The inside of a text button: the small drawing, when the button has one, and the label. The
- * words come first. Where three buttons share a row and the label would be cut short beside
- * its drawing, the drawing is left out and the label gets the room.
+ * words come first: a label that would be cut short beside its drawing gets the drawing's room.
+ * [PillButtonRow] decides that for a whole row; this is the same rule for a button measured on
+ * its own. A label that is cut all the same is cut between words.
  */
 @Composable
 private fun PillLabel(action: IslandAction, ink: Color) {
     val glyph = action.glyph
     Layout(
         content = {
-            FadingText(action.label, SceneType.Button.copy(color = ink))
+            FadingText(action.label, SceneType.Button.copy(color = ink), words = true)
             if (glyph != null) GlyphImage(glyph, ink, PillGlyph)
         },
     ) { measurables, constraints ->

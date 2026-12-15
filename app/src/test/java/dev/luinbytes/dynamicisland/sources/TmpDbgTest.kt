@@ -22,20 +22,18 @@ class TmpDbgTest {
         val session = MediaSession(context, "test")
         val controller = MediaController(context, session.sessionToken)
         shadowOf(manager).addController(controller)
-        val steps = listOf<Pair<String, () -> Any?>>(
-            "active" to { manager.getActiveSessions(ComponentName(context, "L")).size },
-            "token" to { controller.sessionToken },
-            "meta" to { controller.metadata },
-            "state" to { controller.playbackState },
-            "info" to { controller.playbackInfo },
-            "pkg" to { controller.packageName },
-            "activity" to { controller.sessionActivity },
-            "extras" to { controller.extras },
-            "controls" to { controller.transportControls },
-            "rewind" to { controller.transportControls.rewind() },
-        )
         val out = StringBuilder()
-        for ((name, step) in steps) out.append(name).append(" -> ").append(runCatching(step).fold({ "ok $it" }, { "THROWS $it" })).append('\n')
+        val state = android.media.session.PlaybackState.Builder().setState(3, 1000L, 1f).setActions(4L)
+            .addCustomAction(android.media.session.PlaybackState.CustomAction.Builder("a", "n", 11).build()).build()
+        shadowOf(controller).setPlaybackState(state)
+        out.append(runCatching { controller.playbackState?.customActions?.map { it.action + it.name + it.icon } }).append('\n')
+        out.append(runCatching { controller.registerCallback(object : MediaController.Callback() {}, android.os.Handler(android.os.Looper.getMainLooper())) }).append('\n')
+        val adapter = MediaSourceAdapter(context, ComponentName(context, "L"), object : MediaSourceAdapter.Listener {
+            override fun onSnapshot(sessions: List<MediaSessionFacts>, access: MediaAccessState) { out.append("snap ${sessions.size} $access\n") }
+        })
+        adapter.start()
+        shadowOf(android.os.Looper.getMainLooper()).idle()
+        out.append(dev.luinbytes.dynamicisland.core.IslandLog.lines().joinToString("\n"))
         throw AssertionError(out.toString())
     }
 }

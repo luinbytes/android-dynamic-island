@@ -283,7 +283,7 @@ private fun CardRowContent(
         CardRowKind.CALL -> CallRow(plan, content, accent, pending, onAction)
         CardRowKind.TEXT -> TextRow(plan, accent)
         CardRowKind.PROGRESS -> ProgressRow(content, accent, row.heightDp)
-        CardRowKind.ACTIONS -> PillButtonRow(content.actions, accent, onAction, pending = pending)
+        CardRowKind.ACTIONS -> PillButtonRow(content.actions, accent, onAction, pending = pending, widthDp = bodyWidthDp)
     }
 }
 
