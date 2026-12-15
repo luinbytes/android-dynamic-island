@@ -28,6 +28,18 @@ jobs:
       - uses: gradle/actions/setup-gradle@v6
         with:
           cache-provider: basic
+          # Pull request runs may save the dependency cache, so they stop starting cold.
+          cache-read-only: false
+      - name: Fetch build plugins
+        # The plugin repositories now and then refuse a cold runner. Only this download is
+        # tried again; the build itself runs once.
+        run: |
+          for attempt in 1 2 3; do
+            ./gradlew --no-daemon help && exit 0
+            echo "Plugin download failed (attempt $attempt), waiting before the next try"
+            sleep $((attempt * 30))
+          done
+          exit 1
       - name: Build, test and lint
         run: ./gradlew --no-daemon --max-workers=2 :app:assembleDebug :app:testDebugUnitTest :app:lintDebug
       - name: Upload debug APK
