@@ -13,6 +13,8 @@ import dev.luinbytes.dynamicisland.core.IslandSegmentedProgress.Point
 import dev.luinbytes.dynamicisland.core.IslandSegmentedProgress.Segment
 import dev.luinbytes.dynamicisland.core.IslandSourceKind
 import dev.luinbytes.dynamicisland.core.IslandTemplate
+import dev.luinbytes.dynamicisland.core.forDisplay
+import dev.luinbytes.dynamicisland.core.redactedForLock
 import dev.luinbytes.dynamicisland.sources.notification.NotificationAdmission.Decision
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -469,4 +471,90 @@ class NotificationCardsTest {
         val b = lifted and 0xFF
         assertTrue(b > r)
     }
+
+    // region The app's own buttons
+
+    private fun buttons(vararg semantic: Int) =
+        NotificationParts(buttons = semantic.mapIndexed { index, value -> NotificationButton(index, "Label $index", semantic = value) })
+
+    @Test
+    fun aButtonGetsTheDrawingForWhatTheAppSaysItDoes() {
+        val expected = mapOf(
+            NotificationButton.SEMANTIC_REPLY to IslandGlyph.REPLY,
+            NotificationButton.SEMANTIC_MARK_AS_READ to IslandGlyph.CHECK,
+            NotificationButton.SEMANTIC_DELETE to IslandGlyph.TRASH,
+            NotificationButton.SEMANTIC_ARCHIVE to IslandGlyph.ARCHIVE,
+            NotificationButton.SEMANTIC_MUTE to IslandGlyph.BELL_OFF,
+            NotificationButton.SEMANTIC_UNMUTE to IslandGlyph.BELL,
+            NotificationButton.SEMANTIC_CALL to IslandGlyph.PHONE,
+            13 to IslandGlyph.PLAY,
+            14 to IslandGlyph.PAUSE,
+            15 to IslandGlyph.CLOSE,
+        )
+        for ((semantic, glyph) in expected) {
+            val action = NotificationCards.actionOf(NotificationButton(0, "Label", semantic = semantic), NotificationParts(), pkg)
+            assertEquals("semantic $semantic", glyph, action.glyph)
+        }
+    }
+
+    @Test
+    fun anUnknownSemanticNumberGetsNoDrawingAndBreaksNothing() {
+        // None, mark as unread, thumbs up and down, numbers that do not exist yet, and nonsense.
+        for (semantic in listOf(0, 3, 8, 9, 11, 12, 16, 99, -1, Int.MAX_VALUE, Int.MIN_VALUE)) {
+            val action = NotificationCards.actionOf(NotificationButton(4, "Label", semantic = semantic), NotificationParts(), pkg)
+            assertNull("semantic $semantic", action.glyph)
+            assertEquals("action:4", action.id)
+            assertTrue(action.enabled)
+        }
+    }
+
+    @Test
+    fun aButtonSaysExactlyWhatTheAppWroteAndIsNeverEmphasisedOnAGuess() {
+        // Labels that an English reader would take for the main, the affirmative and the dangerous button.
+        val labels = listOf("Reply", "Answer", "Delete", "Decline", "OK", "  Löschen ", "はい")
+        val parts = NotificationParts(buttons = labels.mapIndexed { index, label -> NotificationButton(index, label) })
+        val actions = parts.buttons.map { NotificationCards.actionOf(it, parts, pkg) }
+        assertEquals(labels, actions.map { it.label })
+        assertTrue(actions.all { it.role == IslandActionRole.NORMAL })
+        assertTrue("no label is turned into a drawing", actions.all { it.glyph == null })
+        assertTrue(actions.none { it.needsUnlock })
+    }
+
+    @Test
+    fun aLiveCardAndAnOpenedPopUpShowTheSameThreeButtonsInTheAppsOrder() {
+        val parts = buttons(NotificationButton.SEMANTIC_MARK_AS_READ, 0, NotificationButton.SEMANTIC_ARCHIVE, NotificationButton.SEMANTIC_DELETE)
+        val card = card(live, base, parts)
+        assertEquals(listOf("action:0", "action:1", "action:2"), card.actions.map { it.id })
+        assertEquals(listOf(IslandGlyph.CHECK, null, IslandGlyph.ARCHIVE), card.actions.map { it.glyph })
+        assertEquals(listOf("Label 0", "Label 1", "Label 2"), card.actions.map { it.label })
+        val glance = NotificationCards.popUp(base, parts, "Chat", null)
+        assertTrue("a pop up has no buttons until it is pulled open", glance.actions.isEmpty())
+        assertEquals(card.actions, NotificationCards.popUpDetail(glance, parts)!!.actions)
+    }
+
+    @Test
+    fun aButtonWithoutAPictureCarriesNone() {
+        val action = NotificationCards.actionOf(NotificationButton(0, "Label"), NotificationParts(), pkg)
+        assertNull(action.icon)
+        // A picture that was promised but is not there, or has no package to load it from, is left out.
+        assertNull(NotificationCards.actionOf(NotificationButton(0, "Label", hasIcon = true), NotificationParts(), pkg).icon)
+        assertNull(NotificationCards.actionOf(NotificationButton(0, "Label", hasIcon = true), NotificationParts(), null).icon)
+    }
+
+    @Test
+    fun aLockedPhoneShowsNoButtonsOfAPrivateNotification() {
+        val parts = buttons(NotificationButton.SEMANTIC_MARK_AS_READ, NotificationButton.SEMANTIC_DELETE)
+        val locked = LockScreenFacts(locked = true)
+        // The card keeps its buttons in the model and loses them where it is drawn.
+        val card = card(live, base, parts, lockScreen = locked)
+        assertTrue(card.sensitive)
+        assertTrue(card.redactedForLock().actions.isEmpty())
+        assertTrue(card.forDisplay(locked = true).actions.isEmpty())
+        assertEquals(2, card.forDisplay(locked = false).actions.size)
+        // A pop up cannot even be pulled open.
+        val glance = NotificationCards.popUp(base, parts, "Chat", null, locked)
+        assertNull(NotificationCards.popUpDetail(glance, parts, locked))
+    }
+
+    // endregion
 }

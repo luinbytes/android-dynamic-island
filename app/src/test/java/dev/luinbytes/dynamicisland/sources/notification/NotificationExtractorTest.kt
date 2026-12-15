@@ -282,4 +282,118 @@ class NotificationExtractorTest {
         )
         assertNull(locked.details)
     }
+
+    // region The app's own buttons
+
+    private fun press(): android.app.PendingIntent = android.app.PendingIntent.getBroadcast(
+        RuntimeEnvironment.getApplication(),
+        0,
+        android.content.Intent("example.PRESS").setPackage(pkg),
+        android.app.PendingIntent.FLAG_IMMUTABLE,
+    )
+
+    private fun button(title: CharSequence?, icon: Icon? = null) = Notification.Action.Builder(icon, title, press())
+
+    @Test
+    fun aButtonCarriesWhatTheAppSaysItDoes() {
+        val picture = Icon.createWithBitmap(Bitmap.createBitmap(4, 4, Bitmap.Config.ARGB_8888))
+        val notification = builder()
+            .addAction(button("Gelesen", picture).setSemanticAction(Notification.Action.SEMANTIC_ACTION_MARK_AS_READ).build())
+            .addAction(button("Archiv").setSemanticAction(Notification.Action.SEMANTIC_ACTION_ARCHIVE).build())
+            .addAction(button("Mehr").build())
+            .build()
+        val buttons = extract(notification).parts.buttons
+        assertEquals(listOf("Gelesen", "Archiv", "Mehr"), buttons.map { it.label })
+        assertEquals(
+            listOf(NotificationButton.SEMANTIC_MARK_AS_READ, NotificationButton.SEMANTIC_ARCHIVE, NotificationButton.SEMANTIC_NONE),
+            buttons.map { it.semantic },
+        )
+        assertEquals(listOf(true, false, false), buttons.map { it.hasIcon })
+        assertTrue(buttons.none { it.contextual })
+    }
+
+    @Test
+    fun theSemanticNumbersAreThePlatformsOwn() {
+        assertEquals(Notification.Action.SEMANTIC_ACTION_NONE, NotificationButton.SEMANTIC_NONE)
+        assertEquals(Notification.Action.SEMANTIC_ACTION_REPLY, NotificationButton.SEMANTIC_REPLY)
+        assertEquals(Notification.Action.SEMANTIC_ACTION_MARK_AS_READ, NotificationButton.SEMANTIC_MARK_AS_READ)
+        assertEquals(Notification.Action.SEMANTIC_ACTION_DELETE, NotificationButton.SEMANTIC_DELETE)
+        assertEquals(Notification.Action.SEMANTIC_ACTION_ARCHIVE, NotificationButton.SEMANTIC_ARCHIVE)
+        assertEquals(Notification.Action.SEMANTIC_ACTION_MUTE, NotificationButton.SEMANTIC_MUTE)
+        assertEquals(Notification.Action.SEMANTIC_ACTION_UNMUTE, NotificationButton.SEMANTIC_UNMUTE)
+        assertEquals(Notification.Action.SEMANTIC_ACTION_CALL, NotificationButton.SEMANTIC_CALL)
+    }
+
+    @Test
+    fun contextualButtonsComeAfterTheOthersAndKeepTheirPlaceAsIndex() {
+        val notification = builder()
+            .addAction(button("Open the map").setContextual(true).build())
+            .addAction(button("Pause").build())
+            .addAction(button("Call them").setContextual(true).build())
+            .addAction(button("Cancel").build())
+            .build()
+        val extracted = extract(notification)
+        val buttons = extracted.parts.buttons
+        assertEquals(listOf("Pause", "Cancel", "Open the map", "Call them"), buttons.map { it.label })
+        assertEquals(listOf(false, false, true, true), buttons.map { it.contextual })
+        // The index is still the place in Notification.actions, so a press finds the right intent.
+        assertEquals(listOf(1, 3, 0, 2), buttons.map { it.index })
+        buttons.forEach { assertEquals(it.label, extracted.parts.actions[it.index]!!.title.toString()) }
+    }
+
+    @Test
+    fun aButtonWithoutALabelOrAnIntentIsLeftOut() {
+        val notification = builder()
+            .addAction(button("   ").build())
+            .addAction(button(null).build())
+            .addAction(Notification.Action.Builder(null, "Nowhere", null).build())
+            .addAction(button("Stop").build())
+            .build()
+        val buttons = extract(notification).parts.buttons
+        assertEquals(listOf("Stop"), buttons.map { it.label })
+        assertEquals(3, buttons.single().index)
+    }
+
+    @Test
+    fun actionsMeantForAWatchOrACarNeverBecomeButtons() {
+        val forWatch = Notification.WearableExtender().addAction(button("Watch only").build())
+        val forCar = Notification.CarExtender().setUnreadConversation(
+            Notification.CarExtender.Builder("Family").setReadPendingIntent(press()).setReplyAction(press(), android.app.RemoteInput.Builder("k").build()).build(),
+        )
+        val notification = builder().addAction(button("Pause").build()).extend(forWatch).extend(forCar).build()
+        val extracted = extract(notification)
+        assertEquals(listOf("Pause"), extracted.parts.buttons.map { it.label })
+        assertEquals(1, extracted.facts.actionCount)
+        assertEquals(1, extracted.parts.actions.size)
+    }
+
+    @Test
+    fun invisibleActionsNeverBecomeButtons() {
+        val notification = builder().addAction(button("Pause").build()).build()
+        // Where the platform keeps the actions an app adds for a car's own screen.
+        val hidden = Bundle().apply {
+            putBundle("invisible_actions", Bundle().apply { putBundle("0", Bundle().apply { putCharSequence("title", "Hidden") }) })
+        }
+        notification.extras.putBundle("android.car.EXTENSIONS", hidden)
+        assertEquals(listOf("Pause"), extract(notification).parts.buttons.map { it.label })
+    }
+
+    /**
+     * The replies and actions the phone itself suggests live in the ranking, which cannot be
+     * built in a test. So the rule is pinned where it can be: the ranking's facts have no room
+     * for them, and the extractor never asks the ranking for them.
+     */
+    @Test
+    fun whatThePhoneSuggestsIsNeverRead() {
+        val fields = RankingFacts::class.java.declaredFields.map { it.name }
+        assertTrue(fields.toString(), fields.none { it.contains("action", ignoreCase = true) || it.contains("repl", ignoreCase = true) })
+        val source = java.io.File("src/main/java/dev/luinbytes/dynamicisland/sources/notification/NotificationExtractor.kt")
+        org.junit.Assume.assumeTrue("run from the app module", source.isFile)
+        val code = source.readText()
+        for (forbidden in listOf("smartActions", "getSmartActions", "smartReplies", "getSmartReplies", "WearableExtender(", "CarExtender(", "invisible")) {
+            assertFalse("the extractor reads $forbidden", code.contains(forbidden))
+        }
+    }
+
+    // endregion
 }
