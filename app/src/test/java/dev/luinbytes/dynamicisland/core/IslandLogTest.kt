@@ -430,4 +430,14 @@ class IslandLogTest {
         assertTrue(log, log.contains("free again: stopped waiting"))
         assertTrue(log, log.contains("free again: the activity is gone"))
     }
+
+    @Test
+    fun theReportEndsWithTheLinesThatWereLoggedAndNotWithItself() {
+        IslandLog.log("gesture", "a line only the log holds")
+        val report = IslandLog.report(RuntimeEnvironment.getApplication())
+        val log = report.substringAfter("== Log, oldest first (")
+        assertTrue(report, log.startsWith("1 lines"))
+        assertTrue(report, log.contains("[gesture] a line only the log holds"))
+        assertFalse("the report must not be printed again as its own log", log.contains("== Now =="))
+    }
 }

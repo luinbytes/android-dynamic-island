@@ -400,7 +400,7 @@ object IslandLog {
         appendLine("== Diagnostics ==")
         for (line in diagnostics) appendLine("${line.label}: ${line.reportValue ?: line.value}")
         appendLine()
-        val copy = lines()
+        val copy = this@IslandLog.lines()
         appendLine("== Log, oldest first (${copy.size} lines, at most $CAPACITY kept) ==")
         copy.forEach(::appendLine)
     }
