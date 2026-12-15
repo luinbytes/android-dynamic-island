@@ -34,6 +34,8 @@ object SystemMotion {
     @Volatile
     var onChange: ((Boolean) -> Unit)? = null
 
+    private var scaleListener: Any? = null
+
     private val observer = object : ContentObserver(handler) {
         override fun onChange(selfChange: Boolean) = refresh()
     }
@@ -55,7 +57,10 @@ object SystemMotion {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             try {
                 // The only signal for a Battery Saver that disables animators: no setting moves.
-                ValueAnimator.registerDurationScaleChangeListener { handler.post { refresh() } }
+                val listener = ValueAnimator.DurationScaleChangeListener { handler.post { refresh() } }
+                // The platform keeps listeners weakly, so this one is held here for the life of the process.
+                scaleListener = listener
+                ValueAnimator.registerDurationScaleChangeListener(listener)
             } catch (error: RuntimeException) {
                 IslandLog.log("settings", "animator scale changes are not being watched: ${IslandLog.failure(error)}")
             }
