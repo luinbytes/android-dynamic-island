@@ -258,6 +258,9 @@ private fun Bubble(data: BubbleData?, origin: Offset, pillCenterX: Float, liquid
     // On its way in or out the bubble is drawn joined to the body, where the phone can do that.
     val joining by remember { derivedStateOf { LiquidMerge.joining(scale.value) } }
     val joined = liquid != null && joining
+    val density = LocalDensity.current.density
+    // Only the bubble right beside the body: one further out has nothing to be joined to.
+    fun beside(): Boolean = liquid != null && LiquidMerge.beside(liquid.shape().rect, shown.rect, density)
 
     val currentData by rememberUpdatedState(shown)
     val currentOnTap by rememberUpdatedState(onTap)
@@ -286,7 +289,7 @@ private fun Bubble(data: BubbleData?, origin: Offset, pillCenterX: Float, liquid
                 scaleX = s
                 scaleY = s
                 // Joined to the body it is as solid as the body. On its own it fades as it scales.
-                alpha = if (joined) (s * 6f).coerceIn(0f, 1f) else s.coerceIn(0f, 1f)
+                alpha = if (joined && beside()) (s * 6f).coerceIn(0f, 1f) else s.coerceIn(0f, 1f)
                 // Grow out of the side of the body the bubble sits next to.
                 val towardsPill = if (shown.rect.centerX >= pillCenterX) 0f else 1f
                 transformOrigin = TransformOrigin(towardsPill, 0.5f)
@@ -376,6 +379,7 @@ private fun LiquidJoint(liquid: LiquidBody, bubble: () -> RectPx, rowHeight: () 
                 val s = scale()
                 val drop = bubble()
                 if (drop.isEmpty) return@drawBehind
+                if (!LiquidMerge.beside(body.rect, drop, density)) return@drawBehind
                 val gap = max(0f, max(drop.left - body.rect.right, body.rect.left - drop.right))
                 // Only a body that is a pill, or nearly one again, has a side for a drop to come out of.
                 val pillLike = LiquidMerge.pillLike(body.rect.height, rowHeight())

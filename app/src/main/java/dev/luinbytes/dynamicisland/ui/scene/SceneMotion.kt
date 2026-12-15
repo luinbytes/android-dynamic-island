@@ -273,7 +273,7 @@ internal object LiquidMerge {
     const val MIN_SDK = 33
 
     /** How far apart two edges still pull on each other when a bubble starts out, in dp. */
-    const val REACH_DP = 22f
+    const val REACH_DP = 20f
 
     /** A bubble this close to its full size is drawn on its own again. */
     const val FREE_AT = 0.985f
@@ -317,6 +317,10 @@ internal object LiquidMerge {
         if (bubbleHeight <= 0f) return 0f
         return (1f - (bodyHeight / bubbleHeight - 1.3f) / 0.5f).coerceIn(0f, 1f)
     }
+
+    /** Whether [bubble] is close enough to the body for a neck to form between them. */
+    fun beside(body: RectPx, bubble: RectPx, density: Float): Boolean =
+        max(bubble.left - body.right, body.left - bubble.right) < REACH_DP * density / 2f
 
     /** A bubble's shape at [scale], grown out of the middle of the side that faces the body. */
     fun scaled(bubble: RectPx, scale: Float, pillCenterX: Float): RectPx {
