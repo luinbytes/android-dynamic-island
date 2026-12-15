@@ -72,13 +72,13 @@ class SidewaysPreviewTest {
     }
 
     @Test
-    fun itShowsTheWholeShortEdgeForACameraOnEitherSide() {
+    fun itIsASquarePieceOfTheCameraEdgeForACameraOnEitherSide() {
         for (display in listOf(sideways(DevicePresets.pixel9ProXl), DevicePresets.landscapeReversed(DevicePresets.compactPhone))) {
             show(display)
             val bounds = compose.onNodeWithContentDescription(label).fetchSemanticsNode().boundsInRoot
-            // 240 dp wide at most, and as tall as the short edge is at that scale: 1.1 of the edge fits across.
-            assertEquals(display.name, 240f, bounds.width, 1f)
-            assertEquals(display.name, 240f / 1.1f, bounds.height, 2f)
+            // A square, 220 dp at most, cut from the camera edge.
+            assertEquals(display.name, 220f, bounds.width, 1f)
+            assertEquals(display.name, 220f, bounds.height, 1f)
         }
     }
 

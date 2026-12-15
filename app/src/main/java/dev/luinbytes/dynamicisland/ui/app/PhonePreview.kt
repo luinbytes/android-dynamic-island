@@ -236,9 +236,9 @@ fun PhonePreview(
 }
 
 /**
- * The camera edge of a phone turned sideways, with the slim capsule on it. [display] is the
- * phone as it is on its side. Drawn at the phone's real size and scaled down, like [PhonePreview],
- * and never interactive: it only shows where the capsule sits and what it holds.
+ * A piece of the camera edge of a phone turned sideways, with the slim capsule on it. [display]
+ * is the phone as it is on its side. Drawn at the phone's real size and scaled down, like
+ * [PhonePreview], and never interactive: it only shows where the capsule sits and what it holds.
  */
 @Composable
 fun SidewaysPreview(
@@ -251,29 +251,27 @@ fun SidewaysPreview(
     val target = remember(snapshot, display, settings) { IslandLayouts.target(snapshot, display, settings) }
     val home = remember(display, settings) { IslandLayouts.home(display, settings) }
     val hostDensity = LocalDensity.current
-    // The whole short edge, and about as much again of the long one.
-    val regionPx = min(display.widthPx, (display.heightPx * 1.1f).roundToInt())
+    // A square piece of the camera edge around the hole, large enough to read the capsule.
+    val regionPx = (display.heightPx * SIDEWAYS_SHARE).roundToInt().coerceAtMost(display.widthPx)
     val onRight = hole?.side == CutoutSide.RIGHT
     val leftPx = if (onRight) display.widthPx - regionPx else 0
+    val topPx = ((hole?.sensor?.centerY ?: display.heightPx / 2f) - regionPx / 2f)
+        .roundToInt().coerceIn(0, (display.heightPx - regionPx).coerceAtLeast(0))
 
     BoxWithConstraints(modifier.fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
-        val width = min(maxWidth, 240.dp)
-        val scale = with(hostDensity) { width.toPx() } / regionPx
-        val height = with(hostDensity) { (display.heightPx * scale).toDp() }
-        val shape = if (onRight) {
-            RoundedCornerShape(topEnd = 24.dp, bottomEnd = 24.dp)
-        } else {
-            RoundedCornerShape(topStart = 24.dp, bottomStart = 24.dp)
-        }
+        val side = min(maxWidth, 220.dp)
+        val scale = with(hostDensity) { side.toPx() } / regionPx
+        val shape = RoundedCornerShape(20.dp)
         Box(
             Modifier
-                .size(width, height)
+                .size(side, side)
                 .clip(shape)
-                // The phone carries on past the frame, so it dissolves into the page instead of ending.
+                // The phone carries on past the frame on three sides, so it dissolves into the page there.
                 .drawWithContent {
                     drawContent()
-                    val fade = if (onRight) listOf(Ink.Black, Color.Transparent, Color.Transparent) else listOf(Color.Transparent, Color.Transparent, Ink.Black)
-                    drawRect(Brush.horizontalGradient(0f to fade[0], (if (onRight) 0.28f else 0.72f) to fade[1], 1f to fade[2]))
+                    val inward = if (onRight) listOf(Ink.Black, Color.Transparent, Color.Transparent) else listOf(Color.Transparent, Color.Transparent, Ink.Black)
+                    drawRect(Brush.horizontalGradient(0f to inward[0], (if (onRight) 0.4f else 0.6f) to inward[1], 1f to inward[2]))
+                    drawRect(Brush.verticalGradient(0f to Ink.Black, 0.22f to Color.Transparent, 0.78f to Color.Transparent, 1f to Ink.Black))
                 }
                 .background(Ink.Surface)
                 .border(1.dp, Ink.Line, shape)
@@ -283,8 +281,8 @@ fun SidewaysPreview(
                 Box(
                     Modifier
                         .layout { measurable, _ ->
-                            val placeable = measurable.measure(Constraints.fixed(regionPx, display.heightPx))
-                            layout((regionPx * scale).roundToInt(), (display.heightPx * scale).roundToInt()) {
+                            val placeable = measurable.measure(Constraints.fixed(regionPx, regionPx))
+                            layout((regionPx * scale).roundToInt(), (regionPx * scale).roundToInt()) {
                                 placeable.place(0, 0)
                             }
                         }
@@ -302,14 +300,14 @@ fun SidewaysPreview(
                         target = target,
                         home = home,
                         settings = frameSettings(settings, SystemMotion.reduced),
-                        origin = Offset(leftPx.toFloat(), 0f),
+                        origin = Offset(leftPx.toFloat(), topPx.toFloat()),
                         locked = false,
                         actions = InertActions,
                         modifier = Modifier.fillMaxSize(),
                     )
                     // Over the capsule, as the real camera is: the hole is glass, not paint.
                     Canvas(Modifier.fillMaxSize()) {
-                        val sensor = hole?.sensor?.offset(-leftPx.toFloat(), 0f) ?: return@Canvas
+                        val sensor = hole?.sensor?.offset(-leftPx.toFloat(), -topPx.toFloat()) ?: return@Canvas
                         val round = min(sensor.width, sensor.height) / 2f
                         val centre = Offset(sensor.centerX, sensor.centerY)
                         drawCircle(Color.Black, radius = round, center = centre)
@@ -321,6 +319,9 @@ fun SidewaysPreview(
         }
     }
 }
+
+/** How much of the short edge of a turned phone [SidewaysPreview] shows, and as much again inwards. */
+private const val SIDEWAYS_SHARE = 0.6f
 
 private val StatusTint = Color.White.copy(alpha = 0.55f)
 
