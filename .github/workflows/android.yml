@@ -50,8 +50,11 @@ jobs:
           DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
         run: |
           if [ -n "$DEBUG_KEYSTORE_BASE64" ]; then
-            mkdir -p ~/.android
-            echo "$DEBUG_KEYSTORE_BASE64" | base64 --decode > ~/.android/debug.keystore
+            path="$RUNNER_TEMP/debug.keystore"
+            echo "$DEBUG_KEYSTORE_BASE64" | base64 --decode > "$path"
+            echo "ISLAND_DEBUG_KEYSTORE=$path" >> "$GITHUB_ENV"
+            # Public fingerprint only, so a wrong key shows in the log.
+            keytool -list -v -keystore "$path" -storepass android -alias androiddebugkey | grep SHA256
           else
             echo "No DEBUG_KEYSTORE_BASE64 secret: this APK gets a throwaway key"
           fi
@@ -64,3 +67,8 @@ jobs:
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 14
+      - name: Show the APK's signing key
+        # minSdk 26 builds have no JAR signature, so keytool sees nothing: ask apksigner.
+        run: |
+          tools="$ANDROID_HOME/build-tools/$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -1)"
+          "$tools/apksigner" verify --print-certs app/build/outputs/apk/debug/app-debug.apk | grep SHA-256
