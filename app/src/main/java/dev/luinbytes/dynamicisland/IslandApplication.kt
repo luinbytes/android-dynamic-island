@@ -464,8 +464,7 @@ object IslandRuntime {
         if (!screenOn || deviceLocked) {
             // First of all the reply field: a window that takes the keyboard has no place on a
             // dark or locked screen, where it could sit between the user and the PIN.
-            if (IslandStateEngine.endReply()) IslandLog.log("screen", "reply field closed: screenOn=$screenOn locked=$deviceLocked")
-            IslandStateEngine.collapse()
+            closeForDarkOrLockedScreen("screenOn=$screenOn locked=$deviceLocked")
         }
         if (screenOn) {
             dropStaleAlerts()
@@ -476,6 +475,21 @@ object IslandRuntime {
             }
         }
         if (initialized) IslandOverlay.sync()
+    }
+
+    /**
+     * The screen went dark or the phone locked: whatever was opened closes. The reply field
+     * first, then an open card, and a pop up that was pulled open to its full text and buttons.
+     * That one is as much an open card to the person who opened it, and left up it would hold
+     * every later pop up behind it until the next touch. Its notification stays in the shade.
+     */
+    internal fun closeForDarkOrLockedScreen(why: String) {
+        if (IslandStateEngine.endReply()) IslandLog.log("screen", "reply field closed: $why")
+        IslandStateEngine.collapse()
+        val snapshot = IslandStateEngine.snapshot
+        val opened = snapshot.alert?.takeIf { snapshot.alertOpened } ?: return
+        IslandLog.log("screen", "pulled open pop up ${IslandLog.ref(opened.id)} closed: $why")
+        IslandStateEngine.dismissAlert(opened.id)
     }
 
     /**
@@ -650,7 +664,9 @@ object IslandRuntime {
      * - One that stays until it is dealt with, such as a ringing alarm, ignores every setting
      *   and its own duration. It still leaves after [UNTIL_DISMISSED_CAP_MS], so a phone left
      *   alone is not covered for good; its activity stays in the pill.
-     * - Pulled open, a pop up is something being read: it stays as long as a card would.
+     * - Pulled open, a pop up is something being read: it stays as long as a card would. Where
+     *   cards are set to stay until closed it still leaves after [OPENED_POP_UP_CAP_MS]: a card
+     *   covers nothing but its own pill, and a pop up holds every later pop up behind it.
      * - Sources time their pop ups against a 4.5 second message; the setting moves that
      *   baseline, so quick status blips stay shorter and calls stay longer.
      * - While its reply field is open ([composing]) it never leaves by this clock. The field
@@ -665,16 +681,18 @@ object IslandRuntime {
     ): Long = when {
         composing -> 0L
         alert.untilDismissed -> UNTIL_DISMISSED_CAP_MS
-        opened -> autoCollapseSeconds * 1_000L
+        opened -> if (autoCollapseSeconds > 0) autoCollapseSeconds * 1_000L else OPENED_POP_UP_CAP_MS
         else -> (alert.durationMillis * popUpSeconds * 1_000L / POP_UP_BASELINE_MS).coerceAtLeast(1_500L)
     }
 
     /**
      * Whether a pop up that waited [waitedMs] behind an overdue one has slept through its turn.
      * One that stays until it is dealt with never has: an alarm that is still ringing is still news.
+     * Neither has an urgent one: a call's banner is taken back by its source the moment the call
+     * stops ringing, so one that is still waiting is still ringing.
      */
     internal fun isStaleWhileQueued(alert: IslandAlert, waitedMs: Long): Boolean =
-        !alert.untilDismissed && waitedMs >= STALE_ALERT_MS
+        !alert.untilDismissed && !alert.urgent && waitedMs >= STALE_ALERT_MS
 
     /** The pop ups in [pending] that have waited too long, by when each was [postedAt], to still be news at [now]. */
     internal fun staleQueued(pending: List<IslandAlert>, postedAt: Map<IslandAlert, Long>, now: Long): List<IslandAlert> =
@@ -759,6 +777,7 @@ object IslandRuntime {
             dropRepliesFromAlerts()
         }
         if (!previous.quickReply && current.quickReply) IslandOverlay.retryReplyKeyboard()
+        if (previous.suggestedReplies && !current.suggestedReplies) dropPhoneSuggestionsFromAlerts()
         adapters.forEach { adapter -> guarded { adapter.onSettingsChanged(previous, current) } }
         if (previous.persistentService != current.persistentService || previous.enabled != current.enabled) {
             IslandKeepAliveService.sync(appContext)
@@ -779,6 +798,26 @@ object IslandRuntime {
             if (IslandStateEngine.postAlert(without) && posted != null) alertPostedAt[without] = posted
         }
         if (carrying.isNotEmpty()) IslandLog.log("settings", "answers taken off ${carrying.size} pop up(s): Reply from pop ups is off")
+    }
+
+    /**
+     * "Show the phone's suggested replies" was switched off: the pop ups that are showing or
+     * waiting still carry the answers the phone suggested. Each is put back in its place
+     * without them, so none is drawn, and none can be sent, by a feature that is off. The
+     * answers the app itself supplied stay. A pop up that could only be answered with the
+     * phone's suggestions loses its reply altogether.
+     */
+    internal fun dropPhoneSuggestionsFromAlerts() {
+        val carrying = IslandStateEngine.alerts.filter { (it.detail?.reply?.fromPhone ?: 0) > 0 }
+        carrying.forEach { alert ->
+            val posted = alertPostedAt[alert]
+            val reply = alert.detail?.reply ?: return@forEach
+            val kept = reply.suggestions.dropLast(reply.fromPhone)
+            val without = reply.copy(suggestions = kept, fromPhone = 0).takeIf { it.freeForm || kept.isNotEmpty() }
+            val replaced = alert.copy(detail = alert.detail?.copy(reply = without))
+            if (IslandStateEngine.postAlert(replaced) && posted != null) alertPostedAt[replaced] = posted
+        }
+        if (carrying.isNotEmpty()) IslandLog.log("settings", "phone suggestions taken off ${carrying.size} pop up(s): the switch is off")
     }
 
     /** Ordinary touch feedback. Best effort: a phone without a vibrator stays quiet. */
@@ -824,6 +863,9 @@ object IslandRuntime {
 
     /** The longest a pop up that waits to be dealt with covers the camera row when nobody deals with it. */
     internal const val UNTIL_DISMISSED_CAP_MS = 30 * 60_000L
+
+    /** The longest a pulled open pop up stays untouched where cards are set to stay until closed. */
+    internal const val OPENED_POP_UP_CAP_MS = 30_000L
 
     /** An empty reply field that nobody touches closes after this long. */
     internal const val REPLY_IDLE_BLANK_MS = 20_000L

@@ -239,7 +239,7 @@ private fun LazyListScope.controls(
             -120f..120f,
             step = 1f,
             default = 0f,
-            valueText = signed(settings.offsetXDp),
+            valueText = moved(settings.offsetXDp, "right", "left"),
             onChange = { value -> update { it.copy(offsetXDp = value.roundToInt()) } },
         )
         TuneRow(
@@ -248,7 +248,7 @@ private fun LazyListScope.controls(
             -40f..120f,
             step = 1f,
             default = 0f,
-            valueText = signed(settings.offsetYDp),
+            valueText = moved(settings.offsetYDp, "down", "up"),
             onChange = { value -> update { it.copy(offsetYDp = value.roundToInt()) } },
             // A camera joined to the top edge cannot be told from a punch hole reported as one,
             // so the slider stays live and the note says what it does there.
@@ -441,7 +441,7 @@ private fun LazyListScope.controls(
             footer = if (systemLayer) {
                 null
             } else {
-                { InlineNote("Needs the system layer. Switch to it in Setup.", onClick = onOpenSetup) }
+                { InlineNote("Needs the System layer. Change how Island is drawn in Setup.", onClick = onOpenSetup) }
             },
         )
         SwitchRow(
@@ -502,9 +502,11 @@ private const val HEIGHT_SCALE_MIN = 0.8f
 private fun centredCamera(display: DisplaySpec, settings: IslandSettings): Boolean =
     IslandGeometry.classify(display, settings.placement).side == CutoutSide.CENTER
 
-private fun signed(value: Int): String = when {
-    value > 0 -> "+$value dp"
-    else -> "$value dp"
+/** How far a position slider has moved the Island, in plain words: "12 right", "8 up", "0". No unit: the number is the slider's own. */
+internal fun moved(value: Int, forward: String, back: String): String = when {
+    value > 0 -> "$value $forward"
+    value < 0 -> "${-value} $back"
+    else -> "0"
 }
 
 private fun percent(scale: Float): String = "${(scale * 100f).roundToInt()}%"

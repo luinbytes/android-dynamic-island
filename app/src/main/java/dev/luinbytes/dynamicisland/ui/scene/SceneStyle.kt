@@ -190,6 +190,7 @@ internal fun WordText(
     style: TextStyle,
     modifier: Modifier = Modifier,
     maxLines: Int = 1,
+    minKept: Float = MIN_LINE_KEPT,
 ) {
     val measurer = rememberTextMeasurer(cacheSize = 4)
     val laidOut = remember { mutableStateOf<TextLayoutResult?>(null) }
@@ -199,14 +200,21 @@ internal fun WordText(
             .clearAndSetSemantics { }
             .drawBehind { laidOut.value?.let { drawText(it) } },
     ) { _, constraints ->
-        val result = measureAtWords(measurer, text, style, maxLines, constraints.maxWidth)
+        val result = measureAtWords(measurer, text, style, maxLines, constraints.maxWidth, minKept)
         laidOut.value = result
         layout(constraints.constrainWidth(result.size.width), constraints.constrainHeight(result.size.height)) { }
     }
 }
 
 /** Lays [text] out in [maxWidth] pixels and [maxLines] lines, moving a cut inside a word back to the space before it. */
-internal fun measureAtWords(measurer: TextMeasurer, text: String, style: TextStyle, maxLines: Int, maxWidth: Int): TextLayoutResult {
+internal fun measureAtWords(
+    measurer: TextMeasurer,
+    text: String,
+    style: TextStyle,
+    maxLines: Int,
+    maxWidth: Int,
+    minKept: Float = MIN_LINE_KEPT,
+): TextLayoutResult {
     fun measure(string: String) = measurer.measure(
         text = string,
         style = style,
@@ -218,14 +226,21 @@ internal fun measureAtWords(measurer: TextMeasurer, text: String, style: TextSty
     val whole = measure(text)
     val last = whole.lineCount - 1
     if (last < 0 || !whole.isLineEllipsized(last)) return whole
-    val trimmed = trimToWord(text, whole.getLineStart(last), whole.getLineEnd(last, visibleEnd = true)) ?: return whole
+    val trimmed = trimToWord(text, whole.getLineStart(last), whole.getLineEnd(last, visibleEnd = true), minKept) ?: return whole
     val again = measure(trimmed)
     // The shorter text must be the whole of what shows now, or the cut would be marked twice.
     return if (again.lineCount > 0 && !again.isLineEllipsized(again.lineCount - 1)) again else whole
 }
 
 /** A cut this far back would throw away too much of the line for the sake of a whole word. */
-private const val MIN_LINE_KEPT = 0.5f
+internal const val MIN_LINE_KEPT = 0.5f
+
+/**
+ * The same for a title, which is mostly a name: "Alexandria Montgo…" says more than
+ * "Alexandria…" beside a stretch of empty card, so a whole word is only given up when little
+ * of the line goes with it.
+ */
+internal const val MIN_TITLE_KEPT = 0.75f
 
 /** Where a line may be cut: at a space, and after the hyphen or the slash that joins two words. */
 private fun joinsWords(char: Char): Boolean = char.isWhitespace() || char in "-\u2010\u2013\u2014/"
@@ -236,13 +251,13 @@ private fun joinsWords(char: Char): Boolean = char.isWhitespace() || char in "-\
  * "Alexandria Montgomery-Whit…". Null when the cut already falls between two words, or when
  * the line is one long word and has no better place to cut.
  */
-internal fun trimToWord(text: String, lineStart: Int, cut: Int): String? {
+internal fun trimToWord(text: String, lineStart: Int, cut: Int, minKept: Float = MIN_LINE_KEPT): String? {
     if (cut <= lineStart || cut >= text.length) return null
     if (text[cut].isWhitespace() || text[cut - 1].isWhitespace()) return null
     // A cut right after a hyphen gives the hyphen up: "Montgomery\u2026" and not "Montgomery-\u2026".
     var space = cut - 1
     while (space > lineStart && !joinsWords(text[space])) space--
-    if (space <= lineStart || space - lineStart < (cut - lineStart) * MIN_LINE_KEPT) return null
+    if (space <= lineStart || space - lineStart < (cut - lineStart) * minKept) return null
     val kept = text.substring(0, space).trimEnd { it.isWhitespace() || it in ",;:.\u2010\u2013\u2014-/" }
     if (kept.length <= lineStart) return null
     return "$kept\u2026"
@@ -250,7 +265,8 @@ internal fun trimToWord(text: String, lineStart: Int, cut: Int): String? {
 
 /**
  * Text that fades to its new value instead of jumping, for a track or status that changes.
- * With [words] it is running text, cut short between words and not inside one.
+ * With [words] it is running text, cut short between words and not inside one, unless that
+ * would keep less than [minKept] of the line.
  */
 @Composable
 internal fun FadingText(
@@ -259,12 +275,13 @@ internal fun FadingText(
     modifier: Modifier = Modifier,
     maxLines: Int = 1,
     words: Boolean = false,
+    minKept: Float = MIN_LINE_KEPT,
 ) {
     if (LocalReduceMotion.current) {
-        if (words) WordText(text, style, modifier, maxLines) else SceneText(text, style, modifier, maxLines)
+        if (words) WordText(text, style, modifier, maxLines, minKept) else SceneText(text, style, modifier, maxLines)
     } else {
         Crossfade(targetState = text, modifier = modifier, animationSpec = tween(220), label = "text") {
-            if (words) WordText(it, style, maxLines = maxLines) else SceneText(it, style, maxLines = maxLines)
+            if (words) WordText(it, style, maxLines = maxLines, minKept = minKept) else SceneText(it, style, maxLines = maxLines)
         }
     }
 }

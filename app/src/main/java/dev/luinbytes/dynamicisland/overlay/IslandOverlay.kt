@@ -405,9 +405,12 @@ object IslandOverlay {
         val display = DisplayProbe.read(context, probe?.attachedView)
         val home = IslandLayouts.home(display, settings)
         val geometry = describe(display, home)
-        if (display != lastDisplay) {
-            lastDisplay = display
-            IslandLog.log("display", "$display")
+        // Camera and microphone use is not part of what the display is: it comes and goes with
+        // other apps, and the log, which stamps each line with the time, keeps no list of it.
+        val displayChanged = display.copy(sensorsInUse = false) != lastDisplay?.copy(sensorsInUse = false)
+        lastDisplay = display
+        if (displayChanged) {
+            IslandLog.log("display", "${display.copy(sensorsInUse = false)}")
             IslandLog.log(
                 "display",
                 "cutout ${IslandGeometry.classify(display)} placement=${settings.placement} " +

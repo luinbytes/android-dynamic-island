@@ -191,17 +191,22 @@ class DeviceAlertPolicyTest {
     fun ringerTransitions() {
         read(ringer = RingerMode.RING, dnd = false)
         val vibrate = read(ringer = RingerMode.VIBRATE, dnd = false).single()
-        assertEquals("Vibrate", vibrate.title)
+        // Re pinned: the ringer pop ups were one word, which left the far side of the camera
+        // empty. They now name the ringer and carry how it is set as their value.
+        assertEquals("Ringer", vibrate.title)
+        assertEquals("Vibrate", vibrate.label)
         assertEquals(IslandGlyph.VIBRATE, vibrate.glyph)
         assertEquals(IslandPalette.WARNING, vibrate.accent)
 
         val silent = read(ringer = RingerMode.SILENT, dnd = false).single()
-        assertEquals("Silent", silent.title)
+        assertEquals("Ringer", silent.title)
+        assertEquals("Silent", silent.label)
         assertEquals(IslandGlyph.BELL_OFF, silent.glyph)
         assertEquals(IslandPalette.DANGER, silent.accent)
 
         val ring = read(ringer = RingerMode.RING, dnd = false).single()
-        assertEquals("Ring", ring.title)
+        assertEquals("Ringer", ring.title)
+        assertEquals("On", ring.label)
         assertEquals(IslandGlyph.BELL, ring.glyph)
         assertEquals(IslandPalette.WHITE, ring.accent)
 
@@ -213,7 +218,7 @@ class DeviceAlertPolicyTest {
     fun ringerAlertRespectsItsToggle() {
         read(ringer = RingerMode.RING)
         assertTrue(read(ringer = RingerMode.SILENT, toggles = on.copy(ringer = false)).isEmpty())
-        assertEquals("Ring", read(ringer = RingerMode.RING).single().title)
+        assertEquals("On", read(ringer = RingerMode.RING).single().label)
     }
 
     @Test
@@ -256,15 +261,23 @@ class DeviceAlertPolicyTest {
         val modes = DeviceAlertPolicy(modesEra = true)
         read(focus = FocusLevel.OFF, to = modes)
         val started = read(focus = FocusLevel.PRIORITY, to = modes).single()
-        assertEquals("Mode", started.title)
+        // Re pinned: "Mode On" did not say what changed. The plain on and off are now "Modes",
+        // as the phone's settings call them, and Do Not Disturb's own two levels keep its name.
+        assertEquals("Modes", started.title)
         assertEquals("On", started.subtitle)
         assertEquals(IslandGlyph.MOON, started.glyph)
-        assertEquals("Total silence", read(focus = FocusLevel.NONE, to = modes).single().subtitle)
-        assertEquals("Alarms only", read(focus = FocusLevel.ALARMS, to = modes).single().subtitle)
+        val silence = read(focus = FocusLevel.NONE, to = modes).single()
+        assertEquals("Do Not Disturb", silence.title)
+        assertEquals("Total silence", silence.subtitle)
+        val alarms = read(focus = FocusLevel.ALARMS, to = modes).single()
+        assertEquals("Do Not Disturb", alarms.title)
+        assertEquals("Alarms only", alarms.subtitle)
         val ended = read(focus = FocusLevel.OFF, to = modes).single()
-        assertEquals("Mode", ended.title)
+        assertEquals("the Off that ends a Do Not Disturb level", "Do Not Disturb", ended.title)
         assertEquals("Off", ended.subtitle)
         assertEquals(IslandPalette.WHITE, ended.accent)
+        read(focus = FocusLevel.PRIORITY, to = modes)
+        assertEquals("the Off that ends a mode", "Modes", read(focus = FocusLevel.OFF, to = modes).single().title)
     }
 
     @Test
@@ -275,7 +288,7 @@ class DeviceAlertPolicyTest {
         assertEquals(listOf(DeviceAlertPolicy.ID_FOCUS), read(ringer = RingerMode.SILENT, focus = FocusLevel.ALARMS).map { it.id })
         assertTrue(read(ringer = RingerMode.VIBRATE, focus = FocusLevel.ALARMS, advanceMs = 300L).isEmpty())
         // Past the window the ringer speaks for itself again.
-        assertEquals("Ring", read(ringer = RingerMode.RING, focus = FocusLevel.ALARMS).single().title)
+        assertEquals("On", read(ringer = RingerMode.RING, focus = FocusLevel.ALARMS).single().label)
     }
 
     // Charging: the plug in banner waits for the battery.
@@ -493,7 +506,9 @@ class DeviceAlertPolicyTest {
         // A plug long after the banner leaves it alone.
         assertEquals("On", read(percent = 30, powered = true, saver = true).single().label)
         read(percent = 30, powered = false, saver = true, advanceMs = 2_001L)
-        assertTrue(policy.withdrawn.isEmpty())
+        // Re pinned: this used to be "nothing is withdrawn". The Battery Saver banner is still
+        // left alone, but pulling the cable now takes back the "Charging" said three lines up.
+        assertEquals(listOf(DeviceAlertPolicy.ID_POWER), policy.withdrawn)
     }
 
     @Test
@@ -710,6 +725,58 @@ class DeviceAlertPolicyTest {
         val leaving = DeviceAlertPolicy()
         assertNull(leaving.onAccessoryBattery("Pixel Buds", 82, on, 10_000L))
         assertEquals("Disconnected", leaving.onAudioOutput("Pixel Buds", AudioOutputKind.HEADPHONES, false, on, 10_500L)!!.subtitle)
+    }
+
+    @Test
+    fun aDeviceNameIsHeldOnlyForTheMomentItIsNeeded() {
+        assertFalse(policy.holdsAccessory)
+        // A watch reports its level: no headset has connected, so it is held in case one follows.
+        assertNull(policy.onAccessoryBattery("Pixel Watch", 55, on, 10_000L))
+        assertTrue(policy.holdsAccessory)
+        policy.expireAccessory(10_000L + DeviceAlertPolicy.BATTERY_WINDOW_MS)
+        assertTrue("still inside the window", policy.holdsAccessory)
+        policy.expireAccessory(10_001L + DeviceAlertPolicy.BATTERY_WINDOW_MS)
+        assertFalse("and gone after it", policy.holdsAccessory)
+
+        // The headset that connected is forgotten the same way.
+        assertNotNull(connect(atMs = 50_000L))
+        assertTrue(policy.holdsAccessory)
+        policy.expireAccessory(50_001L + DeviceAlertPolicy.BATTERY_WINDOW_MS)
+        assertFalse(policy.holdsAccessory)
+        // Nothing is lost by it: a level this late was refused before as well.
+        assertNull(policy.onAccessoryBattery("Pixel Buds", 82, on, 50_002L + DeviceAlertPolicy.BATTERY_WINDOW_MS))
+    }
+
+    @Test
+    fun switchingTheFeatureOffForgetsEveryDeviceNameAtOnce() {
+        assertNotNull(connect(atMs = 50_000L))
+        assertNull(policy.onAccessoryBattery("Pixel Watch", 55, on, 50_500L))
+        assertTrue(policy.holdsAccessory)
+
+        policy.forgetAccessory()
+
+        assertFalse(policy.holdsAccessory)
+        // The level that would have joined the pop up a moment ago has no headset to join now.
+        assertNull(policy.onAccessoryBattery("Pixel Buds", 82, on, 51_000L))
+    }
+
+    @Test
+    fun pullingTheCableTakesBackWhatWasSaidAboutCharging() {
+        read(percent = 50, powered = false)
+        assertEquals(listOf("Charging"), read(percent = 50, powered = true).map { it.title })
+        assertTrue(read(percent = 50, powered = false).isEmpty())
+        assertEquals(listOf(DeviceAlertPolicy.ID_POWER), policy.withdrawn)
+        // Once, not on every reading after.
+        read(percent = 50, powered = false)
+        assertTrue(policy.withdrawn.isEmpty())
+    }
+
+    @Test
+    fun connectingTheCableTakesBackALowBatteryWarning() {
+        read(percent = 25, powered = false)
+        assertEquals(listOf("Low battery"), read(percent = 19, powered = false).map { it.title })
+        assertEquals(listOf("Charging"), read(percent = 19, powered = true).map { it.title })
+        assertEquals("never the pop up this same reading raised", listOf(DeviceAlertPolicy.ID_BATTERY), policy.withdrawn)
     }
 
     @Test

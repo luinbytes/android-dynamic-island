@@ -182,6 +182,33 @@ class IslandUnlockTest {
     }
 
     @Test
+    fun aTapSetToOpenTheAppDoesNotAlsoExpandThePillWhereThePromptCannotBeStarted() {
+        promptStarts = false
+        IslandSettingsStore.setForTest(IslandSettings(haptics = false, tapAction = IslandTapAction.OPEN_APP))
+        start("case:chat")
+        IslandInteractor.tap()
+        assertEquals("opened, once", listOf("case:chat"), owner.opened)
+        assertNull("and not expanded as well", snapshot.expandedSourceId)
+    }
+
+    @Test
+    fun aPopUpThatWasPulledOpenClosesWhenTheScreenGoesDarkOrThePhoneLocks() {
+        IslandRuntime.lockedForTest = false
+        popUp("message", null)
+        popUp("later", null)
+        assertTrue(engine.openAlert("message"))
+        assertTrue(snapshot.alertOpened)
+
+        IslandRuntime.closeForDarkOrLockedScreen("test: screen off")
+
+        assertFalse(snapshot.alertOpened)
+        assertEquals("what waited behind it is not held up", "later", snapshot.alert?.id)
+        // One in its short form is left to run its time.
+        IslandRuntime.closeForDarkOrLockedScreen("test: screen off")
+        assertEquals("later", snapshot.alert?.id)
+    }
+
+    @Test
     fun whereThePromptNeverAppearsTheAppOpensAsItUsedToAndOnlyOnce() {
         popUp("alert", "case:chat")
         IslandInteractor.tap()

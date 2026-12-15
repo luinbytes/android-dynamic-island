@@ -22,6 +22,11 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.requiredHeight
 import androidx.compose.foundation.layout.size
@@ -310,6 +315,8 @@ internal fun PillButtonRow(
 ) {
     val shown = actions.take(3)
     val glyphs = pillGlyphsFit(shown, widthDp)
+    // Without drawings the words are all there is, so the row is shared by what each has to say.
+    val share = if (glyphs && shown.any { it.glyph != null }) PillRowShare.Equal else pillRowShare(shown, widthDp)
     Row(
         modifier = modifier.fillMaxWidth().height(TouchTarget),
         horizontalArrangement = Arrangement.spacedBy(PillRowGap, Alignment.Start),
@@ -325,9 +332,72 @@ internal fun PillButtonRow(
                     alone = shown.size == 1,
                     pending = action.id in pending,
                     onClick = { onAction(action.id) },
+                    weight = share.weights?.getOrNull(shown.indexOf(action)) ?: 1f,
+                    textScale = share.textScale,
                 )
             }
         }
+    }
+}
+
+/**
+ * How a row of text buttons shares its width, and how large its words are.
+ *
+ * @property weights the width of each button in dp, or null for equal widths
+ * @property textScale what the size of the labels is multiplied by, 1 for their own size
+ */
+internal class PillRowShare(val weights: List<Float>?, val textScale: Float) {
+    companion object {
+        val Equal = PillRowShare(null, 1f)
+    }
+}
+
+/** The smallest a button's words are made before one of them is cut: 12 sp of the usual 14. */
+internal const val PILL_TEXT_MIN_SCALE = 12f / 14f
+
+/**
+ * Shares a row of [widthDp] among buttons whose labels are [labelsDp] wide, so that no label
+ * is cut while another button has room to spare:
+ *
+ * 1. Equal widths, where every label fits its equal share. That is the calm look and the rule.
+ * 2. Otherwise each button gets what its label needs and the spare width is split evenly.
+ * 3. Where the labels together are too wide for the row, their type is made smaller, down to
+ *    [PILL_TEXT_MIN_SCALE] and no further.
+ * 4. Only then is a label cut, between words, with the row shared by what each still needs.
+ */
+internal fun pillRowShare(
+    labelsDp: List<Float>,
+    widthDp: Float,
+    gapDp: Float = PillRowGap.value,
+    padDp: Float = PillSidePad.value,
+): PillRowShare {
+    val count = labelsDp.size
+    if (count < 2 || widthDp == Float.MAX_VALUE || widthDp <= 0f) return PillRowShare.Equal
+    val room = widthDp - gapDp * (count - 1)
+    // Half a dp of slack: a label that fits to the pixel must not be cut by rounding.
+    val needs = labelsDp.map { it + 2f * padDp + 0.5f }
+    if (needs.all { it <= room / count }) return PillRowShare.Equal
+    val spare = room - needs.sum()
+    if (spare >= 0f) return PillRowShare(needs.map { it + spare / count }, 1f)
+    val words = labelsDp.sum()
+    val fits = (room - count * (2f * padDp + 0.5f)) / words
+    val scale = fits.coerceIn(PILL_TEXT_MIN_SCALE, 1f)
+    val scaled = labelsDp.map { it * scale + 2f * padDp + 0.5f }
+    return PillRowShare(scaled.map { it * room / scaled.sum() }, scale)
+}
+
+/** [pillRowShare] for [shown], with each label measured as it will be drawn. */
+@Composable
+private fun pillRowShare(shown: List<IslandAction>, widthDp: Float): PillRowShare {
+    if (shown.size < 2 || widthDp == Float.MAX_VALUE) return PillRowShare.Equal
+    val measurer = rememberTextMeasurer(cacheSize = 4)
+    val density = LocalDensity.current
+    val labels = shown.map { it.label }
+    return remember(labels, widthDp, density.density, density.fontScale) {
+        pillRowShare(
+            labels.map { measurer.measure(it, SceneType.Button, softWrap = false, maxLines = 1, density = density).size.width / density.density },
+            widthDp,
+        )
     }
 }
 
@@ -469,11 +539,47 @@ internal fun ReplyRow(
                 .padding(horizontal = IslandCards.REPLY_FIELD_PAD_DP.dp),
             contentAlignment = Alignment.CenterStart,
         ) {
+            // Typed past the end, the line scrolls along under the caret. What has run out at
+            // the start fades away there, as cut text does everywhere else, and is not sliced
+            // through the middle of a letter.
+            val typedLayout = remember { mutableStateOf<TextLayoutResult?>(null) }
             BasicTextField(
                 value = draft,
                 onValueChange = onDraft,
+                onTextLayout = { typedLayout.value = it },
                 modifier = Modifier
                     .fillMaxWidth()
+                    .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+                    .drawWithContent {
+                        drawContent()
+                        val typed = typedLayout.value ?: return@drawWithContent
+                        val room = size.width - ReplyCaretRoom.toPx()
+                        if (typed.size.width <= room + 0.5f) return@drawWithContent
+                        // The line follows the caret: with the caret past the end of the field
+                        // the start has run out to the left, otherwise the rest waits to the right.
+                        val caret = try {
+                            typed.getCursorRect(draft.selection.end.coerceIn(0, typed.layoutInput.text.length)).right
+                        } catch (_: RuntimeException) {
+                            typed.size.width.toFloat()
+                        }
+                        val fade = ReplyFieldFade.toPx().coerceAtMost(size.width / 3f)
+                        if (caret > room) {
+                            drawRect(
+                                brush = Brush.horizontalGradient(0f to Color.Transparent, 1f to Color.Black, startX = 0f, endX = fade),
+                                size = Size(fade, size.height),
+                                blendMode = BlendMode.DstIn,
+                            )
+                        } else {
+                            drawRect(
+                                brush = Brush.horizontalGradient(0f to Color.Black, 1f to Color.Transparent, startX = size.width - fade, endX = size.width),
+                                topLeft = Offset(size.width - fade, 0f),
+                                size = Size(fade, size.height),
+                                blendMode = BlendMode.DstIn,
+                            )
+                        }
+                    }
+                    // Room after the last letter, so the caret does not touch it.
+                    .padding(end = ReplyCaretRoom)
                     .focusRequester(focus)
                     .testTag(REPLY_FIELD_TAG)
                     .semantics {
@@ -492,7 +598,11 @@ internal fun ReplyRow(
                 keyboardActions = KeyboardActions(onSend = { if (hasText) onSend(draft.text) }),
                 decorationBox = { field ->
                     Box(contentAlignment = Alignment.CenterStart) {
-                        if (draft.text.isEmpty()) SceneText(placeholder, style.copy(color = tones.onContainer.copy(alpha = 0.6f)))
+                        // Moved clear of the caret, which stands at the start of an empty field
+                        // and would otherwise cover the stem of the first letter.
+                        if (draft.text.isEmpty()) {
+                            SceneText(placeholder, style.copy(color = tones.onContainer.copy(alpha = 0.6f)), Modifier.padding(start = ReplyHintShift))
+                        }
                         field()
                     }
                 },
@@ -503,6 +613,10 @@ internal fun ReplyRow(
         ReplyRoundButton(hasText, accent, Modifier.offset(x = ReplyButtonSlackDp.dp)) { if (hasText) onSend(draft.text) else onClose() }
     }
 }
+
+private val ReplyFieldFade = 14.dp
+private val ReplyCaretRoom = 3.dp
+private val ReplyHintShift = 5.dp
 
 /** Close while the field is empty, send once it is not: a circle as tall as the field beside it, in a 48 dp target. */
 @Composable
@@ -586,7 +700,15 @@ internal fun WingChip(action: IslandAction, row: Dp, touch: Dp, pending: Boolean
 }
 
 @Composable
-private fun RowScope.PillButton(action: IslandAction, accent: Color, alone: Boolean, pending: Boolean, onClick: () -> Unit) {
+private fun RowScope.PillButton(
+    action: IslandAction,
+    accent: Color,
+    alone: Boolean,
+    pending: Boolean,
+    onClick: () -> Unit,
+    weight: Float = 1f,
+    textScale: Float = 1f,
+) {
     val interaction = remember { MutableInteractionSource() }
     val scale = pressScale(interaction, pressed = 0.96f)
     val pressed by interaction.collectIsPressedAsState()
@@ -594,7 +716,7 @@ private fun RowScope.PillButton(action: IslandAction, accent: Color, alone: Bool
     val role = if (alone && action.role == IslandActionRole.PRIMARY) IslandActionRole.NORMAL else action.role
     val (fill, ink) = buttonColors(role, accent, pressed)
     Box(
-        modifier = (if (alone) Modifier.weight(1f, fill = false) else Modifier.weight(1f))
+        modifier = (if (alone) Modifier.weight(1f, fill = false) else Modifier.weight(weight.coerceAtLeast(1f)))
             .fillMaxHeight()
             .sceneButton(action, interaction, onClick, pending)
             .graphicsLayer {
@@ -611,7 +733,7 @@ private fun RowScope.PillButton(action: IslandAction, accent: Color, alone: Bool
                 .padding(horizontal = if (alone) IslandCards.LONE_BUTTON_PAD_DP.dp else PillSidePad),
             contentAlignment = Alignment.Center,
         ) {
-            PillLabel(action, ink)
+            PillLabel(action, ink, textScale)
         }
     }
 }
@@ -626,11 +748,12 @@ private val PillGlyphGap = 6.dp
  * its own. A label that is cut all the same is cut between words.
  */
 @Composable
-private fun PillLabel(action: IslandAction, ink: Color) {
+private fun PillLabel(action: IslandAction, ink: Color, textScale: Float = 1f) {
     val glyph = action.glyph
+    val type = SceneType.Button.copy(color = ink).let { if (textScale < 1f) it.copy(fontSize = it.fontSize * textScale) else it }
     Layout(
         content = {
-            FadingText(action.label, SceneType.Button.copy(color = ink), words = true)
+            FadingText(action.label, type, words = true)
             if (glyph != null) GlyphImage(glyph, ink, PillGlyph)
         },
     ) { measurables, constraints ->

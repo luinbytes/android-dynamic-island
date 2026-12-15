@@ -178,6 +178,42 @@ class IslandInteractorTest {
     }
 
     @Test
+    fun aRingingAlarmOfAnotherActivitySurvivesAPopUpBeingPulledDown() {
+        start("case:delivery")
+        start("case:clock", IslandSourceKind.TIMER)
+        popUp("update", sourceId = "case:delivery")
+        engine.setHeld(true)
+        engine.postAlert(IslandAlert("ringing", content("ringing"), sourceId = "case:clock", urgent = true, untilDismissed = true))
+        popUp("news")
+        assertEquals("the glance is under the finger", "update", snapshot.alert?.id)
+
+        IslandInteractor.swipe(IslandSwipe.DOWN)
+        engine.setHeld(false)
+
+        assertEquals("case:delivery", snapshot.expandedSourceId)
+        assertEquals("the alarm still has its card, the ordinary pop up is let go", listOf("ringing"), engine.alerts.map { it.id })
+        assertEquals("ringing", snapshot.alert?.id)
+        engine.dismissAlert("ringing")
+        assertEquals("and the opened card is back when it goes", IslandPresentation.EXPANDED, snapshot.presentation)
+    }
+
+    @Test
+    fun aCallThatArrivesUnderAFingerShowsWhenThatFingerHasOpenedTheCard() {
+        start("case:music")
+        IslandInteractor.touch(true)
+        engine.postAlert(IslandAlert("call", content("call"), sourceId = "case:phone", urgent = true))
+        popUp("news")
+        assertNull("nothing swaps under a finger", snapshot.alert)
+
+        IslandInteractor.tap()
+        IslandInteractor.touch(false)
+
+        assertEquals("the card was opened", "case:music", snapshot.expandedSourceId)
+        assertEquals("and the call that waited takes its place on the lift", "call", snapshot.alert?.id)
+        assertEquals(listOf("call"), engine.alerts.map { it.id })
+    }
+
+    @Test
     fun sidewaysOnAnOpenCardSwitchesAndStaysOpen() {
         start("case:a")
         start("case:b")

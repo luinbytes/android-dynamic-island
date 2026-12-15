@@ -330,6 +330,123 @@ class NotificationSourceLifecycleTest {
         }
     }
 
+    private fun chat(text: String?, quiet: Boolean = false, title: String? = "Ana"): Notification =
+        Notification.Builder(RuntimeEnvironment.getApplication(), "channel")
+            .setSmallIcon(android.R.drawable.ic_dialog_info)
+            .apply { if (title != null) setContentTitle(title) }
+            .apply { if (text != null) setContentText(text) }
+            .setVisibility(Notification.VISIBILITY_PUBLIC)
+            .setOnlyAlertOnce(quiet)
+            .build()
+
+    private fun log(): String = dev.luinbytes.dynamicisland.core.IslandLog.lines().joinToString("\n")
+
+    @Test
+    fun aQuietRepostWithOtherWordsChangesThePopUpThatIsUp() {
+        post(rides, chat("Secret plan at 9", quiet = true))
+        val first = engine.snapshot.alert!!
+        assertEquals("Secret plan at 9", first.content.subtitle)
+        assertTrue(engine.openAlert(first.id))
+
+        // How an app takes a message back or edits it: the same notification, posted quietly.
+        post(rides, chat("This message was deleted", quiet = true))
+
+        val now = engine.snapshot.alert!!
+        assertEquals("the same pop up", first.id, now.id)
+        assertEquals("This message was deleted", now.content.subtitle)
+        assertEquals("This message was deleted", engine.snapshot.alertContent!!.subtitle)
+        assertTrue("still pulled open", engine.snapshot.alertOpened)
+        assertEquals("in place, not a second one", 1, engine.alerts.size)
+        assertFalse("never the words", log().contains("Secret") || log().contains("deleted"))
+    }
+
+    @Test
+    fun aQuietRepostThatSaysTheSameRedrawsNothing() {
+        post(rides, chat("See you at eight", quiet = true))
+        val first = engine.snapshot.alert
+        post(rides, chat("See you at eight", quiet = true))
+        assertTrue("the very same pop up", first === engine.snapshot.alert)
+    }
+
+    @Test
+    fun aQuietRepostWithNothingLeftToSayEndsThePopUp() {
+        post(rides, chat("Secret plan at 9", quiet = true))
+        assertNotNull(engine.snapshot.alert)
+        post(rides, chat(null, quiet = true, title = null))
+        assertNull(engine.snapshot.alert)
+        assertTrue(engine.alerts.isEmpty())
+    }
+
+    @Test
+    fun aWaitingPopUpAlsoGetsTheNewWords() {
+        post(clock, alarm())
+        post(rides, chat("Secret plan at 9", quiet = true))
+        val waiting = engine.alerts.single { it.id.startsWith("notif-alert:") && it.sourceId!!.contains(rides) }
+        assertFalse("the alarm card is the one showing", engine.snapshot.alert === waiting)
+        post(rides, chat("This message was deleted", quiet = true))
+        assertEquals("This message was deleted", engine.alerts.single { it.id == waiting.id }.content.subtitle)
+        assertEquals(2, engine.alerts.size)
+    }
+
+    @Test
+    fun twoMessagesInsideTheGapShowTheNewerOneWithoutAnnouncingItTwice() {
+        post(rides, chat("first"))
+        val first = engine.snapshot.alert!!
+        assertEquals("first", first.content.subtitle)
+        pass(300L)
+        post(rides, chat("second"))
+        val now = engine.snapshot.alert!!
+        assertEquals(first.id, now.id)
+        assertEquals("the pop up says what its tap opens", "second", now.content.subtitle)
+        assertEquals(1, engine.alerts.size)
+        assertTrue(log(), log().contains("pop up held back"))
+        assertTrue(log(), log().contains("redrawn=true"))
+    }
+
+    @Test
+    fun aMessageInsideTheGapIsNotBroughtBackOnceItsPopUpWasSwipedAway() {
+        post(rides, chat("first"))
+        engine.dismissAlert(engine.snapshot.alert!!.id)
+        pass(300L)
+        post(rides, chat("second"))
+        assertNull("held back as before", engine.snapshot.alert)
+    }
+
+    @Test
+    fun aFullPopUpMemoryNeverLeavesAPopUpThatATapCannotReach() {
+        // More conversations than are remembered, each with its notification still posted.
+        for (n in 1..32) post(rides, chat("message $n"), id = n)
+        engine.clearAlerts()
+        pass(5_000L)
+        // The oldest one pops up again and is on screen when one more conversation arrives.
+        post(rides, chat("again"), id = 1)
+        val showing = engine.snapshot.alert!!
+        assertEquals("again", showing.content.subtitle)
+        post(rides, chat("one more"), id = 33)
+
+        assertTrue("the one on screen stays", engine.alerts.any { it.id == showing.id })
+        assertTrue(log(), log().contains("pop up memory full"))
+        // And it is still known: Do Not Disturb coming on reaches it like any other.
+        NotificationSource.rankingForTest = RankingFacts(importance = 4, matchesInterruptionFilter = false)
+        NotificationSource.onNotificationRankingUpdate(
+            org.robolectric.shadow.api.Shadow.newInstanceOf(android.service.notification.NotificationListenerService.RankingMap::class.java),
+        )
+        assertTrue("nothing is left behind that no rule reaches", engine.alerts.isEmpty())
+    }
+
+    @Test
+    fun aNewStageHeldBackByTheFullscreenRuleDoesNotUndoASwipeAway() {
+        val id = post(rides, quietRide("12 min"))
+        assertTrue(engine.setHidden(id, true))
+        pass(5_000L)
+        engine.setFloor(dev.luinbytes.dynamicisland.core.IslandPriority.NAVIGATION)
+        post(rides, quietRide("Here"))
+        assertNull("no pop up over the fullscreen app", engine.snapshot.alert)
+        engine.setFloor(0)
+        assertTrue("so the swipe away still holds", id in engine.snapshot.hiddenIds)
+        assertTrue(log(), log().contains("held back by the fullscreen rule"))
+    }
+
     @Test
     fun aPopUpGoesWhenDoNotDisturbComesOnUnderIt() {
         post(rides, message(Notification.VISIBILITY_PUBLIC))

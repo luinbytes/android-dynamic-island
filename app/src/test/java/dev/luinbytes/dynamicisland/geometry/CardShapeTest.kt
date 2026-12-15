@@ -791,4 +791,24 @@ class CardShapeTest {
         assertEquals(IslandAccessory.Label("62%"), bar.value)
         assertEquals("1 GB", bar.text)
     }
+
+
+    @Test
+    fun theNameOfATimerIsWhatItsHeaderSays() {
+        val timer = IslandContent(
+            template = IslandTemplate.TIMER,
+            icon = IslandIcon.Glyph(IslandGlyph.TIMER),
+            accent = IslandPalette.TIMER,
+            title = "Pasta",
+            appLabel = "Clock",
+        )
+        val named = IslandCards.plan(timer, IslandPresentation.EXPANDED, 300f)
+        assertEquals("Pasta", named.note)
+        assertTrue("the name comes before the app where there is room for one", named.noteNames)
+        // A timer without a name of its own has nothing to put there.
+        val plain = IslandCards.plan(timer.copy(title = "Clock"), IslandPresentation.EXPANDED, 300f)
+        assertFalse(plain.noteNames)
+        // And only a timer does this: the title of anything else is a line of its card.
+        assertFalse(IslandCards.plan(shortMessage, IslandPresentation.EXPANDED, 300f).noteNames)
+    }
 }

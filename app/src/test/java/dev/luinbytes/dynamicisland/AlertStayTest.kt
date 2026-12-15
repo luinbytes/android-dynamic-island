@@ -36,8 +36,24 @@ class AlertStayTest {
     @Test
     fun aPopUpPulledOpenStaysAsLongAsACard() {
         assertEquals(6_000L, IslandRuntime.alertStayMs(message, opened = true, autoCollapseSeconds = 6, popUpSeconds = 4))
-        // Zero is "until closed".
-        assertEquals(0L, IslandRuntime.alertStayMs(message, opened = true, autoCollapseSeconds = 0, popUpSeconds = 4))
+        // Re pinned: zero, "until closed" for a card, used to mean the same for a pulled open
+        // pop up. It then held every later pop up behind it for good, so it now has a last moment.
+        assertEquals(IslandRuntime.OPENED_POP_UP_CAP_MS, IslandRuntime.alertStayMs(message, opened = true, autoCollapseSeconds = 0, popUpSeconds = 4))
+        assertEquals(30_000L, IslandRuntime.OPENED_POP_UP_CAP_MS)
+    }
+
+    @Test
+    fun aWaitingCallIsNeverDroppedAsOldNews() {
+        // Its source takes the banner back when the call stops ringing, so one that waits still rings.
+        val call = IslandAlert("call", content, durationMillis = 9_000L, urgent = true, sourceId = "notif:call")
+        for (waited in listOf(0L, IslandRuntime.STALE_ALERT_MS, 10 * 60_000L, Long.MAX_VALUE)) {
+            assertFalse(IslandRuntime.isStaleWhileQueued(call, waited))
+        }
+        val postedAt = java.util.IdentityHashMap<IslandAlert, Long>().apply {
+            put(message, 0L)
+            put(call, 0L)
+        }
+        assertEquals(listOf(message), IslandRuntime.staleQueued(listOf(message, call), postedAt, 60_000L))
     }
 
     @Test

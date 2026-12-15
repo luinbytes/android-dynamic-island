@@ -27,6 +27,7 @@ import dev.luinbytes.dynamicisland.core.IslandAlert
 import dev.luinbytes.dynamicisland.core.IslandAppRegistry
 import dev.luinbytes.dynamicisland.core.IslandContent
 import dev.luinbytes.dynamicisland.core.IslandHaptic
+import dev.luinbytes.dynamicisland.core.IslandIcon
 import dev.luinbytes.dynamicisland.core.IslandIntents
 import dev.luinbytes.dynamicisland.core.IslandLifecycle
 import dev.luinbytes.dynamicisland.core.IslandPriority
@@ -134,12 +135,30 @@ object NotificationSource : IslandAdapter {
         var chronometerBase: Long? = null
     }
 
-    /** What a tap on a pop up needs. No text is kept. */
-    private class PopUp(val packageName: String, var facts: NotificationFacts, var parts: NotificationParts) {
+    /**
+     * What is remembered of a notification that popped up. While its pop up is showing or
+     * waiting this holds what a tap and its buttons need: the notification's own intents,
+     * buttons and ready answers ([parts], [shownParts]). They are let go the moment the pop up
+     * has left the Island, see [releaseGonePopUps]. What stays until the notification is
+     * removed is flags, numbers and times, and no words: it tells a repeat from news.
+     */
+    private class PopUp(val packageName: String, var facts: NotificationFacts) {
         var lastShownAt = Long.MIN_VALUE
 
-        /** The parts the buttons on screen were drawn from. A quiet update never swaps these. */
-        var shownParts: NotificationParts = parts
+        /** The latest post's parts, for the tap. Null once the pop up has left the Island. */
+        var parts: NotificationParts? = null
+
+        /** The parts the buttons on screen were drawn from. Null once the pop up has left the Island. */
+        var shownParts: NotificationParts? = null
+
+        /** True from the moment the pop up was handed to the Island until it is seen to have left. */
+        var raised = false
+
+        /** [NotificationFacts.alertSignature] of the words on screen: a hash, so a change under it is noticed. */
+        var shownSignature = 0
+
+        /** The phone was locked when the message first popped up. It carries no answers, also after a redraw. */
+        var arrivedLocked = false
 
         /** Whether the pop up on screen was built as one to redact on the lock screen. */
         var shownSensitive = false
@@ -159,6 +178,13 @@ object NotificationSource : IslandAdapter {
 
     private val records = HashMap<String, Record>()
     private val popUps = LinkedHashMap<String, PopUp>()
+
+    /** Ends the watch on the Island that lets go of what a pop up held once it has left. */
+    private var stopWatchingPopUps: (() -> Unit)? = null
+
+    /** Stands in for asking the system for one posted notification in unit tests. */
+    @Volatile
+    internal var postedForTest: ((String) -> StatusBarNotification?)? = null
 
     /** Key to alert signature for live notifications, so only real news raises a pop up. */
     private val seen = LinkedHashMap<String, Int>()
@@ -201,6 +227,7 @@ object NotificationSource : IslandAdapter {
     override fun onListenerConnected(service: NotificationListenerService) {
         if (appContext == null) appContext = service.applicationContext
         this.service = service
+        if (stopWatchingPopUps == null) stopWatchingPopUps = IslandStateEngine.addListener { releaseGonePopUps() }
         IslandLog.log("notif", "listener connected, reading what is posted")
         reconcile()
     }
@@ -210,6 +237,8 @@ object NotificationSource : IslandAdapter {
         IslandLog.log("notif", "listener disconnected, dropping activities=${records.size} popUps=${popUps.size}")
         records.keys.toList().forEach(::endActivity)
         popUps.keys.toList().forEach(::endPopUp)
+        stopWatchingPopUps?.invoke()
+        stopWatchingPopUps = null
         seen.clear()
         loggedDecisions.clear()
         icons?.cancelAll()
@@ -370,9 +399,10 @@ object NotificationSource : IslandAdapter {
         remember(key, facts.alertSignature)
         popUps[key]?.let { known ->
             // Keep the tap target current even when the update itself is not announced. The
-            // buttons already on screen keep the actions they were drawn from.
+            // buttons already on screen keep the actions they were drawn from. Nothing of the
+            // post is kept for a pop up that has left the Island.
             known.facts = facts.withoutText()
-            known.parts = extracted.parts
+            if (known.parts != null) known.parts = extracted.parts
             // A quiet repost can turn the notification private under a pop up that is still up.
             if (!known.shownSensitive && NotificationCards.isSensitive(facts, lockScreen)) {
                 logDecision(packageName, key, "pop up ended", "became private")
@@ -424,6 +454,9 @@ object NotificationSource : IslandAdapter {
                 endActivity(key)
                 // Hidden while locked covers the pop up as well as the activity.
                 if (NotificationAdmission.hiddenWhileLocked(facts, lockScreen)) endPopUp(key)
+                // Not news to announce, but the words may have changed under a pop up that is
+                // still showing or waiting: an edit, or "This message was deleted".
+                popUps[key]?.let { known -> redrawIfChanged(known, extracted, ranking.smartReplies) }
                 // Listed under Activities, so the user can choose "Always show" for the app.
                 if (decision.canBeForced) IslandAppRegistry.record(packageName)
                 noteIgnored(packageName, decision.reason)
@@ -549,6 +582,8 @@ object NotificationSource : IslandAdapter {
             snapshot.expandedSourceId == sourceId -> return "its card is open"
             IslandStateEngine.alerts.isNotEmpty() -> return "another pop up is up or waiting"
             IslandStateEngine.isHeld -> return "a finger is on the Island"
+            // Asked before anything is changed: a pop up that will not show must not undo a swipe away.
+            IslandStateEngine.priorityFloor > 0 -> return "held back by the fullscreen rule"
         }
         // Swiped away earlier: a new stage is the kind of change that brings it back.
         if (sourceId in snapshot.hiddenIds) IslandStateEngine.setHidden(sourceId, false)
@@ -573,8 +608,9 @@ object NotificationSource : IslandAdapter {
      * (the device locked, or the channel's lock screen choice changed) the pop up may not keep
      * showing the old text. And when the app changes or reorders its buttons, a press is sent
      * to whatever sits at that place now, so the pop up may not keep showing the old ones.
-     * Either way a pop up that is still up is given the new content in place, and the card
-     * behind it is published at once so both name the same buttons. One that was swiped away
+     * And one built for the lock screen, without its details, is built again whole once the
+     * phone is unlocked. In each case a pop up that is still up is given the new content in
+     * place, and the card behind it is published at once so both name the same buttons. One that was swiped away
      * is not brought back. Changing text alone redraws nothing: a clock app posts every second.
      */
     private fun keepItsPopUpsTrue(record: Record) {
@@ -585,12 +621,19 @@ object NotificationSource : IslandAdapter {
             val glance = alert.id.startsWith(UPDATE_ALERT_PREFIX)
             val becamePrivate = record.content.sensitive && !alert.content.sensitive
             val buttonsChanged = !glance && buttonsOf(alert.content) != buttonsOf(record.content)
-            if (!becamePrivate && !buttonsChanged) continue
+            // Built for the lock screen, without its details, and the phone is unlocked now.
+            val unlocked = alert.content.details == null && record.content.details != null
+            if (!becamePrivate && !buttonsChanged && !unlocked) continue
             if (buttonsChanged) publishNow(record)
             val content = if (glance) record.content.copy(actions = emptyList()) else record.content
             // Refused by the fullscreen rule: gone is the safe side.
             if (!IslandStateEngine.postAlert(alert.copy(content = content))) IslandStateEngine.dismissAlert(alert.id)
-            logDecision(record.packageName, record.key, "pop up redrawn", if (becamePrivate) "became private" else "buttons changed")
+            logDecision(
+                record.packageName,
+                record.key,
+                "pop up redrawn",
+                if (becamePrivate) "became private" else if (buttonsChanged) "buttons changed" else "no longer built for the lock screen",
+            )
         }
     }
 
@@ -807,23 +850,94 @@ object NotificationSource : IslandAdapter {
         val facts = extracted.facts
         val key = facts.key
         val now = SystemClock.uptimeMillis()
-        val entry = popUps[key] ?: PopUp(facts.packageName, facts.withoutText(), extracted.parts).also {
-            popUps[key] = it
-            // Old pop ups lose their tap target first; their notifications are still in the shade.
-            while (popUps.size > MAX_POP_UPS) popUps.remove(popUps.keys.first())
-        }
+        val known = popUps.remove(key)
+        val entry = known ?: PopUp(facts.packageName, facts.withoutText())
+        // Put back at the end: the one shown last is the last to be let go.
+        popUps[key] = entry
+        if (known == null) evictOldPopUps(key)
         if (entry.lastShownAt != Long.MIN_VALUE && now - entry.lastShownAt < POP_UP_GAP_MS) {
-            logDecision(facts.packageName, key, "pop up held back", "shown ${now - entry.lastShownAt}ms ago")
+            // Too soon to announce it again. What is held back is the announcement, never the
+            // words: a pop up that is still up or waiting is given the newer message in place.
+            val up = isUp(key)
+            val redrawn = (up || entry.parts != null) && redraw(entry, extracted, smartReplies, "newer post inside the gap", inPlace = up)
+            logDecision(facts.packageName, key, "pop up held back", "shown ${now - entry.lastShownAt}ms ago redrawn=$redrawn")
             return
         }
         entry.lastShownAt = now
+        entry.arrivedLocked = lockScreen.locked
+        IslandAppRegistry.record(facts.packageName)
+        shownCount++
+        draw(entry, extracted, smartReplies, inPlace = false)
+    }
+
+    /** True while the pop up of the notification [key] is showing or waiting its turn. */
+    private fun isUp(key: String): Boolean {
+        val alertId = ALERT_PREFIX + key
+        return IslandStateEngine.alerts.any { it.id == alertId }
+    }
+
+    /**
+     * Old entries go first, with their pop up if one is somehow still up, so nothing is left
+     * on the Island that a tap could no longer open. One whose pop up is showing or waiting is
+     * only let go when every other entry is in the same position.
+     */
+    private fun evictOldPopUps(keep: String) {
+        while (popUps.size > MAX_POP_UPS) {
+            val oldest = popUps.keys.firstOrNull { it != keep && !isUp(it) } ?: popUps.keys.first { it != keep }
+            IslandLog.log("notif", "pop up memory full, letting go of ${IslandLog.keyHash(oldest)} up=${isUp(oldest)}")
+            endPopUp(oldest)
+        }
+    }
+
+    /**
+     * The app posted again under a pop up that is showing or waiting, without it being news to
+     * announce. When the words differ from the ones on screen the pop up is redrawn in place.
+     */
+    private fun redrawIfChanged(entry: PopUp, extracted: ExtractedNotification, smartReplies: List<String>) {
+        val key = extracted.facts.key
+        if (entry.shownSignature == extracted.facts.alertSignature) return
+        val up = isUp(key)
+        // Neither up nor about to go up, where it waits a moment for its photo: nothing to redraw.
+        if (!up && entry.parts == null) return
+        redraw(entry, extracted, smartReplies, "words changed", inPlace = up)
+    }
+
+    /**
+     * Gives the pop up of [entry], which is showing or waiting, what the app says now: same
+     * place in the queue, pulled open or not as it was, and not counted as shown again. A post
+     * that says nothing at all ends it. Returns true when the pop up was redrawn.
+     */
+    private fun redraw(
+        entry: PopUp,
+        extracted: ExtractedNotification,
+        smartReplies: List<String>,
+        why: String,
+        inPlace: Boolean,
+    ): Boolean {
+        val facts = extracted.facts
+        if (facts.alertTitle == null && facts.alertText == null) {
+            logDecision(facts.packageName, facts.key, "pop up ended", "$why, nothing left to say")
+            endPopUp(facts.key)
+            return false
+        }
+        IslandLog.log("notif", "pop up redrawn in place ${facts.packageName} ${IslandLog.keyHash(facts.key)}: $why")
+        draw(entry, extracted, smartReplies, inPlace)
+        return true
+    }
+
+    /**
+     * Builds the pop up from [extracted] and hands it to the Island. [inPlace] is for one that
+     * is already there: it is replaced at once, keeping the photo it shows.
+     */
+    private fun draw(entry: PopUp, extracted: ExtractedNotification, smartReplies: List<String>, inPlace: Boolean) {
+        val facts = extracted.facts
+        val key = facts.key
         val appearance = ++entry.appearance
         // The buttons on the pop up are pressed through these, so they are the ones just shown.
         entry.parts = extracted.parts
         entry.shownParts = extracted.parts
         entry.shownSensitive = NotificationCards.isSensitive(facts, lockScreen)
-        IslandAppRegistry.record(facts.packageName)
-        shownCount++
+        entry.shownSignature = facts.alertSignature
 
         val parts = extracted.parts
         val label = appLabel(facts.packageName, parts.appInfo)
@@ -831,7 +945,9 @@ object NotificationSource : IslandAdapter {
         val lock = lockScreen
         val settings = IslandSettingsStore.settings
         // A message that arrives on a locked phone carries no answers, and gains none by being unlocked.
-        val replies = NotificationCards.ReplyOptions(settings.quickReply, settings.suggestedReplies, smartReplies, arrivedLocked = lock.locked)
+        val replies = NotificationCards.ReplyOptions(
+            settings.quickReply, settings.suggestedReplies, smartReplies, arrivedLocked = lock.locked || entry.arrivedLocked,
+        )
         parts.reply?.let { reply ->
             // Numbers only: what the app's reply button accepts and how many answers were on offer.
             IslandLog.log(
@@ -848,7 +964,7 @@ object NotificationSource : IslandAdapter {
         val whole = lock.copy(locked = false)
         val post = { image: Bitmap? ->
             val glance = NotificationCards.popUp(facts, parts, label, image, whole)
-            IslandStateEngine.postAlert(
+            val taken = IslandStateEngine.postAlert(
                 IslandAlert(
                     id = alertId,
                     content = glance,
@@ -859,6 +975,16 @@ object NotificationSource : IslandAdapter {
                     sourceId = SOURCE_PREFIX + key,
                 ),
             )
+            if (taken) {
+                entry.raised = true
+                // Let go meanwhile, where an older showing left while the photo was loading.
+                if (entry.parts == null) entry.parts = parts
+                if (entry.shownParts == null) entry.shownParts = parts
+            } else {
+                // Held back by the fullscreen rule: there is no pop up, so nothing is kept for one.
+                entry.raised = false
+                release(entry)
+            }
         }
         val photo = parts.largeIcon.takeIf { facts.isConversation || facts.isMessagingStyle }
         val loader = iconLoader()
@@ -869,16 +995,28 @@ object NotificationSource : IslandAdapter {
             post(null)
             return
         }
+        var posted = false
+        if (inPlace) {
+            // The words go up at once, with the photo that is already there. Only where none
+            // has arrived yet is it asked for again, and added if the pop up is still showing.
+            val current = IslandStateEngine.alerts.firstOrNull { it.id == alertId }?.content?.icon
+            val shown = (current as? IslandIcon.Image)?.bitmap
+            posted = true
+            post(shown)
+            if (shown != null) {
+                loader.cancel(alertId)
+                return
+            }
+        }
         // Waiting a moment for the photo beats showing the banner and swapping its icon, but the
         // photo comes from another app and may be slow or never arrive, so the wait is short.
-        var posted = false
         val withoutPhoto = Runnable {
             if (!posted && popUps[key] === entry && entry.appearance == appearance) {
                 posted = true
                 post(null)
             }
         }
-        handler.postDelayed(withoutPhoto, POP_UP_PHOTO_WAIT_MS)
+        if (!posted) handler.postDelayed(withoutPhoto, POP_UP_PHOTO_WAIT_MS)
         loader.load(alertId, photo) { image ->
             handler.removeCallbacks(withoutPhoto)
             if (popUps[key] !== entry || entry.appearance != appearance) return@load
@@ -890,6 +1028,49 @@ object NotificationSource : IslandAdapter {
                 post(image)
             }
         }
+    }
+
+    /**
+     * Lets go of what the pop ups that have left the Island held: the notification's intents,
+     * its buttons and the ready answers its app supplied. Runs on every change of the Island.
+     * A tap that still has to find its notification afterwards, such as a button pressed on a
+     * locked phone and sent once it is unlocked, asks the system for it again, see [postedParts].
+     */
+    private fun releaseGonePopUps() {
+        if (popUps.isEmpty()) return
+        var up: Set<String>? = null
+        for ((key, entry) in popUps) {
+            if (!entry.raised) continue
+            val live = up ?: IslandStateEngine.alerts.mapTo(HashSet()) { it.id }.also { up = it }
+            if (ALERT_PREFIX + key in live) continue
+            entry.raised = false
+            release(entry)
+            IslandLog.log("notif", "pop up left the Island ${entry.packageName} ${IslandLog.keyHash(key)}, its buttons and answers let go")
+        }
+    }
+
+    private fun release(entry: PopUp) {
+        entry.parts = null
+        entry.shownParts = null
+    }
+
+    /**
+     * The parts of the notification [key] as it is posted right now, asked from the system. For
+     * a tap on a pop up whose own copy was let go when it left the Island. Null when the
+     * notification is gone or cannot be read.
+     */
+    private fun postedParts(key: String): NotificationParts? {
+        val sbn = try {
+            postedForTest?.invoke(key) ?: service?.getActiveNotifications(arrayOf(key))?.firstOrNull { it?.key == key }
+        } catch (_: RuntimeException) {
+            null
+        } ?: return null
+        val ranking = rankingForTest ?: try {
+            NotificationExtractor.ranking(service?.currentRanking, key)
+        } catch (_: RuntimeException) {
+            return null
+        }
+        return NotificationExtractor.extract(sbn, ranking)?.parts
     }
 
     // endregion
@@ -969,7 +1150,8 @@ object NotificationSource : IslandAdapter {
     private fun performPopUpAction(key: String, actionId: String): Boolean {
         val popUp = popUps[key] ?: return false
         val alertId = ALERT_PREFIX + key
-        val parts = popUp.shownParts
+        // A pop up that has left the Island has no buttons to press.
+        val parts = popUp.shownParts ?: return false
         // Only a button that is on the pop up right now can be pressed.
         val shown = IslandStateEngine.snapshot.alert?.takeIf { it.id == alertId }?.detail
         if (shown == null || shown.actions.none { it.id == actionId && it.enabled }) {
@@ -1077,7 +1259,8 @@ object NotificationSource : IslandAdapter {
         val record = records[key]
         val popUp = popUps[key]
         val packageName = record?.packageName ?: popUp?.packageName
-        val parts = record?.parts ?: popUp?.parts
+        // The pop up's own copy is let go when it leaves the Island, so the notification is asked for again.
+        val parts = record?.parts ?: popUp?.let { it.parts ?: postedParts(key) }
         if (packageName == null || parts == null) {
             IslandLog.log("notif", "button ${IslandLog.keyHash(key)} $actionId not sent after unlock: its notification is gone")
             return false
@@ -1125,7 +1308,7 @@ object NotificationSource : IslandAdapter {
             if (!snapshot.composing) return refuse("no reply field is open")
             if (answer.isEmpty()) return refuse("nothing typed")
         }
-        val parts = popUp.shownParts
+        val parts = popUp.shownParts ?: return refuse("the pop up has left")
         val index = actionIndex(actionId)
         if (index == null || parts.reply?.index != index) return refuse("no such reply button")
         val action = parts.actions.getOrNull(index) ?: return refuse("no such action")
@@ -1218,7 +1401,7 @@ object NotificationSource : IslandAdapter {
         val record = records[key]
         val popUp = popUps[key]
         val packageName = record?.packageName ?: popUp?.packageName ?: return false
-        val parts = record?.parts ?: popUp?.parts
+        val parts = record?.parts ?: popUp?.let { it.parts ?: postedParts(key) }
         val flags = record?.facts?.flags ?: popUp?.facts?.flags ?: 0
         val context = service ?: appContext ?: return false
 

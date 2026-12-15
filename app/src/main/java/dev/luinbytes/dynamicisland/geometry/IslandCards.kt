@@ -114,6 +114,11 @@ data class CardPlan(
      * reply that fit the row side by side. Empty when the plan has no such row.
      */
     val chips: List<String> = emptyList(),
+    /**
+     * True when [note] is the only place the card says which one it is, such as the name of a
+     * timer. Where the header has no room for it, it is shown in place of the app's name.
+     */
+    val noteNames: Boolean = false,
 ) {
     val isWing: Boolean get() = rows.isEmpty()
 
@@ -389,8 +394,10 @@ object IslandCards {
             template != IslandTemplate.TIMER && template != IslandTemplate.CALL
         var value = headerValue(content, hasBar)
 
+        var noteNames = false
         if (template == IslandTemplate.TIMER) {
             // The large clock is the card; the name rides in the header.
+            noteNames = title != null
             note = title ?: note
             title = null
             text = null
@@ -410,6 +417,7 @@ object IslandCards {
             }
         }
         if (note != null && listOfNotNull(label, title, text).any { it.equals(note, ignoreCase = true) }) note = null
+        if (note == null) noteNames = false
 
         // A one word status under a title that already sits in the header belongs up there too.
         val plain = template == IslandTemplate.STATUS || template == IslandTemplate.MESSAGE || template == IslandTemplate.PROGRESS
@@ -527,6 +535,7 @@ object IslandCards {
             icon, label, note, value, title, text, textLines, avatar, picture, rows.list, rows.bottomPadDp,
             chip = chip, labelInBody = labelInBody, postedAtMillis = known.takeIf { ago }, ago = ago, hasMore = hasMore,
             chips = chips,
+            noteNames = noteNames,
         )
     }
 

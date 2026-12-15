@@ -126,9 +126,48 @@ object DeviceSource : IslandAdapter {
 
     private fun onAccessoryBattery(name: String, percent: Int) {
         policy.onAccessoryBattery(name, percent, toggles(), SystemClock.elapsedRealtime())?.let(::post)
+        scheduleAccessoryExpiry()
+    }
+
+    /** Drops the device names the policy holds once the moment they were kept for has passed. */
+    private val expireAccessory = Runnable {
+        policy.expireAccessory(SystemClock.elapsedRealtime())
+        scheduleAccessoryExpiry()
+    }
+
+    private fun scheduleAccessoryExpiry() {
+        handler.removeCallbacks(expireAccessory)
+        if (policy.holdsAccessory) handler.postDelayed(expireAccessory, DeviceAlertPolicy.BATTERY_WINDOW_MS + 1L)
+    }
+
+    /**
+     * The pop up of a kind that was just switched off goes, showing or still waiting its turn,
+     * so nothing is said by a switch that is off.
+     */
+    private fun dismissSwitchedOff(previous: IslandSettings, current: IslandSettings) {
+        fun off(was: Boolean, now: Boolean, name: String, id: String, glyphs: Set<IslandGlyph>? = null) {
+            if (!was || now) return
+            val ended = IslandStateEngine.dismissAlerts { alert ->
+                alert.id == id && (glyphs == null || (alert.content.icon as? IslandIcon.Glyph)?.glyph in glyphs)
+            }
+            if (ended) IslandLog.log("device", "alert withdrawn $id: $name alerts switched off")
+        }
+        off(previous.chargingAlerts, current.chargingAlerts, "charging", DeviceAlertPolicy.ID_POWER)
+        off(previous.batteryAlerts, current.batteryAlerts, "battery", DeviceAlertPolicy.ID_BATTERY)
+        off(previous.ringerAlerts, current.ringerAlerts, "ringer", DeviceAlertPolicy.ID_RINGER)
+        off(previous.focusAlerts, current.focusAlerts, "focus", DeviceAlertPolicy.ID_FOCUS)
+        off(previous.audioDeviceAlerts, current.audioDeviceAlerts, "audio", DeviceAlertPolicy.ID_AUDIO)
+        off(previous.batterySaverAlerts, current.batterySaverAlerts, "battery saver", DeviceAlertPolicy.ID_SAVER)
+        // Airplane mode shares its place with the two radios: only the one switched off goes.
+        off(previous.airplaneAlerts, current.airplaneAlerts, "airplane", DeviceAlertPolicy.ID_CONNECTION, setOf(IslandGlyph.AIRPLANE))
+        off(
+            previous.connectivityAlerts, current.connectivityAlerts, "wifi and bluetooth", DeviceAlertPolicy.ID_CONNECTION,
+            setOf(IslandGlyph.WIFI, IslandGlyph.BLUETOOTH),
+        )
     }
 
     override fun onSettingsChanged(previous: IslandSettings, current: IslandSettings) {
+        dismissSwitchedOff(previous, current)
         if (previous.torchActivity != current.torchActivity ||
             previous.chargingActivity != current.chargingActivity
         ) {
@@ -150,6 +189,11 @@ object DeviceSource : IslandAdapter {
                     "permitted=${appContext?.let(AccessoryBattery::permitted)} listening=$wanted sdk=${Build.VERSION.SDK_INT}",
             )
             signals?.watchAccessoryBattery(wanted)
+            // Off stops it at once, and with it goes every device name held for it.
+            if (!wanted) {
+                policy.forgetAccessory()
+                handler.removeCallbacks(expireAccessory)
+            }
         }
     }
 
@@ -313,6 +357,7 @@ object DeviceSource : IslandAdapter {
         IslandLog.log("device", "audio output ${change.kind} connected=${change.connected}")
         policy.onAudioOutput(change.name, change.kind, change.connected, toggles(), SystemClock.elapsedRealtime(), change.named)
             ?.let(::post)
+        scheduleAccessoryExpiry()
     }
 
     private fun toggles(): DeviceAlertToggles {

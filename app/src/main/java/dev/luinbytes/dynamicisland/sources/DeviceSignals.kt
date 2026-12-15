@@ -384,8 +384,13 @@ internal class DeviceSignals(
             receiverRegistered = false
         }
         if (torchRegistered) {
-            cameraManager.unregisterTorchCallback(torchCallback)
-            torchRegistered = false
+            try {
+                cameraManager.unregisterTorchCallback(torchCallback)
+            } catch (_: RuntimeException) {
+                // The camera service may be restarting; there is nothing left to detach.
+            } finally {
+                torchRegistered = false
+            }
         }
         if (audioRegistered) {
             try {
@@ -475,7 +480,8 @@ internal class DeviceSignals(
         if (inUse == sensorsReported) return
         sensorsReported = inUse
         // A yes or a no. Which camera, which app and what was recorded are not known here at all.
-        IslandLog.log("device", "sensor use inUse=$inUse camera=${camerasBusy.isNotEmpty()} microphone=$microphoneBusy")
+        // The change is not written to the debug log either: the log stamps every line with the
+        // time, and a list of when the camera or the microphone was in use is nobody's to keep.
         if (started) onSensorsInUse(inUse)
     }
 

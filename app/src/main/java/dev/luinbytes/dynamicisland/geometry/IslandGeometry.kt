@@ -1166,6 +1166,8 @@ object IslandGeometry {
                 if (room < minRegion) return underRow()
                 // Words cut down to a sliver beside a wide notch say less than a row of their own.
                 if (request.isWing && room < min(max(leadW, trailW), WING_MIN_ROOM_DP * d)) return underRow()
+                // And a name that would lose a word beside the camera has the whole row under it.
+                if (request.isWing && request.leadingDp > IslandSizing.ICON_DP && leadW > room + 0.5f) return underRow()
                 val lead = min(leadW, room)
                 val trail = min(trailW, room)
                 val before = gap + lead + endPad

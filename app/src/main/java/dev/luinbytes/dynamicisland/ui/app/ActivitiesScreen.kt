@@ -347,7 +347,7 @@ private fun AccessoryBatteryRow(settings: IslandSettings) {
     }
     val on = settings.accessoryBattery
     SwitchRow(
-        "Show accessory battery",
+        "Show headphone battery",
         on,
         { wanted ->
             when {

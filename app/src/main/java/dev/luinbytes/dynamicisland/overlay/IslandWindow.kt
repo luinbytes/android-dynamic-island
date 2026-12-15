@@ -301,7 +301,10 @@ internal class IslandWindow(
     fun render(next: IslandFrame): RenderResult {
         if (removed) return RenderResult.FAILED
         val previous = frame
-        val displayChanged = previous != null && previous.display != next.display
+        // A camera or the microphone coming into use changes where a value in a card may end,
+        // which arrives as a new target. It is not a new display: nothing starts over for it.
+        val displayChanged = previous != null &&
+            previous.display.copy(sensorsInUse = next.display.sensorsInUse) != next.display
         val targetChanged = previous == null || displayChanged || previous.target != next.target
         val secure = next.settings.hideFromCapture
         // Only something with a stage answers gestures, and the resting pill while it stands in for

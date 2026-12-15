@@ -167,17 +167,17 @@ object NotificationCards {
     internal fun replyOf(parts: NotificationParts, lockScreen: LockScreenFacts, replies: ReplyOptions): IslandReply? {
         val facts = parts.reply ?: return null
         if (lockScreen.locked || replies.arrivedLocked || !replies.enabled) return null
+        var ownShown = 0
         val suggestions = if (facts.editBeforeSend && !facts.freeForm) {
             emptyList()
         } else {
-            val own = NotificationExtractor.replyChoices(parts.actions.getOrNull(facts.index))
-            val phone = if (facts.allowGenerated && replies.phoneSuggestions) replies.smartReplies else emptyList()
-            (own + phone).asSequence()
-                .map { it.trim() }
-                .filter { it.isNotEmpty() && it.length <= MAX_SUGGESTION_CHARS && '\n' !in it }
-                .distinct()
-                .take(MAX_SUGGESTIONS)
-                .toList()
+            val usable = { answers: List<String> ->
+                answers.map { it.trim() }.filter { it.isNotEmpty() && it.length <= MAX_SUGGESTION_CHARS && '\n' !in it }
+            }
+            val own = usable(NotificationExtractor.replyChoices(parts.actions.getOrNull(facts.index))).distinct()
+            val phone = if (facts.allowGenerated && replies.phoneSuggestions) usable(replies.smartReplies) else emptyList()
+            ownShown = own.size.coerceAtMost(MAX_SUGGESTIONS)
+            (own + phone).distinct().take(MAX_SUGGESTIONS)
         }
         // Nothing to type into yet and nothing to tap: no reply at all.
         if (!facts.freeForm && suggestions.isEmpty()) return null
@@ -187,6 +187,8 @@ object NotificationCards {
             freeForm = facts.freeForm,
             suggestions = suggestions,
             editBeforeSend = facts.editBeforeSend,
+            // So the phone's can be taken off again when their switch is turned off.
+            fromPhone = suggestions.size - ownShown,
         )
     }
 

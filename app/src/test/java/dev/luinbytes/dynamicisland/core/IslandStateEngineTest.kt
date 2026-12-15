@@ -909,6 +909,95 @@ class IslandStateEngineTest {
     }
 
     @Test
+    fun anAlarmOfAnotherActivitySurvivesACardBeingOpened() {
+        engine.upsert(source("delivery"))
+        engine.postAlert(alert("update", sourceId = "delivery"))
+        engine.postAlert(alert("message"))
+        engine.postAlert(alert("alarm", sourceId = "clock").copy(urgent = true, untilDismissed = true))
+        assertEquals("the alarm went in front", listOf("alarm", "update", "message"), engine.alerts.map { it.id })
+
+        assertTrue(engine.setExpanded("delivery", true))
+
+        assertEquals("only the ringing alarm is kept", listOf("alarm"), engine.alerts.map { it.id })
+        assertEquals("and it covers the card", IslandPresentation.ALERT, snapshot.presentation)
+        engine.dismissAlert("alarm")
+        assertEquals("which is back when it goes", IslandPresentation.EXPANDED, snapshot.presentation)
+        assertConsistent()
+    }
+
+    @Test
+    fun aCallPostedUnderAFingerSurvivesTheCardThatFingerOpens() {
+        engine.upsert(source("music"))
+        engine.setHeld(true)
+        engine.postAlert(alert("call", sourceId = "phone").copy(urgent = true))
+        assertNull("nothing swaps under a finger", snapshot.alert)
+
+        assertTrue(engine.setExpanded("music", true))
+        assertEquals("the call still waits", listOf("call"), engine.alerts.map { it.id })
+        engine.setHeld(false)
+
+        assertEquals("everything that waited takes its place on the lift", "call", snapshot.alert?.id)
+        assertConsistent()
+    }
+
+    @Test
+    fun aCallGoesInFrontOfAnOrdinaryPopUpThatIsShowing() {
+        engine.postAlert(alert("message").copy(detail = content("full")))
+        assertTrue(engine.openAlert("message"))
+        engine.postAlert(alert("later"))
+
+        engine.postAlert(alert("call").copy(urgent = true))
+
+        assertEquals("call", snapshot.alert?.id)
+        assertEquals(listOf("call", "message", "later"), engine.alerts.map { it.id })
+        engine.dismissAlert("call")
+        assertEquals("the message is back", "message", snapshot.alert?.id)
+        assertFalse("in its short form, not pulled open", snapshot.alertOpened)
+        assertConsistent()
+    }
+
+    @Test
+    fun anAlarmGoesInFrontOfOrdinaryPopUpsButBehindACall() {
+        engine.postAlert(alert("call").copy(urgent = true))
+        engine.postAlert(alert("message"))
+        engine.postAlert(alert("alarm").copy(urgent = true, untilDismissed = true))
+        assertEquals(listOf("call", "alarm", "message"), engine.alerts.map { it.id })
+        engine.postAlert(alert("call2").copy(urgent = true))
+        assertEquals("a second call waits only for the first", listOf("call", "call2", "alarm", "message"), engine.alerts.map { it.id })
+        assertConsistent()
+    }
+
+    @Test
+    fun anUrgentPopUpDoesNotTakeOverUnderAFingerOnAMessage() {
+        engine.postAlert(alert("message"))
+        engine.setHeld(true)
+        engine.postAlert(alert("call").copy(urgent = true))
+        assertEquals("nothing swaps under a finger", "message", snapshot.alert?.id)
+        engine.setHeld(false)
+        assertEquals("call", snapshot.alert?.id)
+        assertConsistent()
+    }
+
+    @Test
+    fun aFullQueueNeverDropsAnUrgentPopUpWhileAnOrdinaryOneWaits() {
+        engine.postAlert(alert("m0"))
+        engine.setHeld(true)
+        engine.postAlert(alert("call").copy(urgent = true))
+        repeat(3) { engine.postAlert(alert("n$it")) }
+        assertEquals(listOf("call", "m0", "n0", "n1", "n2"), engine.alerts.map { it.id })
+
+        engine.postAlert(alert("n3"))
+
+        val ids = engine.alerts.map { it.id }
+        assertTrue("the ringing call is not the one dropped", "call" in ids)
+        assertTrue("nor the one under the finger", "m0" in ids)
+        assertFalse("the oldest ordinary one waiting made room", "n0" in ids)
+        assertEquals(5, ids.size)
+        engine.setHeld(false)
+        assertConsistent()
+    }
+
+    @Test
     fun alertsQueueInOrder() {
         engine.postAlert(alert("one"))
         engine.postAlert(alert("two"))
@@ -1728,11 +1817,13 @@ class IslandStateEngineTest {
         engine.postAlert(alert("message"))
         engine.postAlert(alert("call").copy(urgent = true))
         engine.postAlert(alert("charging"))
-        assertEquals("message", snapshot.alert?.id)
+        // Re pinned: the call used to wait behind the message. An urgent pop up now goes in front.
+        assertEquals("call", snapshot.alert?.id)
+        assertEquals(listOf("call", "message", "charging"), engine.alerts.map { it.id })
 
         engine.setFloor(IslandPriority.NAVIGATION)
 
-        assertEquals("the urgent one that waited shows", "call", snapshot.alert?.id)
+        assertEquals("the urgent one stays", "call", snapshot.alert?.id)
         assertEquals(listOf("call"), engine.alerts.map { it.id })
 
         // Raising it further lets nothing more go, and lowering it lets nothing go at all.

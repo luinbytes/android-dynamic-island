@@ -60,6 +60,7 @@ class NotificationSourceReplyTest {
         }
         android.provider.Settings.Secure.putInt(app.contentResolver, "lock_screen_allow_private_notifications", 1)
         lock(false)
+        NotificationSource.postedForTest = { key -> stillPosted[key] }
         NotificationSource.onListenerConnected(Robolectric.setupService(Listener::class.java))
     }
 
@@ -68,6 +69,7 @@ class NotificationSourceReplyTest {
         NotificationSource.onListenerDisconnected()
         NotificationSource.rankingForTest = null
         NotificationSource.unlockForTest = null
+        NotificationSource.postedForTest = null
         lock(false)
         engine.reset()
         IslandSettingsStore.setForTest(IslandSettings())
@@ -121,10 +123,14 @@ class NotificationSourceReplyTest {
 
     private var postTime = 1_000L
 
+    /** What the system would answer when asked for a posted notification by its key. */
+    private val stillPosted = HashMap<String, StatusBarNotification>()
+
     /** Posts [notification] as a new message and returns the source ID its pop up acts on. */
     private fun post(notification: Notification, id: Int = 1): String {
         postTime += 10_000L
         val posted = StatusBarNotification(chat, chat, id, null, 10_001, 0, 0, notification, Process.myUserHandle(), postTime)
+        stillPosted[posted.key] = posted
         NotificationSource.onNotificationPosted(posted, null)
         pass(300L)
         return "notif:" + posted.key
@@ -420,13 +426,69 @@ class NotificationSourceReplyTest {
     }
 
     @Test
-    fun aPressThatIsStillLockedOutAfterThePromptIsNotSent() {
+    fun aPressAfterTheUnlockIsNotSentWhenTheNotificationIsGoneWithItsPopUp() {
         lockedBeforeThePost()
         val id = post(message(button("Pay", needsAuth = true)))
         assertTrue(open())
         assertFalse(NotificationSource.performAction(id, "action:0"))
+        engine.dismissAlert(engine.snapshot.alert!!.id)
+        // Nothing of the notification was kept once its pop up left, and the system has none either.
+        stillPosted.clear()
+        lock(false)
         unlocks.single().second()
         assertTrue(sent().none { it.action == "Pay" })
+        assertTrue(log(), log().contains("its notification is gone"))
+    }
+
+    @Test
+    fun whatAPopUpHeldIsLetGoWhenItLeavesTheIsland() {
+        val id = post(message(replyAction("On my way"), button("Mark as read")))
+        assertTrue(open())
+        val reply = engine.snapshot.alertContent!!.reply!!
+        engine.dismissAlert(engine.snapshot.alert!!.id)
+        assertTrue(log(), log().contains("its buttons and answers let go"))
+
+        // The buttons and the answers went with it: nothing can be pressed or sent from memory.
+        assertFalse(NotificationSource.performAction(id, "action:1"))
+        assertFalse(NotificationSource.reply(id, reply.actionId, "On my way", fromChoice = true))
+        assertTrue(sent().none { it.action == "reply" || it.action == "Mark as read" })
+        // A tap still finds the conversation, by asking the system for the notification again.
+        assertTrue(NotificationSource.open(id))
+    }
+
+    @Test
+    fun switchingThePhonesSuggestionsOffTakesThemOffAPopUpThatIsUp() {
+        NotificationSource.rankingForTest = RankingFacts(importance = 4, smartReplies = listOf("Sounds good"))
+        val id = post(message(replyAction("On my way")))
+        assertTrue(open())
+        val before = engine.snapshot.alertContent!!.reply!!
+        assertEquals(listOf("On my way", "Sounds good"), before.suggestions)
+        assertEquals(1, before.fromPhone)
+
+        dev.luinbytes.dynamicisland.IslandRuntime.dropPhoneSuggestionsFromAlerts()
+
+        val after = engine.snapshot.alertContent!!.reply!!
+        assertEquals("the app's own answer stays", listOf("On my way"), after.suggestions)
+        assertEquals(0, after.fromPhone)
+        assertTrue("still pulled open", engine.snapshot.alertOpened)
+        assertFalse(NotificationSource.reply(id, after.actionId, "Sounds good", fromChoice = true))
+        assertTrue(log(), log().contains("not one of the answers shown"))
+        assertTrue(sent().none { it.action == "reply" })
+    }
+
+    @Test
+    fun aPopUpThatOnlyHadThePhonesSuggestionsLosesItsReply() {
+        post(message(button("Mark as read")))
+        assertTrue(open())
+        val shown = engine.snapshot.alert!!
+        val onlyPhone = dev.luinbytes.dynamicisland.core.IslandReply("action:1", freeForm = false, suggestions = listOf("Sounds good"), fromPhone = 1)
+        engine.postAlert(shown.copy(detail = shown.detail!!.copy(reply = onlyPhone)))
+        assertEquals(listOf("Sounds good"), engine.snapshot.alertContent!!.reply!!.suggestions)
+
+        dev.luinbytes.dynamicisland.IslandRuntime.dropPhoneSuggestionsFromAlerts()
+
+        assertNull(engine.snapshot.alertContent!!.reply)
+        assertEquals("its buttons stay", 1, engine.snapshot.alertContent!!.actions.size)
     }
 
     // endregion

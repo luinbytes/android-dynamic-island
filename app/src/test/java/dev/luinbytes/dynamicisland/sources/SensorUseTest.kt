@@ -172,14 +172,24 @@ class SensorUseTest {
     }
 
     @Test
-    fun theLogSaysOnlyYesOrNo() {
+    fun theLogKeepsNoHistoryOfUse() {
+        // Re pinned: the log used to hold one line per change, "sensor use inUse=...". Each line
+        // carries the time, so that was a list of when the microphone was in use, kept and copied
+        // with the debug report. Only that the watch is on is written now.
         IslandLog.clear()
         signals.watchSensors(true)
         signals.start()
         record(MediaRecorder.AudioSource.MIC)
         pass(1_000L)
+        assertEquals(listOf(true), reported)
+        record()
+        pass(5_000L)
+        assertEquals(listOf(true, false), reported)
         val log = IslandLog.lines().joinToString("\n")
-        assertTrue(log, log.contains("sensor use inUse=true camera=false microphone=true"))
+        assertTrue(log, log.contains("sensor use watch on"))
+        assertFalse(log, log.contains("inUse"))
+        assertFalse(log, log.contains("microphone=true"))
+        assertFalse(log, log.contains("camera=true"))
         assertFalse(log, log.contains("some.app"))
     }
 }

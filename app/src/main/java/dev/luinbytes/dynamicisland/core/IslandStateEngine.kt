@@ -206,7 +206,11 @@ object IslandStateEngine {
         return select(next, keepExpanded)
     }
 
-    /** Expands or collapses the selected visible source, keeping expansion bound to its ID. */
+    /**
+     * Expands or collapses the selected visible source, keeping expansion bound to its ID.
+     * Opening lets go of the pop ups of that source and of every one that is not
+     * [IslandAlert.urgent]; an urgent one of another source stays in the queue.
+     */
     fun setExpanded(sourceId: String, expanded: Boolean): Boolean {
         threadGuard()
         require(sourceId.isNotBlank()) { "Source ID must not be blank" }
@@ -218,9 +222,11 @@ object IslandStateEngine {
         IslandLog.log(
             "engine",
             "expanded=$expanded ${IslandLog.ref(sourceId)}" +
-                if (expanded && alertQueue.isNotEmpty()) " clearing ${alertQueue.size} pop ups" else "",
+                if (expanded && alertQueue.isNotEmpty()) " letting go of its own and the ordinary pop ups of ${alertQueue.size}" else "",
         )
-        if (expanded) alertQueue.clear()
+        // The card answers its own pop ups and ordinary news is let go. A ringing alarm or a
+        // call of another activity is neither: it stays, covers the card and gives it back.
+        if (expanded) alertQueue.removeAll { it.sourceId == sourceId || !it.urgent }
         publish()
         return true
     }
@@ -402,7 +408,9 @@ object IslandStateEngine {
 
     /**
      * Shows a momentary banner. An alert with the same ID as the current or a queued one replaces
-     * it in place. The oldest queued alerts are dropped once the queue is full.
+     * it in place. An [IslandAlert.urgent] one goes in front of the ordinary ones, also the one
+     * showing, which then waits. The oldest ordinary queued alerts are dropped once the queue
+     * is full.
      *
      * An open card stays expanded underneath: the banner takes over the presentation, and the
      * card is back as soon as the last alert has gone.
@@ -423,18 +431,24 @@ object IslandStateEngine {
             alertQueue[index] = alert
             IslandLog.log("alert", "replaced ${IslandLog.ref(alert.id)} at=$index of ${alertQueue.size} ms=${alert.durationMillis}")
         } else {
-            // A call cannot wait behind a pop up that stays until it is dealt with: a ringing alarm
-            // would hold the Answer button back for as long as it rings. The call goes in front,
-            // and the alarm is back the moment the call's pop up has gone.
-            val jumps = alert.urgent && !alert.untilDismissed
-            val ahead = if (jumps) alertQueue.indexOfFirst { it.untilDismissed } else -1
+            // Something urgent does not wait its turn behind ordinary news. A call goes in front
+            // of everything that is not a call: a ringing alarm would hold the Answer button back
+            // for as long as it rings, and is back the moment the call's pop up has gone. An
+            // alarm goes in front of every ordinary pop up, the one showing included. Under a
+            // finger the one that is held stays on screen all the same, see [publish].
+            val ahead = when {
+                !alert.urgent -> -1
+                alert.untilDismissed -> alertQueue.indexOfFirst { !it.urgent }
+                else -> alertQueue.indexOfFirst { !it.urgent || it.untilDismissed }
+            }
             if (alert.urgent && composingAlertId != null) {
                 // Nothing waits behind a reply field for up to a minute when it matters this
                 // much: a call or an alarm takes the Island, and the field closes under it.
                 IslandLog.log("alert", "reply field on ${IslandLog.ref(composingAlertId)} closed: an urgent pop up arrived")
                 composingAlertId = null
-                alertQueue.addFirst(alert)
-            } else if (ahead >= 0) {
+            }
+            if (ahead >= 0) {
+                if (ahead == 0 && !held) IslandLog.log("alert", "${IslandLog.ref(alertQueue.first().id)} gives way to an urgent pop up and waits")
                 alertQueue.add(ahead, alert)
             } else {
                 alertQueue.addLast(alert)
@@ -445,11 +459,17 @@ object IslandStateEngine {
                     "haptic=${alert.haptic} detail=${alert.detail != null} position=${alertQueue.indexOf(alert)} held=$held",
             )
             while (alertQueue.size > MAX_QUEUED_ALERTS + 1) {
-                // The oldest one waiting goes, but never the one just posted and never one that
-                // stays until it is dealt with, unless nothing else is left to drop.
+                // The oldest ordinary one waiting goes: never the one just posted or the one
+                // showing, and a call or something that stays until it is dealt with only when
+                // nothing else is left to drop.
                 val shown = snapshot.alert?.id
-                val index = alertQueue.indexOfFirst { it !== alert && it.id != shown && !it.untilDismissed }
-                    .takeIf { it >= 0 } ?: alertQueue.indexOfFirst { it !== alert && it.id != shown }
+                fun oldest(rule: (IslandAlert) -> Boolean) =
+                    alertQueue.indexOfFirst { it !== alert && it.id != shown && rule(it) }.takeIf { it >= 0 }
+                val index = oldest { !it.urgent && !it.untilDismissed }
+                    ?: oldest { !it.urgent }
+                    ?: oldest { !it.untilDismissed }
+                    ?: oldest { true }
+                    ?: alertQueue.indexOfFirst { it !== alert }
                 val dropped = alertQueue.removeAt(index)
                 IslandLog.log("alert", "dropped ${IslandLog.ref(dropped.id)}: queue full")
             }

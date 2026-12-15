@@ -605,4 +605,77 @@ class CardShapeSceneTest {
         assertEquals("the ring runs under the badge", 0, inGap)
         assertTrue("no ring was found at all: $onRing", onRing > 20)
     }
+
+
+    @Test
+    fun aTitleGivesUpLessOfItsLineThanBodyTextBeforeItIsCutInsideAWord() {
+        // "Alexandria Montgome" is where the line ran out: going back to the space keeps 10 of 19.
+        val caller = "Alexandria Montgomery"
+        val cut = caller.indexOf("Montgomery") + 8
+        assertEquals("body text prefers the whole word", "Alexandria\u2026", trimToWord(caller, 0, cut))
+        assertNull("a title keeps its letters", trimToWord(caller, 0, cut, MIN_TITLE_KEPT))
+        // Where little is lost, a title is cut between words like anything else.
+        val long = "Quarterly planning review and budget"
+        val late = long.indexOf("budget") + 2
+        assertEquals("Quarterly planning review and\u2026", trimToWord(long, 0, late, MIN_TITLE_KEPT))
+        assertTrue(MIN_TITLE_KEPT > MIN_LINE_KEPT)
+    }
+
+    @Test
+    fun aHeaderNoteIsShortenedToTwoWholeWordsAndNoFurther() {
+        assertEquals("Wireless", shortestNote("Wireless"))
+        assertEquals("Pixel Buds", shortestNote(" Pixel Buds "))
+        assertEquals("Pixel Buds\u2026", shortestNote("Pixel Buds Pro 2"))
+        assertEquals("Bose QuietComfort\u2026", shortestNote("Bose  QuietComfort Ultra Headphones"))
+    }
+
+    @Test
+    fun aRowOfButtonsIsEqualWhereEveryLabelFitsItsShare() {
+        assertEquals(PillRowShare.Equal, pillRowShare(listOf(40f, 44f, 50f), 300f, gapDp = 8f, padDp = 12f))
+        // One button, no width yet, or no row: nothing to share.
+        assertEquals(PillRowShare.Equal, pillRowShare(listOf(400f), 300f, gapDp = 8f, padDp = 12f))
+        assertEquals(PillRowShare.Equal, pillRowShare(listOf(40f, 400f), Float.MAX_VALUE, gapDp = 8f, padDp = 12f))
+        assertEquals(PillRowShare.Equal, pillRowShare(listOf(40f, 400f), 0f, gapDp = 8f, padDp = 12f))
+    }
+
+    @Test
+    fun aLongLabelTakesItsRoomFromButtonsWithRoomToSpare() {
+        // Archive, Delete, Mark as read at a large font: equal thirds would cut the third.
+        val labels = listOf(52f, 46f, 92f)
+        val width = 296f
+        val gap = 8f
+        val pad = 12f
+        val share = pillRowShare(labels, width, gap, pad)
+        val weights = requireNotNull(share.weights)
+        assertEquals("the type stays its size while the row has room", 1f, share.textScale, 0f)
+        val room = width - 2 * gap
+        assertEquals(room, weights.sum(), 0.01f)
+        for ((index, label) in labels.withIndex()) {
+            assertTrue("label $index is whole", weights[index] >= label + 2 * pad)
+        }
+        // The spare width is split evenly, so the short ones still look like a set.
+        val spare = weights.mapIndexed { index, weight -> weight - labels[index] }
+        assertEquals(spare[0], spare[1], 0.01f)
+        assertEquals(spare[1], spare[2], 0.01f)
+    }
+
+    @Test
+    fun labelsTooWideTogetherAreMadeSmallerOnlyAsFarAsTwelveSp() {
+        val gap = 8f
+        val pad = 12f
+        // A little too wide: the type shrinks just enough and every label is whole.
+        val labels = listOf(70f, 70f, 110f)
+        val share = pillRowShare(labels, 320f, gap, pad)
+        assertTrue(share.textScale < 1f && share.textScale >= PILL_TEXT_MIN_SCALE)
+        val weights = requireNotNull(share.weights)
+        assertEquals(320f - 2 * gap, weights.sum(), 0.01f)
+        for ((index, label) in labels.withIndex()) {
+            assertTrue("label $index is whole", weights[index] >= label * share.textScale + 2 * pad)
+        }
+        // Far too wide: never below the floor, and the row is still exactly filled.
+        val wide = pillRowShare(listOf(160f, 160f, 160f), 320f, gap, pad)
+        assertEquals(PILL_TEXT_MIN_SCALE, wide.textScale, 0f)
+        assertEquals(12f / 14f, PILL_TEXT_MIN_SCALE, 0f)
+        assertEquals(320f - 2 * gap, requireNotNull(wide.weights).sum(), 0.01f)
+    }
 }

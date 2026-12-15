@@ -136,8 +136,10 @@ internal fun chargingContent(
  * never produces one. No Android types: the caller feeds readings and a monotonic clock.
  *
  * @param modesEra true on Android 15 and newer, where Bedtime, Driving and other modes share
- * the switch that used to be Do Not Disturb alone. The pop up then says "Mode", because which
- * one it was is not something Android tells another app.
+ * the switch that used to be Do Not Disturb alone. The pop up then says "Modes" for the plain
+ * on and off, as the phone's own settings do, because which mode it was is not something
+ * Android tells another app. "Alarms only" and "Total silence" are Do Not Disturb's own two
+ * levels on every version, and are named so.
  */
 internal class DeviceAlertPolicy(private val modesEra: Boolean = false) {
     private var percent: Int? = null
@@ -156,6 +158,10 @@ internal class DeviceAlertPolicy(private val modesEra: Boolean = false) {
     private var poweredChangedAt: Long? = null
     private var lowBatteryAt: Long? = null
 
+    /** Whether a pop up about the cable, or about a low battery, was raised and not yet taken back. */
+    private var powerSaid = false
+    private var lowSaid = false
+
     /** When a Battery Saver banner was last raised, and when one that said "On" was. */
     private var saverAlertAt: Long? = null
     private var saverOnAlertAt: Long? = null
@@ -171,7 +177,10 @@ internal class DeviceAlertPolicy(private val modesEra: Boolean = false) {
     /** The headset that last connected under a name of its own, and when. Gone when it leaves. */
     private var lastConnect: Connect? = null
 
-    /** A battery level that arrived before the headset it belongs to was announced. Memory only. */
+    /**
+     * A battery level that arrived before the headset it belongs to was announced. Memory only,
+     * and only for [BATTERY_WINDOW_MS]: see [expireAccessory].
+     */
     private var earlyBattery: BatteryReport? = null
     private val withdrawnNow = ArrayList<String>(1)
 
@@ -220,6 +229,7 @@ internal class DeviceAlertPolicy(private val modesEra: Boolean = false) {
         if (!toggles.charging) return suppressed(ID_POWER, "charging alerts are off")
         IslandLog.log("device", "power settled after ${nowMs - since} ms charging=$charging")
         // No status at all is not a reason to say "Not charging": the plug is in.
+        powerSaid = true
         return if (charging == false) notCharging(percent) else chargingSpec(percent)
     }
 
@@ -230,6 +240,34 @@ internal class DeviceAlertPolicy(private val modesEra: Boolean = false) {
     fun forgetConnectivity() {
         wifi = null
         bluetooth = null
+    }
+
+    /**
+     * True while the name of a paired device is held, for telling an echo from an event and for
+     * matching a battery level to its headset. The caller then calls [expireAccessory] once
+     * [BATTERY_WINDOW_MS] has passed, so no name outlives the moment it was needed for.
+     */
+    val holdsAccessory: Boolean get() = lastAudio != null || lastConnect != null || earlyBattery != null
+
+    /**
+     * Drops every device name that is older than the window it was kept for. Safe to call at
+     * any time and as often as wanted.
+     */
+    fun expireAccessory(nowMs: Long) {
+        if (earlyBattery?.atMs.within(nowMs, BATTERY_WINDOW_MS) == false) earlyBattery = null
+        if (lastConnect?.atMs.within(nowMs, BATTERY_WINDOW_MS) == false) lastConnect = null
+        if (lastAudio?.atMs.within(nowMs, BATTERY_WINDOW_MS) == false) lastAudio = null
+    }
+
+    /**
+     * Headphone pop ups or the battery level beside them were switched off: every device name
+     * held for them is dropped at once.
+     */
+    fun forgetAccessory() {
+        if (holdsAccessory) IslandLog.log("device", "accessory names forgotten: switched off")
+        earlyBattery = null
+        lastConnect = null
+        lastAudio = null
     }
 
     /**
@@ -244,6 +282,7 @@ internal class DeviceAlertPolicy(private val modesEra: Boolean = false) {
         nowMs: Long,
         named: Boolean = true,
     ): DeviceAlertSpec? {
+        expireAccessory(nowMs)
         val previous = lastAudio
         val repeat = previous != null &&
             previous.name == name &&
@@ -324,6 +363,11 @@ internal class DeviceAlertPolicy(private val modesEra: Boolean = false) {
             poweredChangedAt = nowMs
             // Battery Saver switches itself off on power and may come back when it is pulled.
             if (saverAlertAt.within(nowMs, SAVER_ECHO_MS)) withdraw(ID_SAVER, "power changed just after")
+            // What was said about the cable is over with the cable. A pop up that still waits
+            // its turn must not say "Charging" after it was pulled, or "Low battery" on power.
+            // Only one that was said: there is nothing to take back otherwise.
+            if (now && lowSaid) withdraw(ID_BATTERY, "power connected")
+            if (!now && powerSaid) withdraw(ID_POWER, "power pulled")
         }
         val level = reading.batteryPercent ?: percent
         val full = now && (reading.batteryFull == true || (level != null && level >= 100))
@@ -350,6 +394,7 @@ internal class DeviceAlertPolicy(private val modesEra: Boolean = false) {
                 fullAnnounced = true
                 connectPendingAt = null
                 if (!toggles.charging) return suppressed(ID_POWER, "charging alerts are off")
+                powerSaid = true
                 DeviceAlertSpec(
                     id = ID_POWER,
                     title = "Fully charged",
@@ -363,6 +408,7 @@ internal class DeviceAlertPolicy(private val modesEra: Boolean = false) {
                 // Full and already said so in this connection: nothing new to say.
                 if (full) return null
                 if (!toggles.charging) return suppressed(ID_POWER, "charging alerts are off")
+                powerSaid = true
                 chargingSpec(level)
             }
             justConnected -> {
@@ -411,6 +457,7 @@ internal class DeviceAlertPolicy(private val modesEra: Boolean = false) {
         // Android turns Battery Saver on at the same levels. Said a moment ago, it now steps aside.
         if (saverOnAlertAt.within(nowMs, SAVER_ECHO_MS)) withdraw(ID_SAVER, "low battery crossed just after")
         if (!toggles.battery) return suppressed(ID_BATTERY, "battery alerts are off, crossed $threshold")
+        lowSaid = true
         return DeviceAlertSpec(
             id = ID_BATTERY,
             title = "Low battery",
@@ -429,9 +476,13 @@ internal class DeviceAlertPolicy(private val modesEra: Boolean = false) {
         if (before == null || before == now) return null
         focusChangedAt = nowMs
         if (!toggles.focus) return suppressed(ID_FOCUS, "focus alerts are off")
+        // Android 15 put other modes on this switch and does not say which one it was. Alarms
+        // only and Total silence are Do Not Disturb's own, and so is the Off that ends them.
+        val ownLevel = now == FocusLevel.ALARMS || now == FocusLevel.NONE ||
+            (now == FocusLevel.OFF && (before == FocusLevel.ALARMS || before == FocusLevel.NONE))
         return DeviceAlertSpec(
             id = ID_FOCUS,
-            title = if (modesEra) "Mode" else "Do Not Disturb",
+            title = if (modesEra && !ownLevel) "Modes" else "Do Not Disturb",
             // As the second line, which a one line status lifts beside the camera.
             subtitle = when (now) {
                 FocusLevel.OFF -> "Off"
@@ -455,10 +506,12 @@ internal class DeviceAlertPolicy(private val modesEra: Boolean = false) {
         if (focusChangedAt.within(nowMs, FOCUS_ECHO_MS)) {
             return suppressed(ID_RINGER, "echo of Do Not Disturb changing")
         }
+        // What it is on one side of the camera and how it is set on the other, like every
+        // other switch here, so neither half of the pill is left empty.
         return when (now) {
-            RingerMode.SILENT -> DeviceAlertSpec(ID_RINGER, "Silent", glyph = IslandGlyph.BELL_OFF, accent = IslandPalette.DANGER)
-            RingerMode.VIBRATE -> DeviceAlertSpec(ID_RINGER, "Vibrate", glyph = IslandGlyph.VIBRATE, accent = IslandPalette.WARNING)
-            RingerMode.RING -> DeviceAlertSpec(ID_RINGER, "Ring", glyph = IslandGlyph.BELL, accent = IslandPalette.WHITE)
+            RingerMode.SILENT -> DeviceAlertSpec(ID_RINGER, RINGER_TITLE, label = "Silent", glyph = IslandGlyph.BELL_OFF, accent = IslandPalette.DANGER)
+            RingerMode.VIBRATE -> DeviceAlertSpec(ID_RINGER, RINGER_TITLE, label = "Vibrate", glyph = IslandGlyph.VIBRATE, accent = IslandPalette.WARNING)
+            RingerMode.RING -> DeviceAlertSpec(ID_RINGER, RINGER_TITLE, label = "On", glyph = IslandGlyph.BELL, accent = IslandPalette.WHITE)
         }
     }
 
@@ -532,9 +585,13 @@ internal class DeviceAlertPolicy(private val modesEra: Boolean = false) {
     private fun withdraw(id: String, why: String) {
         IslandLog.log("device", "alert withdrawn $id: $why")
         withdrawnNow += id
-        if (id == ID_SAVER) {
-            saverAlertAt = null
-            saverOnAlertAt = null
+        when (id) {
+            ID_SAVER -> {
+                saverAlertAt = null
+                saverOnAlertAt = null
+            }
+            ID_POWER -> powerSaid = false
+            ID_BATTERY -> lowSaid = false
         }
     }
 
@@ -554,6 +611,9 @@ internal class DeviceAlertPolicy(private val modesEra: Boolean = false) {
         const val ID_CONNECTION = "system-alert:connection"
         const val ID_SAVER = "system-alert:saver"
         const val AUDIO_DEBOUNCE_MS = 1_000L
+
+        /** What the ringer pop up names, with "Silent", "Vibrate" or "On" as its value. */
+        const val RINGER_TITLE = "Ringer"
 
         /**
          * How long before or after a headset's "Connected" its battery level still belongs to

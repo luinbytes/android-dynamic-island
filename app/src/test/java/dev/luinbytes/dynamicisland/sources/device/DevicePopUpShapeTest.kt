@@ -13,6 +13,9 @@ import dev.luinbytes.dynamicisland.geometry.DevicePresets
 import dev.luinbytes.dynamicisland.geometry.IslandCards
 import dev.luinbytes.dynamicisland.geometry.IslandGeometry
 import dev.luinbytes.dynamicisland.geometry.IslandLayouts
+import dev.luinbytes.dynamicisland.geometry.PlatformTextWidth
+import dev.luinbytes.dynamicisland.geometry.IslandSizing
+import dev.luinbytes.dynamicisland.geometry.GeometryTuning
 import dev.luinbytes.dynamicisland.ui.scene.IslandSamples
 import kotlin.math.abs
 import org.junit.Assert.assertEquals
@@ -50,7 +53,10 @@ class DevicePopUpShapeTest {
         for (era in eras) {
             val popUps = IslandSamples.devicePopUps(modesEra = era)
             assertEquals(expected, popUps.keys)
-            assertEquals(if (era) "Mode" else "Do Not Disturb", popUps.getValue("focus-on").content.title)
+            // Re pinned: "Mode" became "Modes", and the two Do Not Disturb levels keep their name.
+            assertEquals(if (era) "Modes" else "Do Not Disturb", popUps.getValue("focus-on").content.title)
+            assertEquals("Do Not Disturb", popUps.getValue("focus-silence").content.title)
+            assertEquals("Do Not Disturb", popUps.getValue("focus-alarms").content.title)
             assertEquals("Not charging", popUps.getValue("not-charging").content.title)
         }
     }
@@ -68,8 +74,9 @@ class DevicePopUpShapeTest {
                 val said = (content.accessory as? IslandAccessory.Label)?.text ?: content.subtitle
                 val value = said?.let { IslandAccessory.Label(it) } ?: IslandAccessory.None
                 assertEquals("$name keeps its value", value, plan.value)
-                // The ringer is the one word case: "Silent" already is the value.
-                assertEquals("$name has a value", !name.startsWith("ringer-"), plan.value != IslandAccessory.None)
+                // Re pinned: the ringer was the one word case, with nothing on the far side of
+                // the camera. Every device pop up carries a value now.
+                assertTrue("$name has a value", plan.value != IslandAccessory.None)
             }
         }
     }
@@ -121,5 +128,50 @@ class DevicePopUpShapeTest {
         assertEquals(IslandAccessory.Label("80%"), holding.value)
         assertNull(holding.text)
         assertEquals(listOf(CardRowKind.PROGRESS), holding.rows.map { it.kind })
+    }
+
+    @Test
+    fun aNameThatWouldLoseAWordBesideACentredCameraGetsTheRowUnderIt() {
+        var under = 0
+        var beside = 0
+        val failures = ArrayList<String>()
+        for (preset in DevicePresets.all) {
+            val cutout = IslandGeometry.classify(preset)
+            val camera = cutout.sensor ?: continue
+            if (cutout.side != CutoutSide.CENTER) continue
+            for (fontScale in listOf(1f, 1.15f, 1.3f)) {
+                val display = preset.copy(fontScale = fontScale)
+                val d = display.density
+                for (era in eras) {
+                    for ((name, alert) in IslandSamples.devicePopUps(modesEra = era)) {
+                        val layout = IslandLayouts.target(snapshot(alert), display, IslandSettings(), nowElapsedRealtime = 0L)
+                        val request = IslandSizing.request(
+                            mode = IslandPresentation.ALERT,
+                            content = alert.content,
+                            bubbleCount = 0,
+                            bodyWidthDp = IslandGeometry.cardBodyWidthDp(display, GeometryTuning.from(IslandSettings()), IslandPresentation.ALERT),
+                            fontScale = fontScale,
+                            nowElapsedRealtime = 0L,
+                            measure = PlatformTextWidth.at(d),
+                        )
+                        if (!request.isWing) continue
+                        val where = "${preset.name} at $fontScale, $name"
+                        val below = layout.leading.top >= camera.bottom - 0.5f
+                        if (below) under++ else beside++
+                        // Beside the camera the name has every dp it asked for. Under it, it has
+                        // the row to itself and loses only what the screen cannot give.
+                        if (!below && layout.leading.width < request.leadingDp * d - 1f) {
+                            failures += "$where: ${layout.leading.width / d} dp beside the camera for ${request.leadingDp} dp of name"
+                        }
+                        if (below && layout.leading.width < request.leadingDp * d - 1f && layout.pill.width < display.widthPx * 0.6f) {
+                            failures += "$where: cut under the camera with screen to spare"
+                        }
+                    }
+                }
+            }
+        }
+        assertTrue("some names fit beside the camera", beside > 100)
+        assertTrue("and some had to go under it", under > 0)
+        assertTrue("${failures.size}:\n" + failures.take(12).joinToString("\n"), failures.isEmpty())
     }
 }

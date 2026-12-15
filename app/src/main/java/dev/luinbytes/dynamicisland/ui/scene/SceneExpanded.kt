@@ -130,7 +130,8 @@ private fun CardRows(
         onClose = onReplyClose,
     )
     Box(Modifier.fillMaxSize()) {
-        CardHeader(plan, layout, origin, accent, essential = content.appLabel.isNullOrBlank())
+        // The sound output is named on its own button, so its note in the header is only shown whole.
+        CardHeader(plan, layout, origin, accent, essential = content.appLabel.isNullOrBlank(), wholeNote = content.output != null)
         Column(Modifier.placeAt(layout.body, origin)) {
             val bodyWidthDp = layout.body.width / layout.density
             for (row in plan.rows) {
@@ -161,7 +162,6 @@ private const val GrabberRiseDp = 5f
 
 /** Less room than this and a name is cut to a stub that says nothing, so the icon stands alone. */
 private val MinLabelRoom = 64.dp
-private val MinNoteRoom = 48.dp
 private val HeaderIconGap = IslandCards.HEADER_ICON_GAP_DP.dp
 
 /**
@@ -171,6 +171,12 @@ private val HeaderIconGap = IslandCards.HEADER_ICON_GAP_DP.dp
 private val IconEdge = 1.5.dp
 private val HeaderValueGap = 8.dp
 private val MinValueRoom = 36.dp
+
+/** The first two words of a header note with the mark of a cut, or the note itself when it has no more than two. */
+internal fun shortestNote(note: String): String {
+    val words = note.trim().split(Regex("\\s+"))
+    return if (words.size <= 2) note.trim() else words.take(2).joinToString(" ") + "\u2026"
+}
 
 /** True inside the header of a card whose activity stopped updating, see [Stage.stale]. */
 private val LocalStaleStage = compositionLocalOf { false }
@@ -209,7 +215,14 @@ private fun HeaderValue(plan: CardPlan, accent: Color) {
  * it, the detail included, and the camera row stays empty.
  */
 @Composable
-private fun CardHeader(plan: CardPlan, layout: IslandLayout, origin: Offset, accent: Color, essential: Boolean) {
+private fun CardHeader(
+    plan: CardPlan,
+    layout: IslandLayout,
+    origin: Offset,
+    accent: Color,
+    essential: Boolean,
+    wholeNote: Boolean = false,
+) {
     val leading = layout.leading
     val trailing = layout.trailing
     if (plan.labelInBody || leading.isEmpty || trailing.isEmpty) return
@@ -225,8 +238,12 @@ private fun CardHeader(plan: CardPlan, layout: IslandLayout, origin: Offset, acc
             if (named) IslandIconView(plan.icon, accent, IslandSizing.HEADER_ICON_DP.dp) else Box(Modifier)
             FadingText(if (named) plan.label else "", SceneType.Header, words = true)
             SceneText("  \u00B7  ", quiet)
-            SceneText(noteText.orEmpty(), quiet)
+            WordText(noteText.orEmpty(), quiet)
             HeaderValue(plan, accent)
+            // Never placed: how wide the shortest cut of the note worth showing is.
+            SceneText(noteText?.let { shortestNote(it) }.orEmpty(), quiet)
+            // The note in the name's place, for a card whose note is its name. See below.
+            FadingText(noteText?.takeIf { plan.noteNames }.orEmpty(), SceneType.Header, words = true)
         },
         modifier = Modifier.placeAt(row, origin),
     ) { measurables, constraints ->
@@ -250,7 +267,7 @@ private fun CardHeader(plan: CardPlan, layout: IslandLayout, origin: Offset, acc
         val startEnd = if (split) holeStart else valueLeft - if (valueShown > 0) valueGap else 0
         val room = startEnd - icon.width - iconGap + edge
         val wanted = if (!named || plan.label.isBlank()) 0 else measurables[1].maxIntrinsicWidth(height)
-        val label = when {
+        var label = when {
             wanted == 0 || room <= 0 -> null
             wanted <= room || essential || room >= MinLabelRoom.roundToPx() ->
                 measurables[1].measure(Constraints(maxWidth = room))
@@ -263,8 +280,12 @@ private fun CardHeader(plan: CardPlan, layout: IslandLayout, origin: Offset, acc
         var separatorX = 0
         if (noteText != null) {
             val noteWanted = measurables[3].maxIntrinsicWidth(height)
+            // A note is shown whole, or cut after its second word at the earliest: one word and
+            // a piece of the next is a fragment that says nothing.
+            val noteLeast = if (wholeNote) noteWanted else min(noteWanted, measurables[5].maxIntrinsicWidth(height))
             val dot = measurables[2].maxIntrinsicWidth(height)
-            val beside = if (label != null) room - label.width - dot else 0
+            val labelWidth = label?.width ?: 0
+            val beside = if (label != null) room - labelWidth - dot else 0
             // Past the camera the note ends where the detail starts, with the dot between them.
             val beyondEnd = if (valueShown > 0) valueLeft - dot else width
             val beyond = if (split) beyondEnd - holeEnd else 0
@@ -272,11 +293,11 @@ private fun CardHeader(plan: CardPlan, layout: IslandLayout, origin: Offset, acc
                 label != null && noteWanted <= beside -> {
                     separator = measurables[2].measure(loose)
                     note = measurables[3].measure(Constraints(maxWidth = beside))
-                    separatorX = icon.width + iconGap - edge + label.width
+                    separatorX = icon.width + iconGap - edge + labelWidth
                     noteX = separatorX + separator.width
                 }
                 // Past the camera, where the row is empty, before it is cut short on this side.
-                beyond >= min(noteWanted, MinNoteRoom.roundToPx()) && beyond >= beside -> {
+                beyond >= noteLeast && beyond >= beside -> {
                     val placed = measurables[3].measure(Constraints(maxWidth = beyond))
                     note = placed
                     noteX = beyondEnd - placed.width
@@ -285,18 +306,22 @@ private fun CardHeader(plan: CardPlan, layout: IslandLayout, origin: Offset, acc
                         separatorX = beyondEnd
                     }
                 }
-                label != null && beside >= MinNoteRoom.roundToPx() -> {
+                label != null && beside >= noteLeast -> {
                     separator = measurables[2].measure(loose)
                     note = measurables[3].measure(Constraints(maxWidth = beside))
-                    separatorX = icon.width + iconGap - edge + label.width
+                    separatorX = icon.width + iconGap - edge + labelWidth
                     noteX = separatorX + separator.width
                 }
+                // No room on either side, and the note is the only place the card says which
+                // one it is: a timer's name. It takes the place of the app's name, whose icon
+                // stays beside it.
+                plan.noteNames && room > 0 -> label = measurables[6].measure(Constraints(maxWidth = room))
             }
         }
         layout(width, height) {
             fun centred(placeable: Placeable) = (height - placeable.height) / 2
             if (icon.width > 0) icon.place(-edge, centred(icon))
-            label?.place(icon.width + iconGap - edge, centred(label))
+            label?.let { it.place(icon.width + iconGap - edge, centred(it)) }
             note?.let { placed ->
                 separator?.let { it.place(separatorX, centred(it)) }
                 placed.place(noteX, centred(placed))
@@ -399,7 +424,7 @@ private fun TitleLines(plan: CardPlan, modifier: Modifier = Modifier) {
     // Unbounded: the row is exactly as tall as these lines, and a pixel lost to rounding must
     // not cost the text its second line.
     Column(modifier.wrapContentHeight(unbounded = true)) {
-        plan.title?.let { FadingText(it, SceneType.Title, words = true) }
+        plan.title?.let { FadingText(it, SceneType.Title, words = true, minKept = MIN_TITLE_KEPT) }
         plan.text?.let { FadingText(it, SceneType.Body, maxLines = plan.textLines.coerceAtLeast(1), words = true) }
     }
 }

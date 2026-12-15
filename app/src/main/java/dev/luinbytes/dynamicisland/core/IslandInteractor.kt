@@ -147,10 +147,17 @@ object IslandInteractor {
         if (target.sourceId == null || !IslandRuntime.isLocked()) return openTarget(target)
         IslandLog.log("gesture", "open ${IslandLog.ref(target.sourceId)} waits for the phone to be unlocked")
         IslandRuntime.haptic(IslandHaptic.LIGHT)
-        return IslandRuntime.requestUnlock("open ${IslandLog.ref(target.sourceId)}", orElse = { openTarget(target) }) {
+        // Where the prompt cannot start, the app is opened as before there was a prompt. That
+        // counts as opened, so a tap does not go on to expand the card as well.
+        var openedInstead = false
+        val asked = IslandRuntime.requestUnlock(
+            "open ${IslandLog.ref(target.sourceId)}",
+            orElse = { openedInstead = openTarget(target) },
+        ) {
             val opened = openTarget(target)
             IslandLog.log("gesture", "open app after unlock result=$opened")
         }
+        return asked || openedInstead
     }
 
     private fun openTarget(target: OpenTarget): Boolean = when (target.presentation) {
@@ -471,12 +478,16 @@ object IslandInteractor {
         if (opened) feedback()
     }
 
-    /** The activity behind a pop up takes the pill, hidden or not, and opens. Every pop up gives way to it. */
+    /**
+     * The activity behind a pop up takes the pill, hidden or not, and opens. Its own pop ups and
+     * the ordinary ones give way to it. A ringing alarm or a call of another activity does not:
+     * it covers the card and gives it back when it goes.
+     */
     private fun expandFromPopUp(sourceId: String): Boolean {
         IslandStateEngine.setHidden(sourceId, false)
         IslandStateEngine.select(sourceId)
         IslandStateEngine.setExpanded(sourceId, true)
-        IslandStateEngine.clearAlerts()
+        IslandStateEngine.dismissAlerts { it.sourceId == sourceId || !it.urgent }
         return IslandStateEngine.snapshot.expandedSourceId == sourceId
     }
 

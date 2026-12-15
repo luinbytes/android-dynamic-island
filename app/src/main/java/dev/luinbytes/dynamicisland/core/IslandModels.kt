@@ -313,6 +313,8 @@ data class IslandReply(
     val freeForm: Boolean = true,
     val suggestions: List<String> = emptyList(),
     val editBeforeSend: Boolean = false,
+    /** How many of [suggestions], counted from the end, the phone suggested. The rest are the app's own. */
+    val fromPhone: Int = 0,
 )
 
 /** The expanded card layout family. */
