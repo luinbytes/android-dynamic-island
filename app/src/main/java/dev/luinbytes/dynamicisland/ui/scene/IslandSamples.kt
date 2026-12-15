@@ -401,6 +401,26 @@ object IslandSamples {
         )
     }
 
+    /**
+     * A message pop up whose app takes a typed answer, pulled open. With [IslandSnapshot.composing]
+     * set its buttons give their row to the reply field. [hint] is what the app wants shown in
+     * the empty field, and [editFirst] marks its ready answers as ones to change before sending.
+     */
+    fun messageToAnswer(
+        vararg suggestions: String = arrayOf("On my way", "Sounds good"),
+        hint: String? = "Text message",
+        editFirst: Boolean = false,
+        text: String = "Running ten minutes late, save me a seat",
+    ): IslandAlert {
+        val base = messageWithReplies(*suggestions, text = text)
+        return base.copy(
+            id = "sample:message-answer",
+            detail = base.detail?.let { detail ->
+                detail.copy(reply = detail.reply?.copy(hint = hint, editBeforeSend = editFirst))
+            },
+        )
+    }
+
     /** A mail pop up whose app offers three buttons and says what each one does. */
     fun mailWithThreeButtons(): IslandAlert {
         val glance = IslandContent(

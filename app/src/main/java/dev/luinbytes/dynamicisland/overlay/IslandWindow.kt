@@ -516,6 +516,7 @@ internal class IslandWindow(
         if (next == typing) return
         typing = next
         root.removeCallbacks(keyboardCheck)
+        root.removeCallbacks(keyboardGone)
         keyboardVerdict = null
         imeWasVisible = false
         if (next) {
@@ -572,25 +573,32 @@ internal class IslandWindow(
     }
 
     /**
-     * The phone said whether the keyboard is on screen. Only a keyboard that was seen for this
-     * field and then went away counts as put away: insets that never reach this window must not
-     * close a field the user is typing into.
+     * The phone said whether the keyboard is on screen. Only a keyboard that was seen while
+     * this window had focus and then went away counts as put away: insets that never reach
+     * this window must not close a field the user is typing into, and a keyboard that was up
+     * for the app underneath is not this field's. The keyboard may also blink as it moves from
+     * one window to another, so "put away" is only believed once it has lasted a moment.
      */
     private fun noteIme(visible: Boolean?) {
         if (visible == null) return
-        val changed = visible != imeVisible
         imeVisible = visible
         if (!typing) return
         if (visible) {
-            imeWasVisible = true
-            IslandRuntime.noteReplyKeyboard(true)
-        } else if (imeWasVisible) {
-            IslandRuntime.noteReplyKeyboard(false)
-            if (changed && !IslandRuntime.replyHasText) {
-                // Posted: this arrives in the middle of a layout pass.
-                root.post { if (typing && !removed) IslandInteractor.endReply("the keyboard was put away with nothing typed") }
+            root.removeCallbacks(keyboardGone)
+            if (windowFocused) {
+                imeWasVisible = true
+                IslandRuntime.noteReplyKeyboard(true)
             }
+        } else if (imeWasVisible) {
+            root.removeCallbacks(keyboardGone)
+            root.postDelayed(keyboardGone, KEYBOARD_GONE_MS)
         }
+    }
+
+    private val keyboardGone = Runnable {
+        if (!typing || removed || imeVisible != false || readImeVisible() == true) return@Runnable
+        IslandRuntime.noteReplyKeyboard(false)
+        if (!IslandRuntime.replyHasText) IslandInteractor.endReply("the keyboard was put away with nothing typed")
     }
 
     private fun inputMethods(): InputMethodManager? = try {
@@ -833,5 +841,8 @@ internal class IslandWindow(
 
         /** A little longer than a bubble takes to shrink away once it has lost its place. */
         const val BUBBLE_EXIT_MS = 300L
+
+        /** How long the keyboard has to stay away before it counts as put away by the user. */
+        const val KEYBOARD_GONE_MS = 400L
     }
 }

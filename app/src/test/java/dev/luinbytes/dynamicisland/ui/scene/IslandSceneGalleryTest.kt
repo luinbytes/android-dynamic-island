@@ -1,5 +1,7 @@
 package dev.luinbytes.dynamicisland.ui.scene
 
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performTextInput
 import android.app.Application
 import android.graphics.Bitmap
 import android.graphics.Rect
@@ -375,6 +377,46 @@ class IslandSceneGalleryTest {
         if (only.isEmpty() || "drag" in only) renderDrags(out)
         renderRolls(out, only)
         if (only.isEmpty() || "merge" in only) renderMerge(out)
+        renderReply(out, only)
+    }
+
+    /**
+     * The reply field of a pulled open message: empty, with an answer typed into it, and with
+     * more typed than fits. What is typed lives in the composition, so no snapshot can carry
+     * it: the words are typed here, the way a keyboard would. `-Pisland.gallery.only=reply`
+     * renders just these.
+     */
+    private fun renderReply(out: File, only: List<String>) {
+        fun typing(alert: IslandAlert) = appButtons(alert).copy(composing = true)
+        class Typed(val name: String, val snapshot: IslandSnapshot, val text: String = "", val fontScale: Float = 1f, val settings: IslandSettings = IslandSettings())
+        val shots = listOf(
+            Typed("z0-reply-buttons-before", appButtons(IslandSamples.messageToAnswer())),
+            Typed("z1-reply-field-empty", typing(IslandSamples.messageToAnswer())),
+            Typed("z2-reply-field-text", typing(IslandSamples.messageToAnswer()), "Saved you one by the window"),
+            Typed("z3-reply-field-large-text", typing(IslandSamples.messageToAnswer()), "Saved you one", fontScale = 1.15f),
+            Typed("z4-reply-field-no-answers", typing(IslandSamples.messageToAnswer(suggestions = emptyArray(), hint = null))),
+            Typed("z5-reply-field-long", typing(IslandSamples.messageToAnswer()), "Saved you one by the window, the queue is short so I will order for both of us now"),
+            Typed("z6-reply-field-hugging", typing(IslandSamples.messageToAnswer()), "On my way", settings = IslandSettings(balancedSides = false)),
+            Typed("z7-reply-field-neutral-colours", typing(IslandSamples.messageToAnswer()), "On my way", settings = IslandSettings(matchPhoneColours = false)),
+            Typed("z8-reply-field-empty-large-text", typing(IslandSamples.messageToAnswer()), fontScale = 1.15f),
+        )
+        for (key in listOf("pixel9ProXl", "centerHole", "leftHole", "rightPill", "compactPhone", "wideNotch", "foldableInner", "noCutout")) {
+            if (only.isNotEmpty() && key !in only && "reply" !in only) continue
+            val preset = presets.getValue(key)
+            for (next in shots) {
+                display = preset
+                shot = Shot(next.name, next.snapshot, next.settings, fontScale = next.fontScale)
+                generation++
+                compose.waitForIdle()
+                compose.mainClock.advanceTimeBy(2_400L)
+                if (next.text.isNotEmpty()) {
+                    compose.onNodeWithTag(REPLY_FIELD_TAG, useUnmergedTree = true).performTextInput(next.text)
+                    compose.waitForIdle()
+                    compose.mainClock.advanceTimeBy(400L)
+                }
+                capture(preset, File(out, "$key--${next.name}.png"))
+            }
+        }
     }
 
     /**
