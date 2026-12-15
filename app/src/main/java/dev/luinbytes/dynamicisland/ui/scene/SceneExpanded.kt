@@ -338,9 +338,13 @@ internal fun transportOffsets(count: Int, primary: Int, bodyWidthDp: Float, targ
         return List(count) { first + it * pitch }
     }
     val anchored = row(primary.takeIf { it in 0 until count })
-    // A main button far off the middle of a long row would push the others off the card.
+    val centred = row(null)
+    fun List<Float>.pitch() = if (size > 1) this[1] - this[0] else targetDp
+    // A main button far off the middle of a long row would push the others off the card, or
+    // squeeze them together where the same row centred has room.
     val fits = anchored.first() >= -0.5f && anchored.last() + targetDp <= bodyWidthDp + 0.5f
-    return if (fits) anchored else row(null)
+    val squeezed = anchored.pitch() < targetDp - 0.001f && centred.pitch() > anchored.pitch()
+    return if (fits && !squeezed) anchored else centred
 }
 
 @Composable
