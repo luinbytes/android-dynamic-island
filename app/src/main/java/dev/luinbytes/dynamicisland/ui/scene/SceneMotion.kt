@@ -262,8 +262,9 @@ internal class LiquidBody(val shape: () -> BodyShape, val presence: () -> Float)
  *
  * The shape is the smooth union of two rounded boxes. [reachPx] is how far apart their edges may
  * be and still pull on each other; it shrinks to the gap the bubble keeps from the body, and at
- * that point the union is, to the last pixel, the two shapes on their own. So the hand over from
- * the joined drawing to the separate one has nothing to jump.
+ * that point the union is the two shapes on their own, to within less than one step of what a
+ * screen can show. What is left of the joint also fades over the last stretch, so the hand over
+ * from the joined drawing to the separate one has nothing to jump.
  *
  * The functions here are the same arithmetic as [AGSL], kept in Kotlin so it can be tested
  * without a graphics card.

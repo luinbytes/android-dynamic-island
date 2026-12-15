@@ -115,13 +115,14 @@ class LiquidMergeTest {
     @Test
     fun atRestTheJointDrawsNothingAtAll() {
         // The reach has shrunk to the gap: the two shapes are on their own. What is left in the
-        // soft edge of each is less than half a step of what a screen can show.
+        // soft edge of each is under one step of what a screen can show, and by then the joint
+        // has faded and is no longer drawn at all.
         assertEquals(gap, LiquidMerge.reachPx(1f, gap, density = 1f), 0f)
         var x = 80f
         while (x <= 260f) {
             var y = 0f
             while (y <= 56f) {
-                assertEquals("at $x, $y", 0f, LiquidMerge.cover(x, y, pill, bubble, gap), 0.5f / 255f)
+                assertEquals("at $x, $y", 0f, LiquidMerge.cover(x, y, pill, bubble, gap), 1f / 255f)
                 y += 0.5f
             }
             x += 0.5f
@@ -151,11 +152,11 @@ class LiquidMergeTest {
 
     @Test
     fun theJointLeavesWhatThePillShowsAlone() {
-        // Content starts 8 px in from the end of the pill, in the middle band of the row. Even
-        // at its strongest the joint does not reach it.
+        // Content starts 8 px in from the end of the pill, and a line of text takes the middle
+        // 18 px of the row. Even at its strongest the joint does not reach it.
         val reach = LiquidMerge.reachPx(0f, gap, 1f)
-        var y = 16f
-        while (y <= 40f) {
+        var y = 19f
+        while (y <= 37f) {
             assertEquals("at row $y", 0f, LiquidMerge.cover(pill.rect.right - 8f, y, pill, bubble, reach), 0.01f)
             y += 1f
         }

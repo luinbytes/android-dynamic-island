@@ -27,7 +27,7 @@ Island puts a small black pill around your front camera and fills it with whatev
 | **Screen recording** | While your phone's own screen recorder is running: a red dot, how long it has been recording, and the recorder's own Stop button. |
 | **Flashlight and charging** | A pill while the flashlight is on, with a button to turn it off. On phones that can dim their flashlight, the open card has a brightness slider. Charging can stay visible too if you like, with the time until full when Android can estimate it. |
 
-Up to three activities show at once: one in the pill and the others as small bubbles beside it. Tap a bubble to bring it forward. An app with several activities running, such as two deliveries or three downloads, takes one place only, so it does not push other apps out. The rest are counted in the "+N" badge and are a sideways swipe away.
+Up to three activities show at once: one in the pill and the others as small bubbles beside it. Tap a bubble to bring it forward. Where there is room, the first bubble also shows its clock or a short status beside its icon. An app with several activities running, such as two deliveries or three downloads, takes one place only, so it does not push other apps out. The rest are counted in the "+N" badge and are a sideways swipe away.
 
 ### Gestures
 
