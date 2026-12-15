@@ -48,9 +48,14 @@ internal class LargeIconLoader(private val context: Context, private val mainHan
     fun load(id: String, icon: Icon, onLoaded: (Bitmap?) -> Unit) {
         val running = requests[id]
         if (running != null) {
-            running.icon = icon
+            // The same picture asked for again, as a notification that updates every second
+            // does: the load that is running is the answer. Starting over each time would mean
+            // a picture slower than the updates never arrives.
+            if (!sameIcon(running.icon, icon)) {
+                running.icon = icon
+                running.superseded = true
+            }
             running.onLoaded = onLoaded
-            running.superseded = true
             return
         }
         Request(icon, onLoaded).also { requests[id] = it }.let { run(id, it) }
@@ -101,6 +106,26 @@ internal class LargeIconLoader(private val context: Context, private val mainHan
             return
         }
         mainHandler.postDelayed(deadline, REMOTE_TIMEOUT_MS)
+    }
+
+    /**
+     * True when both point at the same picture: the same object, the same link, or the same
+     * resource of the same app. Pictures carried as pixels are never compared; they decode at
+     * once, so starting over costs nothing.
+     */
+    internal fun sameIcon(a: Icon, b: Icon): Boolean {
+        if (a === b) return true
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return false
+        return try {
+            when {
+                a.type != b.type -> false
+                a.type == Icon.TYPE_URI || a.type == TYPE_URI_ADAPTIVE_BITMAP -> a.uri == b.uri
+                a.type == Icon.TYPE_RESOURCE -> a.resId == b.resId && a.resPackage == b.resPackage
+                else -> false
+            }
+        } catch (_: RuntimeException) {
+            false
+        }
     }
 
     /** An icon whose type cannot be read is treated as remote, the safe assumption. */
