@@ -469,6 +469,12 @@ data class IslandSnapshot(
      * Kept here and not on [IslandAction], so a source's content stays what its adapter published.
      */
     val pendingActions: Set<String> = emptySet(),
+    /**
+     * True while the reply field of the pulled open [alert] is open and the user may be typing.
+     * What is typed is not here and is nowhere in the engine: it lives in the renderer's own
+     * state and goes when the pop up goes. See [IslandStateEngine.beginReply].
+     */
+    val composing: Boolean = false,
 ) {
     val selected: IslandSource? get() = selectedId?.let(sourcesById::get)
 

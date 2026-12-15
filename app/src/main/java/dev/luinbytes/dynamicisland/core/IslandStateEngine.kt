@@ -41,6 +41,12 @@ object IslandStateEngine {
     /** The pop up the user pulled open. See [openAlert]. */
     private var openedAlertId: String? = null
 
+    /** The pop up whose reply field is open. See [beginReply]. */
+    private var composingAlertId: String? = null
+
+    /** True while a reply field is open. See [beginReply]. */
+    val isComposing: Boolean get() = composingAlertId != null
+
     /** Sources below this priority are kept out of the Island for now. See [setFloor]. */
     private var floor = 0
     /** Sources kept out of the Island by ID for now. See [setWithheld]. */
@@ -422,7 +428,17 @@ object IslandStateEngine {
             // and the alarm is back the moment the call's pop up has gone.
             val jumps = alert.urgent && !alert.untilDismissed
             val ahead = if (jumps) alertQueue.indexOfFirst { it.untilDismissed } else -1
-            if (ahead >= 0) alertQueue.add(ahead, alert) else alertQueue.addLast(alert)
+            if (alert.urgent && composingAlertId != null) {
+                // Nothing waits behind a reply field for up to a minute when it matters this
+                // much: a call or an alarm takes the Island, and the field closes under it.
+                IslandLog.log("alert", "reply field on ${IslandLog.ref(composingAlertId)} closed: an urgent pop up arrived")
+                composingAlertId = null
+                alertQueue.addFirst(alert)
+            } else if (ahead >= 0) {
+                alertQueue.add(ahead, alert)
+            } else {
+                alertQueue.addLast(alert)
+            }
             IslandLog.log(
                 "alert",
                 "queued ${IslandLog.ref(alert.id)} for=${IslandLog.ref(alert.sourceId)} ms=${alert.durationMillis} " +
@@ -452,6 +468,37 @@ object IslandStateEngine {
         if (shown.id != id || shown.detail == null || openedAlertId == id) return false
         openedAlertId = id
         IslandLog.log("alert", "opened ${IslandLog.ref(id)} to its detail")
+        publish()
+        return true
+    }
+
+    /**
+     * Opens the reply field of the pop up that is showing. Only for one the user pulled open,
+     * and only where its app takes typed text ([IslandReply.freeForm]).
+     *
+     * While the field is open the pop up stays the one on screen: a newer pop up waits in the
+     * queue, as it does under a finger, so nothing takes the field away in the middle of a
+     * word. The one exception is an [IslandAlert.urgent] pop up, see [postAlert]. The field
+     * closes by itself as soon as its pop up goes, is no longer pulled open or no longer takes
+     * typed text. The engine never sees what is typed.
+     */
+    fun beginReply(): Boolean {
+        threadGuard()
+        val shown = snapshot.alert ?: return false
+        if (!snapshot.alertOpened || shown.detail?.reply?.freeForm != true) return false
+        if (composingAlertId == shown.id) return false
+        composingAlertId = shown.id
+        IslandLog.log("alert", "reply field opened on ${IslandLog.ref(shown.id)}")
+        publish()
+        return true
+    }
+
+    /** Closes the reply field. The pop up stays as it was, pulled open. Returns false when none was open. */
+    fun endReply(): Boolean {
+        threadGuard()
+        val id = composingAlertId ?: return false
+        composingAlertId = null
+        IslandLog.log("alert", "reply field closed on ${IslandLog.ref(id)}")
         publish()
         return true
     }
@@ -522,6 +569,7 @@ object IslandStateEngine {
         selectionOrigin = IslandSelectionOrigin.AUTOMATIC
         expandedSourceId = null
         openedAlertId = null
+        composingAlertId = null
         held = false
         heldAlertId = null
         floor = 0
@@ -633,8 +681,21 @@ object IslandStateEngine {
         logGroups(eligible)
 
         if (expandedSourceId != selectedId || selectedId == null) expandedSourceId = null
-        val alert = if (held) alertQueue.firstOrNull { it.id == heldAlertId } else alertQueue.firstOrNull()
+        // A pop up whose reply field is open stays the one showing, like one under a finger.
+        val composingId = composingAlertId
+        val alert = when {
+            held -> alertQueue.firstOrNull { it.id == heldAlertId }
+            composingId != null -> alertQueue.firstOrNull { it.id == composingId } ?: alertQueue.firstOrNull()
+            else -> alertQueue.firstOrNull()
+        }
         if (alert?.id != openedAlertId || alert?.detail == null) openedAlertId = null
+        // The field belongs to a pop up that is showing, pulled open, and still takes typed text.
+        if (composingId != null &&
+            (alert?.id != composingId || openedAlertId != composingId || alert.detail?.reply?.freeForm != true)
+        ) {
+            composingAlertId = null
+            IslandLog.log("alert", "reply field closed with its pop up ${IslandLog.ref(composingId)}")
+        }
 
         val presentation = when {
             alert != null -> IslandPresentation.ALERT
@@ -659,6 +720,7 @@ object IslandStateEngine {
             hiddenIds = Collections.unmodifiableSet(LinkedHashSet(hiddenIds.keys)),
             alertOpened = alert != null && openedAlertId == alert.id,
             pendingActions = if (pendingMarks.isEmpty()) emptySet() else Collections.unmodifiableSet(LinkedHashSet(pendingMarks.keys)),
+            composing = alert != null && composingAlertId == alert.id,
         )
         val published = observableSnapshot.value
         listeners.toList().forEach { it(published) }
