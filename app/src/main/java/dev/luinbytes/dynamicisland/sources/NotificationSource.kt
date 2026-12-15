@@ -431,7 +431,7 @@ object NotificationSource : IslandAdapter {
         }
         assessStaleness(record, now)
         rebuild(record)
-        hidePrivateTextInItsPopUps(record)
+        keepItsPopUpsTrue(record)
         requestImages(record)
         requestPublish(record)
 
@@ -537,21 +537,32 @@ object NotificationSource : IslandAdapter {
 
     /**
      * A pop up an activity raised keeps the content it was raised with, and an alarm's stays up
-     * for a long time. When the activity turns private under it (the device locked, or the
-     * channel's lock screen choice changed) a pop up that still shows the old text is given the
-     * new content in place. One that was swiped away is not brought back.
+     * for a long time. Two things must not go stale under it. When the activity turns private
+     * (the device locked, or the channel's lock screen choice changed) the pop up may not keep
+     * showing the old text. And when the app changes or reorders its buttons, a press is sent
+     * to whatever sits at that place now, so the pop up may not keep showing the old ones.
+     * Either way a pop up that is still up is given the new content in place, and the card
+     * behind it is published at once so both name the same buttons. One that was swiped away
+     * is not brought back. Changing text alone redraws nothing: a clock app posts every second.
      */
-    private fun hidePrivateTextInItsPopUps(record: Record) {
-        if (!record.content.sensitive) return
+    private fun keepItsPopUpsTrue(record: Record) {
         val sourceId = SOURCE_PREFIX + record.key
         for (alert in IslandStateEngine.alerts) {
-            if (alert.sourceId != sourceId || alert.content.sensitive) continue
-            val content = if (alert.id.startsWith(UPDATE_ALERT_PREFIX)) record.content.copy(actions = emptyList()) else record.content
+            if (alert.sourceId != sourceId) continue
+            // A glance at a new stage carries no buttons.
+            val glance = alert.id.startsWith(UPDATE_ALERT_PREFIX)
+            val becamePrivate = record.content.sensitive && !alert.content.sensitive
+            val buttonsChanged = !glance && buttonsOf(alert.content) != buttonsOf(record.content)
+            if (!becamePrivate && !buttonsChanged) continue
+            if (buttonsChanged) publishNow(record)
+            val content = if (glance) record.content.copy(actions = emptyList()) else record.content
             // Refused by the fullscreen rule: gone is the safe side.
             if (!IslandStateEngine.postAlert(alert.copy(content = content))) IslandStateEngine.dismissAlert(alert.id)
-            logDecision(record.packageName, record.key, "pop up redrawn", "became private")
+            logDecision(record.packageName, record.key, "pop up redrawn", if (becamePrivate) "became private" else "buttons changed")
         }
     }
+
+    private fun buttonsOf(content: IslandContent) = content.actions.map { Triple(it.id, it.label, it.enabled) }
 
     /** Publishes what the record holds at once, ahead of the pacing gap. */
     private fun publishNow(record: Record) {

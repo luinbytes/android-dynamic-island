@@ -237,6 +237,33 @@ class NotificationSourceLifecycleTest {
         assertNull(engine.snapshot.alert)
     }
 
+    private fun alarmWithButtons(vararg labels: String): Notification = builder("Wake up", "07:00")
+        .setCategory(Notification.CATEGORY_ALARM)
+        .setOngoing(true)
+        .setFullScreenIntent(intent("ring"), true)
+        .apply { labels.forEach { addAction(Notification.Action.Builder(null, it, intent(it)).build()) } }
+        .build()
+
+    @Test
+    fun anAlarmCardThatIsUpFollowsTheAppsButtonsWhenTheySwapPlaces() {
+        val id = post(clock, alarmWithButtons("Snooze", "Stop"))
+        assertEquals(listOf("Snooze", "Stop"), engine.snapshot.alert!!.content.actions.map { it.label })
+        post(clock, alarmWithButtons("Stop", "Snooze"))
+        val onTheCard = engine.snapshot.alert!!.content.actions
+        assertEquals(listOf("Stop", "Snooze"), onTheCard.map { it.label })
+        // The pill behind it names the same buttons at the same places, with no pacing gap.
+        val behind = source(id)!!.content.actions
+        assertEquals(onTheCard.map { it.id to it.label }, behind.map { it.id to it.label })
+    }
+
+    @Test
+    fun changedButtonsDoNotBringBackAnAlarmCardThatWasSwipedAway() {
+        post(clock, alarmWithButtons("Snooze", "Stop"))
+        engine.dismissAlert(engine.snapshot.alert!!.id)
+        post(clock, alarmWithButtons("Stop", "Snooze"))
+        assertNull(engine.snapshot.alert)
+    }
+
     @Test
     fun aRunningTimerNeverOpensACard() {
         val id = post(clock, runningTimer())
