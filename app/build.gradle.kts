@@ -15,17 +15,6 @@ android {
         versionName = "1.0.0"
     }
 
-    // One debug key for every machine, so a build from CI or any computer installs over the last
-    // one and keeps its settings. A debug key protects nothing; release signing stays separate.
-    signingConfigs {
-        getByName("debug") {
-            storeFile = file("debug.keystore")
-            storePassword = "android"
-            keyAlias = "androiddebugkey"
-            keyPassword = "android"
-        }
-    }
-
     buildFeatures {
         compose = true
     }
