@@ -301,6 +301,19 @@ private fun LazyListScope.controls(
                 null
             },
         )
+        // Android 13 brought what this is drawn with. Calm motion has no stretching to do it in.
+        val canMerge = android.os.Build.VERSION.SDK_INT >= 33 && !settings.reduceMotion && !systemCalm
+        SwitchRow(
+            "Liquid bubbles",
+            settings.liquidMerge && canMerge,
+            { on -> update { it.copy(liquidMerge = on) } },
+            description = when {
+                android.os.Build.VERSION.SDK_INT < 33 -> "Needs Android 13 or newer."
+                !canMerge -> "Off while motion is reduced."
+                else -> "A side bubble comes out of the pill like a drop, and goes back the same way."
+            },
+            enabled = canMerge,
+        )
     }
 
     item(key = "touch") {

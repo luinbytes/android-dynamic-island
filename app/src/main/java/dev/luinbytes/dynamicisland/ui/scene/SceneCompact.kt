@@ -1,5 +1,6 @@
 package dev.luinbytes.dynamicisland.ui.scene
 
+import android.os.Build
 import dev.luinbytes.dynamicisland.core.IslandLifecycle
 import androidx.compose.ui.draw.alpha
 import androidx.compose.animation.core.Animatable
@@ -36,8 +37,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -185,6 +188,7 @@ internal fun BubbleLayer(
     origin: Offset,
     showing: Boolean,
     locked: Boolean,
+    liquid: LiquidBody? = null,
     onBubbleTap: (String) -> Unit,
 ) {
     val ids = snapshot.bubbleIds
@@ -209,12 +213,12 @@ internal fun BubbleLayer(
         } else {
             null
         }
-        Bubble(data, origin, target.pill.centerX, onBubbleTap)
+        Bubble(data, origin, target.pill.centerX, liquid, onBubbleTap)
     }
 }
 
 @Composable
-private fun Bubble(data: BubbleData?, origin: Offset, pillCenterX: Float, onTap: (String) -> Unit) {
+private fun Bubble(data: BubbleData?, origin: Offset, pillCenterX: Float, liquid: LiquidBody?, onTap: (String) -> Unit) {
     // Keep the last thing shown so the shape can still be drawn while it shrinks away.
     val held = remember { arrayOfNulls<BubbleData>(1) }
     if (data != null) held[0] = data
@@ -251,6 +255,9 @@ private fun Bubble(data: BubbleData?, origin: Offset, pillCenterX: Float, onTap:
     }
     val gone by remember { derivedStateOf { scale.value <= 0.001f } }
     if (shown == null || (data == null && gone)) return
+    // On its way in or out the bubble is drawn joined to the body, where the phone can do that.
+    val joining by remember { derivedStateOf { LiquidMerge.joining(scale.value) } }
+    val joined = liquid != null && joining
 
     val currentData by rememberUpdatedState(shown)
     val currentOnTap by rememberUpdatedState(onTap)
@@ -278,7 +285,8 @@ private fun Bubble(data: BubbleData?, origin: Offset, pillCenterX: Float, onTap:
                 val s = scale.value.coerceAtLeast(0f)
                 scaleX = s
                 scaleY = s
-                alpha = s.coerceIn(0f, 1f)
+                // Joined to the body it is as solid as the body. On its own it fades as it scales.
+                alpha = if (joined) (s * 6f).coerceIn(0f, 1f) else s.coerceIn(0f, 1f)
                 // Grow out of the side of the body the bubble sits next to.
                 val towardsPill = if (shown.rect.centerX >= pillCenterX) 0f else 1f
                 transformOrigin = TransformOrigin(towardsPill, 0.5f)
@@ -328,6 +336,63 @@ private fun Bubble(data: BubbleData?, origin: Offset, pillCenterX: Float, onTap:
             BubbleGlyph(shown, accent, sizeDp)
         }
     }
+    if (joined && liquid != null) {
+        LiquidJoint(
+            liquid = liquid,
+            // Where the bubble is right now, not where it is heading.
+            bubble = {
+                val at = position.value
+                val whole = RectPx(at.x, at.y, at.x + max(breadth.value, shown.rect.height), at.y + shown.rect.height)
+                LiquidMerge.scaled(whole, scale.value, pillCenterX)
+            },
+            scale = { scale.value },
+            origin = origin,
+        )
+    }
+}
+
+/** Test tag of the layer that draws a bubble joined to the body, there only while one is on its way. */
+internal const val LIQUID_JOINT_TAG = "liquid-joint"
+
+/**
+ * The neck between the body and a bubble that is arriving or leaving, over both of them. It
+ * takes no touches and is gone the moment the bubble is free. See [LiquidMerge].
+ */
+@Composable
+private fun LiquidJoint(liquid: LiquidBody, bubble: () -> RectPx, scale: () -> Float, origin: Offset) {
+    val density = LocalDensity.current.density
+    val paint = remember { arrayOfNulls<Any>(1) }
+    Box(
+        Modifier
+            .fillMaxSize()
+            .testTag(LIQUID_JOINT_TAG)
+            .drawBehind {
+                if (Build.VERSION.SDK_INT < LiquidMerge.MIN_SDK || LiquidMerge.broken) return@drawBehind
+                val body = liquid.shape()
+                val presence = liquid.presence().coerceIn(0f, 1f)
+                // A body that hangs from the display edge has a square top the joint is not made for.
+                if (presence <= 0.01f || body.topRadius <= 0.5f) return@drawBehind
+                val s = scale()
+                val drop = bubble()
+                if (drop.isEmpty) return@drawBehind
+                val gap = max(0f, max(drop.left - body.rect.right, body.rect.left - drop.right))
+                try {
+                    val shader = paint[0] as? LiquidMergePaint ?: LiquidMergePaint().also { paint[0] = it }
+                    shader.draw(
+                        canvas = drawContext.canvas.nativeCanvas,
+                        origin = origin,
+                        pill = body,
+                        bubble = drop,
+                        reach = LiquidMerge.reachPx(s, gap, density),
+                        hairline = 1.dp.toPx(),
+                        strength = LiquidMerge.strength(s) * presence,
+                        line = SceneColors.Keyline,
+                    )
+                } catch (e: RuntimeException) {
+                    LiquidMerge.failed(e.javaClass.simpleName)
+                }
+            },
+    )
 }
 
 /** The inside of a round bubble: the icon, the ring around it where there is an amount, and the count. */

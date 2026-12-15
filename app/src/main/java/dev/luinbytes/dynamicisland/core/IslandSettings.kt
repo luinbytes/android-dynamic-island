@@ -75,6 +75,11 @@ data class IslandSettings(
      */
     val matchPhoneColours: Boolean = true,
     val reduceMotion: Boolean = false,
+    /**
+     * A side bubble comes out of the pill like a drop, and goes back the same way. Android 13
+     * and newer; older phones and Reduce motion always get the plain scale in.
+     */
+    val liquidMerge: Boolean = true,
 
     // Behaviour
     val tapAction: IslandTapAction = IslandTapAction.EXPAND,
@@ -236,6 +241,7 @@ object IslandSettingsStore {
             accentGlow = p.getBoolean(Keys.GLOW, d.accentGlow),
             matchPhoneColours = p.getBoolean(Keys.MATCH_PHONE_COLOURS, d.matchPhoneColours),
             reduceMotion = p.getBoolean(Keys.REDUCE_MOTION, d.reduceMotion),
+            liquidMerge = p.getBoolean(Keys.LIQUID_MERGE, d.liquidMerge),
             tapAction = enumOr(p.getString(Keys.TAP_ACTION, null), d.tapAction),
             haptics = p.getBoolean(Keys.HAPTICS, d.haptics),
             autoCollapseSeconds = p.getInt(Keys.AUTO_COLLAPSE, d.autoCollapseSeconds),
@@ -302,6 +308,7 @@ object IslandSettingsStore {
             .putBoolean(Keys.GLOW, s.accentGlow)
             .putBoolean(Keys.MATCH_PHONE_COLOURS, s.matchPhoneColours)
             .putBoolean(Keys.REDUCE_MOTION, s.reduceMotion)
+            .putBoolean(Keys.LIQUID_MERGE, s.liquidMerge)
             .putString(Keys.TAP_ACTION, s.tapAction.name)
             .putBoolean(Keys.HAPTICS, s.haptics)
             .putInt(Keys.AUTO_COLLAPSE, s.autoCollapseSeconds)
@@ -354,6 +361,7 @@ object IslandSettingsStore {
         // Not "accent_glow": that key holds the old default of on for every earlier install, and
         // the glow is now something to opt in to.
         const val BALANCED_SIDES = "balanced_sides"
+        const val LIQUID_MERGE = "liquid_merge"
         const val GLOW = "subtle_glow"
         const val MATCH_PHONE_COLOURS = "match_phone_colours"
         const val REDUCE_MOTION = "reduce_motion"

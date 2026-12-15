@@ -370,17 +370,17 @@ uniform float3 uLine;
 
 float box(float2 p, float4 r, float top, float bottom) {
     float2 centre = (r.xy + r.zw) * 0.5;
-    float2 half = (r.zw - r.xy) * 0.5;
+    float2 ext = (r.zw - r.xy) * 0.5;
     float2 q = p - centre;
-    float radius = min(q.y < 0.0 ? top : bottom, min(half.x, half.y));
-    float2 d = abs(q) - half + radius;
+    float radius = min(q.y < 0.0 ? top : bottom, min(ext.x, ext.y));
+    float2 d = abs(q) - ext + float2(radius);
     return min(max(d.x, d.y), 0.0) + length(max(d, float2(0.0))) - radius;
 }
 
 half4 main(float2 xy) {
     float a = box(xy, uPill, uPillRadii.x, uPillRadii.y);
-    float round = (uBubble.w - uBubble.y) * 0.5;
-    float b = box(xy, uBubble, round, round);
+    float ends = (uBubble.w - uBubble.y) * 0.5;
+    float b = box(xy, uBubble, ends, ends);
     float h = max(uReach - abs(a - b), 0.0) / max(uReach, 0.001);
     float moved = h * h * uReach * 0.25;
     float d = min(a, b) - moved;
@@ -424,8 +424,10 @@ internal class LiquidMergePaint {
         shader.setFloatUniform("uLine", line.red * line.alpha, line.green * line.alpha, line.blue * line.alpha)
         paint.shader = shader
         // Only where the two can reach each other: around the gap between them.
-        val left = min(pill.rect.right, bubble.right).coerceAtMost(max(pill.rect.left, bubble.left)) - reach
-        val right = max(pill.rect.left, bubble.left).coerceAtLeast(min(pill.rect.right, bubble.right)) + reach
+        val facing = min(pill.rect.right, bubble.right)
+        val faced = max(pill.rect.left, bubble.left)
+        val left = min(facing, faced) - reach
+        val right = max(facing, faced) + reach
         val top = min(pill.rect.top, bubble.top)
         val bottom = max(pill.rect.bottom, bubble.bottom)
         canvas.drawRect(left - ox, top - oy, right - ox, bottom - oy, paint)

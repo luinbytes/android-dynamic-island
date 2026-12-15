@@ -435,7 +435,16 @@ private fun SceneRoot(
             )
             StageHost(shownStage, origin, reduceMotion, currentStage, currentActions, guard)
         }
-        BubbleLayer(snapshot, target, origin, showing, locked) { id -> currentActions.value.onBubbleTap(id) }
+        // Where the phone can draw it, a bubble comes out of the body like a drop and goes back the same way.
+        val liquid = remember(motion) { LiquidBody({ motion.shape() }, { motion.presence }) }
+        BubbleLayer(
+            snapshot,
+            target,
+            origin,
+            showing,
+            locked,
+            liquid.takeIf { LiquidMerge.wanted(settings.liquidMerge, reduceMotion) },
+        ) { id -> currentActions.value.onBubbleTap(id) }
     }
 }
 
