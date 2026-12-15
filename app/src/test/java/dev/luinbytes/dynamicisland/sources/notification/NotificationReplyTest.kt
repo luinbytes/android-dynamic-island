@@ -87,7 +87,7 @@ class NotificationReplyTest {
 
     @Test
     fun aReplyActionWithChoicesIsReadAsNumbersAndNeverAsWords() {
-        val extracted = message(plain("Mark as read"), replyAction(input("Yes", "No")))
+        val extracted = message(plain("Mark as read"), replyAction(input("Zebra", "Quokka")))
         val reply = extracted.parts.reply
         assertNotNull(reply)
         assertEquals(1, reply!!.index)
@@ -100,7 +100,7 @@ class NotificationReplyTest {
         // The plain buttons are what they were: an action that wants words is not one of them.
         assertEquals(listOf("Mark as read"), extracted.parts.buttons.map { it.label })
         val printed = "$reply ${extracted.facts}"
-        assertFalse(printed, printed.contains("Yes") || printed.contains("No,"))
+        assertFalse(printed, printed.contains("Zebra") || printed.contains("Quokka"))
     }
 
     @Test
