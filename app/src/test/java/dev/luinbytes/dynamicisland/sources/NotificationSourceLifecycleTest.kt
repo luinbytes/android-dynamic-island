@@ -189,6 +189,18 @@ class NotificationSourceLifecycleTest {
         assertNull(source(id))
     }
 
+    @Test
+    fun theScreenRecordingSwitchAppliesToWhatIsAlreadyPosted() {
+        val id = post(clock, runningTimer())
+        assertNotNull(source(id))
+
+        // The test listener reports nothing posted, so a second look at what is posted ends the
+        // activity: that it ends is the proof the switch made the source look again.
+        val before = IslandSettings(haptics = false)
+        NotificationSource.onSettingsChanged(before, before.copy(recordingActivity = false))
+        assertNull("the switch made the source look again at what is posted", source(id))
+    }
+
     private fun publicAlarm(): Notification = builder("Wake up", "07:00")
         .setCategory(Notification.CATEGORY_ALARM)
         .setOngoing(true)

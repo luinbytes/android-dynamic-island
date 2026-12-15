@@ -280,6 +280,7 @@ object NotificationSource : IslandAdapter {
             previous.liveNotificationsEnabled != current.liveNotificationsEnabled ||
             previous.notificationAlertsEnabled != current.notificationAlertsEnabled ||
             previous.alarmsEnabled != current.alarmsEnabled ||
+            previous.recordingActivity != current.recordingActivity ||
             previous.blockedPackages != current.blockedPackages ||
             previous.alwaysShowPackages != current.alwaysShowPackages
         if (relevant) reconcile()
