@@ -22,8 +22,8 @@ Island puts a small black pill around your front camera and fills it with whatev
 | **Timers** | The timers and stopwatches you start in your clock app, or in any other app that posts one, with the countdown in the pill and the buttons that app offers. Island has no timers of its own and cannot start one. |
 | **Calls** | Who is calling, how long you have been talking, and the answer and hang up buttons your phone app provides. |
 | **Live activities** | Navigation, downloads, rides, deliveries, workouts, stopwatches and Android 16 Live Updates, taken from the ongoing notifications those apps already post. The pill shows what the status bar chip would (a short status, a running clock or a progress ring) and the card shows the app's own staged progress bar. |
-| **Pop ups** | A brief banner for a new message, plugging in, low battery, ring and silent, Do Not Disturb, and headphones connecting. |
-| **Flashlight and charging** | A pill while the flashlight is on, with a button to turn it off. Charging can stay visible too if you like. |
+| **Pop ups** | A brief banner for a new message, plugging in, low battery, Battery Saver, ring and silent, Do Not Disturb, airplane mode, and headphones connecting. Wi-Fi and Bluetooth switching on or off can have one too; that one is off until you turn it on. |
+| **Flashlight and charging** | A pill while the flashlight is on, with a button to turn it off. Charging can stay visible too if you like, with the time until full when Android can estimate it. |
 
 Up to three activities show at once: one in the pill and the others as small bubbles beside it. Tap a bubble to bring it forward. An app with several activities running, such as two deliveries or three downloads, takes one place only, so it does not push other apps out. The rest are counted in the "+N" badge and are a sideways swipe away.
 
@@ -90,6 +90,10 @@ Installed from a file rather than a store? Recent Android versions hide these pe
 - While a video or game hides the status bar, the **In fullscreen apps** setting on the Look tab decides what the Island does: *Hide* takes it away, *Important only* keeps calls, finished timers and directions and holds back everything else, and *Show* leaves it alone. A message that is held back still arrives as Android's own banner and stays in your notifications. On a phone turned sideways, *Hide in landscape* comes first.
 - On the System layer, noticing fullscreen apps works best when *display over other apps* is allowed too. Without it Island asks the screen once a second, so it can be up to a second late.
 - Some screens, such as payment and permission prompts, ask Android to hide overlays. Island steps aside and comes back afterwards.
+- The phone's own pop ups say only what Android tells other apps. From Android 15 on, Bedtime, Driving and other modes share the Do Not Disturb switch and Android does not say which one changed, so the pop up says "Mode On" or "Mode Off". A stricter level is named when there is one: "Alarms only" or "Total silence".
+- A phone that is plugged in but holding its charge (a charge limit, adaptive charging, too warm) says "Not charging" a moment after you plug in, and does not claim to charge. Why it holds is not something Island can read.
+- No pop up is shown for what Island finds when it starts, for Battery Saver switching itself because you plugged in, unplugged or just got a low battery warning, or for Wi-Fi and Bluetooth following airplane mode.
+- The Wi-Fi and Bluetooth pop up reports the switch and nothing else: never the network name or the device. It needs no extra permission. Bluetooth is included on Android 12 and newer. While the setting is off, Island does not listen for either switch at all.
 - Island makes no sound of its own. When a timer ends, your clock app rings as it always does.
 - The Home tab has two buttons to try things out: one shows a test activity for a minute and the other sends a test pop up. Neither needs music, a call or another app.
 - The design and motion are this app's own. It is inspired by the iPhone's Dynamic Island and does not claim to match it.
