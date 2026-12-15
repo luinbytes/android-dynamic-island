@@ -49,7 +49,7 @@ class MediaSourceAdapterTest {
         session = MediaSession(context, "test")
         controller = MediaController(context, session.sessionToken)
         shadowOf(controller).setPackageName("com.example.player")
-        shadowOf(controller).setPlaybackState(state(PlaybackState.ACTION_PLAY_PAUSE, "player.LIKE" to 11, "player.NO_ICON" to 0))
+        shadowOf(controller).setPlaybackState(state(PlaybackState.ACTION_PLAY_PAUSE, "player.LIKE" to 11, "player.SHUFFLE" to 12))
         shadowOf(manager).addController(controller)
         adapter = MediaSourceAdapter(
             context,
@@ -75,7 +75,7 @@ class MediaSourceAdapterTest {
     fun theSessionsOwnButtonsAreReadAsItPublishesThem() {
         val facts = latest.single()
         assertEquals(
-            listOf(MediaCustomAction("player.LIKE", "name of player.LIKE", 11), MediaCustomAction("player.NO_ICON", "name of player.NO_ICON", 0)),
+            listOf(MediaCustomAction("player.LIKE", "name of player.LIKE", 11), MediaCustomAction("player.SHUFFLE", "name of player.SHUFFLE", 12)),
             facts.customActions,
         )
         assertFalse(facts.reservePrevious)
@@ -135,6 +135,13 @@ class MediaSourceAdapterTest {
         assertFalse(adapter.sendCustom(token, "player.LIKE"))
         assertTrue("the stale card is replaced", snapshots > before)
         assertEquals(emptyList<MediaCustomAction>(), latest.single().customActions)
+    }
+
+    @Test
+    fun aPressOnAButtonTheSessionStillPublishesIsSent() {
+        val before = snapshots
+        assertTrue(adapter.sendCustom(latest.single().token, "player.LIKE"))
+        assertEquals("nothing was out of date", before, snapshots)
     }
 
     @Test

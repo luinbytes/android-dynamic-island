@@ -126,9 +126,13 @@ class MediaRowSceneTest {
         // No player causes this, but any app may hand the card five buttons with the main one first.
         for (width in listOf(240f, 308f, 376f)) for (count in 4..5) for (primary in listOf(0, count - 1)) {
             val offsets = transportOffsets(count, primary, width, 48f)
-            assertTrue("$count buttons, main at $primary, $width wide: $offsets", offsets.first() >= -0.001f && offsets.last() + 48f <= width + 0.001f)
-            assertEquals("centred as a group", width / 2f, (offsets.first() + offsets.last() + 48f) / 2f, 0.001f)
+            val name = "$count buttons, main at $primary, $width wide: $offsets"
+            assertTrue(name, offsets.first() >= -0.001f && offsets.last() + 48f <= width + 0.001f)
+            assertTrue("no target overlaps where there is room: $name", offsets.zipWithNext { a, b -> b - a }.all { it >= 48f - 0.001f })
         }
+        val group = transportOffsets(5, 0, 308f, 48f)
+        assertEquals("centred as a group", 154f, (group.first() + group.last() + 48f) / 2f, 0.001f)
+        assertEquals(transportOffsets(5, -1, 308f, 48f), group)
     }
 
     @Test

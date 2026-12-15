@@ -49,6 +49,7 @@ import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -59,6 +60,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
@@ -69,6 +71,7 @@ import dev.luinbytes.dynamicisland.core.IslandGlyph
 import dev.luinbytes.dynamicisland.core.IslandProgress
 import dev.luinbytes.dynamicisland.core.IslandSegmentedProgress
 import dev.luinbytes.dynamicisland.geometry.IslandCards
+import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
@@ -339,16 +342,49 @@ private fun RowScope.PillButton(action: IslandAction, accent: Color, alone: Bool
             },
         contentAlignment = Alignment.Center,
     ) {
-        Row(
+        Box(
             modifier = (if (alone) Modifier.widthIn(min = IslandCards.LONE_BUTTON_MIN_DP.dp) else Modifier.fillMaxWidth())
                 .requiredHeight(PillButtonHeight)
                 .background(fill, CircleShape)
                 .padding(horizontal = if (alone) IslandCards.LONE_BUTTON_PAD_DP.dp else 12.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
-            verticalAlignment = Alignment.CenterVertically,
+            contentAlignment = Alignment.Center,
         ) {
-            action.glyph?.let { GlyphImage(it, ink, 18.dp) }
-            FadingText(action.label, SceneType.Button.copy(color = ink), Modifier.weight(1f, fill = false))
+            PillLabel(action, ink)
+        }
+    }
+}
+
+private val PillGlyph = 18.dp
+private val PillGlyphGap = 6.dp
+
+/**
+ * The inside of a text button: the small drawing, when the button has one, and the label. The
+ * words come first. Where three buttons share a row and the label would be cut short beside
+ * its drawing, the drawing is left out and the label gets the room.
+ */
+@Composable
+private fun PillLabel(action: IslandAction, ink: Color) {
+    val glyph = action.glyph
+    Layout(
+        content = {
+            FadingText(action.label, SceneType.Button.copy(color = ink))
+            if (glyph != null) GlyphImage(glyph, ink, PillGlyph)
+        },
+    ) { measurables, constraints ->
+        val room = constraints.maxWidth
+        val beside = if (measurables.size > 1) PillGlyph.roundToPx() + PillGlyphGap.roundToPx() else 0
+        val wanted = measurables[0].maxIntrinsicWidth(constraints.maxHeight)
+        val drawn = beside > 0 && (room == Constraints.Infinity || wanted + beside <= room)
+        val used = if (drawn) beside else 0
+        val label = measurables[0].measure(
+            Constraints(maxWidth = if (room == Constraints.Infinity) Constraints.Infinity else (room - used).coerceAtLeast(0)),
+        )
+        val picture = if (drawn) measurables[1].measure(Constraints()) else null
+        val width = used + label.width
+        val height = max(label.height, picture?.height ?: 0)
+        layout(width, height) {
+            picture?.placeRelative(0, (height - picture.height) / 2)
+            label.placeRelative(used, (height - label.height) / 2)
         }
     }
 }
