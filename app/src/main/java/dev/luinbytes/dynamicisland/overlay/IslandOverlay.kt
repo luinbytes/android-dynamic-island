@@ -535,6 +535,16 @@ object IslandOverlay {
         return buildList {
             add("display: $display")
             add("landscape=${display.isLandscape}")
+            if (display.isLandscape) {
+                // Explains a capsule beside the camera, or its absence.
+                val settings = IslandSettingsStore.settings
+                val side = IslandGeometry.sideCutout(display)
+                add(
+                    "in landscape: mode=${settings.landscapeMode} rotation=${display.rotation} " +
+                        "sideHole=${side?.let { "${it.side} ${brief(it.sensor)}" } ?: "none"} " +
+                        "slim=${IslandGeometry.isSlim(display, GeometryTuning.from(settings))}",
+                )
+            }
             // Explains a value in a card's top row that ends short of the card's edge.
             add(
                 "camera and microphone indicator: room=${display.privacyIndicator?.let(::brief) ?: "not reported"} " +

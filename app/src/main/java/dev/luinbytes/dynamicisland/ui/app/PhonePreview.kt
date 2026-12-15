@@ -209,6 +209,12 @@ fun PhonePreview(
                         drawRect(Brush.linearGradient(Ink.Dusk, Offset.Zero, Offset(size.width * 0.55f, size.height * 1.15f)))
                         drawStatusIcons(display, cutout)
                         drawCutout(display, cutout)
+                        // A phone on its side with the slim capsule: the camera it stands around.
+                        if (target.isVertical) {
+                            IslandGeometry.sideCutout(display)?.let {
+                                drawCutout(display, CutoutInfo(CutoutKind.CENTER_HOLE, it.side, it.sensor, attachedToTop = false))
+                            }
+                        }
                     }
                     StatusClock(display, cutout)
                     IslandScene(
