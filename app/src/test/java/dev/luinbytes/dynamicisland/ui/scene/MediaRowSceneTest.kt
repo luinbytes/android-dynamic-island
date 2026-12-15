@@ -17,7 +17,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.test.click
-import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
@@ -91,8 +90,8 @@ class MediaRowSceneTest {
 
     /** The left and right edge of a button, in the pixels the layout is worked out in. */
     private fun edges(label: String): Pair<Float, Float> {
-        val bounds = compose.onNodeWithContentDescription(label).getBoundsInRoot()
-        return bounds.left.value to bounds.right.value
+        val bounds = compose.onNodeWithContentDescription(label).fetchSemanticsNode().boundsInRoot
+        return bounds.left to bounds.right
     }
 
     private fun body() = IslandLayouts.target(snapshot, display.copy(fontScale = fontScale), settings).body
@@ -111,12 +110,24 @@ class MediaRowSceneTest {
     @Test
     fun playStaysOnTheCentreLineWhateverStandsBesideIt() {
         for (width in listOf(240f, 268f, 308f, 368f, 376f)) for (count in 1..5) for (primary in 0 until count) {
+            // The rows a player can cause: at most two buttons on either side of play.
+            if (maxOf(primary, count - 1 - primary) > 2) continue
             val offsets = transportOffsets(count, primary, width, 48f)
             assertEquals("$count buttons, play at $primary, $width wide", width / 2f, offsets[primary] + 24f, 0.001f)
             assertTrue("nothing leaves the body", offsets.first() >= -0.001f && offsets.last() + 48f <= width + 0.001f)
             val pitches = offsets.zipWithNext { a, b -> b - a }
             assertTrue("one even pitch", pitches.all { abs(it - pitches.first()) < 0.001f })
             assertTrue("targets never overlap on a card this wide", pitches.all { it >= 48f - 0.001f })
+        }
+    }
+
+    @Test
+    fun aRowThatCannotKeepItsMainButtonInTheMiddleIsCentredAsAGroup() {
+        // No player causes this, but any app may hand the card five buttons with the main one first.
+        for (width in listOf(240f, 308f, 376f)) for (count in 4..5) for (primary in listOf(0, count - 1)) {
+            val offsets = transportOffsets(count, primary, width, 48f)
+            assertTrue("$count buttons, main at $primary, $width wide: $offsets", offsets.first() >= -0.001f && offsets.last() + 48f <= width + 0.001f)
+            assertEquals("centred as a group", width / 2f, (offsets.first() + offsets.last() + 48f) / 2f, 0.001f)
         }
     }
 

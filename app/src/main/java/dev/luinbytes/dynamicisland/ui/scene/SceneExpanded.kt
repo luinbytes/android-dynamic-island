@@ -321,21 +321,26 @@ private fun MediaRow(plan: CardPlan, content: IslandContent, accent: Color) {
  * Play or pause ([primary], an index or -1) sits on the card's centre line whatever stands beside
  * it, so it does not jump when a player adds or drops a button between tracks. The others step
  * outwards from it at one even pitch, sized as if both sides were as full as the fuller one.
- * Without a main button the group is simply centred.
+ * Without a main button, or when that would not fit the body, the group is simply centred.
  */
 internal fun transportOffsets(count: Int, primary: Int, bodyWidthDp: Float, targetDp: Float): List<Float> {
     if (count <= 0) return emptyList()
-    val anchor = primary.takeIf { it in 0 until count }
-    val places = if (anchor == null) count else 2 * max(anchor, count - 1 - anchor) + 1
-    // On a card too narrow for every target the targets overlap a little; the 40 dp circles do not.
-    val spacing = if (places > 1) ((bodyWidthDp - places * targetDp) / (places - 1)).coerceIn(-8f, 24f) else 0f
-    val pitch = targetDp + spacing
-    val first = if (anchor == null) {
-        (bodyWidthDp - (count * targetDp + (count - 1) * spacing)) / 2f
-    } else {
-        bodyWidthDp / 2f - targetDp / 2f - anchor * pitch
+    fun row(anchor: Int?): List<Float> {
+        val places = if (anchor == null) count else 2 * max(anchor, count - 1 - anchor) + 1
+        // On a card too narrow for every target the targets overlap a little; the 40 dp circles do not.
+        val spacing = if (places > 1) ((bodyWidthDp - places * targetDp) / (places - 1)).coerceIn(-8f, 24f) else 0f
+        val pitch = targetDp + spacing
+        val first = if (anchor == null) {
+            (bodyWidthDp - (count * targetDp + (count - 1) * spacing)) / 2f
+        } else {
+            bodyWidthDp / 2f - targetDp / 2f - anchor * pitch
+        }
+        return List(count) { first + it * pitch }
     }
-    return List(count) { first + it * pitch }
+    val anchored = row(primary.takeIf { it in 0 until count })
+    // A main button far off the middle of a long row would push the others off the card.
+    val fits = anchored.first() >= -0.5f && anchored.last() + targetDp <= bodyWidthDp + 0.5f
+    return if (fits) anchored else row(null)
 }
 
 @Composable
