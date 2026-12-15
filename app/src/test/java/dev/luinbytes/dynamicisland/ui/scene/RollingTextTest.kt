@@ -122,7 +122,6 @@ class RollingTextTest {
         // A countdown falls, a stopwatch and a charging battery rise.
         assertEquals(RollKind.ROLL_DOWN, rollKind("1:00", "0:59"))
         assertEquals(RollKind.ROLL_DOWN, rollKind("10:00", "9:59"))
-        assertEquals(RollKind.ROLL_DOWN, rollKind("1:00:00", "59:59"))
         assertEquals(RollKind.ROLL_UP, rollKind("0:59", "1:00"))
         assertEquals(RollKind.ROLL_UP, rollKind("9:59", "10:00"))
         assertEquals(RollKind.ROLL_UP, rollKind("54%", "55%"))
@@ -135,6 +134,8 @@ class RollingTextTest {
         assertEquals(RollKind.FADE, rollKind("12%", "80%"))
         assertEquals(RollKind.FADE, rollKind("8:42", "25:00"))
         assertEquals(RollKind.FADE, rollKind("1:00", "0:57"))
+        // Losing the hours changes the shape of the clock, not just its digits.
+        assertEquals(RollKind.FADE, rollKind("1:00:00", "59:59"))
         // Words never roll.
         assertEquals(RollKind.FADE, rollKind("On", "Off"))
         assertEquals(RollKind.FADE, rollKind("54%", "Full"))

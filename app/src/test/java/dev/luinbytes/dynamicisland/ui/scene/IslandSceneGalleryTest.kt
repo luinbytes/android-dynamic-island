@@ -297,6 +297,47 @@ class IslandSceneGalleryTest {
         }
         if (only.isEmpty() || "motion" in only) renderMotion(out)
         if (only.isEmpty() || "drag" in only) renderDrags(out)
+        renderRolls(out, only)
+    }
+
+    /**
+     * Digits half way through a roll, which no settled state shows: a percentage going up in a
+     * pill and on a card, and a countdown losing a second in a pill and in the large clock.
+     */
+    private fun renderRolls(out: File, only: List<String>) {
+        fun pill(content: dev.luinbytes.dynamicisland.core.IslandContent) = Cases.snapshot(IslandPresentation.COMPACT, listOf(content))
+        fun card(content: dev.luinbytes.dynamicisland.core.IslandContent) = Cases.snapshot(IslandPresentation.EXPANDED, listOf(content))
+        fun percent(value: Int) = IslandSamples.chargingAlert().copy(accessory = IslandAccessory.Label("$value%"))
+        val now = android.os.SystemClock.elapsedRealtime()
+        // Whole seconds away, so the one second step lands on a carry: 9:00 to 8:59.
+        fun timer(seconds: Long) = IslandSamples.timer(now).copy(accessory = IslandAccessory.Countdown(now + seconds * 1_000L))
+        val rolls = listOf(
+            Triple("w0-roll-percent-pill", pill(percent(59)), pill(percent(60))),
+            Triple("w1-roll-percent-card", card(IslandSamples.download().copy(accessory = IslandAccessory.Label("59%"))), card(IslandSamples.download().copy(accessory = IslandAccessory.Label("60%")))),
+            Triple("w2-roll-countdown-pill", pill(timer(540L)), pill(timer(539L))),
+            Triple("w3-roll-countdown-card", card(timer(540L)), card(timer(539L))),
+            Triple("w4-jump-percent-pill", pill(percent(12)), pill(percent(80))),
+        )
+        for (key in listOf("pixel9ProXl", "centerHole", "leftHole", "compactPhone", "wideNotch")) {
+            if (only.isNotEmpty() && key !in only) continue
+            val preset = presets.getValue(key)
+            for ((name, from, to) in rolls) {
+                for (large in listOf(false, true)) {
+                    // The second pass is the largest text the Island draws at, 1.15.
+                    if (large && name != "w2-roll-countdown-pill" && name != "w3-roll-countdown-card") continue
+                    display = preset
+                    shot = Shot(name, from, fontScale = if (large) 1.15f else 1f)
+                    generation++
+                    compose.waitForIdle()
+                    compose.mainClock.advanceTimeBy(2_400L)
+                    shot = Shot(name, to, fontScale = if (large) 1.15f else 1f)
+                    compose.waitForIdle()
+                    compose.mainClock.advanceTimeByFrame()
+                    compose.mainClock.advanceTimeBy(ROLL_MS / 2L)
+                    capture(preset, File(out, "$key--$name${if (large) "-large" else ""}.png"))
+                }
+            }
+        }
     }
 
     /** The body under a finger: part way through each drag, with the finger still down. */

@@ -119,6 +119,15 @@ class NotificationSourceCallsTest {
     }
 
     @Test
+    fun hangUpIsOnTheCardOnceAlthoughCallStyleListsItAmongTheActionsToo() {
+        val id = post(phone, ongoingCall("Speaker"))
+        val actions = source(id)!!.content.actions
+        assertEquals(1, actions.count { it.role == IslandActionRole.DESTRUCTIVE })
+        assertEquals(NotificationCards.ACTION_HANG_UP, actions.last().id)
+        assertEquals(2, actions.size)
+    }
+
+    @Test
     fun theStateOnlyChangesWhenThePhoneAppSaysSo() {
         val id = post(phone, ongoingCall("Speaker", "Mute"))
         val mute = source(id)!!.content.actions[1]
@@ -141,8 +150,12 @@ class NotificationSourceCallsTest {
     fun aButtonThatIsNotOnTheCardCannotBePressed() {
         // "Lautsprecher" has no picture and is no word the Island knows, so it is not drawn.
         val id = post(phone, ongoingCall("Lautsprecher", "Mute"))
-        assertEquals(listOf("Mute", "Hang up"), source(id)!!.content.actions.map { it.label })
-        assertFalse(NotificationSource.performAction(id, "action:0"))
+        val shown = source(id)!!.content.actions
+        assertEquals(listOf("Mute", "Hang up"), shown.map { it.label })
+        for (index in 0..3) {
+            val actionId = "action:$index"
+            if (shown.none { it.id == actionId }) assertFalse(actionId, NotificationSource.performAction(id, actionId))
+        }
         assertTrue(sent().isEmpty())
     }
 
@@ -161,7 +174,8 @@ class NotificationSourceCallsTest {
         post(phone, ongoingCall("Speaker", "Mute"))
         val report = IslandLog.lines().joinToString("\n")
         assertTrue(report, "call buttons $phone" in report)
-        assertTrue(report, "offered=2 usable=2 icons=00 callStyle=true ringing=false drawn=3" in report)
+        // CallStyle lists its own hang up among the actions too, with a picture: three offered, three drawn, one of them once.
+        assertTrue(report, "offered=3 usable=3 icons=100 callStyle=true ringing=false drawn=3" in report)
         for (word in listOf("Speaker", "Mute", "Sam", "Rivera")) assertFalse("$word is in the report", word in report)
     }
 
