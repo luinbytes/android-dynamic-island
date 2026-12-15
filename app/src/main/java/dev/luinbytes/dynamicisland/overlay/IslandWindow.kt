@@ -39,6 +39,7 @@ import dev.luinbytes.dynamicisland.core.IslandSnapshot
 import dev.luinbytes.dynamicisland.core.IslandSwipe
 import dev.luinbytes.dynamicisland.geometry.DisplaySpec
 import dev.luinbytes.dynamicisland.geometry.GeometryTuning
+import dev.luinbytes.dynamicisland.geometry.IslandCards
 import dev.luinbytes.dynamicisland.geometry.IslandGeometry
 import dev.luinbytes.dynamicisland.geometry.IslandLayout
 import dev.luinbytes.dynamicisland.geometry.IslandReach
@@ -391,7 +392,8 @@ internal class IslandWindow(
         val tuning = GeometryTuning.from(frame.settings)
         val extremes = listOf(
             LayoutRequest(IslandPresentation.MULTIPLE, trailingDp = 72f, bubbleCount = 2),
-            LayoutRequest(IslandPresentation.EXPANDED, bodyHeightDp = 152f),
+            // The tallest body there is: a message pulled open with its ready answers and buttons.
+            LayoutRequest(IslandPresentation.EXPANDED, bodyHeightDp = IslandCards.MAX_BODY_DP),
             LayoutRequest(IslandPresentation.ALERT, bodyHeightDp = 58f),
         )
         val union = extremes.fold(frame.home.bounds.union(frame.target.bounds)) { acc, request ->
@@ -537,6 +539,10 @@ internal class IslandWindow(
 
         override fun onLevel(sourceId: String, value: Int) {
             IslandInteractor.level(sourceId, value)
+        }
+
+        override fun onReply(sourceId: String, actionId: String, text: String, fromChoice: Boolean) {
+            IslandInteractor.reply(sourceId, actionId, text, fromChoice)
         }
 
         override fun onOpen() {

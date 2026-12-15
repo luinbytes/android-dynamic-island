@@ -48,6 +48,9 @@ enum class CardRowKind {
      * brightness of the flashlight with its Turn off button at the end.
      */
     LEVEL,
+
+    /** Up to three ready answers under a message that was pulled open, see [CardPlan.chips]. */
+    CHIPS,
 }
 
 /** One row of a card. It starts [gapBeforeDp] under the row above, or under the top of the body. */
@@ -99,6 +102,11 @@ data class CardPlan(
     val ago: Boolean = false,
     /** True for a pop up whose text is cut short: pulling it open shows the rest. */
     val hasMore: Boolean = false,
+    /**
+     * The ready answers the [CardRowKind.CHIPS] row shows, in order: the ones of the content's
+     * reply that fit the row side by side. Empty when the plan has no such row.
+     */
+    val chips: List<String> = emptyList(),
 ) {
     val isWing: Boolean get() = rows.isEmpty()
 
@@ -208,6 +216,54 @@ object IslandCards {
 
     /** The most lines of text a pop up shows once it has been pulled open. */
     const val OPENED_TEXT_LINES = 4
+
+    /** One line less where ready answers follow the text, so the opened pop up does not grow into a slab. */
+    const val OPENED_TEXT_LINES_WITH_CHIPS = 3
+
+    /** A ready answer under a message, to the eye. To the finger it is its whole row, [REPLY_CHIP_ROW_DP]. */
+    const val REPLY_CHIP_DP = 32f
+
+    /** The row of ready answers: the least a finger needs, so text, answers and buttons stay close. */
+    const val REPLY_CHIP_ROW_DP = CHIP_TOUCH_DP
+
+    /** Black either side of the words of a ready answer. */
+    const val REPLY_CHIP_PAD_DP = 14f
+
+    /** Between two ready answers. */
+    const val REPLY_CHIP_GAP_DP = 6f
+
+    /** The size of a ready answer's words, in sp. */
+    const val REPLY_CHIP_SP = 13f
+
+    /**
+     * The tallest body any plan asks for: a pulled open message with its name in the body, a
+     * title, three lines, ready answers and buttons, at the largest text size. The Island's
+     * window is made large enough for it ahead of time.
+     */
+    const val MAX_BODY_DP = 204f
+
+    /** How wide one ready answer is drawn, in dp. */
+    fun replyChipWidthDp(text: String, fontScale: Float = 1f, measure: TextWidth = TextWidth.Estimate): Float =
+        2f * REPLY_CHIP_PAD_DP + measure.widthDp(text, REPLY_CHIP_SP, IslandSizing.fontScale(fontScale), true, false) + MEASURE_SLACK_DP
+
+    /**
+     * The ready answers of [suggestions] that fit side by side in a row [widthDp] wide, in
+     * their order. One that does not fit is left out whole, never cut short: half an answer
+     * is not something to send. A shorter one after it may still fit.
+     */
+    fun replyChipsThatFit(suggestions: List<String>, widthDp: Float, fontScale: Float = 1f, measure: TextWidth = TextWidth.Estimate): List<String> {
+        val fit = ArrayList<String>(suggestions.size)
+        var used = 0f
+        for (text in suggestions) {
+            val width = replyChipWidthDp(text, fontScale, measure) + if (fit.isEmpty()) 0f else REPLY_CHIP_GAP_DP
+            // Half a pixel of give, so a card hugged to exactly this row plans the same row again.
+            if (used + width <= widthDp + 0.5f) {
+                fit += text
+                used += width
+            }
+        }
+        return fit
+    }
 
     const val NEW_LABEL = "1 new"
 
@@ -363,6 +419,7 @@ object IslandCards {
             title == null && text == null && !hasBar
         val chip = content.actions.singleOrNull()?.takeIf { plain && title == null && text == null && !hasBar && !levelRow }
         var hasMore = false
+        var chips = emptyList<String>()
         // The bar shows the level and the camera row says it as a number.
         if (levelRow && value == IslandAccessory.None) content.level?.let { value = IslandAccessory.Label(levelPercentLabel(it)) }
 
@@ -386,13 +443,18 @@ object IslandCards {
             IslandTemplate.CALL -> rows.add(CardRowKind.CALL, TOUCH_ROW_DP, (TOUCH_ROW_DP - ROUND_BUTTON_DP) / 2f)
 
             IslandTemplate.PROGRESS, IslandTemplate.STATUS, IslandTemplate.MESSAGE -> {
+                // Ready answers only under a message the user pulled open, and only the ones that fit.
+                val offered = content.reply?.suggestions.orEmpty()
+                if (opened && mode == IslandPresentation.ALERT && offered.isNotEmpty()) {
+                    chips = replyChipsThatFit(offered, bodyWidthDp, scale, measure)
+                }
                 if (title != null || text != null) {
                     val beside = (if (avatar != null) AVATAR_DP + AVATAR_GAP_DP else 0f) +
                         (if (picture != null) AVATAR_DP + AVATAR_GAP_DP else 0f)
                     // A pop up is a glance; the card has room for a message to run on.
                     val allowed = when {
                         text == null -> 0
-                        opened -> OPENED_TEXT_LINES
+                        opened -> if (chips.isEmpty()) OPENED_TEXT_LINES else OPENED_TEXT_LINES_WITH_CHIPS
                         longText != null -> 2
                         template == IslandTemplate.MESSAGE && mode == IslandPresentation.EXPANDED -> 2
                         else -> 1
@@ -404,6 +466,14 @@ object IslandCards {
                     rows.add(CardRowKind.TEXT, if (avatar != null || picture != null) max(AVATAR_DP, lines) else lines)
                 }
                 if (hasBar) rows.add(CardRowKind.PROGRESS, barHeightDp(content))
+                if (chips.isNotEmpty()) {
+                    rows.add(
+                        CardRowKind.CHIPS,
+                        REPLY_CHIP_ROW_DP,
+                        (REPLY_CHIP_ROW_DP - REPLY_CHIP_DP) / 2f,
+                        if (hasBar) BAR_TO_BUTTONS_DP else IslandSizing.ROW_GAP_DP,
+                    )
+                }
                 if (levelRow) {
                     rows.add(CardRowKind.LEVEL, TOUCH_ROW_DP, (TOUCH_ROW_DP - PILL_BUTTON_DP) / 2f)
                 } else if (content.actions.isNotEmpty() && chip == null) {
@@ -429,6 +499,7 @@ object IslandCards {
         return CardPlan(
             icon, label, note, value, title, text, textLines, avatar, picture, rows.list, rows.bottomPadDp,
             chip = chip, labelInBody = labelInBody, postedAtMillis = known.takeIf { ago }, ago = ago, hasMore = hasMore,
+            chips = chips,
         )
     }
 
@@ -522,6 +593,8 @@ object IslandCards {
                         else -> shown.size * (shown.maxOf(::label) + 24f) + (shown.size - 1) * 8f
                     }
                 }
+                CardRowKind.CHIPS -> plan.chips.sumOf { replyChipWidthDp(it, fontScale, measure).toDouble() }.toFloat() +
+                    (plan.chips.size - 1).coerceAtLeast(0) * REPLY_CHIP_GAP_DP
                 // Players, clocks and calls are laid out for the whole card.
                 else -> return null
             }
