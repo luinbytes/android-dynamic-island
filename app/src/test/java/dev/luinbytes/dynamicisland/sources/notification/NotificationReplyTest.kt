@@ -200,15 +200,19 @@ class NotificationReplyTest {
         )
     }
 
+    // Re pinned with the typed reply field: such answers used to be left out, because there
+    // was nowhere to edit one. Now they are shown where the app also takes typed text and a tap
+    // puts one into the field; they are marked so that nothing sends one as it is.
     @Test
-    fun answersTheAppWantsEditedFirstAreNotSentByATap() {
+    fun answersTheAppWantsEditedFirstAreShownToBePutIntoTheField() {
         val opened = detail(
             message(replyAction(input("Yes", "No", editFirst = true))),
             replies = NotificationCards.ReplyOptions(smartReplies = listOf("Sure")),
         )!!
         assertTrue(opened.reply!!.editBeforeSend)
-        assertEquals(emptyList<String>(), opened.reply!!.suggestions)
-        assertEquals("the Reply button opens the app instead", listOf("Reply"), opened.actions.map { it.label })
+        assertTrue(opened.reply!!.freeForm)
+        assertEquals(listOf("Yes", "No"), opened.reply!!.suggestions.take(2))
+        assertEquals("the Reply button opens the field", listOf("Reply"), opened.actions.map { it.label })
     }
 
     @Test

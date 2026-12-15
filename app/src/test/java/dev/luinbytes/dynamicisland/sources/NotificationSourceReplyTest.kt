@@ -182,7 +182,7 @@ class NotificationSourceReplyTest {
         assertTrue(open())
         val actionId = engine.snapshot.alertContent!!.reply!!.actionId
         assertFalse("words that were never shown", NotificationSource.reply(id, actionId, "Send money", fromChoice = true))
-        assertFalse("typed text has no field yet", NotificationSource.reply(id, actionId, "Yes", fromChoice = false))
+        assertFalse("typed text while no reply field is open", NotificationSource.reply(id, actionId, "Yes", fromChoice = false))
         assertFalse("another button", NotificationSource.reply(id, "action:7", "Yes", fromChoice = true))
         assertTrue(sent().none { it.action == "reply" })
         assertNotNull("a refused answer leaves the pop up alone", engine.snapshot.alert)
@@ -242,6 +242,85 @@ class NotificationSourceReplyTest {
         assertEquals("conversation", shadowOf(app).nextStartedActivity?.action)
         assertTrue("its intent is never sent without an answer", sent().none { it.action == "reply" })
         assertNull(engine.snapshot.alert)
+    }
+
+    // endregion
+
+    // region Typing an answer
+
+    @Test
+    fun aTypedAnswerGoesThroughTheAppsReplyButtonAsTypedText() {
+        val id = post(message(replyAction(), button("Mark as read")))
+        assertTrue(open())
+        val reply = engine.snapshot.alertContent!!.reply!!
+        assertTrue(reply.freeForm)
+        assertTrue(engine.beginReply())
+        assertTrue(engine.snapshot.composing)
+
+        assertTrue(NotificationSource.reply(id, reply.actionId, "  See you at eight  ", fromChoice = false))
+
+        val got = sent().single { it.action == "reply" }
+        assertEquals("See you at eight", RemoteInput.getResultsFromIntent(got)?.getCharSequence("reply_text")?.toString())
+        assertEquals(RemoteInput.SOURCE_FREE_FORM_INPUT, RemoteInput.getResultsSource(got))
+        assertNull("the pop up has done its job", engine.snapshot.alert)
+        assertFalse("and the field went with it", engine.snapshot.composing)
+        val log = log()
+        assertTrue(log, log.contains("via typed sent=true"))
+        assertFalse("never the words", log.contains("See you") || log.contains("eight"))
+    }
+
+    @Test
+    fun typedWordsAreOnlyTakenWhileTheFieldIsOpenAndHoldsSomething() {
+        val id = post(message(replyAction()))
+        assertTrue(open())
+        val actionId = engine.snapshot.alertContent!!.reply!!.actionId
+        assertFalse("no field open", NotificationSource.reply(id, actionId, "Hello", fromChoice = false))
+        assertTrue(engine.beginReply())
+        assertFalse("only blanks", NotificationSource.reply(id, actionId, "   ", fromChoice = false))
+        assertFalse("another button", NotificationSource.reply(id, "action:7", "Hello", fromChoice = false))
+        lock(true)
+        assertFalse("a locked phone", NotificationSource.reply(id, actionId, "Hello", fromChoice = false))
+        lock(false)
+        assertTrue(sent().none { it.action == "reply" })
+        assertTrue("a refused answer leaves the field as it was", engine.snapshot.composing)
+    }
+
+    @Test
+    fun anAppThatTakesOnlyItsOwnAnswersNeverGetsAField() {
+        val id = post(message(replyAction("Yes", "No", freeForm = false)))
+        assertTrue(open())
+        assertFalse("no field for it", engine.beginReply())
+        assertFalse(NotificationSource.reply(id, "action:0", "Maybe", fromChoice = false))
+        assertTrue(sent().none { it.action == "reply" })
+    }
+
+    @Test
+    fun anAnswerItsAppWantsEditedFirstIsOnlySentAsTypedText() {
+        val edited = Notification.Action.Builder(null, "Reply", broadcast("reply", mutable = true))
+            .addRemoteInput(
+                RemoteInput.Builder("reply_text").setChoices(arrayOf("Yes", "No"))
+                    .setEditChoicesBeforeSending(RemoteInput.EDIT_CHOICES_BEFORE_SENDING_ENABLED).build(),
+            )
+            .build()
+        val id = post(message(edited))
+        assertTrue(open())
+        val reply = engine.snapshot.alertContent!!.reply!!
+        assertTrue(reply.editBeforeSend)
+        assertEquals("shown, to be put into the field", listOf("Yes", "No"), reply.suggestions)
+        assertFalse("a tap must not send it as it is", NotificationSource.reply(id, reply.actionId, "Yes", fromChoice = true))
+        assertTrue(sent().none { it.action == "reply" })
+        assertTrue(engine.beginReply())
+        assertTrue(NotificationSource.reply(id, reply.actionId, "Yes, at eight", fromChoice = false))
+        assertEquals(RemoteInput.SOURCE_FREE_FORM_INPUT, RemoteInput.getResultsSource(sent().single { it.action == "reply" }))
+    }
+
+    @Test
+    fun withReplyFromPopUpsOffThereIsNothingToTypeInto() {
+        IslandSettingsStore.setForTest(IslandSettings(haptics = false, quickReply = false))
+        post(message(replyAction("Yes"), button("Mark as read")))
+        assertTrue(open())
+        assertNull(engine.snapshot.alertContent!!.reply)
+        assertFalse(engine.beginReply())
     }
 
     // endregion
