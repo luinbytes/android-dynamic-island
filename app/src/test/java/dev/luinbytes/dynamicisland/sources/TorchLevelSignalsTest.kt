@@ -27,8 +27,7 @@ class TorchLevelSignalsTest {
     private val app: Application = RuntimeEnvironment.getApplication()
     private val cameras = app.getSystemService(CameraManager::class.java)
     private val seen = ArrayList<DeviceSignalSnapshot>()
-    private var levelReports = 0
-    private val signals = DeviceSignals(app, onAudioOutput = {}, onChanged = { seen += it }, onTorchLevel = { levelReports++ })
+    private val signals = DeviceSignals(app, onAudioOutput = {}, onChanged = { seen += it })
 
     private fun idle() = shadowOf(Looper.getMainLooper()).idle()
 
@@ -94,6 +93,5 @@ class TorchLevelSignalsTest {
         idle()
         val level = signals.snapshot.torchLevel
         assertEquals("a level, when there is one, is inside the range", true, level == null || level in 1..45)
-        assertEquals("a step of brightness is not a change of everything else", 0, levelReports.coerceAtMost(0))
     }
 }
