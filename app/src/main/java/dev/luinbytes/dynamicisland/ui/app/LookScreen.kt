@@ -55,6 +55,30 @@ private val PlacementOptions = listOf(IslandPlacement.AUTO to "Auto", IslandPlac
 private val TapOptions = listOf(IslandTapAction.EXPAND to "Expand", IslandTapAction.OPEN_APP to "Open app")
 private val CollapseOptions = listOf(0 to "Off", 4 to "4 s", 8 to "8 s", 15 to "15 s", 30 to "30 s")
 private val PopUpOptions = listOf(3 to "3 s", 6 to "6 s", 10 to "10 s", 15 to "15 s", 30 to "30 s")
+private val FullscreenOptions = listOf(
+    FullscreenMode.HIDE to "Hide",
+    FullscreenMode.IMPORTANT to "Important only",
+    FullscreenMode.SHOW to "Show",
+)
+
+/**
+ * The line under "In fullscreen apps": what the chosen mode does while an app hides the status
+ * bar, and, where [sideways] says "Hide in landscape" is on for this phone, that it comes first.
+ */
+internal fun fullscreenDescription(mode: FullscreenMode, sideways: Boolean): String {
+    val what = when (mode) {
+        FullscreenMode.HIDE -> "The Island disappears while an app hides the status bar. " +
+            "Important only keeps calls, finished timers and directions."
+        FullscreenMode.IMPORTANT -> "Important only keeps calls, finished timers and directions. " +
+            "Music, downloads, charging and ordinary pop ups wait until you leave fullscreen."
+        FullscreenMode.SHOW -> "The Island stays as it is while an app hides the status bar."
+    }
+    val landscape = when {
+        !sideways || mode == FullscreenMode.HIDE -> ""
+        else -> " With the phone turned sideways, Hide in landscape still hides everything."
+    }
+    return what + landscape
+}
 
 private fun update(transform: (IslandSettings) -> IslandSettings) = IslandSettingsStore.update(transform)
 
@@ -329,11 +353,18 @@ private fun LazyListScope.controls(
             },
             enabled = phone,
         )
-        SwitchRow(
-            "Hide in fullscreen apps",
-            settings.hideInFullscreen,
-            { on -> update { it.copy(fullscreenMode = if (on) FullscreenMode.HIDE else FullscreenMode.SHOW) } },
-            description = "Disappear while an app hides the status bar.",
+        Text("In fullscreen apps", style = Type.Row, color = Ink.Text, modifier = Modifier.gutter().padding(top = 12.dp, bottom = 10.dp))
+        Segmented(
+            FullscreenOptions,
+            settings.fullscreenMode,
+            { choice -> update { it.copy(fullscreenMode = choice) } },
+            Modifier.gutter(),
+        )
+        Text(
+            fullscreenDescription(settings.fullscreenMode, sideways = phone && settings.hideInLandscape),
+            style = Type.Small,
+            color = Ink.Muted,
+            modifier = Modifier.gutter().padding(top = 8.dp, bottom = 12.dp),
         )
         SwitchRow(
             "Show on lock screen",

@@ -210,7 +210,7 @@ internal class DeviceAlertPolicy(private val modesEra: Boolean = false) {
         if (!toggles.charging) return suppressed(ID_POWER, "charging alerts are off")
         IslandLog.log("device", "power settled after ${nowMs - since} ms charging=$charging")
         // No status at all is not a reason to say "Not charging": the plug is in.
-        return if (charging == false) notCharging() else chargingSpec()
+        return if (charging == false) notCharging(percent) else chargingSpec(percent)
     }
 
     /**
@@ -290,7 +290,7 @@ internal class DeviceAlertPolicy(private val modesEra: Boolean = false) {
                 // Full and already said so in this connection: nothing new to say.
                 if (full) return null
                 if (!toggles.charging) return suppressed(ID_POWER, "charging alerts are off")
-                chargingSpec()
+                chargingSpec(level)
             }
             justConnected -> {
                 IslandLog.log("device", "power connected, waiting for the battery to say it is charging")
@@ -300,18 +300,18 @@ internal class DeviceAlertPolicy(private val modesEra: Boolean = false) {
         }
     }
 
-    private fun chargingSpec() = DeviceAlertSpec(
+    private fun chargingSpec(level: Int?) = DeviceAlertSpec(
         id = ID_POWER,
         title = "Charging",
-        label = percent?.let { "$it%" },
+        label = level?.let { "$it%" },
         glyph = IslandGlyph.BOLT,
         accent = IslandPalette.CHARGE,
     )
 
-    private fun notCharging() = DeviceAlertSpec(
+    private fun notCharging(level: Int?) = DeviceAlertSpec(
         id = ID_POWER,
         title = "Not charging",
-        label = percent?.let { "$it%" },
+        label = level?.let { "$it%" },
         glyph = IslandGlyph.BOLT,
         accent = IslandPalette.WHITE,
     )

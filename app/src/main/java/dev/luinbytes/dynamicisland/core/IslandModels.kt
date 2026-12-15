@@ -576,6 +576,6 @@ object IslandPalette {
     const val NAVIGATION: Int = 0xFF0A84FF.toInt()
     const val FOCUS: Int = 0xFFBF5AF2.toInt()
 
-    /** Airplane mode while it is on: the amber the phone's own switch uses. */
+    /** Airplane mode while it is on. Named for what it marks, so nothing borrows the timer's colour. */
     const val AIRPLANE: Int = 0xFFFF9F0A.toInt()
 }
