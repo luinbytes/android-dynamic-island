@@ -18,7 +18,7 @@ Island puts a small black pill around your front camera and fills it with whatev
 
 | | |
 | --- | --- |
-| **Music and media** | Artwork, a live waveform, a seek bar and the playback buttons your player offers. |
+| **Music and media** | Artwork, an animated waveform, a seek bar and the playback buttons your player offers, including its own extra ones such as like, shuffle or skip 30 seconds. |
 | **Timers** | The timers and stopwatches you start in your clock app, or in any other app that posts one, with the countdown in the pill and the buttons that app offers. Island has no timers of its own and cannot start one. |
 | **Calls** | Who is calling, how long you have been talking, and the answer and hang up buttons your phone app provides. |
 | **Live activities** | Navigation, downloads, rides, deliveries, workouts, stopwatches and Android 16 Live Updates, taken from the ongoing notifications those apps already post. The pill shows what the status bar chip would (a short status, a running clock or a progress ring) and the card shows the app's own staged progress bar. |
@@ -94,6 +94,8 @@ Installed from a file rather than a store? Recent Android versions hide these pe
 - A phone that is plugged in but holding its charge (a charge limit, adaptive charging, too warm) says "Not charging" a moment after you plug in, and does not claim to charge. Why it holds is not something Island can read.
 - No pop up is shown for what Island finds when it starts, for Battery Saver switching itself because you plugged in, unplugged or just got a low battery warning, or for Wi-Fi and Bluetooth following airplane mode.
 - The Wi-Fi and Bluetooth pop up reports the switch and nothing else: never the network name or the device. It needs no extra permission. Bluetooth is included on Android 12 and newer. While the setting is off, Island does not listen for either switch at all.
+- The music card shows up to five buttons, all of them your player's own. Besides previous, play or pause and next, a player can offer buttons such as like, shuffle or skip 30 seconds, and Island draws them with that player's pictures in the places the phone's own media player uses. A player with no tracks to skip between and no buttons of its own, as some audiobook apps are, gets rewind and fast forward when it offers them. Island adds no speed, heart or shuffle button of its own. **Extra player buttons** on the Activities tab turns the extra ones off.
+- The bars beside the camera are a drawing, not a measurement. Island does not listen to your music and asks for no microphone permission. The bars move while your player says it is playing, a little faster or slower with the playback speed, ripple in grey while it is loading and rest when it is paused.
 - Island makes no sound of its own. When a timer ends, your clock app rings as it always does.
 - The Home tab has two buttons to try things out: one shows a test activity for a minute and the other sends a test pop up. Neither needs music, a call or another app.
 - The design and motion are this app's own. It is inspired by the iPhone's Dynamic Island and does not claim to match it.

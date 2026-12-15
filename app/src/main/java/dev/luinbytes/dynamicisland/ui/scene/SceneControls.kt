@@ -182,7 +182,8 @@ private fun buttonColors(role: IslandActionRole, accent: Color, pressed: Boolean
 
 /**
  * A 40 dp circle in a 48 dp target, for media transport. Only the main control has a container;
- * the others are bare glyphs until they are pressed.
+ * the others are bare glyphs until they are pressed. A button the player publishes itself comes
+ * with the player's picture and no glyph, and is drawn with that picture in the same ink.
  */
 @Composable
 internal fun TransportButton(action: IslandAction, onClick: () -> Unit, modifier: Modifier = Modifier) {
