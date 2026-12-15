@@ -15,6 +15,16 @@ android {
         versionName = "1.0.0"
     }
 
+    // CI points this at the shared key from its secret. Anywhere else the usual debug key is used.
+    System.getenv("ISLAND_DEBUG_KEYSTORE")?.let { path ->
+        signingConfigs.getByName("debug") {
+            storeFile = file(path)
+            storePassword = "android"
+            keyAlias = "androiddebugkey"
+            keyPassword = "android"
+        }
+    }
+
     buildFeatures {
         compose = true
     }
