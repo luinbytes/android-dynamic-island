@@ -32,6 +32,8 @@ import dev.luinbytes.dynamicisland.geometry.CutoutKind
 import dev.luinbytes.dynamicisland.geometry.CutoutSide
 import dev.luinbytes.dynamicisland.geometry.DisplayProbe
 import dev.luinbytes.dynamicisland.geometry.DisplaySpec
+import dev.luinbytes.dynamicisland.geometry.GeometryTuning
+import dev.luinbytes.dynamicisland.core.LandscapeMode
 import dev.luinbytes.dynamicisland.geometry.IslandGeometry
 import dev.luinbytes.dynamicisland.geometry.IslandLayout
 import dev.luinbytes.dynamicisland.geometry.IslandLayouts
@@ -273,13 +275,28 @@ object IslandOverlay {
         return try {
             val host = chooseHost(context, settings)
             if (blockedReason(settings, host) != null) return false
-            !(settings.hideInLandscape && DisplayProbe.read(context, probe?.attachedView).isLandscape)
+            !landscapeHides(DisplayProbe.read(context, probe?.attachedView), settings)
         } catch (error: RuntimeException) {
             Log.w(TAG, "Could not tell whether the Island would show", error)
             IslandLog.log("overlay", "wouldShow failed: ${error.javaClass.simpleName}")
             false
         }
     }
+
+    /**
+     * True when the "In landscape" setting leaves nothing to draw on [display]: Hide on any
+     * phone on its side, and Slim on one with no punch hole on that edge to stand around.
+     */
+    internal fun landscapeHides(display: DisplaySpec, settings: IslandSettings): Boolean = display.isLandscape &&
+        when (settings.landscapeMode) {
+            LandscapeMode.HIDE -> true
+            LandscapeMode.SLIM -> !IslandGeometry.isSlim(display, GeometryTuning.from(settings))
+            LandscapeMode.FULL -> false
+        }
+
+    /** Why nothing shows on a phone on its side, for the status line and the debug report. */
+    internal fun landscapeReason(settings: IslandSettings): String =
+        if (settings.landscapeMode == LandscapeMode.SLIM) "Hidden in landscape. Slim needs a punch hole camera on this edge" else "Hidden in landscape"
 
     private fun chooseHost(context: Context, settings: IslandSettings): WindowHost? = when {
         settings.layer == IslandLayer.ACCESSIBILITY && accessibilityHost != null -> accessibilityHost
@@ -396,6 +413,16 @@ object IslandOverlay {
                 "cutout ${IslandGeometry.classify(display)} placement=${settings.placement} " +
                     "landscape=${display.isLandscape} home ${brief(home)}",
             )
+            if (display.isLandscape) {
+                // Says why the slim capsule is or is not there: numbers only.
+                val side = IslandGeometry.sideCutout(display)
+                IslandLog.log(
+                    "display",
+                    "landscape mode=${settings.landscapeMode} rotation=${display.rotation} cutouts=${display.cutouts.size} " +
+                        "sideHole=${side?.let { "${it.side} ${brief(it.sensor)}" } ?: "none"} " +
+                        "slim=${IslandGeometry.isSlim(display, GeometryTuning.from(settings))} api=${Build.VERSION.SDK_INT}",
+                )
+            }
         }
         lastHome = home
 
@@ -421,7 +448,7 @@ object IslandOverlay {
             IslandLayouts.target(snapshot, display, settings, locked)
         }
         val idleReason = when {
-            display.isLandscape && settings.hideInLandscape -> "Hidden in landscape"
+            landscapeHides(display, settings) -> landscapeReason(settings)
             quiet -> IMPORTANT_ONLY
             snapshot.idleBecauseHidden -> HIDDEN_BY_YOU
             else -> "Waiting for something to show"
@@ -486,7 +513,8 @@ object IslandOverlay {
     /** A layout in a line: what it is and where, in whole display pixels. */
     private fun brief(layout: IslandLayout): String =
         "${layout.mode} visible=${layout.visible} pill=${brief(layout.pill)} body=${brief(layout.body)} " +
-            "bubbles=${layout.bubbles.size} radius=${layout.topRadiusPx.roundToInt()}/${layout.bottomRadiusPx.roundToInt()}"
+            "bubbles=${layout.bubbles.size} radius=${layout.topRadiusPx.roundToInt()}/${layout.bottomRadiusPx.roundToInt()}" +
+            if (layout.isVertical) " slim" else ""
 
     private fun brief(rect: RectPx): String =
         if (rect.isEmpty) "none" else "[${rect.left.roundToInt()},${rect.top.roundToInt()} ${rect.right.roundToInt()},${rect.bottom.roundToInt()}]"

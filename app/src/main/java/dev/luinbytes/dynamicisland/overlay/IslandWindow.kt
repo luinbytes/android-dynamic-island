@@ -52,6 +52,7 @@ import dev.luinbytes.dynamicisland.geometry.IslandReach
 import dev.luinbytes.dynamicisland.geometry.LayoutRequest
 import dev.luinbytes.dynamicisland.geometry.RectPx
 import dev.luinbytes.dynamicisland.ui.scene.GestureRules
+import dev.luinbytes.dynamicisland.ui.scene.slimHitSlop
 import dev.luinbytes.dynamicisland.ui.scene.IslandScene
 import dev.luinbytes.dynamicisland.ui.scene.IslandSceneActions
 import dev.luinbytes.dynamicisland.ui.scene.resolveStage
@@ -118,6 +119,18 @@ internal enum class RenderResult {
  * with room for the glow. The envelope's region is the pill grown by the same slop, or the card
  * with no margin at all. Either way a touch that starts further out never reaches this window,
  * and a drag from the status bar beside the Island still opens the notification shade.
+ *
+ * ## On its side
+ *
+ * With "In landscape" set to Slim the Island is an upright capsule around a punch hole on the
+ * left or right edge ([IslandLayout.isVertical]). Nothing here assumes the top of the screen:
+ * both strategies size the window from the layout's own rectangle, and every layout the
+ * geometry hands out on such a display is that one capsule, so the envelope is the capsule
+ * plus the margin for overshoot. The window may lie in the cutout area on every Android
+ * version that reports cutouts (`WindowOps.baseParams`). The capsule answers a tap only. It
+ * sits in the strip where the phone reads its own Back gesture, and whether a tap there
+ * reaches this window on every phone has not been seen on one: the debug report shows the
+ * window, its touch region and each gesture that arrives.
  *
  * ## Dragging
  *
@@ -694,6 +707,8 @@ internal class IslandWindow(
 
     /** The body with its touch slop: a pill, a wing and the resting pill answer a little past their edge; a card does not. */
     private fun IslandLayout.touchBody(density: Float): RectPx {
+        // The slim capsule is narrow where a pill is short: the same slop, turned.
+        if (isVertical) return slimHitSlop(pill, density).let { pill.inset(-it.x, -it.y) }
         val slop = if (body.isEmpty) GestureRules.HIT_SLOP_DP * density else 0f
         val tall = max(slop, (GestureRules.MIN_TARGET_DP * density - pill.height) / 2f)
         return pill.inset(-slop, -tall)
