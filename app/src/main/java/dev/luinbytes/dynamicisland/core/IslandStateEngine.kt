@@ -417,14 +417,24 @@ object IslandStateEngine {
             alertQueue[index] = alert
             IslandLog.log("alert", "replaced ${IslandLog.ref(alert.id)} at=$index of ${alertQueue.size} ms=${alert.durationMillis}")
         } else {
-            alertQueue.addLast(alert)
+            // A call cannot wait behind a pop up that stays until it is dealt with: a ringing alarm
+            // would hold the Answer button back for as long as it rings. The call goes in front,
+            // and the alarm is back the moment the call's pop up has gone.
+            val jumps = alert.urgent && !alert.untilDismissed
+            val ahead = if (jumps) alertQueue.indexOfFirst { it.untilDismissed } else -1
+            if (ahead >= 0) alertQueue.add(ahead, alert) else alertQueue.addLast(alert)
             IslandLog.log(
                 "alert",
                 "queued ${IslandLog.ref(alert.id)} for=${IslandLog.ref(alert.sourceId)} ms=${alert.durationMillis} " +
-                    "haptic=${alert.haptic} detail=${alert.detail != null} position=${alertQueue.size - 1} held=$held",
+                    "haptic=${alert.haptic} detail=${alert.detail != null} position=${alertQueue.indexOf(alert)} held=$held",
             )
             while (alertQueue.size > MAX_QUEUED_ALERTS + 1) {
-                val dropped = alertQueue.removeAt(1)
+                // The oldest one waiting goes, but never the one just posted and never one that
+                // stays until it is dealt with, unless nothing else is left to drop.
+                val shown = snapshot.alert?.id
+                val index = alertQueue.indexOfFirst { it !== alert && it.id != shown && !it.untilDismissed }
+                    .takeIf { it >= 0 } ?: alertQueue.indexOfFirst { it !== alert && it.id != shown }
+                val dropped = alertQueue.removeAt(index)
                 IslandLog.log("alert", "dropped ${IslandLog.ref(dropped.id)}: queue full")
             }
         }

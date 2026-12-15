@@ -815,6 +815,47 @@ class IslandStateEngineTest {
     }
 
     @Test
+    fun aCallGoesInFrontOfAnAlarmThatIsStillRinging() {
+        engine.postAlert(alert("alarm").copy(urgent = true, untilDismissed = true))
+        engine.postAlert(alert("message"))
+        assertEquals("an ordinary pop up waits its turn", "alarm", snapshot.alert?.id)
+
+        engine.postAlert(alert("call").copy(urgent = true))
+        assertEquals("the call does not wait for the alarm", "call", snapshot.alert?.id)
+        assertEquals(listOf("call", "alarm", "message"), engine.alerts.map { it.id })
+
+        engine.dismissAlert("call")
+        assertEquals("the alarm is back once the call has gone", "alarm", snapshot.alert?.id)
+        assertConsistent()
+    }
+
+    @Test
+    fun aCallDoesNotTakeOverUnderAFinger() {
+        engine.postAlert(alert("alarm").copy(urgent = true, untilDismissed = true))
+        engine.setHeld(true)
+        engine.postAlert(alert("call").copy(urgent = true))
+        assertEquals("nothing swaps under a finger", "alarm", snapshot.alert?.id)
+
+        engine.setHeld(false)
+        assertEquals("the call shows the moment the finger lifts", "call", snapshot.alert?.id)
+        assertConsistent()
+    }
+
+    @Test
+    fun aFullQueueKeepsTheAlarmAndTheCallThatJustCameIn() {
+        engine.postAlert(alert("alarm").copy(urgent = true, untilDismissed = true))
+        repeat(4) { engine.postAlert(alert("message$it")) }
+        engine.postAlert(alert("call").copy(urgent = true))
+
+        val ids = engine.alerts.map { it.id }
+        assertEquals("call", snapshot.alert?.id)
+        assertTrue("the ringing alarm is not the one dropped", "alarm" in ids)
+        assertFalse("the oldest ordinary pop up made room", "message0" in ids)
+        assertEquals(5, ids.size)
+        assertConsistent()
+    }
+
+    @Test
     fun anAlertCoversAnOpenCardAndReturnsToIt() {
         engine.upsert(source("a"))
         engine.setExpanded("a", true)
