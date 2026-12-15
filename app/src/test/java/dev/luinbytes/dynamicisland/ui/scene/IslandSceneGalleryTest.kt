@@ -101,6 +101,9 @@ class IslandSceneGalleryTest {
     private fun over(content: dev.luinbytes.dynamicisland.core.IslandContent, alert: IslandAlert) =
         Cases.snapshot(IslandPresentation.ALERT, listOf(content), alert = alert)
 
+    private fun several(vararg contents: dev.luinbytes.dynamicisland.core.IslandContent) =
+        Cases.snapshot(IslandPresentation.MULTIPLE, contents.toList())
+
     private fun extras(): List<Shot> {
         fun card(name: String, content: dev.luinbytes.dynamicisland.core.IslandContent, locked: Boolean = false) =
             Shot(name, Cases.snapshot(IslandPresentation.EXPANDED, listOf(content)), locked = locked)
@@ -266,6 +269,20 @@ class IslandSceneGalleryTest {
             Shot("r7-recording-large-text", Cases.snapshot(IslandPresentation.EXPANDED, listOf(IslandSamples.screenRecording())), fontScale = 1.15f),
             card("r8-recording-no-button", IslandSamples.screenRecording(stop = false)),
             Shot("r9-recording-beside-music", Cases.snapshot(IslandPresentation.MULTIPLE, listOf(IslandSamples.media(), IslandSamples.screenRecording()))),
+            // The first bubble says what its activity is doing where there is room for it.
+            Shot("x0-bubble-countdown", several(IslandSamples.media(), IslandSamples.timer())),
+            Shot("x1-bubble-countdown-and-circle", several(IslandSamples.media(), IslandSamples.timer(), IslandSamples.download())),
+            Shot("x2-bubble-stopwatch", several(IslandSamples.timer(), IslandSamples.call(), IslandSamples.media())),
+            Shot("x3-bubble-label", several(IslandSamples.media(), IslandSamples.delivery())),
+            Shot("x4-bubble-percent", several(IslandSamples.media(), IslandSamples.download().copy(accessory = IslandAccessory.Label("54%")))),
+            Shot("x5-bubble-paused", several(IslandSamples.media(), IslandSamples.timer().copy(accessory = IslandAccessory.Frozen("4:10")))),
+            Shot("x6-bubble-long-label-stays-round", several(IslandSamples.media(), IslandSamples.delivery().copy(accessory = IslandAccessory.Label("Gate 12")))),
+            Shot("x7-bubble-locked-private", several(IslandSamples.media(), IslandSamples.timer().copy(sensitive = true)), locked = true),
+            Shot("x8-bubble-large-text", several(IslandSamples.media(), IslandSamples.timer(), IslandSamples.download()), fontScale = 1.15f),
+            Shot("x9-bubble-beside-long-pill", several(IslandSamples.timer(), IslandSamples.call())),
+            Shot("y0-bubble-stale", stale(several(IslandSamples.media(), IslandSamples.timer()), "case:1")),
+            Shot("y1-bubble-hugging-sides", several(IslandSamples.media(), IslandSamples.timer(), IslandSamples.download()), IslandSettings(balancedSides = false)),
+            Shot("y2-bubble-counted-stays-round", Cases.snapshot(IslandPresentation.MULTIPLE, listOf(IslandSamples.media(), IslandSamples.timer()), queued = 2)),
         )
     }
 

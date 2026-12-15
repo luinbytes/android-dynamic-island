@@ -44,6 +44,19 @@
             </intent-filter>
         </activity>
 
+        <!--
+            An empty, see through screen that asks Android for its own unlock prompt when
+            something on a locked phone has to open an app. Android shows that prompt only to a
+            screen. Not exported, no label, kept out of recents, gone as soon as it is answered.
+        -->
+        <activity
+            android:name=".overlay.UnlockActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:noHistory="true"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+
         <service
             android:name=".IslandNotificationListener"
             android:exported="false"

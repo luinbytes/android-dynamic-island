@@ -10,6 +10,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
@@ -28,7 +29,9 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -41,6 +44,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.luinbytes.dynamicisland.core.IslandAccessory
@@ -150,9 +154,30 @@ internal fun WingContent(stage: Stage, origin: Offset, onAction: (String) -> Uni
     }
 }
 
-private class BubbleData(val rect: RectPx, val sourceId: String, val content: IslandContent, val label: String, val badge: Int, val stale: Boolean = false)
+private class BubbleData(
+    val rect: RectPx,
+    val sourceId: String,
+    val content: IslandContent,
+    val label: String,
+    val badge: Int,
+    val stale: Boolean = false,
+    /** What a widened bubble spells out beside its icon, or null for a circle. */
+    val reading: IslandAccessory? = null,
+)
 
-/** The other visible activities, as detached circles beside the body. */
+/**
+ * What a bubble that was given the room spells out beside its icon: a clock or a short label.
+ * Anything else, and any bubble that stayed round, shows its icon alone.
+ */
+internal fun bubbleReading(accessory: IslandAccessory, rect: RectPx, density: Float): IslandAccessory? {
+    if (rect.width <= rect.height + density) return null
+    return when (accessory) {
+        is IslandAccessory.Countdown, is IslandAccessory.Stopwatch, is IslandAccessory.Frozen, is IslandAccessory.Label -> accessory
+        else -> null
+    }
+}
+
+/** The other visible activities, detached beside the body: circles, and at most one capsule. */
 @Composable
 internal fun BubbleLayer(
     snapshot: IslandSnapshot,
@@ -170,6 +195,7 @@ internal fun BubbleLayer(
         val placed = minOf(ids.size, target.bubbles.size)
         val isLast = slot == placed - 1
         val data = if (rect != null && source != null && !rect.isEmpty) {
+            // Redacted first: a private activity on a locked phone has no reading left to show.
             val content = source.content.forDisplay(locked)
             BubbleData(
                 rect = rect,
@@ -178,6 +204,7 @@ internal fun BubbleLayer(
                 label = content.title,
                 badge = if (isLast) undrawnActivities(snapshot, placed) else 0,
                 stale = source.lifecycle == IslandLifecycle.STALE,
+                reading = bubbleReading(content.accessory, rect, target.density),
             )
         } else {
             null
@@ -188,13 +215,15 @@ internal fun BubbleLayer(
 
 @Composable
 private fun Bubble(data: BubbleData?, origin: Offset, pillCenterX: Float, onTap: (String) -> Unit) {
-    // Keep the last thing shown so the circle can still be drawn while it shrinks away.
+    // Keep the last thing shown so the shape can still be drawn while it shrinks away.
     val held = remember { arrayOfNulls<BubbleData>(1) }
     if (data != null) held[0] = data
     val shown = data ?: held[0]
     val reduceMotion = LocalReduceMotion.current
     val scale = remember { Animatable(0f) }
     val position = remember { Animatable(Offset.Zero, Offset.VectorConverter) }
+    // A circle that becomes a capsule, or the other way round, grows and shrinks sideways.
+    val breadth = remember { Animatable(0f) }
     LaunchedEffect(data != null) {
         scale.animateTo(
             targetValue = if (data != null) 1f else 0f,
@@ -210,21 +239,34 @@ private fun Bubble(data: BubbleData?, origin: Offset, pillCenterX: Float, onTap:
             position.animateTo(topLeft, if (reduceMotion) tween(160) else spring(dampingRatio = 0.86f, stiffness = 520f))
         }
     }
+    val wide = data?.rect?.width
+    LaunchedEffect(wide) {
+        if (wide == null) return@LaunchedEffect
+        // Without motion the new width is simply there, and what is in it fades over.
+        if (scale.value <= 0.01f || reduceMotion) {
+            breadth.snapTo(wide)
+        } else {
+            breadth.animateTo(wide, spring(dampingRatio = 0.86f, stiffness = 520f))
+        }
+    }
     val gone by remember { derivedStateOf { scale.value <= 0.001f } }
     if (shown == null || (data == null && gone)) return
 
     val currentData by rememberUpdatedState(shown)
     val currentOnTap by rememberUpdatedState(onTap)
     val accent = Color(shown.content.accent)
-    val sizeDp = with(LocalDensity.current) { shown.rect.width.toDp() }
+    // The round part of the bubble: all of a circle, and the ends of a capsule.
+    val sizeDp = with(LocalDensity.current) { shown.rect.height.toDp() }
     val keyline = with(LocalDensity.current) { 1.dp.toPx() }
     Box(
         modifier = Modifier
             .layout { measurable, constraints ->
-                val side = shown.rect.width.roundToInt().coerceAtLeast(0)
-                val placeable = measurable.measure(Constraints.fixed(side, side))
-                val width = if (constraints.hasBoundedWidth) constraints.maxWidth else side
-                val height = if (constraints.hasBoundedHeight) constraints.maxHeight else side
+                // Never narrower than it is tall: a capsule closes into a circle, not into a sliver.
+                val tall = shown.rect.height.roundToInt().coerceAtLeast(0)
+                val across = max(breadth.value, shown.rect.height).roundToInt().coerceAtLeast(0)
+                val placeable = measurable.measure(Constraints.fixed(across, tall))
+                val width = if (constraints.hasBoundedWidth) constraints.maxWidth else across
+                val height = if (constraints.hasBoundedHeight) constraints.maxHeight else tall
                 layout(width, height) {
                     placeable.place(
                         (position.value.x - origin.x).roundToInt(),
@@ -242,8 +284,20 @@ private fun Bubble(data: BubbleData?, origin: Offset, pillCenterX: Float, onTap:
                 transformOrigin = TransformOrigin(towardsPill, 0.5f)
             }
             .drawBehind {
-                drawCircle(Color.Black)
-                drawCircle(SceneColors.Keyline, radius = size.minDimension / 2f - keyline / 2f, style = Stroke(keyline))
+                if (size.width <= size.height) {
+                    drawCircle(Color.Black)
+                    drawCircle(SceneColors.Keyline, radius = size.minDimension / 2f - keyline / 2f, style = Stroke(keyline))
+                } else {
+                    // A stadium, with the hairline kept inside it like the circle's.
+                    drawRoundRect(Color.Black, cornerRadius = CornerRadius(size.height / 2f))
+                    drawRoundRect(
+                        SceneColors.Keyline,
+                        topLeft = Offset(keyline / 2f, keyline / 2f),
+                        size = Size(size.width - keyline, size.height - keyline),
+                        cornerRadius = CornerRadius((size.height - keyline) / 2f),
+                        style = Stroke(keyline),
+                    )
+                }
             }
             .then(
                 if (data != null) {
@@ -264,28 +318,81 @@ private fun Bubble(data: BubbleData?, origin: Offset, pillCenterX: Float, onTap:
             ),
         contentAlignment = Alignment.Center,
     ) {
-        // A ring only where there is an amount to show. Music gets the glyph and the hairline.
-        val progress = shown.content.progress
-        val badge = bubbleBadge(shown.badge, sizeDp.value)
-        if (bubbleHasRing(progress, badge, shown.stale)) {
-            progress!!
-            val track = SceneColors.Ink.copy(alpha = 0.12f)
-            if (badge == BubbleBadge.CORNER) {
-                // The ring opens where the badge sits, so the badge never hides how far it has got.
-                ProgressRing(progress, accent, sizeDp - 6.dp, stroke = 2.dp, track = track, startAngle = BadgeGapEnd, sweep = 360f - BadgeGap)
-            } else {
-                ProgressRing(progress, accent, sizeDp - 6.dp, stroke = 2.dp, track = track)
-            }
-        }
-        if (badge == BubbleBadge.CONTENT) {
-            // Too small for a glyph and a badge: the count is what the bubble has to say.
-            SceneText("+${shown.badge.coerceAtMost(99)}", SceneType.style(12.sp, FontWeight.Medium, lineHeight = 16.sp))
+        val reading = shown.reading
+        if (reading != null) {
+            BubbleReading(shown, reading, accent, reduceMotion)
+            // A capsule is only handed out where every activity has a bubble, so it carries no
+            // count. Should one arrive all the same, it sits in the bottom end like a circle's.
+            if (shown.badge > 0) CountBadge(shown.badge, Modifier.align(Alignment.BottomEnd))
         } else {
-            Box(if (shown.stale) Modifier.alpha(STALE_ALPHA) else Modifier) {
-                CompactIcon(shown.content, accent, if (shown.content.artwork != null) sizeDp * 0.5f else 16.dp)
+            BubbleGlyph(shown, accent, sizeDp)
+        }
+    }
+}
+
+/** The inside of a round bubble: the icon, the ring around it where there is an amount, and the count. */
+@Composable
+private fun BoxScope.BubbleGlyph(shown: BubbleData, accent: Color, sizeDp: Dp) {
+    // A ring only where there is an amount to show. Music gets the glyph and the hairline.
+    val progress = shown.content.progress
+    val badge = bubbleBadge(shown.badge, sizeDp.value)
+    if (bubbleHasRing(progress, badge, shown.stale)) {
+        progress!!
+        val track = SceneColors.Ink.copy(alpha = 0.12f)
+        if (badge == BubbleBadge.CORNER) {
+            // The ring opens where the badge sits, so the badge never hides how far it has got.
+            ProgressRing(progress, accent, sizeDp - 6.dp, stroke = 2.dp, track = track, startAngle = BadgeGapEnd, sweep = 360f - BadgeGap)
+        } else {
+            ProgressRing(progress, accent, sizeDp - 6.dp, stroke = 2.dp, track = track)
+        }
+    }
+    if (badge == BubbleBadge.CONTENT) {
+        // Too small for a glyph and a badge: the count is what the bubble has to say.
+        SceneText("+${shown.badge.coerceAtMost(99)}", SceneType.style(12.sp, FontWeight.Medium, lineHeight = 16.sp))
+    } else {
+        Box(if (shown.stale) Modifier.alpha(STALE_ALPHA) else Modifier) {
+            CompactIcon(shown.content, accent, if (shown.content.artwork != null) sizeDp * 0.5f else IslandSizing.BUBBLE_ICON_DP.dp)
+        }
+        // Inside the circle's own box, so it never hangs below the row or into the pill.
+        if (badge == BubbleBadge.CORNER) CountBadge(shown.badge, Modifier.align(Alignment.BottomEnd))
+    }
+}
+
+/**
+ * The inside of a capsule: the icon and, beside it, the clock or the few letters that say what
+ * the activity is doing. The reading replaces the ring a circle would draw, because a countdown
+ * already says how far along it is. Plain digits that simply change: a second pair of rolling
+ * figures beside the pill's own would make the row restless.
+ */
+@Composable
+private fun BubbleReading(data: BubbleData, reading: IslandAccessory, accent: Color, reduceMotion: Boolean) {
+    val fade = remember { Animatable(0f) }
+    LaunchedEffect(Unit) { fade.animateTo(1f, tween(if (reduceMotion) 160 else 220)) }
+    // Shrinks to fit while the capsule is still opening, and whenever a reading outgrows its room.
+    FitBox(
+        Modifier
+            .fillMaxSize()
+            .padding(horizontal = IslandSizing.END_PAD_DP.dp)
+            .alpha(if (data.stale) STALE_ALPHA * fade.value else fade.value),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            CompactIcon(data.content, accent, IslandSizing.BUBBLE_ICON_DP.dp)
+            Spacer(Modifier.width(IslandSizing.BUBBLE_TEXT_GAP_DP.dp))
+            val style = SceneType.Compact.copy(color = accent)
+            when (reading) {
+                is IslandAccessory.Countdown -> {
+                    val seconds by rememberCountdownSeconds(reading.endElapsedRealtime)
+                    SceneText(formatClock(seconds), style)
+                }
+                is IslandAccessory.Stopwatch -> {
+                    val seconds by rememberStopwatchSeconds(reading.startElapsedRealtime)
+                    SceneText(formatClock(seconds), style)
+                }
+                // A clock that is not running is grey, as it is in the pill.
+                is IslandAccessory.Frozen -> SceneText(reading.text, style.copy(color = SceneColors.InkSecondary))
+                is IslandAccessory.Label -> SceneText(reading.text, style)
+                else -> Unit
             }
-            // Inside the circle's own box, so it never hangs below the row or into the pill.
-            if (badge == BubbleBadge.CORNER) CountBadge(shown.badge, Modifier.align(Alignment.BottomEnd))
         }
     }
 }

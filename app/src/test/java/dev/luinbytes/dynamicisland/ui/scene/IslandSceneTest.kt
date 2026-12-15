@@ -14,6 +14,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.click
@@ -762,6 +763,80 @@ class IslandSceneTest {
         rest(100L)
         assertEquals(listOf("bubble:sample:timer"), actions.events)
     }
+
+    // region A first bubble that carries a reading
+
+    /** The bubbles, which are the only things in the scene that offer "Show". */
+    private val bubble = SemanticsMatcher("is a bubble") {
+        it.config.getOrNull(SemanticsActions.OnClick)?.label == "Show"
+    }
+
+    private fun bubbleSizes() = compose.onAllNodes(bubble).fetchSemanticsNodes().map { it.size }
+
+    @Test
+    fun aTimerInTheFirstBubbleIsACapsuleWithItsCountdownAndStillSelects() {
+        val several = IslandSamples.snapshot(SampleState.MULTIPLE)
+        start(several)
+        val target = IslandLayouts.target(several, display, settings)
+        val first = target.bubbles[0]
+        assertTrue("the layout widens the first bubble: $first", first.width > first.height * 1.5f)
+        val timer = several.sourcesById.getValue(several.bubbleIds[0]).content
+        assertEquals(timer.accessory, bubbleReading(timer.accessory, first, target.density))
+        // Drawn at the size the layout gave it, and the second bubble beside it is still round.
+        val sizes = bubbleSizes()
+        assertEquals(2, sizes.size)
+        assertEquals(first.width, sizes[0].width.toFloat(), 1f)
+        assertEquals(first.height, sizes[0].height.toFloat(), 1f)
+        assertEquals(sizes[1].height, sizes[1].width)
+        // Tapped at its far end, where a circle would not have reached.
+        compose.onNodeWithContentDescription("Pasta").performTouchInput { click(Offset(width - dp(6f), centerY)) }
+        rest(100L)
+        assertEquals(listOf("bubble:sample:timer"), actions.events)
+    }
+
+    @Test
+    fun aPrivateActivityInTheFirstBubbleStaysACircleOnALockedPhone() {
+        val several = Cases.snapshot(IslandPresentation.MULTIPLE, listOf(IslandSamples.media(), IslandSamples.timer().copy(sensitive = true)))
+        start(several)
+        assertTrue(bubbleSizes().single().let { it.width > it.height })
+        locked = true
+        rest()
+        val sizes = bubbleSizes()
+        assertEquals(1, sizes.size)
+        assertEquals("nothing of its reading is left to widen for", sizes[0].height, sizes[0].width)
+        val round = IslandLayouts.target(several, display, settings, locked = true).bubbles[0]
+        assertEquals(round.height, round.width, 0.5f)
+    }
+
+    @Test
+    fun aBubbleShowsAReadingOnlyWhereItWasGivenTheRoom() {
+        val round = RectPx(0f, 0f, 36f, 36f)
+        val wide = RectPx(0f, 0f, 70f, 36f)
+        val countdown = dev.luinbytes.dynamicisland.core.IslandAccessory.Countdown(60_000L)
+        assertEquals(null, bubbleReading(countdown, round, 1f))
+        assertEquals(countdown, bubbleReading(countdown, wide, 1f))
+        // What a pill draws as a picture is never spelled out, however wide the bubble.
+        assertEquals(null, bubbleReading(dev.luinbytes.dynamicisland.core.IslandAccessory.Waveform(animating = true), wide, 1f))
+        assertEquals(null, bubbleReading(dev.luinbytes.dynamicisland.core.IslandAccessory.None, wide, 1f))
+    }
+
+    @Test
+    fun aBubbleThatLosesItsReadingClosesIntoACircle() {
+        val now = android.os.SystemClock.elapsedRealtime()
+        val running = Cases.snapshot(IslandPresentation.MULTIPLE, listOf(IslandSamples.media(now), IslandSamples.timer(now)))
+        start(running)
+        assertTrue(bubbleSizes().single().let { it.width > it.height })
+        // Calm motion too: the width is simply there.
+        snapshot = Cases.snapshot(IslandPresentation.MULTIPLE, listOf(IslandSamples.media(now), IslandSamples.download()))
+        rest()
+        assertEquals(bubbleSizes().single().height, bubbleSizes().single().width)
+        settings = settings.copy(reduceMotion = true)
+        snapshot = running
+        rest(400L)
+        assertTrue(bubbleSizes().single().let { it.width > it.height })
+    }
+
+    // endregion
 
     @Test
     fun lockedDeviceShowsOnlyWhoASensitiveActivityIsFrom() {

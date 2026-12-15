@@ -33,6 +33,7 @@ import dev.luinbytes.dynamicisland.core.forDisplay
 import dev.luinbytes.dynamicisland.core.pendingKey
 import dev.luinbytes.dynamicisland.overlay.IslandKeepAliveService
 import dev.luinbytes.dynamicisland.overlay.IslandOverlay
+import dev.luinbytes.dynamicisland.overlay.UnlockActivity
 import dev.luinbytes.dynamicisland.sources.DeviceSource
 import dev.luinbytes.dynamicisland.sources.MediaSource
 import dev.luinbytes.dynamicisland.sources.NotificationSource
@@ -225,6 +226,163 @@ object IslandRuntime {
         return guarded { ownerOf(sourceId)?.setLevel(sourceId, value) } == true
     }
 
+    /**
+     * Sends an answer through the reply button of the pop up that is showing, see
+     * [IslandSourceOwner.reply]. Only for the pop up that is pulled open right now and only
+     * through the button its card names: an answer never goes to something that is not on screen.
+     */
+    fun reply(sourceId: String, actionId: String, text: String, fromChoice: Boolean): Boolean {
+        val snapshot = IslandStateEngine.snapshot
+        val offered = snapshot.alert?.takeIf { it.sourceId == sourceId && snapshot.alertOpened }?.detail?.reply
+        if (offered == null || offered.actionId != actionId) {
+            IslandLog.log("route", "reply refused: ${IslandLog.ref(sourceId)} is not showing a reply")
+            return false
+        }
+        return guarded { ownerOf(sourceId)?.reply(sourceId, actionId, text, fromChoice) } == true
+    }
+
+    // endregion
+
+    // region Unlock, then carry on
+
+    /** What waits for the phone to be unlocked. It holds IDs and never a word of anything shown. */
+    private class UnlockRequest(val what: String, val then: () -> Unit, val orElse: (() -> Unit)?) {
+        var promptShown = false
+    }
+
+    /** The one thing waiting for an unlock. A newer request replaces it. */
+    private var unlockRequest: UnlockRequest? = null
+
+    /** Counts every unlock that was asked for, so a caller can tell "not done" from "waiting for the unlock". */
+    var unlockRequests = 0
+        private set
+
+    /** Stands in for the lock state in unit tests. */
+    @Volatile
+    internal var lockedForTest: Boolean? = null
+
+    /** Stands in for starting [UnlockActivity] in unit tests. Returns whether the prompt "started". */
+    @Volatile
+    internal var unlockPromptForTest: (() -> Boolean)? = null
+
+    private val unlockNoShow = Runnable {
+        val request = unlockRequest ?: return@Runnable
+        if (request.promptShown) return@Runnable
+        IslandLog.log(
+            "unlock",
+            "the unlock prompt for ${request.what} did not appear in ${UNLOCK_NO_SHOW_MS}ms: " +
+                "this phone seems to block it, carrying on as before fallback=${request.orElse != null}",
+        )
+        clearUnlockRequest()
+        guarded { request.orElse?.invoke() }
+    }
+    private val unlockTimeout = Runnable { onUnlockResult(false, "nobody unlocked in ${UNLOCK_TIMEOUT_MS / 1_000L}s") }
+
+    /** Whether the phone is locked right now, asked fresh where it can be. */
+    fun isLocked(): Boolean {
+        lockedForTest?.let { return it }
+        if (!initialized) return deviceLocked
+        return try {
+            appContext.getSystemService(KeyguardManager::class.java)?.isKeyguardLocked ?: deviceLocked
+        } catch (_: RuntimeException) {
+            deviceLocked
+        }
+    }
+
+    /**
+     * Runs [then] now on an unlocked phone. On a locked one it brings up the phone's own PIN,
+     * pattern or fingerprint prompt and runs [then] once the phone is unlocked, and nothing if
+     * the user backs out. Returns true when [then] ran or the prompt was asked for.
+     *
+     * [what] is for the debug report: a kind and an ID, never text. [then] must look everything
+     * up again by ID when it runs, because whatever was on screen may have changed meanwhile.
+     */
+    fun unlockThen(what: String, orElse: (() -> Unit)? = null, then: () -> Unit): Boolean {
+        if (!isLocked()) {
+            then()
+            return true
+        }
+        return requestUnlock(what, orElse, then)
+    }
+
+    /**
+     * Asks for the unlock prompt without looking at the lock state: for a caller that has just
+     * looked itself. See [unlockThen]. Where the prompt cannot be started, or does not appear
+     * (some Android versions may refuse an app in the background), [orElse] runs instead: what
+     * the Island did before it could ask for an unlock.
+     */
+    fun requestUnlock(what: String, orElse: (() -> Unit)? = null, then: () -> Unit): Boolean {
+        unlockRequest?.let { IslandLog.log("unlock", "${it.what} gave way to a newer request") }
+        clearUnlockRequest()
+        val request = UnlockRequest(what, then, orElse)
+        unlockRequest = request
+        unlockRequests++
+        val started = startUnlockPrompt()
+        IslandLog.log(
+            "unlock",
+            "asked to unlock for $what started=$started layer=${IslandSettingsStore.settings.layer} sdk=${Build.VERSION.SDK_INT}",
+        )
+        if (!started) {
+            clearUnlockRequest()
+            guarded { orElse?.invoke() }
+            return false
+        }
+        handler.postDelayed(unlockNoShow, UNLOCK_NO_SHOW_MS)
+        handler.postDelayed(unlockTimeout, UNLOCK_TIMEOUT_MS)
+        return true
+    }
+
+    /** True while something waits for the unlock prompt. [UnlockActivity] leaves at once when nothing does. */
+    val awaitingUnlock: Boolean get() = unlockRequest != null
+
+    /** [UnlockActivity] reached the screen, so the phone did not block it. */
+    fun onUnlockPromptShown() {
+        val request = unlockRequest ?: return
+        request.promptShown = true
+        handler.removeCallbacks(unlockNoShow)
+        IslandLog.log("unlock", "prompt on screen for ${request.what}")
+    }
+
+    /**
+     * The unlock prompt is over. [succeeded] runs what waited for it, once; anything else drops
+     * it. [why] is for the debug report.
+     */
+    fun onUnlockResult(succeeded: Boolean, why: String) {
+        val request = unlockRequest ?: return
+        clearUnlockRequest()
+        IslandLog.log("unlock", "${request.what}: ${if (succeeded) "unlocked, carrying on" else "dropped"} ($why)")
+        if (!succeeded) return
+        if (initialized) refreshLockState(screenOff = false)
+        guarded { request.then() }
+        haptic(IslandHaptic.CONFIRM)
+    }
+
+    private fun clearUnlockRequest() {
+        unlockRequest = null
+        handler.removeCallbacks(unlockNoShow)
+        handler.removeCallbacks(unlockTimeout)
+    }
+
+    /**
+     * Starts the empty screen that asks Android for its unlock prompt. From the application
+     * context: the accessibility service is used to place the Island's window and for nothing
+     * else. Returns false when the start was refused outright.
+     */
+    private fun startUnlockPrompt(): Boolean {
+        unlockPromptForTest?.let { return it() }
+        if (!initialized) return false
+        return try {
+            appContext.startActivity(
+                Intent(appContext, UnlockActivity::class.java)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION or Intent.FLAG_ACTIVITY_NO_USER_ACTION),
+            )
+            true
+        } catch (error: RuntimeException) {
+            IslandLog.log("unlock", "the unlock prompt could not be started: ${error.javaClass.simpleName}")
+            false
+        }
+    }
+
     // endregion
 
     // region Listener and lifecycle
@@ -265,6 +423,8 @@ object IslandRuntime {
         }
         // A screen that went dark took the finger with it, whether or not its lift was seen.
         if (!screenOn) noteTouch(false)
+        // And nobody is typing a PIN on a dark screen.
+        if (!screenOn && unlockRequest != null) onUnlockResult(false, "the screen went off")
         if (!screenOn || deviceLocked) IslandStateEngine.collapse()
         if (screenOn) {
             dropStaleAlerts()
@@ -526,6 +686,12 @@ object IslandRuntime {
     }
 
     // endregion
+
+    /** An unlock prompt that has not reached the screen after this long was blocked by the phone. */
+    internal const val UNLOCK_NO_SHOW_MS = 2_500L
+
+    /** How long something waits for the phone to be unlocked before it is dropped. */
+    internal const val UNLOCK_TIMEOUT_MS = 30_000L
 
     /** How long a pop up stays, at the least, after a finger has let go of it. */
     private const val ALERT_GRACE_MS = 1_500L

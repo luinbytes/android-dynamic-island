@@ -31,6 +31,23 @@ object IslandIntents {
         }
     }
 
+    /**
+     * Sends another app's PendingIntent with [fillIn] added to it, which is how an answer
+     * reaches a notification's reply button. The app has to have left its intent open to
+     * additions; one that did not simply ignores them. True means dispatched, not received.
+     */
+    fun send(context: Context, intent: PendingIntent?, fillIn: Intent): Boolean {
+        if (intent == null) return false
+        return try {
+            intent.send(context, 0, fillIn, null, null, null, backgroundStartOptions())
+            true
+        } catch (_: PendingIntent.CanceledException) {
+            false
+        } catch (_: RuntimeException) {
+            false
+        }
+    }
+
     /** Opens an app's launcher activity. */
     fun launchPackage(context: Context, packageName: String): Boolean {
         return try {

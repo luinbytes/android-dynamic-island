@@ -14,6 +14,7 @@ enum class IslandSwipe { LEFT, RIGHT, UP, DOWN }
  * | Gesture | Pill | Open card | Pop up | Camera, with everything hidden |
  * |---|---|---|---|---|
  * | Tap | Expand, or open the app if the setting says so | Open the app | Open the app | Bring it back |
+ * | Tap, phone locked | As above; opening asks for the unlock first | Unlock, then open | Unlock, then open | Bring it back |
  * | Touch and hold | Expand | | Expand | |
  * | Pull down | Expand | | Expand | Bring it back |
  * | Swipe up | Hide | Collapse | Dismiss | |
@@ -76,7 +77,12 @@ object IslandInteractor {
                 val id = snapshot.selectedId ?: return
                 when (IslandSettingsStore.settings.tapAction) {
                     IslandTapAction.EXPAND -> pullOpen()
-                    IslandTapAction.OPEN_APP -> if (!IslandRuntime.open(id)) pullOpen()
+                    IslandTapAction.OPEN_APP -> if (IslandRuntime.isLocked()) {
+                        // Behind the lock screen nobody would see the app: unlock first.
+                        if (!openNow(snapshot)) pullOpen()
+                    } else if (!IslandRuntime.open(id)) {
+                        pullOpen()
+                    }
                 }
             }
             IslandPresentation.IDLE -> restoreHidden(snapshot)
@@ -101,27 +107,54 @@ object IslandInteractor {
         return opened
     }
 
+    /** What a tap opens: IDs only, so it can still be found after the phone was unlocked. */
+    private data class OpenTarget(val presentation: IslandPresentation, val alertId: String?, val sourceId: String?)
+
+    /**
+     * Opens what [snapshot] shows. On a locked phone the app would start behind the lock
+     * screen, where nobody sees it: the phone's unlock prompt comes up first and the app opens
+     * once the phone is unlocked. A pop up stays until then, and is dismissed with the open.
+     */
     private fun openNow(snapshot: IslandSnapshot): Boolean {
         IslandRuntime.noteInteraction()
-        return when (snapshot.presentation) {
+        val target = when (snapshot.presentation) {
             IslandPresentation.ALERT -> {
                 val alert = snapshot.alert ?: return false
-                val sourceId = alert.sourceId
-                // A card left open under the pop up must not come back over the app being opened.
-                if (sourceId != null) IslandStateEngine.collapse()
-                IslandStateEngine.dismissAlert(alert.id)
-                sourceId != null && IslandRuntime.open(sourceId)
+                OpenTarget(IslandPresentation.ALERT, alert.id, alert.sourceId)
             }
             IslandPresentation.EXPANDED -> {
                 val id = snapshot.expandedSourceId ?: return false
-                val opened = snapshot.sourcesById[id]?.content?.canOpen == true && IslandRuntime.open(id)
-                if (opened) IslandStateEngine.collapse()
-                opened
+                if (snapshot.sourcesById[id]?.content?.canOpen != true) return false
+                OpenTarget(IslandPresentation.EXPANDED, null, id)
             }
             IslandPresentation.COMPACT, IslandPresentation.MULTIPLE ->
-                snapshot.selectedId?.let(IslandRuntime::open) == true
-            IslandPresentation.IDLE -> false
+                OpenTarget(IslandPresentation.COMPACT, null, snapshot.selectedId ?: return false)
+            IslandPresentation.IDLE -> return false
         }
+        // A pop up with nothing behind it only goes away; there is nothing to unlock for.
+        if (target.sourceId == null || !IslandRuntime.isLocked()) return openTarget(target)
+        IslandLog.log("gesture", "open ${IslandLog.ref(target.sourceId)} waits for the phone to be unlocked")
+        IslandRuntime.haptic(IslandHaptic.LIGHT)
+        return IslandRuntime.requestUnlock("open ${IslandLog.ref(target.sourceId)}", orElse = { openTarget(target) }) {
+            val opened = openTarget(target)
+            IslandLog.log("gesture", "open app after unlock result=$opened")
+        }
+    }
+
+    private fun openTarget(target: OpenTarget): Boolean = when (target.presentation) {
+        IslandPresentation.ALERT -> {
+            val sourceId = target.sourceId
+            // A card left open under the pop up must not come back over the app being opened.
+            if (sourceId != null) IslandStateEngine.collapse()
+            target.alertId?.let(IslandStateEngine::dismissAlert)
+            sourceId != null && IslandRuntime.open(sourceId)
+        }
+        IslandPresentation.EXPANDED -> {
+            val opened = target.sourceId?.let(IslandRuntime::open) == true
+            if (opened) IslandStateEngine.collapse()
+            opened
+        }
+        else -> target.sourceId?.let(IslandRuntime::open) == true
     }
 
     /** A tap on a detached bubble brings that activity into the pill. */
@@ -238,11 +271,36 @@ object IslandInteractor {
             IslandLog.log("gesture", "button $actionId on ${IslandLog.ref(sourceId)} ignored: switched off")
             return false
         }
+        val unlocksAsked = IslandRuntime.unlockRequests
         val performed = IslandRuntime.performAction(sourceId, actionId)
+        if (!performed && IslandRuntime.unlockRequests != unlocksAsked) {
+            // Not refused: the phone's unlock prompt is up and the press is sent once it is unlocked.
+            IslandLog.log("gesture", "button $actionId on ${IslandLog.ref(sourceId)} waits for the phone to be unlocked")
+            IslandRuntime.haptic(IslandHaptic.LIGHT)
+            return false
+        }
         val waiting = performed && IslandRuntime.awaitAnswer(sourceId, actionId)
         IslandLog.log("gesture", "button $actionId on ${IslandLog.ref(sourceId)} performed=$performed waiting=$waiting")
         IslandRuntime.haptic(if (performed) IslandHaptic.CONFIRM else IslandHaptic.NONE)
         return performed
+    }
+
+    /**
+     * One of the ready answers under a pulled open message was tapped ([fromChoice]), and is
+     * sent through the app's own reply button. Never on a locked phone. The debug report says
+     * that an answer went and how, never what it said.
+     */
+    fun reply(sourceId: String, actionId: String, text: String, fromChoice: Boolean): Boolean {
+        IslandRuntime.noteInteraction()
+        val how = if (fromChoice) "choice" else "typed"
+        if (IslandRuntime.isLocked()) {
+            IslandLog.log("gesture", "reply on ${IslandLog.ref(sourceId)} via $how refused: the phone is locked")
+            return false
+        }
+        val sent = IslandRuntime.reply(sourceId, actionId, text, fromChoice)
+        IslandLog.log("gesture", "reply on ${IslandLog.ref(sourceId)} via $how sent=$sent")
+        IslandRuntime.haptic(if (sent) IslandHaptic.CONFIRM else IslandHaptic.NONE)
+        return sent
     }
 
     fun seek(sourceId: String, positionMs: Long): Boolean {

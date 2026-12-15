@@ -1,7 +1,10 @@
 package dev.luinbytes.dynamicisland.geometry
 
+import dev.luinbytes.dynamicisland.core.IslandAccessory
+import dev.luinbytes.dynamicisland.core.IslandGlyph
 import dev.luinbytes.dynamicisland.core.IslandPlacement
 import dev.luinbytes.dynamicisland.core.IslandPresentation
+import dev.luinbytes.dynamicisland.core.IslandProgress
 import dev.luinbytes.dynamicisland.geometry.GeometryFixtures.EPS
 import kotlin.math.abs
 import kotlin.math.floor
@@ -370,6 +373,139 @@ class IslandGeometryPropertyTest {
             }
         }
     }
+
+    // region A first bubble that carries a reading
+
+    /** Rows with bubbles, each asking for a first bubble from a circle to wider than is ever granted. */
+    private fun capsuleRequests(random: java.util.Random): List<LayoutRequest> = buildList {
+        val fixed = listOf(0f, 20f, 36f, 44f, 52f, 61f, 69.4f, 71f, 72f, 72.5f, 96f, 120f)
+        for (base in GeometryFixtures.requests.filter { it.isRow() && !it.isWing && it.bubbleCount > 0 }) {
+            for (width in fixed) add(base.copy(firstBubbleWidthDp = width))
+            repeat(4) { add(base.copy(firstBubbleWidthDp = random.nextFloat() * 120f)) }
+        }
+    }
+
+    private fun checkCapsules(displays: List<DisplaySpec>, tunings: List<GeometryTuning>, seed: Long) {
+        forEachLayout(displays, tunings, capsuleRequests(java.util.Random(seed))) { display, tuning, request, layout, describe ->
+            val d = display.density
+            val margin = IslandSizing.SCREEN_MARGIN_DP * d
+            val gap = IslandSizing.BUBBLE_GAP_DP * d
+            val circles = IslandGeometry.layout(display, tuning, request.copy(firstBubbleWidthDp = 0f))
+            val bubbles = layout.bubbles
+            val pill = layout.pill
+
+            expect(pill == circles.pill && layout.leading == circles.leading && layout.trailing == circles.trailing) {
+                "asking for a capsule moved the body: ${describe()}"
+            }
+            expect(bubbles.size == circles.bubbles.size) { "asking for a capsule changed the number of bubbles: ${describe()}" }
+            for ((index, bubble) in bubbles.withIndex()) {
+                expect(bubble.height <= pill.height + EPS) { "bubble taller than the body: ${describe()}" }
+                expect(abs(bubble.centerY - pill.centerY) <= EPS) { "bubble not centred on the body: ${describe()}" }
+                expect(bubble.width >= bubble.height - EPS) { "bubble narrower than it is tall: ${describe()}" }
+                expect(!bubble.overlaps(pill)) { "bubble overlaps the body: ${describe()}" }
+                val clearance = max(pill.left - bubble.right, bubble.left - pill.right)
+                expect(clearance >= gap - EPS) { "bubble closer than the gap: ${describe()}" }
+                expect(bubble.left >= margin - EPS && bubble.right <= display.widthPx - margin + EPS) {
+                    "bubble off the side of the screen: ${describe()}"
+                }
+                val shifted = tuning.offsetXDp != 0 || tuning.offsetYDp != 0
+                val sensor = layout.sensor
+                if (sensor != null && !shifted) expect(!bubble.overlaps(sensor)) { "bubble over the sensor: ${describe()}" }
+                for (other in bubbles.drop(index + 1)) {
+                    expect(!bubble.overlaps(other)) { "bubbles overlap: ${describe()}" }
+                    val apart = max(other.left - bubble.right, bubble.left - other.right)
+                    expect(apart >= gap - EPS) { "bubbles closer than the gap: ${describe()}" }
+                    expect(abs(other.height - bubble.height) <= EPS) { "bubbles differ in height: ${describe()}" }
+                }
+                if (index > 0) expect(abs(bubble.width - bubble.height) <= EPS) { "only the first bubble may widen: ${describe()}" }
+            }
+            val first = bubbles.firstOrNull() ?: return@forEachLayout
+            val widened = first.width > first.height + EPS
+            if (!widened) {
+                // Not granted: exactly the circles that would have been drawn anyway.
+                expect(bubbles == circles.bubbles) { "a refused capsule moved the circles: ${describe()}" }
+                return@forEachLayout
+            }
+            expect(abs(first.width - request.firstBubbleWidthDp * d) <= EPS) { "capsule is not the width asked for: ${describe()}" }
+            expect(first.width <= IslandSizing.MAX_BUBBLE_CAPSULE_DP * d + EPS) { "capsule wider than 72 dp: ${describe()}" }
+            expect(bubbles.size == min(request.bubbleCount, 2)) { "a capsule where an activity got no bubble: ${describe()}" }
+            expect(abs(first.height - circles.bubbles[0].height) <= EPS) { "capsule is not as tall as the circle it replaces: ${describe()}" }
+            if (layout.cutout.side == CutoutSide.CENTER) {
+                val keepOut = IslandSizing.STATUS_KEEP_OUT_DP * d
+                expect(first.left >= keepOut - EPS && first.right <= display.widthPx - keepOut + EPS) {
+                    "capsule reaches into the clock or the status icons: ${describe()}"
+                }
+            }
+        }
+    }
+
+    @Test
+    fun aWidenedFirstBubbleKeepsEveryRuleOfTheCirclesOnEveryPreset() {
+        checkCapsules(GeometryFixtures.portraitPresets + landscape, GeometryFixtures.allTunings, seed = 5L)
+    }
+
+    @Test
+    fun aWidenedFirstBubbleKeepsEveryRuleOfTheCirclesOnRandomDisplays() {
+        checkCapsules(GeometryFixtures.randomDisplays(count = 240), listOf(GeometryTuning(), GeometryTuning(balancedSides = false), GeometryTuning(offsetXDp = 30)), seed = 6L)
+    }
+
+    @Test
+    fun theCommonPhonesWidenTheFirstBubbleForAShortClock() {
+        // "0:00" beside the icon, next to a music pill, with a second activity on the other side.
+        val width = IslandSizing.bubbleCapsuleWidthDp(IslandAccessory.Countdown(0L), nowElapsedRealtime = -300_000L)
+        assertTrue("a short clock asks for a capsule: $width", width > IslandSizing.MAX_PILL_HEIGHT_DP && width <= 72f)
+        for (display in listOf(DevicePresets.centerHole, DevicePresets.pixel9ProXl, DevicePresets.leftHole, DevicePresets.rightHole)) {
+            val request = LayoutRequest(IslandPresentation.MULTIPLE, trailingDp = 23f, bubbleCount = 2, firstBubbleWidthDp = width)
+            val layout = IslandGeometry.layout(display, GeometryTuning(), request)
+            assertEquals(display.name, 2, layout.bubbles.size)
+            assertEquals(display.name, width * display.density, layout.bubbles[0].width, EPS)
+            assertEquals(display.name, layout.bubbles[1].height, layout.bubbles[1].width, EPS)
+        }
+    }
+
+    @Test
+    fun aCapsuleThatWouldReachTheClockStaysACircle() {
+        // A long pill on a narrow phone: the capsule would end 50 dp from the side of the screen.
+        val display = DevicePresets.compactPhone
+        val request = LayoutRequest(IslandPresentation.MULTIPLE, trailingDp = 96f, bubbleCount = 1, firstBubbleWidthDp = 70f)
+        val layout = IslandGeometry.layout(display, GeometryTuning(), request)
+        val circle = IslandGeometry.layout(display, GeometryTuning(), request.copy(firstBubbleWidthDp = 0f))
+        assertEquals(circle.bubbles, layout.bubbles)
+    }
+
+    @Test
+    fun onlyAClockOrAShortLabelAsksForACapsule() {
+        fun width(accessory: IslandAccessory, fontScale: Float = 1f, now: Long? = 0L) =
+            IslandSizing.bubbleCapsuleWidthDp(accessory, fontScale, now)
+        // 8 + 16 + 4 + reading + 8.
+        assertEquals(36f + IslandSizing.accessoryWidthDp(IslandAccessory.Label("5 min")), width(IslandAccessory.Label("5 min")), 0.01f)
+        assertTrue(width(IslandAccessory.Countdown(9 * 60_000L)) > 0f)
+        assertTrue(width(IslandAccessory.Countdown(59 * 60_000L)) > 0f)
+        assertTrue(width(IslandAccessory.Stopwatch(-83_000L)) > 0f)
+        assertTrue(width(IslandAccessory.Frozen("4:10")) > 0f)
+        assertTrue(width(IslandAccessory.Label("54%")) > 0f)
+        assertTrue(width(IslandAccessory.Label("Gate 4")) > 0f)
+        // Seven characters or more, or a clock with hours: too much for a bubble.
+        assertEquals(0f, width(IslandAccessory.Label("Gate 12")), 0f)
+        assertEquals(0f, width(IslandAccessory.Label("Arriving")), 0f)
+        assertEquals(0f, width(IslandAccessory.Countdown(2 * 3_600_000L)), 0f)
+        assertEquals(0f, width(IslandAccessory.Frozen("1:08:42")), 0f)
+        assertEquals(0f, width(IslandAccessory.Label(" ")), 0f)
+        // Nothing to spell out.
+        assertEquals(0f, width(IslandAccessory.None), 0f)
+        assertEquals(0f, width(IslandAccessory.Waveform(animating = true)), 0f)
+        assertEquals(0f, width(IslandAccessory.Ring(IslandProgress.Fraction(0.5f))), 0f)
+        assertEquals(0f, width(IslandAccessory.Glyph(IslandGlyph.LOCK)), 0f)
+        // Never more than 72 dp, at any text size the Island draws at.
+        for (scale in listOf(0.85f, 1f, 1.15f)) {
+            for (text in listOf("1", "54%", "5 min", "Gate 4", "WWWWWW", "00:00")) {
+                assertTrue(width(IslandAccessory.Label(text), scale) <= IslandSizing.MAX_BUBBLE_CAPSULE_DP)
+            }
+            assertTrue(width(IslandAccessory.Countdown(9 * 60_000L), scale) > 0f)
+        }
+    }
+
+    // endregion
 
     @Test
     fun everyRequestedBubbleFitsBesideACentredHole() {

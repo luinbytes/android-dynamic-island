@@ -4,6 +4,7 @@ import dev.luinbytes.dynamicisland.core.IslandLog
 import android.annotation.SuppressLint
 import android.app.KeyguardManager
 import android.app.Notification
+import android.app.RemoteInput
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -12,12 +13,14 @@ import android.content.pm.ApplicationInfo
 import android.graphics.Bitmap
 import android.graphics.drawable.Icon
 import android.os.Build
+import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.provider.Settings
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
+import dev.luinbytes.dynamicisland.IslandRuntime
 import dev.luinbytes.dynamicisland.core.DiagnosticLine
 import dev.luinbytes.dynamicisland.core.IslandAdapter
 import dev.luinbytes.dynamicisland.core.IslandAlert
@@ -394,7 +397,7 @@ object NotificationSource : IslandAdapter {
                     "importance=${facts.importance} category=${IslandLog.category(facts.category)} conversation=${facts.isConversation}"
                 }
                 endActivity(key)
-                raisePopUp(extracted)
+                raisePopUp(extracted, ranking.smartReplies)
             }
             is Decision.Ignore -> {
                 logDecision(
@@ -784,7 +787,12 @@ object NotificationSource : IslandAdapter {
             (record.staleSince != null) == record.publishedStale &&
             (if (record.staleSince != null) IslandPriority.STALE else record.decision.priority) == record.publishedPriority
 
-    private fun raisePopUp(extracted: ExtractedNotification) {
+    /**
+     * @param smartReplies what the phone suggests as answers to this post. They go into the pop
+     * up's own content, where the user's settings allow it, and are kept nowhere else: not on
+     * the [PopUp] entry, which outlives the pop up, and not in the log.
+     */
+    private fun raisePopUp(extracted: ExtractedNotification, smartReplies: List<String> = emptyList()) {
         val facts = extracted.facts
         val key = facts.key
         val now = SystemClock.uptimeMillis()
@@ -809,13 +817,25 @@ object NotificationSource : IslandAdapter {
         val label = appLabel(facts.packageName, parts.appInfo)
         val alertId = ALERT_PREFIX + key
         val lock = lockScreen
+        val settings = IslandSettingsStore.settings
+        val replies = NotificationCards.ReplyOptions(settings.quickReply, settings.suggestedReplies, smartReplies)
+        parts.reply?.let { reply ->
+            // Numbers only: what the app's reply button accepts and how many answers were on offer.
+            IslandLog.log(
+                "notif",
+                "reply offered ${facts.packageName} ${IslandLog.keyHash(key)} index=${reply.index} freeForm=${reply.freeForm} " +
+                    "appChoices=${reply.choiceCount} phoneSuggestions=${smartReplies.size} allowGenerated=${reply.allowGenerated} " +
+                    "editFirst=${reply.editBeforeSend} locked=${lock.locked} quickReply=${settings.quickReply} " +
+                    "suggestedReplies=${settings.suggestedReplies}",
+            )
+        }
         val post = { image: Bitmap? ->
             val glance = NotificationCards.popUp(facts, parts, label, image, lock)
             IslandStateEngine.postAlert(
                 IslandAlert(
                     id = alertId,
                     content = glance,
-                    detail = NotificationCards.popUpDetail(glance, parts, lock),
+                    detail = NotificationCards.popUpDetail(glance, parts, lock, replies),
                     durationMillis = MESSAGE_POP_UP_MS,
                     // The system has already buzzed for this notification.
                     haptic = IslandHaptic.NONE,
@@ -910,8 +930,14 @@ object NotificationSource : IslandAdapter {
                 if (!NotificationCards.isSameButton(shown, actionId, parts)) {
                     return pressed(record.packageName, key, actionId, parts, sent = false, why = "another button is there now")
                 }
-                if (needsUnlock(action) && isLocked(context)) {
-                    return pressed(record.packageName, key, actionId, parts, sent = false, why = "needs the phone unlocked")
+                if (isLocked(context)) {
+                    // A call and an alarm are dealt with from the lock screen, like in the shade:
+                    // their own screens show over it. Only what the app marks as needing the
+                    // unlock waits for it there.
+                    val lenient = record.decision.kind == IslandSourceKind.CALL || record.decision.sticky
+                    unlockReason(action, lenient)?.let { why ->
+                        return deferUntilUnlocked(record.packageName, key, actionId, parts, why)
+                    }
                 }
                 action.actionIntent
             }
@@ -927,18 +953,172 @@ object NotificationSource : IslandAdapter {
         // Only a button that is on the pop up right now can be pressed.
         val shown = IslandStateEngine.snapshot.alert?.takeIf { it.id == alertId }?.detail
         if (shown == null || shown.actions.none { it.id == actionId && it.enabled }) {
-            return pressed(popUp.packageName, key, actionId, parts, sent = false, why = "not on the pop up")
+            return pressed(popUp.packageName, key, actionId, parts, sent = false, why = "not on the pop up", popUp = true)
         }
         val context = service ?: appContext
-            ?: return pressed(popUp.packageName, key, actionId, parts, sent = false, why = "no context")
-        val action = actionIndex(actionId)?.let(parts.actions::getOrNull)
-            ?: return pressed(popUp.packageName, key, actionId, parts, sent = false, why = "no such action")
-        if (needsUnlock(action) && isLocked(context)) {
-            return pressed(popUp.packageName, key, actionId, parts, sent = false, why = "needs the phone unlocked")
+            ?: return pressed(popUp.packageName, key, actionId, parts, sent = false, why = "no context", popUp = true)
+        val index = actionIndex(actionId)
+        val action = index?.let(parts.actions::getOrNull)
+            ?: return pressed(popUp.packageName, key, actionId, parts, sent = false, why = "no such action", popUp = true)
+        if (!NotificationCards.isSameButton(shown, actionId, parts)) {
+            return pressed(popUp.packageName, key, actionId, parts, sent = false, why = "another button is there now", popUp = true)
+        }
+        if (parts.reply?.index == index) {
+            // The reply button wants words. Until they can be typed here, it leads to the
+            // conversation in its app, where they can. Behind a lock screen that is no use, so
+            // there the phone asks for the unlock first.
+            val sourceId = SOURCE_PREFIX + key
+            if (isLocked(context)) {
+                val asked = unlock("reply ${IslandLog.keyHash(key)}") { open(sourceId) }
+                return pressed(
+                    popUp.packageName, key, actionId, parts, sent = false, popUp = true,
+                    why = if (asked) "reply opens the app, waits for unlock" else "reply opens the app, needs the phone unlocked",
+                )
+            }
+            return pressed(popUp.packageName, key, actionId, parts, sent = open(sourceId), why = "reply opens the app", popUp = true)
+        }
+        if (isLocked(context)) {
+            unlockReason(action, lenient = false)?.let { why ->
+                return deferUntilUnlocked(popUp.packageName, key, actionId, parts, why, popUp = true)
+            }
         }
         val sent = IslandIntents.send(context, action.actionIntent)
         if (sent) IslandStateEngine.dismissAlert(alertId)
         return pressed(popUp.packageName, key, actionId, parts, sent, popUp = true)
+    }
+
+    /**
+     * Stands in for [IslandRuntime.requestUnlock] in unit tests. Takes what is asked for, as
+     * the debug report names it, and what to do once the phone is unlocked.
+     */
+    @Volatile
+    internal var unlockForTest: ((String, () -> Unit) -> Boolean)? = null
+
+    private fun unlock(what: String, then: () -> Unit): Boolean =
+        unlockForTest?.invoke(what, then) ?: IslandRuntime.requestUnlock(what, then = then)
+
+    /**
+     * Why pressing [action] on a locked phone has to wait for the unlock, or null when it may
+     * go at once, the way a notification's button behaves in the shade:
+     *
+     * - The app says the button needs the user to be authenticated (Android 12 on).
+     * - The button opens a screen (Android 12 on, where this can be asked), which would open
+     *   behind the lock screen. Not for a call or a ringing alarm ([lenient]), whose own
+     *   screens show over it.
+     *
+     * A button that sends a broadcast or starts a service goes at once: decline, stop, pause.
+     */
+    private fun unlockReason(action: Notification.Action, lenient: Boolean): String? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return null
+        return try {
+            when {
+                action.isAuthenticationRequired -> "its app asks for the unlock"
+                !lenient && action.actionIntent?.isActivity == true -> "it opens a screen"
+                else -> null
+            }
+        } catch (_: RuntimeException) {
+            // The sender of the intent can no longer be asked. Unlocking first is the safe side.
+            "it cannot be asked"
+        }
+    }
+
+    /**
+     * Brings up the phone's unlock prompt for a press that has to wait for it, and reports the
+     * press as not sent. What runs after the unlock holds the notification's key, the button's
+     * place and a hash of its label: no intent and no text. It looks the button up again in
+     * whatever the app has posted by then, see [pressAfterUnlock].
+     */
+    private fun deferUntilUnlocked(
+        packageName: String,
+        key: String,
+        actionId: String,
+        parts: NotificationParts,
+        why: String,
+        popUp: Boolean = false,
+    ): Boolean {
+        val index = actionIndex(actionId)
+        val label = parts.buttons.firstOrNull { it.index == index }?.label.hashCode()
+        val asked = unlock("button ${IslandLog.keyHash(key)} $actionId") { pressAfterUnlock(key, actionId, label) }
+        return pressed(
+            packageName, key, actionId, parts, sent = false, popUp = popUp,
+            why = if (asked) "waits for unlock: $why" else "needs the phone unlocked: $why",
+        )
+    }
+
+    /**
+     * The phone was unlocked for the button [actionId] of the notification [key]. The app may
+     * have posted again while the PIN was typed, so the button is looked up afresh: it is only
+     * pressed when the notification is still there and still has a button with the same words
+     * ([labelHash]) at that place. A pop up may have left the screen by now; its notification
+     * is what counts.
+     */
+    internal fun pressAfterUnlock(key: String, actionId: String, labelHash: Int): Boolean {
+        val record = records[key]
+        val popUp = popUps[key]
+        val packageName = record?.packageName ?: popUp?.packageName
+        val parts = record?.parts ?: popUp?.parts
+        if (packageName == null || parts == null) {
+            IslandLog.log("notif", "button ${IslandLog.keyHash(key)} $actionId not sent after unlock: its notification is gone")
+            return false
+        }
+        val after = { sent: Boolean, why: String -> pressed(packageName, key, actionId, parts, sent, why, popUp = record == null) }
+        val index = actionIndex(actionId) ?: return after(false, "after unlock: no such action")
+        val button = parts.buttons.firstOrNull { it.index == index }
+        if (button == null || button.label.hashCode() != labelHash) return after(false, "after unlock: no longer offered")
+        if (record != null && record.parked) return after(false, "after unlock: its activity left the Island")
+        val context = service ?: appContext ?: return after(false, "after unlock: no context")
+        if (isLocked(context)) return after(false, "after unlock: still locked")
+        val sent = IslandIntents.send(context, parts.actions.getOrNull(index)?.actionIntent)
+        if (sent && record == null) IslandStateEngine.dismissAlert(ALERT_PREFIX + key)
+        return after(sent, "after unlock")
+    }
+
+    /**
+     * Sends [text] as the answer to the message pop up [sourceId] through its app's own reply
+     * button. The answer has to be one of the ready answers that pop up is showing right now,
+     * word for word: nothing else can be sent from here, and never from a locked phone.
+     *
+     * It travels the way an answer typed in the shade does: as a result added to the button's
+     * intent, marked as a chosen answer. Nothing is cancelled or marked read from here; the
+     * messaging app does with its notification what it does after any reply.
+     */
+    override fun reply(sourceId: String, actionId: String, text: String, fromChoice: Boolean): Boolean {
+        val key = sourceId.removePrefix(SOURCE_PREFIX)
+        val popUp = popUps[key] ?: return false
+        val alertId = ALERT_PREFIX + key
+        val refuse = { why: String -> replied(popUp.packageName, key, fromChoice, sent = false, why = why) }
+        val snapshot = IslandStateEngine.snapshot
+        val offered = snapshot.alert?.takeIf { it.id == alertId && snapshot.alertOpened }?.detail?.reply
+        if (offered == null || offered.actionId != actionId) return refuse("not on the pop up")
+        val context = service ?: appContext ?: return refuse("no context")
+        if (isLocked(context)) return refuse("the phone is locked")
+        if (!fromChoice || text !in offered.suggestions) return refuse("not one of the answers shown")
+        val parts = popUp.shownParts
+        val index = actionIndex(actionId)
+        if (index == null || parts.reply?.index != index) return refuse("no such reply button")
+        val action = parts.actions.getOrNull(index) ?: return refuse("no such action")
+        val input = NotificationExtractor.replyInput(action) ?: return refuse("no text input")
+        val sent = try {
+            val fill = Intent().addFlags(Intent.FLAG_RECEIVER_FOREGROUND)
+            val results = Bundle().apply { putCharSequence(input.resultKey, text) }
+            RemoteInput.addResultsToIntent(action.remoteInputs, fill, results)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) RemoteInput.setResultsSource(fill, RemoteInput.SOURCE_CHOICE)
+            IslandIntents.send(context, action.actionIntent, fill)
+        } catch (_: RuntimeException) {
+            false
+        }
+        if (sent) IslandStateEngine.dismissAlert(alertId)
+        return replied(popUp.packageName, key, fromChoice, sent)
+    }
+
+    /** One line per answer for the debug report: who it went to and how, never what it said. */
+    private fun replied(packageName: String, key: String, fromChoice: Boolean, sent: Boolean, why: String? = null): Boolean {
+        IslandLog.log(
+            "notif",
+            "reply $packageName ${IslandLog.keyHash(key)} via ${if (fromChoice) "choice" else "typed"} sent=$sent" +
+                (if (why != null) " ($why)" else ""),
+        )
+        return sent
     }
 
     /**
@@ -1032,9 +1212,6 @@ object NotificationSource : IslandAdapter {
             // The listener was unbound in the meantime; the notification simply stays.
         }
     }
-
-    private fun needsUnlock(action: Notification.Action): Boolean =
-        Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && action.isAuthenticationRequired
 
     private fun isLocked(context: Context): Boolean = try {
         context.getSystemService(KeyguardManager::class.java)?.isKeyguardLocked == true
