@@ -10,6 +10,10 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -48,11 +52,19 @@ class SidewaysPreviewTest {
     private val slim = IslandSettings(landscapeMode = LandscapeMode.SLIM)
     private val label = "Preview of the slim Island beside the camera, with this phone turned sideways."
 
+    private var shown by mutableStateOf<DisplaySpec?>(null)
+    private var started = false
+
     private fun show(display: DisplaySpec) {
-        compose.mainClock.autoAdvance = false
-        compose.setContent {
-            Box(Modifier.width(360.dp).background(Color.Black).padding(20.dp)) {
-                SidewaysPreview(display, IslandSamples.snapshot(SampleState.COMPACT_TIMER), slim)
+        shown = display
+        if (!started) {
+            started = true
+            compose.mainClock.autoAdvance = false
+            compose.setContent {
+                val display = shown ?: return@setContent
+                Box(Modifier.width(360.dp).background(Color.Black).padding(20.dp)) {
+                    key(display) { SidewaysPreview(display, IslandSamples.snapshot(SampleState.COMPACT_TIMER), slim) }
+                }
             }
         }
         compose.waitForIdle()
