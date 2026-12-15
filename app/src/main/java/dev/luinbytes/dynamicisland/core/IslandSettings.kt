@@ -41,6 +41,26 @@ enum class FullscreenMode {
     SHOW,
 }
 
+/** What the Island does on a phone turned on its side. Tablets and unfolded foldables never count. */
+enum class LandscapeMode {
+    /** Nothing shows. */
+    HIDE,
+
+    /**
+     * A slim upright capsule around a punch hole camera on the short edge: the icon on one side
+     * of the camera, a ring or a dot on the other. Nothing shows on a phone without such a camera.
+     */
+    SLIM,
+
+    /** The pill floats under the top edge, as on a phone with no camera there. */
+    FULL;
+
+    companion object {
+        /** What the older "Hide in landscape" switch meant: on hid, off showed the floating pill. */
+        fun fromOlderSwitch(hide: Boolean): LandscapeMode = if (hide) HIDE else FULL
+    }
+}
+
 /**
  * Every user preference. Immutable; change it through [IslandSettingsStore.update].
  * Defaults are what a new install gets.
@@ -88,7 +108,8 @@ data class IslandSettings(
     val autoCollapseSeconds: Int = 8,
     /** Seconds a message pop up stays. Shorter and longer kinds of pop up scale with it. */
     val popUpSeconds: Int = 6,
-    val hideInLandscape: Boolean = true,
+    /** New installs get [LandscapeMode.HIDE]; an install with the older on or off switch keeps its choice. */
+    val landscapeMode: LandscapeMode = LandscapeMode.HIDE,
     /** New installs get [FullscreenMode.IMPORTANT]; an install with the older on or off switch keeps its choice. */
     val fullscreenMode: FullscreenMode = FullscreenMode.IMPORTANT,
     /** Accessibility layer only. */
@@ -148,6 +169,12 @@ data class IslandSettings(
      * not: there the engine keeps out everything under a priority floor and the rest still shows.
      */
     val hideInFullscreen: Boolean get() = fullscreenMode == FullscreenMode.HIDE
+
+    /**
+     * True when nothing at all shows on a phone turned on its side. [LandscapeMode.SLIM] is not
+     * that, although it too shows nothing on a phone without a punch hole on the short edge.
+     */
+    val hideInLandscape: Boolean get() = landscapeMode == LandscapeMode.HIDE
 
     fun isBlocked(packageName: String): Boolean = packageName in blockedPackages
 }
@@ -251,7 +278,7 @@ object IslandSettingsStore {
             haptics = p.getBoolean(Keys.HAPTICS, d.haptics),
             autoCollapseSeconds = p.getInt(Keys.AUTO_COLLAPSE, d.autoCollapseSeconds),
             popUpSeconds = p.getInt(Keys.POP_UP_SECONDS, d.popUpSeconds),
-            hideInLandscape = p.getBoolean(Keys.HIDE_LANDSCAPE, d.hideInLandscape),
+            landscapeMode = landscapeMode(p, d.landscapeMode),
             fullscreenMode = fullscreenMode(p, d.fullscreenMode),
             showOnLockScreen = p.getBoolean(Keys.LOCK_SCREEN, d.showOnLockScreen),
             hideFromCapture = p.getBoolean(Keys.HIDE_CAPTURE, d.hideFromCapture),
@@ -299,6 +326,20 @@ object IslandSettingsStore {
         return mode
     }
 
+    /**
+     * The landscape choice. An install from before the three way choice has only the old switch
+     * stored: on meant hide and off meant the floating pill, and it keeps exactly that.
+     */
+    private fun landscapeMode(p: SharedPreferences, fallback: LandscapeMode): LandscapeMode {
+        if (p.contains(Keys.LANDSCAPE_MODE)) return enumOr(p.getString(Keys.LANDSCAPE_MODE, null), fallback)
+        if (!p.contains(Keys.HIDE_LANDSCAPE)) return fallback
+        val mode = LandscapeMode.fromOlderSwitch(p.getBoolean(Keys.HIDE_LANDSCAPE, true))
+        IslandLog.log("settings", "landscape choice taken from the older switch: $mode")
+        // Saved at once, so the older switch is read this one time only.
+        p.edit().putString(Keys.LANDSCAPE_MODE, mode.name).apply()
+        return mode
+    }
+
     private fun write(p: SharedPreferences, s: IslandSettings) {
         p.edit()
             .putBoolean(Keys.ENABLED, s.enabled)
@@ -319,7 +360,7 @@ object IslandSettingsStore {
             .putBoolean(Keys.HAPTICS, s.haptics)
             .putInt(Keys.AUTO_COLLAPSE, s.autoCollapseSeconds)
             .putInt(Keys.POP_UP_SECONDS, s.popUpSeconds)
-            .putBoolean(Keys.HIDE_LANDSCAPE, s.hideInLandscape)
+            .putString(Keys.LANDSCAPE_MODE, s.landscapeMode.name)
             .putString(Keys.FULLSCREEN_MODE, s.fullscreenMode.name)
             .putBoolean(Keys.LOCK_SCREEN, s.showOnLockScreen)
             .putBoolean(Keys.HIDE_CAPTURE, s.hideFromCapture)
@@ -376,7 +417,9 @@ object IslandSettingsStore {
         const val HAPTICS = "haptics"
         const val AUTO_COLLAPSE = "auto_collapse_seconds"
         const val POP_UP_SECONDS = "pop_up_seconds"
+        // The on or off switch from before the three way choice. Read once, never written again.
         const val HIDE_LANDSCAPE = "hide_in_landscape"
+        const val LANDSCAPE_MODE = "landscape_mode"
         // The on or off switch from before the three way choice. Read once, never written again.
         const val HIDE_FULLSCREEN = "hide_in_fullscreen"
         const val FULLSCREEN_MODE = "fullscreen_mode"
