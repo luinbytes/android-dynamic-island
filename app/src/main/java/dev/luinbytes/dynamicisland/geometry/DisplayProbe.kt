@@ -34,6 +34,7 @@ object DisplayProbe {
         var statusBar = statusBarFromResources(context)
         var cutout: DisplayCutout? = null
         var cornerRadius: Float? = null
+        var indicator: RectPx? = null
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && windowManager != null) {
             val metrics = windowManager.maximumWindowMetrics
@@ -43,7 +44,10 @@ object DisplayProbe {
             val top = insets.getInsetsIgnoringVisibility(WindowInsets.Type.statusBars()).top
             if (top > 0) statusBar = top
             cutout = insets.displayCutout
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) cornerRadius = topCornerRadius(insets)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                cornerRadius = topCornerRadius(insets)
+                indicator = privacyIndicator(insets, 0, 0) ?: attachedView?.let(::privacyIndicatorOf)
+            }
         } else {
             val size = Point()
             @Suppress("DEPRECATION")
@@ -84,7 +88,39 @@ object DisplayProbe {
             name = Build.MODEL.orEmpty(),
             cornerRadiusPx = cornerRadius,
             fontScale = context.resources.configuration.fontScale,
+            privacyIndicator = indicator,
+            sensorsInUse = sensorsInUse && indicator != null,
         )
+    }
+
+    /**
+     * Whether a camera or the microphone is in use right now, as far as the layout should know.
+     * Set by the phone's own signals (`DeviceSource`), which also ask for a new pass when it
+     * changes. Only ever a yes or a no: never which app, which camera or what was recorded.
+     */
+    @Volatile
+    var sensorsInUse: Boolean = false
+
+    /**
+     * Where Android says its camera and microphone indicator goes, moved by ([dx], [dy]) into
+     * display coordinates. Null before Android has worked it out, and on a build that fails here.
+     */
+    @RequiresApi(Build.VERSION_CODES.S)
+    private fun privacyIndicator(insets: WindowInsets, dx: Int, dy: Int): RectPx? = try {
+        insets.privacyIndicatorBounds?.takeUnless(Rect::isEmpty)?.let {
+            RectPx((it.left + dx).toFloat(), (it.top + dy).toFloat(), (it.right + dx).toFloat(), (it.bottom + dy).toFloat())
+        }
+    } catch (_: RuntimeException) {
+        null
+    }
+
+    /** The same from a window's own insets, which are relative to that window. */
+    @RequiresApi(Build.VERSION_CODES.S)
+    private fun privacyIndicatorOf(view: View): RectPx? {
+        val insets = view.rootWindowInsets ?: return null
+        val at = IntArray(2)
+        view.rootView.getLocationOnScreen(at)
+        return privacyIndicator(insets, at[0], at[1])
     }
 
     /** The smaller of the two top corners, so a card is never rounder than either. Null for square. */

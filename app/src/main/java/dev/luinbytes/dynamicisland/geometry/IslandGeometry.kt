@@ -60,6 +60,17 @@ data class DisplaySpec(
     val cornerRadiusPx: Float? = null,
     /** The system text scale. Card heights follow it, within the limits of [IslandSizing.fontScale]. */
     val fontScale: Float = 1f,
+    /**
+     * `WindowInsets.getPrivacyIndicatorBounds()` on API 31+: the most room Android's own camera
+     * and microphone indicator may take, in this rotation. Null when the phone does not say.
+     */
+    val privacyIndicator: RectPx? = null,
+    /**
+     * True while a camera or the microphone has been in use for a moment, which is when that
+     * indicator rests as a dot. Only then does [privacyIndicator] change anything: see
+     * [IslandGeometry.privacyDot].
+     */
+    val sensorsInUse: Boolean = false,
 ) {
     /**
      * A phone turned on its side: wider than tall and less than 600 dp tall.
@@ -397,6 +408,7 @@ object IslandGeometry {
             radius: Float? = null,
             shiftX: Boolean = true,
             clearOf: RectPx? = sensor,
+            valueClearOfDot: Boolean = false,
         ): IslandLayout {
             // The fine adjustment exists for displays that misreport their cutout, so it applies
             // even when a sensor was found. Cards stay centred and only follow it vertically.
@@ -420,7 +432,7 @@ object IslandGeometry {
                 bottomRadiusPx = bottomRadius,
                 sensor = sensor,
                 leading = leading.offset(ddx, ddy),
-                trailing = trailing.offset(ddx, ddy),
+                trailing = trailing.offset(ddx, ddy).let { if (valueClearOfDot) clearOfDot(it, display) else it },
                 body = body.offset(ddx, ddy),
                 // Placed against the body's final position, so a nudged body cannot push a bubble
                 // off the screen.
@@ -502,9 +514,11 @@ object IslandGeometry {
             val want = HeaderWant(max(request.trailingDp, IslandSizing.MIN_REGION_DP) * d, header.leading.width, bare)
             val narrow = hugged?.let { cardHeader(RectPx(it.left, top, it.right, top + rowHeight), covered, pad, d, textScale, want) }
             // The header must still be the header it was planned as, with the room it was promised.
+            // Measured as it will be drawn: clear of Android's camera and microphone dot.
+            fun valueRoom(of: CardHeader) = clearOfDot(of.trailing.offset(0f, offsetY), display).width
             if (hugged != null && narrow != null && (narrow.kind == header.kind || narrow.kind == HeaderKind.BARE) &&
                 narrow.leading.width >= min(header.leading.width, request.leadingDp * d) - 0.5f &&
-                narrow.trailing.width >= min(header.trailing.width, request.trailingDp * d) - 0.5f
+                valueRoom(narrow) >= min(valueRoom(header), request.trailingDp * d) - 0.5f
             ) {
                 left = hugged.left
                 right = hugged.right
@@ -516,7 +530,58 @@ object IslandGeometry {
         val body = RectPx(left + pad, header.bodyTop, right - pad, header.bodyTop + bodyHeight)
         // A card is not a pill: its corners stay well under half its height however short it is.
         val radius = min(IslandSizing.cardRadiusDp(display) * d, IslandSizing.CARD_RADIUS_HEIGHT_SHARE * pill.height)
-        return finish(pill, header.leading, header.trailing, body, radius = radius, shiftX = false, clearOf = camera)
+        return finish(pill, header.leading, header.trailing, body, radius = radius, shiftX = false, clearOf = camera, valueClearOfDot = true)
+    }
+
+    /** The dot is far smaller than the room Android reserves for it; this is the most it is taken to be. */
+    private const val PRIVACY_DOT_MAX_DP = 24f
+
+    /** Between the dot and the text that moved in for it. */
+    private const val PRIVACY_DOT_CLEAR_DP = 4f
+
+    /**
+     * Where Android's own camera and microphone dot rests right now, or null while nothing is in
+     * use or the phone does not say where its indicator goes.
+     *
+     * Android reports the most room its indicator may take: a strip as tall as the status bar
+     * that also holds the short animation shown when use starts. The dot rests at the outer end
+     * of that strip, so this is the square at that end, centred on the strip's own line and no
+     * larger than [PRIVACY_DOT_MAX_DP].
+     *
+     * Android draws the dot itself, above everything, the Island included. Nothing here draws
+     * one and nothing hides one. The only use of this square is that the live detail in the
+     * camera row of a card ends [PRIVACY_DOT_CLEAR_DP] before it, so the dot never lands on text.
+     * Pills, wings, bubbles, the card itself and every row under its header stay where they are.
+     */
+    fun privacyDot(display: DisplaySpec): RectPx? {
+        if (!display.sensorsInUse) return null
+        val bounds = display.privacyIndicator?.takeUnless { it.isEmpty } ?: return null
+        val side = min(min(bounds.width, bounds.height), PRIVACY_DOT_MAX_DP * display.density)
+        val top = bounds.centerY - side / 2f
+        return if (bounds.centerX >= display.widthPx / 2f) {
+            RectPx(bounds.right - side, top, bounds.right, top + side)
+        } else {
+            RectPx(bounds.left, top, bounds.left + side, top + side)
+        }
+    }
+
+    /**
+     * [value], the live detail of a card's header in its final place, cut short where it would
+     * run under [privacyDot]. Unchanged when no dot shows, when the two do not meet, and when
+     * what would be left is too little to hold anything.
+     */
+    private fun clearOfDot(value: RectPx, display: DisplaySpec): RectPx {
+        if (value.isEmpty) return value
+        val dot = privacyDot(display) ?: return value
+        val clear = PRIVACY_DOT_CLEAR_DP * display.density
+        val keepOut = RectPx(dot.left - clear, dot.top, dot.right + clear, dot.bottom)
+        if (!value.intersects(keepOut)) return value
+        val cut = if (dot.centerX >= display.widthPx / 2f) {
+            value.copy(right = min(value.right, keepOut.left))
+        } else {
+            value.copy(left = max(value.left, keepOut.right))
+        }
+        return if (cut.width >= IslandSizing.MIN_REGION_DP * display.density) cut else value
     }
 
     /** How the camera row of a card is shared out. */
@@ -1001,7 +1066,10 @@ object IslandGeometry {
         return probe.leading.width / display.density
     }
 
-    /** The room the camera row of a card has for its live detail on this display, in dp. */
+    /**
+     * The room the camera row of a card has for its live detail on this display, in dp. A little
+     * less while Android's camera and microphone dot rests in that row: see [privacyDot].
+     */
     fun cardHeaderValueWidthDp(display: DisplaySpec, tuning: GeometryTuning, mode: IslandPresentation): Float {
         val probe = layout(display, tuning, LayoutRequest(mode, bodyHeightDp = 1f))
         return probe.trailing.width / display.density
