@@ -98,6 +98,38 @@ object NotificationAdmission {
             facts.isOngoing &&
             (facts.hasFullScreenIntent || facts.fullScreenDenied)
 
+    /** What a post does to the pop up of its activity. */
+    enum class AlertStep {
+        /** Nothing: there is no pop up to raise, or the one for this episode was raised already. */
+        NONE,
+
+        /** An incoming call: a pop up that leaves by itself after a while. */
+        RAISE_CALL,
+
+        /** Something started going off: a pop up that stays until it is dealt with. */
+        RAISE_STICKY,
+
+        /** The call was answered or the alarm stopped: the pop up is no longer true. */
+        DISMISS,
+    }
+
+    /** True while [facts] under [decision] is a call that rings or an alarm that is going off. */
+    fun isAlerting(decision: Decision.Activity, facts: NotificationFacts): Boolean = facts.isRinging || decision.sticky
+
+    /**
+     * A call keeps its rule: every post that is news while it rings shows the pop up. Something
+     * that is going off raises its pop up once, on the post where it starts. A clock app may
+     * post again every second, and that must not bring back a card the user swiped away.
+     *
+     * @param wasAlerting what [isAlerting] said for the post before this one under the same key
+     */
+    fun alertStep(decision: Decision.Activity, facts: NotificationFacts, wasAlerting: Boolean): AlertStep = when {
+        decision.sticky -> if (decision.popUp && !wasAlerting) AlertStep.RAISE_STICKY else AlertStep.NONE
+        decision.popUp -> AlertStep.RAISE_CALL
+        wasAlerting && !isAlerting(decision, facts) -> AlertStep.DISMISS
+        else -> AlertStep.NONE
+    }
+
     /** What is remembered between posts to tell a new stage from a tick. No text. */
     data class UpdateMemory(
         val signature: Int,

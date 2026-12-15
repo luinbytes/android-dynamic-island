@@ -6,6 +6,7 @@ import dev.luinbytes.dynamicisland.core.IslandAction
 import dev.luinbytes.dynamicisland.core.IslandContent
 import dev.luinbytes.dynamicisland.core.IslandGlyph
 import dev.luinbytes.dynamicisland.core.IslandIcon
+import dev.luinbytes.dynamicisland.core.IslandLevel
 import dev.luinbytes.dynamicisland.core.IslandPresentation
 import dev.luinbytes.dynamicisland.core.IslandProgress
 import dev.luinbytes.dynamicisland.core.IslandTemplate
@@ -41,6 +42,12 @@ enum class CardRowKind {
 
     /** Up to three text buttons. One on its own hugs its label at the left edge. */
     ACTIONS,
+
+    /**
+     * A level to drag: the volume of the speaker a player casts to, under the seek bar, or the
+     * brightness of the flashlight with its Turn off button at the end.
+     */
+    LEVEL,
 }
 
 /** One row of a card. It starts [gapBeforeDp] under the row above, or under the top of the body. */
@@ -131,6 +138,12 @@ object IslandCards {
     const val SEEK_VISIBLE_DP = 14f
     const val BAR_DP = 6f
     const val SLIM_BAR_DP = 4f
+
+    /** The sound output button at the end of the music card's title row, to the eye. */
+    const val OUTPUT_BUTTON_DP = 32f
+
+    /** The least height of a row that carries that button, so a finger has enough of it. */
+    const val OUTPUT_ROW_DP = 40f
 
     /** The icons at the two ends of a bar, and so the height of a bar that has them. */
     const val ICON_BAR_DP = 16f
@@ -345,18 +358,26 @@ object IslandCards {
         var textLines = if (text != null) 1 else 0
         val rows = Rows(IslandSizing.CARD_BOTTOM_PAD_DP)
         // One button and nothing else to say: the button rides in the camera row.
-        val chip = content.actions.singleOrNull()?.takeIf { plain && title == null && text == null && !hasBar }
+        // A status with a level and nothing else to say, opened: one row, the bar with the button at its end.
+        val levelRow = template == IslandTemplate.STATUS && content.level != null && mode == IslandPresentation.EXPANDED &&
+            title == null && text == null && !hasBar
+        val chip = content.actions.singleOrNull()?.takeIf { plain && title == null && text == null && !hasBar && !levelRow }
         var hasMore = false
+        // The bar shows the level and the camera row says it as a number.
+        if (levelRow && value == IslandAccessory.None) content.level?.let { value = IslandAccessory.Label(levelPercentLabel(it)) }
 
         when (template) {
             IslandTemplate.MEDIA -> {
                 val lines = (if (title != null) titleLine else 0f) + (if (text != null) textLine else 0f)
-                rows.add(CardRowKind.MEDIA, if (content.artwork != null) max(ARTWORK_DP, lines) else max(lines, textLine))
+                val titles = if (content.artwork != null) max(ARTWORK_DP, lines) else max(lines, textLine)
+                rows.add(CardRowKind.MEDIA, if (content.output != null) max(titles, OUTPUT_ROW_DP) else titles)
                 when (content.progress) {
                     null -> Unit
                     is IslandProgress.Playback -> rows.add(CardRowKind.SEEK, SEEK_ROW_DP, (SEEK_ROW_DP - SEEK_VISIBLE_DP) / 2f)
                     else -> rows.add(CardRowKind.PROGRESS, SLIM_BAR_DP)
                 }
+                // The same slim bar as the seek bar over it, so the two share their edges.
+                if (content.level != null) rows.add(CardRowKind.LEVEL, SEEK_ROW_DP, (SEEK_ROW_DP - SEEK_VISIBLE_DP) / 2f)
                 if (content.actions.isNotEmpty()) rows.add(CardRowKind.TRANSPORT, TOUCH_ROW_DP, (TOUCH_ROW_DP - ROUND_BUTTON_DP) / 2f)
             }
 
@@ -383,7 +404,9 @@ object IslandCards {
                     rows.add(CardRowKind.TEXT, if (avatar != null || picture != null) max(AVATAR_DP, lines) else lines)
                 }
                 if (hasBar) rows.add(CardRowKind.PROGRESS, barHeightDp(content))
-                if (content.actions.isNotEmpty() && chip == null) {
+                if (levelRow) {
+                    rows.add(CardRowKind.LEVEL, TOUCH_ROW_DP, (TOUCH_ROW_DP - PILL_BUTTON_DP) / 2f)
+                } else if (content.actions.isNotEmpty() && chip == null) {
                     rows.add(
                         CardRowKind.ACTIONS,
                         TOUCH_ROW_DP,
@@ -504,6 +527,25 @@ object IslandCards {
             minutes < 24L * 60L -> "${minutes / 60L}h"
             else -> "${minutes / (24L * 60L)}d"
         }
+    }
+
+    /**
+     * A level as the header says it. Never "0%" for a level above nothing: a flashlight at its
+     * faintest is still on.
+     */
+    fun levelPercentLabel(level: IslandLevel): String {
+        val percent = (level.fraction * 100f).roundToInt()
+        return "${if (level.value > 0) percent.coerceAtLeast(1) else percent}%"
+    }
+
+    /**
+     * The level under a finger at [fraction] of the bar, from [min] to [max]. The bar runs from
+     * nothing to [max], so its left end is below [min] and gives [min].
+     */
+    fun levelAt(fraction: Float, min: Int, max: Int): Int {
+        if (max <= min) return max
+        val f = if (fraction.isNaN()) 0f else fraction.coerceIn(0f, 1f)
+        return (f * max).roundToInt().coerceIn(min, max)
     }
 
     /** The percentage a determinate progress stands at, as the header shows it. */

@@ -187,7 +187,8 @@ object NotificationCards {
             accessory = when {
                 !goingOff -> accessoryOf(facts, progress, chronometerBase)
                 // How long it has been going off, when the clock app counts that. A bell otherwise.
-                chronometerBase != null && facts.chronometerCountDown -> IslandAccessory.Countdown(chronometerBase)
+                // A timer that ran out counts down to a moment that has passed, so the time
+                // since that moment is the one that still moves.
                 chronometerBase != null -> IslandAccessory.Stopwatch(chronometerBase)
                 else -> IslandAccessory.Glyph(IslandGlyph.BELL)
             },
@@ -206,7 +207,7 @@ object NotificationCards {
                     headerText = subText.takeIf { it != subtitle },
                     longText = bigText,
                     largeIcon = images.main.takeUnless { navigation },
-                    chronometer = chronometerBase?.let { IslandChronometer(it, facts.chronometerCountDown) },
+                    chronometer = chronometerBase?.let { IslandChronometer(it, facts.chronometerCountDown && !goingOff) },
                     segmentedProgress = segmentedProgressOf(facts, accent, images),
                 )
             },

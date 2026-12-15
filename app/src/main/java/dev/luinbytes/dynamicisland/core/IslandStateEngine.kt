@@ -55,6 +55,9 @@ object IslandStateEngine {
 
     /** True while a finger is down on the Island. See [setHeld]. */
     private var held = false
+
+    /** True while a finger is down on the Island. See [setHeld]. */
+    val isHeld: Boolean get() = held
     /** The pop up that was showing when the finger landed, or null when there was none. */
     private var heldAlertId: String? = null
 
