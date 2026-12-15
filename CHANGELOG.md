@@ -4,6 +4,7 @@ What's new. The first part of each section is for everyone; "Technical notes" is
 
 ## Unreleased
 
+- New app icon: a black island pill with a live dot on a sky blue tile. It adapts to your launcher's icon shape and supports Android's themed icons.
 - Island has been rebuilt from the ground up. It now wraps whatever camera cutout your phone has: a centre punch hole, a corner punch hole, a pill, a small or wide notch, two cameras side by side, or no cutout at all.
 - Works on Android 8.0 and newer, on phones, foldables and tablets.
 - Shows timers, music and other media, calls, navigation, downloads and other progress, Android live updates, and quick status moments such as charging, low battery, silent mode and connected headphones.
@@ -161,6 +162,7 @@ What's new. The first part of each section is for everyone; "Technical notes" is
 - The overlay uses one fixed envelope window with a touchable region on API 33 and newer, and a tightly sized window below that.
 - Unit tests cover the state engine, geometry across 15 device presets and randomised displays, notification admission and device alert policy. A Robolectric render gallery is available with `-Pisland.gallery`.
 - CI job `build` now runs `assembleDebug`, `testDebugUnitTest` and `lintDebug` and uploads the debug APK.
+- Launcher icon is an adaptive icon (`mipmap-anydpi-v26/ic_launcher` and `ic_launcher_round`) with background, foreground and monochrome vector layers. `ic_island` stays as the notification small icon.
 - Synced the shared workflow files from luinbytes/workflow.
 - Removed `AppTimerRepository`, `TimerAlarmScheduler`, `TimerAlarmReceiver`, `TimerBootReceiver`, `sources/TimerSource` and `sources/TimerChime`, the `SCHEDULE_EXACT_ALARM` and `RECEIVE_BOOT_COMPLETED` permissions, both manifest receivers, `IslandSettings.timerSound`, `Access.exactAlarms`, the `dynamicisland://timer-details` link in `MainActivity`, the alarm usage branch of `IslandRuntime.haptic` and three drawables only the timer rows used. `POST_NOTIFICATIONS`, `VIBRATE` and the two foreground service permissions stay: the keep running service and haptics need them.
 - `RemovedTimers.cleanUp` runs at process start and removes what an older build left: the preference files `app_owned_timers_v1` and `timer_alarm_scheduler_v1`, the keys `timer_alerts_enabled` and `timer_sound`, and the notification channels `app_owned_timers` and `timer_finished_v1`. It is safe to repeat and logs one line under "app" when it found something. An alarm an older build had already set is not cancelled; it fires at a receiver that no longer exists and Android drops it.

@@ -1,16 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
-<vector xmlns:android="http://schemas.android.com/apk/res/android"
-    android:width="108dp"
-    android:height="108dp"
-    android:viewportWidth="108"
-    android:viewportHeight="108">
-    <path
-        android:fillColor="#FF000000"
-        android:pathData="M37,43 L71,43 A11,11 0,0 1,71 65 L37,65 A11,11 0,0 1,37 43 Z" />
-    <path
-        android:fillColor="#FF1B1E26"
-        android:pathData="M70,48.5 A5.5,5.5 0,1 1,70 59.5 A5.5,5.5 0,1 1,70 48.5 Z" />
-    <path
-        android:fillColor="#FF9DB2FF"
-        android:pathData="M70,52 A2,2 0,1 1,70 56 A2,2 0,1 1,70 52 Z" />
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+  <path android:name="pill" android:fillColor="#FF0B0F11" android:pathData="M35,43H73A11,11 0 0 1 84,54V54A11,11 0 0 1 73,65H35A11,11 0 0 1 24,54V54A11,11 0 0 1 35,43Z"/>
+  <path android:name="dot" android:fillColor="#FF7CC8FF" android:pathData="M30,54A5,5 0 1 0 40,54A5,5 0 1 0 30,54Z"/>
+  <path android:name="line1" android:fillColor="#FFF7FAF9" android:pathData="M46.8,49.5H63.2A1.8,1.8 0 0 1 65,51.3V51.300000000000004A1.8,1.8 0 0 1 63.2,53.1H46.8A1.8,1.8 0 0 1 45,51.300000000000004V51.3A1.8,1.8 0 0 1 46.8,49.5Z"/>
+  <path android:name="line2" android:fillColor="#FFA9B7C4" android:pathData="M46.8,55H55.2A1.8,1.8 0 0 1 57,56.8V56.800000000000004A1.8,1.8 0 0 1 55.2,58.6H46.8A1.8,1.8 0 0 1 45,56.800000000000004V56.8A1.8,1.8 0 0 1 46.8,55Z"/>
+  <path android:name="ringTrack" android:strokeColor="#FF2A3440" android:strokeWidth="2" android:pathData="M69.3,54A4.2,4.2 0 1 0 77.7,54A4.2,4.2 0 1 0 69.3,54Z"/>
+  <path android:name="ring" android:strokeColor="#FF7CC8FF" android:strokeWidth="2" android:strokeLineCap="round" android:pathData="M73.5,49.8A4.2,4.2 0 1 1 69.51,55.30"/>
 </vector>

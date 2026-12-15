@@ -1,11 +1,4 @@
 <?xml version="1.0" encoding="utf-8"?>
-<vector xmlns:android="http://schemas.android.com/apk/res/android"
-    android:width="108dp"
-    android:height="108dp"
-    android:viewportWidth="108"
-    android:viewportHeight="108">
-    <path
-        android:fillColor="#FFFFFFFF"
-        android:fillType="evenOdd"
-        android:pathData="M37,43 L71,43 A11,11 0,0 1,71 65 L37,65 A11,11 0,0 1,37 43 Z M70,49.5 A4.5,4.5 0,1 0,70 58.5 A4.5,4.5 0,1 0,70 49.5 Z" />
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+  <path android:fillColor="#FF000000" android:fillType="evenOdd" android:pathData="M35,43H73A11,11 0 0 1 84,54V54A11,11 0 0 1 73,65H35A11,11 0 0 1 24,54V54A11,11 0 0 1 35,43ZM30,54A5,5 0 1 0 40,54A5,5 0 1 0 30,54ZM46.8,49.5H63.2A1.8,1.8 0 0 1 65,51.3V51.300000000000004A1.8,1.8 0 0 1 63.2,53.1H46.8A1.8,1.8 0 0 1 45,51.300000000000004V51.3A1.8,1.8 0 0 1 46.8,49.5ZM46.8,55H55.2A1.8,1.8 0 0 1 57,56.8V56.800000000000004A1.8,1.8 0 0 1 55.2,58.6H46.8A1.8,1.8 0 0 1 45,56.800000000000004V56.8A1.8,1.8 0 0 1 46.8,55ZM68.9,54A4.6,4.6 0 1 0 78.1,54A4.6,4.6 0 1 0 68.9,54Z"/>
 </vector>
