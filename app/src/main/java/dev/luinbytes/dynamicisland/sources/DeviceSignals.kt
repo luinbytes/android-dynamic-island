@@ -1,6 +1,8 @@
 package dev.luinbytes.dynamicisland.sources
 
 import android.app.NotificationManager
+import android.bluetooth.BluetoothAdapter
+import android.bluetooth.BluetoothManager
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -11,11 +13,16 @@ import android.hardware.camera2.CameraManager
 import android.media.AudioDeviceCallback
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
+import android.net.wifi.WifiManager
 import android.os.BatteryManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
+import android.provider.Settings
+import dev.luinbytes.dynamicisland.core.IslandLog
 import dev.luinbytes.dynamicisland.sources.device.AudioOutputKind
+import dev.luinbytes.dynamicisland.sources.device.FocusLevel
 
 /** Read-only device facts. These do not by themselves assert an Island activity. */
 internal data class DeviceSignalSnapshot(
@@ -25,11 +32,22 @@ internal data class DeviceSignalSnapshot(
     /** BatteryManager.BATTERY_PLUGGED_*; 0 means running on battery. */
     val plugType: Int? = null,
     val ringerMode: Int? = null,
-    val doNotDisturb: Boolean? = null,
+    /** How much Android lets through. Never which mode set it: Android keeps that to itself. */
+    val focus: FocusLevel? = null,
     val torchAvailable: Boolean? = null,
     val torchEnabled: Boolean? = null,
     /** External headphones and speakers connected right now, one entry per physical device. */
     val audioOutputs: List<String> = emptyList(),
+    val airplaneMode: Boolean? = null,
+    val powerSave: Boolean? = null,
+    /**
+     * The Wi-Fi and Bluetooth switches: on, off, or null while turning and while nobody asked
+     * for them (see [DeviceSignals.watchConnectivity]). Only the switch, never a network or device.
+     */
+    val wifiOn: Boolean? = null,
+    val bluetoothOn: Boolean? = null,
+    /** Android's own estimate of the time until full, while charging. Null when it has none. */
+    val chargeTimeRemainingMs: Long? = null,
 )
 
 /** An external audio output that was plugged in, paired, unplugged or switched off. */
@@ -45,7 +63,14 @@ internal class DeviceSignals(
     private val audioManager = appContext.getSystemService(AudioManager::class.java)
     private val cameraManager = appContext.getSystemService(CameraManager::class.java)
     private val notificationManager = appContext.getSystemService(NotificationManager::class.java)
+    private val powerManager = appContext.getSystemService(PowerManager::class.java)
+    private val batteryManager = appContext.getSystemService(BatteryManager::class.java)
     private var started = false
+
+    /** Whether the Wi-Fi and Bluetooth switches are wanted at all. Off until asked for. */
+    private var connectivityWanted = false
+    private var wifiRegistered = false
+    private var bluetoothRegistered = false
 
     /** True while [start] gathers the first values, so they arrive as one snapshot. */
     private var starting = false
@@ -65,7 +90,35 @@ internal class DeviceSignals(
                 // both are read together and published as one change.
                 AudioManager.RINGER_MODE_CHANGED_ACTION,
                 NotificationManager.ACTION_INTERRUPTION_FILTER_CHANGED -> updateSoundModes()
+                // What the broadcast carries is not used: the switch itself is read again.
+                Intent.ACTION_AIRPLANE_MODE_CHANGED -> publish(current.copy(airplaneMode = readAirplaneMode()))
+                PowerManager.ACTION_POWER_SAVE_MODE_CHANGED -> publish(current.copy(powerSave = readPowerSave()))
             }
+        }
+    }
+
+    /** Wi-Fi comes from the system itself, so this one is not exported. */
+    private val wifiReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            if (intent.action != WifiManager.WIFI_STATE_CHANGED_ACTION || !connectivityWanted) return
+            val state = intent.getIntExtra(WifiManager.EXTRA_WIFI_STATE, WifiManager.WIFI_STATE_UNKNOWN)
+            IslandLog.log("device", "wifi switch broadcast state=$state")
+            // Turning on and turning off are not news; the last settled value stays.
+            wifiOn(state)?.let { publish(current.copy(wifiOn = it)) }
+        }
+    }
+
+    /**
+     * Android asks for an exported receiver to hear the Bluetooth stack, so any app can send to
+     * this one. It therefore believes nothing the broadcast says: it is only a nudge to read the
+     * adapter again, and a made up broadcast finds the same state as before and changes nothing.
+     */
+    private val bluetoothReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            if (intent.action != BluetoothAdapter.ACTION_STATE_CHANGED || !connectivityWanted) return
+            val on = readBluetooth()
+            IslandLog.log("device", "bluetooth switch broadcast, adapter says on=$on")
+            on?.let { publish(current.copy(bluetoothOn = it)) }
         }
     }
 
@@ -106,6 +159,7 @@ internal class DeviceSignals(
         started = true
         starting = true
         updateSoundModes()
+        publish(current.copy(airplaneMode = readAirplaneMode(), powerSave = readPowerSave()))
         try {
             val battery = appContext.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
             if (battery != null) updateBattery(battery)
@@ -117,8 +171,10 @@ internal class DeviceSignals(
                 addAction(Intent.ACTION_BATTERY_CHANGED)
                 addAction(AudioManager.RINGER_MODE_CHANGED_ACTION)
                 addAction(NotificationManager.ACTION_INTERRUPTION_FILTER_CHANGED)
+                addAction(Intent.ACTION_AIRPLANE_MODE_CHANGED)
+                addAction(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED)
             }
-            // All three are sent by the system only, so nothing needs to be exported.
+            // All of them are sent by the system only, so nothing needs to be exported.
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 appContext.registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
             } else {
@@ -140,8 +196,22 @@ internal class DeviceSignals(
             publish(current.copy(torchAvailable = false, torchEnabled = null))
         }
         startAudioOutputs()
+        if (connectivityWanted) startConnectivity()
         starting = false
         onChanged(current)
+    }
+
+    /**
+     * Turns the watch on the Wi-Fi and Bluetooth switches on or off. While it is off nothing is
+     * registered for them and both read as unknown. Turning it on reads where they stand now,
+     * which is state and not news.
+     */
+    fun watchConnectivity(enabled: Boolean) {
+        check(Looper.myLooper() == Looper.getMainLooper())
+        if (connectivityWanted == enabled) return
+        connectivityWanted = enabled
+        if (!started) return
+        if (enabled) startConnectivity() else stopConnectivity()
     }
 
     fun stop() {
@@ -170,6 +240,108 @@ internal class DeviceSignals(
         }
         outputs.clear()
         audioEnumerated = false
+        unregisterConnectivity()
+    }
+
+    private fun startConnectivity() {
+        var wifi: Boolean? = null
+        try {
+            // The last state Android announced, kept for late listeners. No permission involved,
+            // unlike asking the Wi-Fi service, and no network name in it either.
+            val filter = IntentFilter(WifiManager.WIFI_STATE_CHANGED_ACTION)
+            val last = appContext.registerReceiver(null, filter)
+            wifi = last?.let { wifiOn(it.getIntExtra(WifiManager.EXTRA_WIFI_STATE, WifiManager.WIFI_STATE_UNKNOWN)) }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                appContext.registerReceiver(wifiReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+            } else {
+                appContext.registerReceiver(wifiReceiver, filter)
+            }
+            wifiRegistered = true
+        } catch (_: RuntimeException) {
+            wifiRegistered = false
+        }
+        var bluetooth: Boolean? = null
+        // Older phones want the legacy Bluetooth permission for this, which Island does not take.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            bluetooth = readBluetooth()
+            try {
+                val filter = IntentFilter(BluetoothAdapter.ACTION_STATE_CHANGED)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    appContext.registerReceiver(bluetoothReceiver, filter, Context.RECEIVER_EXPORTED)
+                } else {
+                    appContext.registerReceiver(bluetoothReceiver, filter)
+                }
+                bluetoothRegistered = true
+            } catch (_: RuntimeException) {
+                bluetoothRegistered = false
+            }
+        }
+        IslandLog.log(
+            "device",
+            "switch watch on: wifi listening=$wifiRegistered on=$wifi, " +
+                "bluetooth listening=$bluetoothRegistered on=$bluetooth sdk=${Build.VERSION.SDK_INT}",
+        )
+        publish(current.copy(wifiOn = wifi, bluetoothOn = bluetooth))
+    }
+
+    private fun stopConnectivity() {
+        unregisterConnectivity()
+        IslandLog.log("device", "switch watch off")
+        publish(current.copy(wifiOn = null, bluetoothOn = null))
+    }
+
+    private fun unregisterConnectivity() {
+        if (wifiRegistered) {
+            try {
+                appContext.unregisterReceiver(wifiReceiver)
+            } catch (_: RuntimeException) {
+                // Android may have already detached the receiver.
+            }
+            wifiRegistered = false
+        }
+        if (bluetoothRegistered) {
+            try {
+                appContext.unregisterReceiver(bluetoothReceiver)
+            } catch (_: RuntimeException) {
+                // Android may have already detached the receiver.
+            }
+            bluetoothRegistered = false
+        }
+    }
+
+    private fun wifiOn(state: Int): Boolean? = when (state) {
+        WifiManager.WIFI_STATE_ENABLED -> true
+        WifiManager.WIFI_STATE_DISABLED -> false
+        else -> null
+    }
+
+    /** Whether the Bluetooth switch is fully on or fully off; null while turning or when unreadable. */
+    private fun readBluetooth(): Boolean? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return null
+        return try {
+            when (appContext.getSystemService(BluetoothManager::class.java)?.adapter?.state) {
+                BluetoothAdapter.STATE_ON -> true
+                BluetoothAdapter.STATE_OFF -> false
+                else -> null
+            }
+        } catch (_: SecurityException) {
+            // A build that still wants a permission for this. Bluetooth then stays unknown.
+            null
+        } catch (_: RuntimeException) {
+            null
+        }
+    }
+
+    private fun readAirplaneMode(): Boolean? = try {
+        Settings.Global.getInt(appContext.contentResolver, Settings.Global.AIRPLANE_MODE_ON, 0) != 0
+    } catch (_: RuntimeException) {
+        null
+    }
+
+    private fun readPowerSave(): Boolean? = try {
+        powerManager?.isPowerSaveMode
+    } catch (_: RuntimeException) {
+        null
     }
 
     /** Switches the flashlight off. Needs no camera permission. Returns false if it could not. */
@@ -267,23 +439,41 @@ internal class DeviceSignals(
             else -> null
         }
         val plugType = intent.getIntExtra(BatteryManager.EXTRA_PLUGGED, -1).takeIf { it >= 0 }
-        publish(current.copy(batteryPercent = percent, charging = charging, batteryFull = full, plugType = plugType))
+        // Asked only when the battery reports, so it costs nothing in between.
+        val remaining = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && plugType != null && plugType != 0) {
+            try {
+                batteryManager?.computeChargeTimeRemaining()?.takeIf { it > 0L }
+            } catch (_: RuntimeException) {
+                null
+            }
+        } else {
+            null
+        }
+        publish(
+            current.copy(
+                batteryPercent = percent,
+                charging = charging,
+                batteryFull = full,
+                plugType = plugType,
+                chargeTimeRemainingMs = remaining,
+            ),
+        )
     }
 
     private fun updateSoundModes() {
         val mode = try { audioManager.ringerMode } catch (_: RuntimeException) { null }
-        val doNotDisturb = try {
+        val focus = try {
             when (notificationManager.currentInterruptionFilter) {
-                NotificationManager.INTERRUPTION_FILTER_ALL -> false
-                NotificationManager.INTERRUPTION_FILTER_PRIORITY,
-                NotificationManager.INTERRUPTION_FILTER_ALARMS,
-                NotificationManager.INTERRUPTION_FILTER_NONE -> true
+                NotificationManager.INTERRUPTION_FILTER_ALL -> FocusLevel.OFF
+                NotificationManager.INTERRUPTION_FILTER_PRIORITY -> FocusLevel.PRIORITY
+                NotificationManager.INTERRUPTION_FILTER_ALARMS -> FocusLevel.ALARMS
+                NotificationManager.INTERRUPTION_FILTER_NONE -> FocusLevel.NONE
                 else -> null
             }
         } catch (_: RuntimeException) {
             null
         }
-        publish(current.copy(ringerMode = mode, doNotDisturb = doNotDisturb))
+        publish(current.copy(ringerMode = mode, focus = focus))
     }
 
     private fun publish(next: DeviceSignalSnapshot) {
