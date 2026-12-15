@@ -25,6 +25,7 @@ import androidx.compose.ui.unit.dp
 import dev.luinbytes.dynamicisland.core.IslandAppRegistry
 import dev.luinbytes.dynamicisland.core.IslandSettings
 import dev.luinbytes.dynamicisland.core.IslandSettingsStore
+import dev.luinbytes.dynamicisland.sources.DeviceSource
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -166,7 +167,8 @@ private fun ThisPhoneSection(settings: IslandSettings) {
         "Charging pop up",
         settings.chargingAlerts,
         { on -> update { it.copy(chargingAlerts = on) } },
-        description = "A brief banner with the battery level when you plug in.",
+        description = "A brief banner with the battery level when you plug in. " +
+            "It says so when the phone is plugged in but holding its charge.",
     )
     SwitchRow(
         "Keep charging visible",
@@ -179,6 +181,12 @@ private fun ThisPhoneSection(settings: IslandSettings) {
         settings.batteryAlerts,
         { on -> update { it.copy(batteryAlerts = on) } },
         description = "A pop up when the battery runs low.",
+    )
+    SwitchRow(
+        "Battery Saver",
+        settings.batterySaverAlerts,
+        { on -> update { it.copy(batterySaverAlerts = on) } },
+        description = "A pop up when Battery Saver turns on or off.",
     )
     SwitchRow(
         "Flashlight",
@@ -198,11 +206,34 @@ private fun ThisPhoneSection(settings: IslandSettings) {
         { on -> update { it.copy(audioDeviceAlerts = on) } },
         description = "A pop up when an audio device connects or disconnects.",
     )
+    // From Android 15 on, Bedtime, Driving and other modes use the same switch. Android does
+    // not say which one it was, so neither does the pop up.
     SwitchRow(
-        "Do Not Disturb",
+        if (DeviceSource.modesEra) "Do Not Disturb and modes" else "Do Not Disturb",
         settings.focusAlerts,
         { on -> update { it.copy(focusAlerts = on) } },
-        description = "A pop up when Do Not Disturb turns on or off.",
+        description = if (DeviceSource.modesEra) {
+            "A pop up when Do Not Disturb or a mode starts or ends."
+        } else {
+            "A pop up when Do Not Disturb turns on or off."
+        },
+    )
+    SwitchRow(
+        "Airplane mode",
+        settings.airplaneAlerts,
+        { on -> update { it.copy(airplaneAlerts = on) } },
+        description = "A pop up when airplane mode turns on or off.",
+    )
+    // Off unless asked for. Bluetooth can only be read without a permission from Android 12 on.
+    SwitchRow(
+        if (DeviceSource.bluetoothSwitch) "Wi-Fi and Bluetooth" else "Wi-Fi",
+        settings.connectivityAlerts,
+        { on -> update { it.copy(connectivityAlerts = on) } },
+        description = if (DeviceSource.bluetoothSwitch) {
+            "A pop up when one of them turns on or off. Only the switch, never the network or device."
+        } else {
+            "A pop up when Wi-Fi turns on or off. Only the switch, never the network."
+        },
     )
 }
 

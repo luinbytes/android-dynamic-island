@@ -140,9 +140,12 @@ class IslandSettingsStoreTest {
     }
 
     @Test
-    fun untilTheEngineFiltersImportantOnlyHidesLikeBefore() {
+    fun onlyHideTakesTheWholeIslandAwayInFullscreen() {
+        // The rule changed here, as its old name said it would. This pinned "Important only
+        // hides like before" until the engine could filter by importance. It can now, so that
+        // mode no longer hides the whole Island.
         assertTrue(IslandSettings(fullscreenMode = FullscreenMode.HIDE).hideInFullscreen)
-        assertTrue(IslandSettings(fullscreenMode = FullscreenMode.IMPORTANT).hideInFullscreen)
+        assertFalse(IslandSettings(fullscreenMode = FullscreenMode.IMPORTANT).hideInFullscreen)
         assertFalse(IslandSettings(fullscreenMode = FullscreenMode.SHOW).hideInFullscreen)
     }
 

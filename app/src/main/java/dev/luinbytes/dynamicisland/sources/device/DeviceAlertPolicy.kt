@@ -214,6 +214,15 @@ internal class DeviceAlertPolicy(private val modesEra: Boolean = false) {
     }
 
     /**
+     * The Wi-Fi and Bluetooth switches are no longer watched. What they last said is dropped, so
+     * the state found when the watch comes back is a starting point and not a change.
+     */
+    fun forgetConnectivity() {
+        wifi = null
+        bluetooth = null
+    }
+
+    /**
      * One physical headset shows up as several system devices (media, calls, low energy), so a
      * repeat of the same name and direction within [AUDIO_DEBOUNCE_MS] is the same event.
      */

@@ -1,6 +1,9 @@
 package dev.luinbytes.dynamicisland.overlay
 
+import dev.luinbytes.dynamicisland.core.FullscreenMode
 import dev.luinbytes.dynamicisland.core.IslandLayer
+import dev.luinbytes.dynamicisland.core.IslandPriority
+import dev.luinbytes.dynamicisland.core.IslandSourceKind
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -298,5 +301,46 @@ class ProbeRuleTest {
         memory.refusedBy(overlay)
         memory.hostRebuilt()
         assertTrue(memory.seenVisibleOn(overlay))
+    }
+
+    @Test
+    fun theFullscreenSettingDecidesWhatAHiddenStatusBarMeans() {
+        val important = IslandPriority.NAVIGATION
+        assertEquals(70, important)
+        // Status bar showing: no mode changes anything.
+        for (mode in FullscreenMode.entries) {
+            assertEquals(ProbeRule.FullscreenPlan(blocked = false, floor = 0), ProbeRule.fullscreenPlan(mode, statusBarHidden = false))
+        }
+        // Status bar hidden.
+        assertEquals(ProbeRule.FullscreenPlan(blocked = true, floor = 0), ProbeRule.fullscreenPlan(FullscreenMode.HIDE, true))
+        assertEquals(ProbeRule.FullscreenPlan(blocked = false, floor = important), ProbeRule.fullscreenPlan(FullscreenMode.IMPORTANT, true))
+        assertEquals(ProbeRule.FullscreenPlan(blocked = false, floor = 0), ProbeRule.fullscreenPlan(FullscreenMode.SHOW, true))
+    }
+
+    @Test
+    fun importantOnlyLetsCallsFinishedTimersAndDirectionsThrough() {
+        val floor = ProbeRule.fullscreenPlan(FullscreenMode.IMPORTANT, true).floor
+        assertTrue(IslandPriority.CALL >= floor)
+        assertTrue(IslandPriority.TIMER_FINISHED >= floor)
+        assertTrue(IslandPriority.forKind(IslandSourceKind.NAVIGATION) >= floor)
+        for (kind in listOf(
+            IslandSourceKind.TIMER, IslandSourceKind.MEDIA, IslandSourceKind.LIVE_UPDATE,
+            IslandSourceKind.PROGRESS, IslandSourceKind.SYSTEM, IslandSourceKind.OTHER,
+        )) {
+            assertTrue("$kind waits", IslandPriority.forKind(kind) < floor)
+        }
+        assertTrue(IslandPriority.MEDIA_PLAYING < floor)
+        assertTrue(IslandPriority.STALE < floor)
+    }
+
+    @Test
+    fun theProbeIsWantedUnlessTheStatusBarDoesNotMatter() {
+        assertTrue(ProbeRule.needsProbe(FullscreenMode.HIDE, 35))
+        assertTrue(ProbeRule.needsProbe(FullscreenMode.IMPORTANT, 35))
+        assertFalse(ProbeRule.needsProbe(FullscreenMode.SHOW, 35))
+        // API 28 reads the cutout through it, whatever the mode.
+        for (mode in FullscreenMode.entries) assertTrue(ProbeRule.needsProbe(mode, 28))
+        assertFalse(ProbeRule.needsProbe(FullscreenMode.SHOW, 27))
+        assertFalse(ProbeRule.needsProbe(FullscreenMode.SHOW, 29))
     }
 }

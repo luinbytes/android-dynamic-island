@@ -112,6 +112,27 @@ class IslandInteractorTest {
     }
 
     @Test
+    fun sidewaysOnAPillWalksEveryActivityOfAnAppThoughTheyShareOnePlace() {
+        fun notification(key: String, app: String, startedAt: Long) = engine.upsert(
+            IslandSource("notif:$key", IslandSourceKind.PROGRESS, IslandLifecycle.ACTIVE, 1L, app, startedAt, startedAt, content(key)),
+        )
+        notification("a1", "com.a", 1L)
+        notification("a2", "com.a", 2L)
+        notification("b1", "com.b", 0L)
+        assertEquals(listOf("notif:a2", "notif:b1"), snapshot.visibleIds)
+
+        // The same order as before apps were grouped: newest first, whatever the app.
+        val seen = ArrayList<String?>()
+        repeat(3) {
+            seen += snapshot.selectedId
+            IslandInteractor.swipe(IslandSwipe.LEFT)
+        }
+        assertEquals(listOf("notif:a2", "notif:a1", "notif:b1"), seen)
+        assertEquals("notif:a2", snapshot.selectedId)
+        assertTrue("with others to switch to, nothing is hidden", snapshot.hiddenIds.isEmpty())
+    }
+
+    @Test
     fun aPopUpGoesOnASwipeUpOrSideways() {
         for (direction in listOf(IslandSwipe.UP, IslandSwipe.LEFT, IslandSwipe.RIGHT)) {
             popUp("x", more = true)

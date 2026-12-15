@@ -387,4 +387,23 @@ class IslandLogTest {
         const val TAG = "conversation-with-mum"
         const val BLOCKED_APP = "com.example.blocked"
     }
+
+    @Test
+    fun groupingAndTheFullscreenFilterAreLoggedWithoutContent() {
+        engine.upsert(secretSource("notif:0|com.example.chat|7|$TAG|10123"))
+        engine.upsert(secretSource("notif:0|com.example.chat|8|$TAG|10123"))
+        engine.setFloor(IslandPriority.NAVIGATION)
+        engine.postAlert(IslandAlert("notif-alert:0|com.example.chat|7|$TAG|10123", content(TITLE, SUBTITLE)))
+        engine.setWithheld(setOf("notif:0|com.example.chat|7|$TAG|10123"))
+        engine.setFloor(0)
+
+        val log = IslandLog.lines().joinToString("\n")
+
+        assertSilent(log)
+        assertTrue(log, log.contains("groups sharing one place: app:com.example.chat=2"))
+        assertTrue(log, log.contains("floor 0 to 70"))
+        assertTrue(log, log.contains("below the floor 70"))
+        assertTrue(log, log.contains("[engine] withheld [notif:#"))
+        assertTrue(log, log.contains("floor 70 to 0"))
+    }
 }

@@ -1403,4 +1403,409 @@ class IslandStateEngineTest {
     }
 
     // endregion
+
+    // region One place per app
+
+    private fun notif(key: String, app: String, startedAt: Long = 0L, kind: IslandSourceKind = IslandSourceKind.PROGRESS, revision: Long = 1L) =
+        source("notif:$key", kind = kind, publisher = app, startedAt = startedAt, revision = revision)
+
+    @Test
+    fun severalNotificationsOfOneAppShareOnePlace() {
+        engine.upsert(notif("a1", "com.a", startedAt = 1L))
+        engine.upsert(notif("a2", "com.a", startedAt = 2L))
+        engine.upsert(notif("a3", "com.a", startedAt = 3L))
+        engine.upsert(notif("b1", "com.b", startedAt = 0L))
+
+        assertEquals("the newest of each app leads", listOf("notif:a3", "notif:b1"), snapshot.visibleIds)
+        assertEquals("the others are counted", 2, snapshot.queuedCount)
+        assertEquals(4, snapshot.eligibleCount)
+        assertEquals(IslandPresentation.MULTIPLE, snapshot.presentation)
+        assertEquals("android-v4", snapshot.policyVersion)
+        assertConsistent()
+    }
+
+    @Test
+    fun oneAppDoesNotPushOtherAppsOut() {
+        for (i in 1..5) engine.upsert(notif("a$i", "com.a", startedAt = 10L + i))
+        engine.upsert(notif("b", "com.b", startedAt = 2L))
+        engine.upsert(notif("c", "com.c", startedAt = 1L))
+
+        assertEquals(listOf("notif:a5", "notif:b", "notif:c"), snapshot.visibleIds)
+        assertEquals(4, snapshot.queuedCount)
+    }
+
+    @Test
+    fun musicAndANotificationOfTheSameAppBothShow() {
+        engine.upsert(source("media:com.a", kind = IslandSourceKind.MEDIA, publisher = "com.a"))
+        engine.upsert(notif("download", "com.a"))
+
+        assertEquals(setOf("media:com.a", "notif:download"), snapshot.visibleIds.toSet())
+        assertEquals(0, snapshot.queuedCount)
+    }
+
+    @Test
+    fun twoPlayersOfOneAppShareOnePlace() {
+        engine.upsert(source("media:one", kind = IslandSourceKind.MEDIA, publisher = "com.a", startedAt = 1L))
+        engine.upsert(source("media:two", kind = IslandSourceKind.MEDIA, publisher = "com.a", startedAt = 2L))
+        engine.upsert(source("media:other", kind = IslandSourceKind.MEDIA, publisher = "com.b", startedAt = 0L))
+
+        assertEquals(listOf("media:two", "media:other"), snapshot.visibleIds)
+        assertEquals(1, snapshot.queuedCount)
+    }
+
+    @Test
+    fun whatThePhoneItselfShowsIsNeverGrouped() {
+        // The torch and charging come from one publisher and keep a place each.
+        engine.upsert(source("device:torch", kind = IslandSourceKind.SYSTEM, publisher = "device", startedAt = 2L))
+        engine.upsert(source("device:charging", kind = IslandSourceKind.SYSTEM, publisher = "device", startedAt = 1L))
+
+        assertEquals(listOf("device:torch", "device:charging"), snapshot.visibleIds)
+        assertEquals(0, snapshot.queuedCount)
+    }
+
+    @Test
+    fun anActivitySwipedToStandsInForItsApp() {
+        engine.upsert(notif("a1", "com.a", startedAt = 1L))
+        engine.upsert(notif("a2", "com.a", startedAt = 2L))
+        engine.upsert(notif("b1", "com.b", startedAt = 0L))
+        assertEquals(listOf("notif:a2", "notif:b1"), snapshot.visibleIds)
+
+        assertTrue(engine.select("notif:a1"))
+
+        assertEquals("its app has no bubble beside it", listOf("notif:a1", "notif:b1"), snapshot.visibleIds)
+        assertEquals(1, snapshot.queuedCount)
+        assertConsistent()
+
+        // Swiped to the other app: the first app is shown by its leader again.
+        assertTrue(engine.select("notif:b1"))
+        assertEquals(listOf("notif:b1", "notif:a2"), snapshot.visibleIds)
+    }
+
+    @Test
+    fun whenTheLeaderEndsTheNextOfItsAppTakesThePlace() {
+        engine.upsert(notif("a1", "com.a", startedAt = 1L))
+        engine.upsert(notif("a2", "com.a", startedAt = 2L))
+        engine.upsert(notif("b1", "com.b", startedAt = 0L))
+        var publishes = 0
+        removers += engine.addListener { publishes++ }
+
+        engine.remove("notif:a2", 2L)
+
+        assertEquals("in the same publish", 1, publishes)
+        assertEquals(listOf("notif:a1", "notif:b1"), snapshot.visibleIds)
+        assertEquals(0, snapshot.queuedCount)
+    }
+
+    @Test
+    fun aHiddenLeaderLetsTheNextOfItsAppLead() {
+        engine.upsert(notif("a1", "com.a", startedAt = 1L))
+        engine.upsert(notif("a2", "com.a", startedAt = 2L))
+
+        engine.setHidden("notif:a2", true)
+
+        assertEquals(listOf("notif:a1"), snapshot.visibleIds)
+        assertEquals(0, snapshot.queuedCount)
+    }
+
+    @Test
+    fun swipingSidewaysStillVisitsEveryActivityOfAnApp() {
+        engine.upsert(notif("a1", "com.a", startedAt = 1L))
+        engine.upsert(notif("a2", "com.a", startedAt = 2L))
+        engine.upsert(notif("a3", "com.a", startedAt = 3L))
+        engine.upsert(notif("b1", "com.b", startedAt = 0L))
+
+        val seen = ArrayList<String?>()
+        repeat(4) {
+            seen += snapshot.selectedId
+            assertTrue(engine.cycle(1))
+            assertConsistent()
+        }
+
+        assertEquals(listOf("notif:a3", "notif:a2", "notif:a1", "notif:b1"), seen)
+        assertEquals("and wraps", "notif:a3", snapshot.selectedId)
+    }
+
+    @Test
+    fun theHigherPriorityActivityOfAnAppLeadsIt() {
+        engine.upsert(notif("upload", "com.chat", startedAt = 9L))
+        engine.upsert(notif("call", "com.chat", startedAt = 1L, kind = IslandSourceKind.CALL))
+
+        assertEquals(listOf("notif:call"), snapshot.visibleIds)
+        assertEquals(1, snapshot.queuedCount)
+    }
+
+    // endregion
+
+    // region The display filter
+
+    private fun fullscreenTrio() {
+        engine.upsert(source("media", kind = IslandSourceKind.MEDIA, startedAt = 3L))
+        engine.upsert(source("timer", kind = IslandSourceKind.TIMER, startedAt = 2L))
+        engine.upsert(source("call", kind = IslandSourceKind.CALL, startedAt = 1L))
+    }
+
+    @Test
+    fun underTheFloorOnlyWhatIsImportantShows() {
+        fullscreenTrio()
+        assertEquals(3, snapshot.visibleIds.size)
+
+        assertTrue(engine.setFloor(IslandPriority.NAVIGATION))
+
+        assertEquals(listOf("call"), snapshot.visibleIds)
+        assertEquals(0, snapshot.queuedCount)
+        assertEquals(IslandPresentation.COMPACT, snapshot.presentation)
+        assertEquals("nothing is lost", setOf("media", "timer", "call"), snapshot.sourcesById.keys)
+        assertEquals(IslandPriority.NAVIGATION, engine.priorityFloor)
+        assertConsistent()
+
+        engine.upsert(source("nav", kind = IslandSourceKind.NAVIGATION))
+        assertEquals("directions are important", listOf("call", "nav"), snapshot.visibleIds)
+    }
+
+    @Test
+    fun withOnlyMusicUnderTheFloorTheIslandIsIdleAndNotHiddenByTheUser() {
+        engine.upsert(source("media", kind = IslandSourceKind.MEDIA))
+
+        engine.setFloor(IslandPriority.NAVIGATION)
+
+        assertEquals(IslandPresentation.IDLE, snapshot.presentation)
+        assertFalse(snapshot.idleBecauseHidden)
+        assertTrue(snapshot.hiddenIds.isEmpty())
+        assertFalse("it cannot be selected either", engine.select("media"))
+    }
+
+    @Test
+    fun theFloorIsReportedOnceAndNeverNegative() {
+        assertFalse(engine.setFloor(0))
+        assertFalse(engine.setFloor(-5))
+        assertTrue(engine.setFloor(70))
+        assertFalse(engine.setFloor(70))
+        var publishes = 0
+        removers += engine.addListener { publishes++ }
+        engine.setFloor(70)
+        assertEquals("the same value publishes nothing", 0, publishes)
+        assertTrue(engine.setFloor(0))
+        assertEquals(1, publishes)
+    }
+
+    @Test
+    fun loweringTheFloorGivesBackTheUsersChoiceAndTheBubbles() {
+        fullscreenTrio()
+        assertTrue(engine.select("media"))
+        assertEquals(listOf("media", "call", "timer"), snapshot.visibleIds)
+
+        engine.setFloor(IslandPriority.NAVIGATION)
+        assertEquals("call", snapshot.selectedId)
+        assertEquals(IslandSelectionOrigin.AUTOMATIC, snapshot.selectionOrigin)
+
+        engine.setFloor(0)
+        assertEquals("media", snapshot.selectedId)
+        assertEquals(IslandSelectionOrigin.USER, snapshot.selectionOrigin)
+        assertEquals(listOf("media", "call", "timer"), snapshot.visibleIds)
+        assertConsistent()
+    }
+
+    @Test
+    fun aChoiceMadeUnderTheFloorReplacesTheOneKeptForLater() {
+        fullscreenTrio()
+        engine.upsert(source("nav", kind = IslandSourceKind.NAVIGATION))
+        engine.select("media")
+        engine.setFloor(IslandPriority.NAVIGATION)
+
+        assertTrue(engine.select("nav"))
+        engine.setFloor(0)
+
+        assertEquals("nav", snapshot.selectedId)
+        assertEquals(IslandSelectionOrigin.USER, snapshot.selectionOrigin)
+    }
+
+    @Test
+    fun aKeptChoiceThatEndedOrWasHiddenIsNotGivenBack() {
+        fullscreenTrio()
+        engine.select("media")
+        engine.setFloor(IslandPriority.NAVIGATION)
+        engine.remove("media", 2L)
+        engine.setFloor(0)
+        assertEquals("call", snapshot.selectedId)
+        assertEquals(IslandSelectionOrigin.AUTOMATIC, snapshot.selectionOrigin)
+
+        engine.select("timer")
+        engine.setFloor(IslandPriority.NAVIGATION)
+        engine.setHidden("timer", true)
+        engine.setHidden("timer", false)
+        engine.setFloor(0)
+        assertEquals("call", snapshot.selectedId)
+        assertEquals(IslandSelectionOrigin.AUTOMATIC, snapshot.selectionOrigin)
+    }
+
+    @Test
+    fun theFloorLeavesHiddenMarksAlone() {
+        fullscreenTrio()
+        engine.setHidden("media", true)
+        engine.setHidden("call", true)
+
+        engine.setFloor(IslandPriority.NAVIGATION)
+        assertEquals(setOf("media", "call"), engine.hiddenSourceIds)
+        assertEquals(setOf("media", "call"), snapshot.hiddenIds)
+        assertTrue("the call is hidden by the user, and says so", snapshot.idleBecauseHidden)
+
+        engine.setFloor(0)
+        assertEquals(setOf("media", "call"), engine.hiddenSourceIds)
+        assertEquals(listOf("timer"), snapshot.visibleIds)
+    }
+
+    @Test
+    fun aTimerThatFinishesUnderTheFloorAppears() {
+        engine.upsert(source("timer", kind = IslandSourceKind.TIMER))
+        engine.setFloor(IslandPriority.NAVIGATION)
+        assertTrue(snapshot.visibleIds.isEmpty())
+
+        engine.upsert(source("timer", kind = IslandSourceKind.TIMER, revision = 2L, priority = IslandPriority.TIMER_FINISHED))
+
+        assertEquals(listOf("timer"), snapshot.visibleIds)
+    }
+
+    @Test
+    fun underTheFloorOnlyAnUrgentPopUpIsTaken() {
+        engine.setFloor(IslandPriority.NAVIGATION)
+
+        assertFalse(engine.postAlert(alert("message")))
+        assertNull(snapshot.alert)
+        assertTrue(engine.alerts.isEmpty())
+
+        assertTrue(engine.postAlert(alert("call").copy(urgent = true)))
+        assertEquals("call", snapshot.alert?.id)
+        assertConsistent()
+
+        engine.setFloor(0)
+        assertTrue("and everything is taken again afterwards", engine.postAlert(alert("message")))
+        assertEquals(listOf("call", "message"), engine.alerts.map { it.id })
+    }
+
+    @Test
+    fun raisingTheFloorLetsOrdinaryPopUpsGo() {
+        engine.postAlert(alert("message"))
+        engine.postAlert(alert("call").copy(urgent = true))
+        engine.postAlert(alert("charging"))
+        assertEquals("message", snapshot.alert?.id)
+
+        engine.setFloor(IslandPriority.NAVIGATION)
+
+        assertEquals("the urgent one that waited shows", "call", snapshot.alert?.id)
+        assertEquals(listOf("call"), engine.alerts.map { it.id })
+
+        // Raising it further lets nothing more go, and lowering it lets nothing go at all.
+        engine.setFloor(IslandPriority.CALL)
+        engine.setFloor(0)
+        assertEquals(listOf("call"), engine.alerts.map { it.id })
+    }
+
+    @Test
+    fun anOpenCardUnderTheFloorClosesAndDoesNotReopenByItself() {
+        engine.upsert(source("media", kind = IslandSourceKind.MEDIA))
+        engine.setExpanded("media", true)
+
+        engine.setFloor(IslandPriority.NAVIGATION)
+        assertNull(snapshot.expandedSourceId)
+        engine.setFloor(0)
+
+        assertEquals(listOf("media"), snapshot.visibleIds)
+        assertNull(snapshot.expandedSourceId)
+    }
+
+    @Test
+    fun nothingIsSwappedUnderAFingerWhenTheFloorDrops() {
+        fullscreenTrio()
+        engine.select("media")
+        engine.setFloor(IslandPriority.NAVIGATION)
+        engine.setHeld(true)
+
+        engine.setFloor(0)
+        assertEquals("the call stays under the finger", "call", snapshot.selectedId)
+
+        engine.setHeld(false)
+        assertEquals("media", snapshot.selectedId)
+        assertEquals(IslandSelectionOrigin.USER, snapshot.selectionOrigin)
+    }
+
+    @Test
+    fun withheldSourcesStayOutButNothingAboutThemIsLost() {
+        fullscreenTrio()
+        engine.setHidden("timer", true)
+        engine.select("media")
+
+        assertTrue(engine.setWithheld(setOf("media", "timer", "nobody")))
+
+        assertEquals(listOf("call"), snapshot.visibleIds)
+        assertEquals(setOf("media", "timer", "call"), snapshot.sourcesById.keys)
+        assertEquals("the hidden mark is kept", setOf("timer"), engine.hiddenSourceIds)
+        assertEquals(setOf("media", "timer", "nobody"), engine.withheldIds)
+        assertFalse(engine.setWithheld(setOf("media", "timer", "nobody")))
+        assertConsistent()
+
+        assertTrue(engine.setWithheld(emptySet()))
+        assertEquals("the same selection as before", "media", snapshot.selectedId)
+        assertEquals(IslandSelectionOrigin.USER, snapshot.selectionOrigin)
+        assertEquals(listOf("media", "call"), snapshot.visibleIds)
+        assertEquals(setOf("timer"), engine.hiddenSourceIds)
+    }
+
+    @Test
+    fun resetTakesTheFilterAway() {
+        engine.setFloor(IslandPriority.NAVIGATION)
+        engine.setWithheld(setOf("x"))
+        engine.reset()
+        assertEquals(0, engine.priorityFloor)
+        assertTrue(engine.withheldIds.isEmpty())
+        engine.upsert(source("x", kind = IslandSourceKind.MEDIA))
+        assertEquals(listOf("x"), snapshot.visibleIds)
+    }
+
+    @Test
+    fun randomOperationsWithGroupsAndTheFilterStayConsistent() {
+        val random = java.util.Random(7L)
+        val apps = listOf("com.a", "com.b", "com.c")
+        // The publisher is fixed by the ID, as it is for real sources.
+        val ids = List(9) { if (it < 6) "notif:n$it" else "s$it" }
+        fun appOf(id: String) = apps[ids.indexOf(id) % apps.size]
+        val kinds = IslandSourceKind.values()
+        var revision = 1L
+        fun check() {
+            assertConsistent()
+            val s = snapshot
+            val shown = s.visibleIds.map { s.sourcesById.getValue(it) }
+            assertEquals("one place per group", shown.size, shown.map(IslandStateEngine::groupKey).toSet().size)
+            for (source in shown) {
+                assertTrue("nothing under the floor shows", source.priority >= engine.priorityFloor)
+                assertFalse("nothing withheld shows", source.id in engine.withheldIds)
+            }
+            if (engine.priorityFloor > 0) assertTrue("only urgent pop ups under the floor", engine.alerts.all { it.urgent })
+        }
+        removers += engine.addListener { check() }
+
+        repeat(6_000) {
+            val id = ids[random.nextInt(ids.size)]
+            revision++
+            when (random.nextInt(16)) {
+                0, 1, 2, 3 -> engine.upsert(
+                    source(id, kinds[random.nextInt(kinds.size)], revision = revision, startedAt = random.nextInt(50).toLong(), publisher = appOf(id)),
+                )
+                4 -> engine.remove(id, revision)
+                5 -> engine.discard(id)
+                6 -> engine.select(if (random.nextInt(4) == 0) null else id)
+                7 -> engine.cycle(if (random.nextBoolean()) 1 else -1)
+                8 -> engine.setExpanded(id, random.nextBoolean())
+                9 -> engine.setHidden(id, random.nextBoolean())
+                10 -> engine.postAlert(alert("alert${random.nextInt(6)}").copy(urgent = random.nextBoolean()))
+                11 -> engine.setHeld(random.nextBoolean())
+                12 -> engine.setFloor(listOf(0, 0, IslandPriority.NAVIGATION, IslandPriority.CALL)[random.nextInt(4)])
+                13 -> engine.setWithheld(if (random.nextBoolean()) emptySet() else setOf(id))
+                14 -> engine.transition(id, revision, IslandLifecycle.values()[random.nextInt(6)])
+                else -> engine.dismissAlert("alert${random.nextInt(6)}")
+            }
+            check()
+        }
+    }
+
+    // endregion
 }

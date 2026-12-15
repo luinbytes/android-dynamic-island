@@ -4,19 +4,20 @@ import dev.luinbytes.dynamicisland.core.IslandLog
 import android.content.Context
 import android.media.AudioManager
 import android.os.BatteryManager
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import dev.luinbytes.dynamicisland.core.DiagnosticLine
 import dev.luinbytes.dynamicisland.core.IslandAccessory
 import dev.luinbytes.dynamicisland.core.IslandAction
 import dev.luinbytes.dynamicisland.core.IslandActionRole
 import dev.luinbytes.dynamicisland.core.IslandAdapter
-import dev.luinbytes.dynamicisland.core.IslandAlert
 import dev.luinbytes.dynamicisland.core.IslandContent
 import dev.luinbytes.dynamicisland.core.IslandGlyph
 import dev.luinbytes.dynamicisland.core.IslandIcon
 import dev.luinbytes.dynamicisland.core.IslandLifecycle
 import dev.luinbytes.dynamicisland.core.IslandPalette
-import dev.luinbytes.dynamicisland.core.IslandProgress
 import dev.luinbytes.dynamicisland.core.IslandSettings
 import dev.luinbytes.dynamicisland.core.IslandSettingsStore
 import dev.luinbytes.dynamicisland.core.IslandSource
@@ -27,11 +28,15 @@ import dev.luinbytes.dynamicisland.sources.device.DeviceAlertPolicy
 import dev.luinbytes.dynamicisland.sources.device.DeviceAlertSpec
 import dev.luinbytes.dynamicisland.sources.device.DeviceAlertToggles
 import dev.luinbytes.dynamicisland.sources.device.DeviceReading
+import dev.luinbytes.dynamicisland.sources.device.FocusLevel
 import dev.luinbytes.dynamicisland.sources.device.RingerMode
+import dev.luinbytes.dynamicisland.sources.device.chargingContent
+import dev.luinbytes.dynamicisland.sources.device.toAlert
 
 /**
- * The phone itself: brief banners for power, battery, ringer, Do Not Disturb and audio outputs,
- * and activities for the flashlight and for charging.
+ * The phone itself: brief banners for power, battery, Battery Saver, ringer, Do Not Disturb,
+ * airplane mode, audio outputs and, when asked for, the Wi-Fi and Bluetooth switches, and
+ * activities for the flashlight and for charging.
  */
 object DeviceSource : IslandAdapter {
     override val idPrefix = "system"
@@ -44,7 +49,19 @@ object DeviceSource : IslandAdapter {
     private const val PLUGGED_DOCK = 8
 
     private var signals: DeviceSignals? = null
-    private val policy = DeviceAlertPolicy()
+
+    /** Android 15 is where Bedtime, Driving and other modes moved onto the Do Not Disturb switch. */
+    internal val modesEra = Build.VERSION.SDK_INT >= 35
+
+    /** Bluetooth can be read without a permission from Android 12 on. */
+    internal val bluetoothSwitch = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+    private val policy = DeviceAlertPolicy(modesEra = modesEra)
+    private val handler = Handler(Looper.getMainLooper())
+    private var settleScheduled = false
+    private val settle = Runnable {
+        settleScheduled = false
+        policy.onSettle(toggles(), SystemClock.elapsedRealtime())?.let(::post)
+    }
     private var state = DeviceSignalSnapshot()
     private val activities = HashMap<String, Published>()
 
@@ -52,7 +69,10 @@ object DeviceSource : IslandAdapter {
 
     override fun start(context: Context) {
         if (signals != null) return
-        signals = DeviceSignals(context, ::onAudioOutput, ::onSignals).also { it.start() }
+        signals = DeviceSignals(context, ::onAudioOutput, ::onSignals).also {
+            it.watchConnectivity(IslandSettingsStore.settings.connectivityAlerts)
+            it.start()
+        }
     }
 
     override fun onSettingsChanged(previous: IslandSettings, current: IslandSettings) {
@@ -60,6 +80,11 @@ object DeviceSource : IslandAdapter {
             previous.chargingActivity != current.chargingActivity
         ) {
             syncActivities()
+        }
+        if (previous.connectivityAlerts != current.connectivityAlerts) {
+            // Off means nothing listens for the two switches at all, not only that nothing shows.
+            if (!current.connectivityAlerts) policy.forgetConnectivity()
+            signals?.watchConnectivity(current.connectivityAlerts)
         }
     }
 
@@ -79,7 +104,11 @@ object DeviceSource : IslandAdapter {
                     null -> "unknown"
                     false -> "no"
                     true -> listOfNotNull(
-                        if (s.batteryFull == true) "full" else "yes",
+                        when {
+                            s.batteryFull == true -> "full"
+                            s.charging == false -> "plugged in, not charging"
+                            else -> "yes"
+                        },
                         plugName(s.plugType),
                     ).joinToString(", ")
                 },
@@ -94,7 +123,26 @@ object DeviceSource : IslandAdapter {
                     else -> "unknown"
                 },
             ),
-            DiagnosticLine("Do Not Disturb", s.doNotDisturb?.let { if (it) "on" else "off" } ?: "unknown"),
+            DiagnosticLine(
+                "Do Not Disturb",
+                when (s.focus) {
+                    null -> "unknown"
+                    FocusLevel.OFF -> "off"
+                    FocusLevel.PRIORITY -> "priority only"
+                    FocusLevel.ALARMS -> "alarms only"
+                    FocusLevel.NONE -> "total silence"
+                },
+            ),
+            DiagnosticLine("Airplane mode", onOff(s.airplaneMode)),
+            DiagnosticLine("Battery Saver", onOff(s.powerSave)),
+            DiagnosticLine(
+                "Wi-Fi and Bluetooth switches",
+                if (!IslandSettingsStore.settings.connectivityAlerts) {
+                    "not watched"
+                } else {
+                    "Wi-Fi ${onOff(s.wifiOn)}, Bluetooth ${if (bluetoothSwitch) onOff(s.bluetoothOn) else "needs Android 12"}"
+                },
+            ),
             DiagnosticLine(
                 "Audio outputs",
                 s.audioOutputs.joinToString(", ").ifEmpty { "phone speaker only" },
@@ -108,18 +156,44 @@ object DeviceSource : IslandAdapter {
         IslandLog.log(
             "device",
             "reading battery=${snapshot.batteryPercent} powered=${powered(snapshot)} full=${snapshot.batteryFull} " +
-                "ringer=${ringer(snapshot.ringerMode)} dnd=${snapshot.doNotDisturb} torch=${snapshot.torchEnabled} " +
-                "audioOutputs=${snapshot.audioOutputs.size}",
+                "charging=${snapshot.charging} plug=${snapshot.plugType} fullInMs=${snapshot.chargeTimeRemainingMs} " +
+                "ringer=${ringer(snapshot.ringerMode)} focus=${snapshot.focus} torch=${snapshot.torchEnabled} " +
+                "airplane=${snapshot.airplaneMode} saver=${snapshot.powerSave} wifi=${snapshot.wifiOn} " +
+                "bluetooth=${snapshot.bluetoothOn} audioOutputs=${snapshot.audioOutputs.size}",
         )
         val reading = DeviceReading(
             batteryPercent = snapshot.batteryPercent,
             powered = powered(snapshot),
             batteryFull = snapshot.batteryFull,
             ringer = ringer(snapshot.ringerMode),
-            doNotDisturb = snapshot.doNotDisturb,
+            focus = snapshot.focus,
+            charging = snapshot.charging,
+            airplaneMode = snapshot.airplaneMode,
+            powerSave = snapshot.powerSave,
+            wifiOn = snapshot.wifiOn,
+            bluetoothOn = snapshot.bluetoothOn,
         )
-        policy.onReading(reading, toggles(), SystemClock.elapsedRealtime()).forEach(::post)
+        val alerts = policy.onReading(reading, toggles(), SystemClock.elapsedRealtime())
+        // First, so a banner raised by this same reading is never the one taken back.
+        policy.withdrawn.forEach { id ->
+            val ended = IslandStateEngine.dismissAlert(id)
+            IslandLog.log("device", "alert withdrawn $id wasShowingOrQueued=$ended")
+        }
+        alerts.forEach(::post)
+        scheduleSettle()
         syncActivities()
+    }
+
+    /**
+     * The plug is seen a moment before the battery says it takes charge. The policy waits for
+     * that, and this gives it a deadline: after it the banner says the phone is not charging.
+     */
+    private fun scheduleSettle() {
+        val waiting = policy.awaitingSettle
+        if (waiting == settleScheduled) return
+        handler.removeCallbacks(settle)
+        settleScheduled = waiting
+        if (waiting) handler.postDelayed(settle, DeviceAlertPolicy.SETTLE_MS)
     }
 
     private fun onAudioOutput(change: AudioOutputChange) {
@@ -137,33 +211,31 @@ object DeviceSource : IslandAdapter {
             ringer = settings.ringerAlerts,
             focus = settings.focusAlerts,
             audio = settings.audioDeviceAlerts,
+            airplane = settings.airplaneAlerts,
+            batterySaver = settings.batterySaverAlerts,
+            connectivity = settings.connectivityAlerts,
         )
     }
 
     private fun post(spec: DeviceAlertSpec) {
         IslandLog.log("device", "alert raised ${spec.id} ms=${spec.durationMillis} haptic=${spec.haptic}")
-        IslandStateEngine.postAlert(
-            IslandAlert(
-                id = spec.id,
-                content = IslandContent(
-                    template = IslandTemplate.STATUS,
-                    icon = IslandIcon.Glyph(spec.glyph),
-                    accent = spec.accent,
-                    title = spec.title,
-                    subtitle = spec.subtitle,
-                    accessory = spec.label?.let { IslandAccessory.Label(it) } ?: IslandAccessory.None,
-                ),
-                durationMillis = spec.durationMillis,
-                haptic = spec.haptic,
-            ),
-        )
+        IslandStateEngine.postAlert(spec.toAlert())
     }
 
     private fun syncActivities() {
         val settings = IslandSettingsStore.settings
         val s = state
         show(TORCH_ID, torchContent().takeIf { settings.torchActivity && s.torchEnabled == true })
-        show(CHARGING_ID, chargingContent(s).takeIf { settings.chargingActivity && powered(s) == true })
+        show(
+            CHARGING_ID,
+            chargingContent(
+                percent = s.batteryPercent,
+                full = s.batteryFull == true,
+                charging = s.charging,
+                wireless = s.plugType == BatteryManager.BATTERY_PLUGGED_WIRELESS,
+                remainingMs = s.chargeTimeRemainingMs,
+            ).takeIf { settings.chargingActivity && powered(s) == true },
+        )
     }
 
     /** Publishes [content] under [id], or ends the activity when it is null. */
@@ -208,20 +280,6 @@ object DeviceSource : IslandAdapter {
         actions = listOf(IslandAction(ACTION_TORCH_OFF, "Turn off", IslandGlyph.FLASHLIGHT, IslandActionRole.PRIMARY)),
     )
 
-    private fun chargingContent(s: DeviceSignalSnapshot): IslandContent {
-        val percent = s.batteryPercent
-        val label = percent?.let { "$it%" }
-        return IslandContent(
-            template = IslandTemplate.STATUS,
-            icon = IslandIcon.Glyph(IslandGlyph.BOLT),
-            accent = IslandPalette.CHARGE,
-            title = if (s.batteryFull == true || percent == 100) "Fully charged" else "Charging",
-            subtitle = label,
-            accessory = label?.let { IslandAccessory.Label(it) } ?: IslandAccessory.Glyph(IslandGlyph.BOLT),
-            progress = percent?.let { IslandProgress.Fraction(it / 100f) },
-        )
-    }
-
     /** External power is connected. The plug is the better witness; status is the fallback. */
     private fun powered(s: DeviceSignalSnapshot): Boolean? = s.plugType?.let { it != 0 } ?: s.charging
 
@@ -230,6 +288,12 @@ object DeviceSource : IslandAdapter {
         AudioManager.RINGER_MODE_VIBRATE -> RingerMode.VIBRATE
         AudioManager.RINGER_MODE_NORMAL -> RingerMode.RING
         else -> null
+    }
+
+    private fun onOff(value: Boolean?): String = when (value) {
+        null -> "unknown"
+        true -> "on"
+        false -> "off"
     }
 
     private fun ringerName(mode: RingerMode): String = when (mode) {

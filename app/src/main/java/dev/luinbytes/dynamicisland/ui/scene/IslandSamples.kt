@@ -24,6 +24,13 @@ import dev.luinbytes.dynamicisland.core.IslandSource
 import dev.luinbytes.dynamicisland.core.IslandSourceKind
 import dev.luinbytes.dynamicisland.core.IslandStateEngine
 import dev.luinbytes.dynamicisland.core.IslandTemplate
+import dev.luinbytes.dynamicisland.sources.device.DeviceAlertPolicy
+import dev.luinbytes.dynamicisland.sources.device.DeviceAlertToggles
+import dev.luinbytes.dynamicisland.sources.device.DeviceReading
+import dev.luinbytes.dynamicisland.sources.device.FocusLevel
+import dev.luinbytes.dynamicisland.sources.device.RingerMode
+import dev.luinbytes.dynamicisland.sources.device.chargingContent
+import dev.luinbytes.dynamicisland.sources.device.toAlert
 
 /** The states the appearance preview can show. */
 enum class SampleState(val label: String, /** Shown as on a locked phone, with private content left out. */ val locked: Boolean = false) {
@@ -157,6 +164,72 @@ object IslandSamples {
         title = "Charging",
         accessory = IslandAccessory.Label("54%"),
     )
+
+    /**
+     * Every pop up the phone itself can raise, by a short name, worded and coloured by the same
+     * [DeviceAlertPolicy] the app runs: it is walked through each change once. The render gallery
+     * and the shape tests draw these, so what they check is what a phone shows.
+     *
+     * @param modesEra true for the wording of Android 15 and newer, see [DeviceAlertPolicy]
+     */
+    internal fun devicePopUps(modesEra: Boolean = false): Map<String, IslandAlert> {
+        val policy = DeviceAlertPolicy(modesEra)
+        val toggles = DeviceAlertToggles(connectivity = true)
+        val out = LinkedHashMap<String, IslandAlert>()
+        var clock = 0L
+        var reading = DeviceReading(
+            batteryPercent = 62,
+            powered = false,
+            batteryFull = false,
+            ringer = RingerMode.RING,
+            focus = FocusLevel.OFF,
+            charging = false,
+            airplaneMode = false,
+            powerSave = false,
+            wifiOn = true,
+            bluetoothOn = false,
+        )
+        policy.onReading(reading, toggles, clock)
+        // Far enough apart that nothing counts as the echo of the change before it.
+        fun step(name: String, change: DeviceReading.() -> DeviceReading) {
+            clock += 60_000L
+            reading = reading.change()
+            policy.onReading(reading, toggles, clock).singleOrNull()?.let { out[name] = it.toAlert() }
+        }
+        step("airplane-on") { copy(airplaneMode = true) }
+        step("airplane-off") { copy(airplaneMode = false) }
+        step("saver-on") { copy(powerSave = true) }
+        step("saver-off") { copy(powerSave = false) }
+        step("wifi-off") { copy(wifiOn = false) }
+        step("wifi-on") { copy(wifiOn = true) }
+        step("bluetooth-on") { copy(bluetoothOn = true) }
+        step("bluetooth-off") { copy(bluetoothOn = false) }
+        step("focus-on") { copy(focus = FocusLevel.PRIORITY) }
+        step("focus-alarms") { copy(focus = FocusLevel.ALARMS) }
+        step("focus-silence") { copy(focus = FocusLevel.NONE) }
+        step("focus-off") { copy(focus = FocusLevel.OFF) }
+        step("ringer-vibrate") { copy(ringer = RingerMode.VIBRATE) }
+        step("ringer-silent") { copy(ringer = RingerMode.SILENT) }
+        step("ringer-ring") { copy(ringer = RingerMode.RING) }
+        step("charging") { copy(powered = true, charging = true) }
+        step("unplugged") { copy(powered = false, charging = false) }
+        // Plugged in and holding: the banner waits for the battery, then says so.
+        step("holding") { copy(powered = true, charging = false) }
+        clock += DeviceAlertPolicy.SETTLE_MS
+        policy.onSettle(toggles, clock)?.let { out["not-charging"] = it.toAlert() }
+        step("unplugged") { copy(powered = false) }
+        step("low-battery") { copy(batteryPercent = 15) }
+        step("full") { copy(batteryPercent = 100, powered = true, charging = true, batteryFull = true) }
+        return out
+    }
+
+    /** The card "Keep charging visible" shows on a charging pad, with Android's estimate. */
+    fun chargingCard(): IslandContent =
+        chargingContent(percent = 62, full = false, charging = true, wireless = true, remainingMs = 43 * 60_000L)
+
+    /** The same card on a phone that is plugged in and holding its charge. */
+    fun holdingCard(): IslandContent =
+        chargingContent(percent = 80, full = false, charging = false, wireless = false, remainingMs = null)
 
     /** A food delivery as Android 16 shows a live update: stages, stops on the way and the courier. */
     fun delivery() = IslandContent(
