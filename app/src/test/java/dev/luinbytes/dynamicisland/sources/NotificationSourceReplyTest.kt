@@ -76,6 +76,18 @@ class NotificationSourceReplyTest {
     private fun lock(locked: Boolean) =
         shadowOf(app.getSystemService(KeyguardManager::class.java)).setKeyguardLocked(locked)
 
+    /**
+     * Locks the phone ahead of a post. The lock state is read on a post, and a changed state
+     * starts a fresh look at what is posted, which a test listener answers with nothing. So a
+     * throwaway post takes that look here, ahead of the test.
+     */
+    private fun lockedBeforeThePost() {
+        lock(true)
+        post(message(), id = 99)
+        engine.clearAlerts()
+        IslandLog.clear()
+    }
+
     private fun pass(millis: Long) = ShadowLooper.idleMainLooper(millis, TimeUnit.MILLISECONDS)
 
     private fun broadcast(name: String, mutable: Boolean = false): PendingIntent = PendingIntent.getBroadcast(
@@ -198,7 +210,7 @@ class NotificationSourceReplyTest {
 
     @Test
     fun aMessagePostedToALockedPhoneCarriesNoAnswers() {
-        lock(true)
+        lockedBeforeThePost()
         NotificationSource.rankingForTest = RankingFacts(importance = 4, smartReplies = listOf("Sounds good"))
         post(message(replyAction("Yes"), button("Mark as read")))
         val alert = engine.snapshot.alert
@@ -238,7 +250,7 @@ class NotificationSourceReplyTest {
 
     @Test
     fun onALockedPhoneTheReplyButtonAsksForTheUnlockAndThenOpensTheApp() {
-        lock(true)
+        lockedBeforeThePost()
         val id = post(message(replyAction(), button("Mark as read")))
         assertTrue(open())
         assertFalse("nothing is sent yet", NotificationSource.performAction(id, "action:0"))
@@ -252,7 +264,7 @@ class NotificationSourceReplyTest {
 
     @Test
     fun aButtonThatNeedsAuthenticationWaitsForTheUnlock() {
-        lock(true)
+        lockedBeforeThePost()
         val id = post(message(button("Pay", needsAuth = true), button("Mark as read")))
         assertTrue(open())
         assertFalse(NotificationSource.performAction(id, "action:0"))
@@ -268,7 +280,7 @@ class NotificationSourceReplyTest {
 
     @Test
     fun aButtonThatOpensAScreenWaitsForTheUnlock() {
-        lock(true)
+        lockedBeforeThePost()
         val id = post(message(button("View", screen("view")), button("Mark as read")))
         assertTrue(open())
         assertFalse(NotificationSource.performAction(id, "action:0"))
@@ -280,7 +292,7 @@ class NotificationSourceReplyTest {
 
     @Test
     fun aPlainButtonIsSentAtOnceOnALockedPhoneLikeInTheShade() {
-        lock(true)
+        lockedBeforeThePost()
         val id = post(message(button("Mark as read")))
         assertTrue(open())
         assertTrue(NotificationSource.performAction(id, "action:0"))
@@ -290,7 +302,7 @@ class NotificationSourceReplyTest {
 
     @Test
     fun afterTheUnlockTheButtonIsLookedUpAgainAndNotSentWhenItIsNoLongerOffered() {
-        lock(true)
+        lockedBeforeThePost()
         val id = post(message(button("Pay", needsAuth = true), button("Mark as read")))
         assertTrue(open())
         assertFalse(NotificationSource.performAction(id, "action:0"))
@@ -304,7 +316,7 @@ class NotificationSourceReplyTest {
 
     @Test
     fun afterTheUnlockNothingIsSentForANotificationThatIsGone() {
-        lock(true)
+        lockedBeforeThePost()
         val notification = message(button("Pay", needsAuth = true))
         val id = post(notification)
         assertTrue(open())
@@ -318,7 +330,7 @@ class NotificationSourceReplyTest {
 
     @Test
     fun thePressStillGoesAfterTheUnlockWhenThePopUpHasLeftTheScreenMeanwhile() {
-        lock(true)
+        lockedBeforeThePost()
         val id = post(message(button("Pay", needsAuth = true)))
         assertTrue(open())
         assertFalse(NotificationSource.performAction(id, "action:0"))
@@ -330,7 +342,7 @@ class NotificationSourceReplyTest {
 
     @Test
     fun aPressThatIsStillLockedOutAfterThePromptIsNotSent() {
-        lock(true)
+        lockedBeforeThePost()
         val id = post(message(button("Pay", needsAuth = true)))
         assertTrue(open())
         assertFalse(NotificationSource.performAction(id, "action:0"))
