@@ -263,6 +263,7 @@ object IslandSizing {
      * be. Without one the estimate of [textWidthDp] stands in.
      * @param firstBubbleWidthDp how wide the first bubble would like to be, from
      * [bubbleCapsuleWidthDp]. Zero for a circle.
+     * @param composing true while the reply field of a pulled open pop up is open. See [IslandCards.plan].
      */
     fun request(
         mode: IslandPresentation,
@@ -277,6 +278,7 @@ object IslandSizing {
         headerValueWidthDp: Float = Float.MAX_VALUE,
         measure: TextWidth = TextWidth.Estimate,
         firstBubbleWidthDp: Float = 0f,
+        composing: Boolean = false,
     ): LayoutRequest = when (mode) {
         IslandPresentation.IDLE -> LayoutRequest(mode)
         IslandPresentation.COMPACT, IslandPresentation.MULTIPLE -> LayoutRequest(
@@ -288,7 +290,7 @@ object IslandSizing {
         )
         IslandPresentation.EXPANDED, IslandPresentation.ALERT -> {
             val plan = content?.let {
-                IslandCards.plan(it, mode, bodyWidthDp, fontScale, redacted, opened, headerWidthDp, headerValueWidthDp, measure)
+                IslandCards.plan(it, mode, bodyWidthDp, fontScale, redacted, opened, headerWidthDp, headerValueWidthDp, measure, composing)
             }
             when {
                 plan == null -> LayoutRequest(mode)

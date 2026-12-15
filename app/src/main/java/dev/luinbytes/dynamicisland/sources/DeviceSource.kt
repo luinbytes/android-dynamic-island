@@ -18,6 +18,7 @@ import dev.luinbytes.dynamicisland.core.IslandContent
 import dev.luinbytes.dynamicisland.core.IslandGlyph
 import dev.luinbytes.dynamicisland.core.IslandIcon
 import dev.luinbytes.dynamicisland.core.IslandLevel
+import dev.luinbytes.dynamicisland.core.IslandLayer
 import dev.luinbytes.dynamicisland.core.IslandLifecycle
 import dev.luinbytes.dynamicisland.core.IslandPalette
 import dev.luinbytes.dynamicisland.core.IslandSettings
@@ -26,6 +27,9 @@ import dev.luinbytes.dynamicisland.core.IslandSource
 import dev.luinbytes.dynamicisland.core.IslandSourceKind
 import dev.luinbytes.dynamicisland.core.IslandStateEngine
 import dev.luinbytes.dynamicisland.core.IslandTemplate
+import dev.luinbytes.dynamicisland.geometry.DisplayProbe
+import dev.luinbytes.dynamicisland.overlay.IslandOverlay
+import dev.luinbytes.dynamicisland.sources.device.AccessoryBattery
 import dev.luinbytes.dynamicisland.sources.device.DeviceAlertPolicy
 import dev.luinbytes.dynamicisland.sources.device.DeviceAlertSpec
 import dev.luinbytes.dynamicisland.sources.device.DeviceAlertToggles
@@ -54,6 +58,10 @@ object DeviceSource : IslandAdapter {
     private const val PLUGGED_DOCK = 8
 
     private var signals: DeviceSignals? = null
+    private var appContext: Context? = null
+
+    /** Android's camera and microphone indicator exists from Android 12 on. */
+    internal val privacyIndicator = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
 
     /** Android 15 is where Bedtime, Driving and other modes moved onto the Do Not Disturb switch. */
     internal val modesEra = Build.VERSION.SDK_INT >= 35
@@ -77,10 +85,47 @@ object DeviceSource : IslandAdapter {
 
     override fun start(context: Context) {
         if (signals != null) return
-        signals = DeviceSignals(context, ::onAudioOutput, ::onSignals, ::onTorchLevel).also {
-            it.watchConnectivity(IslandSettingsStore.settings.connectivityAlerts)
+        appContext = context.applicationContext
+        val settings = IslandSettingsStore.settings
+        signals = DeviceSignals(context, ::onAudioOutput, ::onSignals, ::onTorchLevel, ::onSensorsInUse, ::onAccessoryBattery).also {
+            it.watchConnectivity(settings.connectivityAlerts)
+            it.watchSensors(sensorsWanted(settings))
+            it.watchAccessoryBattery(accessoryBatteryWanted(settings))
             it.start()
         }
+    }
+
+    /** The user may have allowed or taken back Nearby devices while the app was out of sight. */
+    override fun onForeground() {
+        signals?.watchAccessoryBattery(accessoryBatteryWanted(IslandSettingsStore.settings))
+    }
+
+    /**
+     * Camera and microphone use matters only where the Island draws over the status bar, which
+     * is where Android's dot could land on a card's text. On the standard layer the status bar
+     * is drawn over the Island anyway.
+     */
+    private fun sensorsWanted(settings: IslandSettings): Boolean =
+        privacyIndicator && settings.enabled && settings.layer == IslandLayer.ACCESSIBILITY
+
+    private fun accessoryBatteryWanted(settings: IslandSettings): Boolean {
+        val context = appContext ?: return false
+        return AccessoryBattery.wanted(
+            sdk = Build.VERSION.SDK_INT,
+            setting = settings.accessoryBattery,
+            audioAlerts = settings.audioDeviceAlerts,
+            permitted = AccessoryBattery.permitted(context),
+        )
+    }
+
+    /** Only the layout hears this: the value in a card's top row ends before Android's dot. */
+    private fun onSensorsInUse(inUse: Boolean) {
+        DisplayProbe.sensorsInUse = inUse
+        IslandOverlay.sync()
+    }
+
+    private fun onAccessoryBattery(name: String, percent: Int) {
+        policy.onAccessoryBattery(name, percent, toggles(), SystemClock.elapsedRealtime())?.let(::post)
     }
 
     override fun onSettingsChanged(previous: IslandSettings, current: IslandSettings) {
@@ -93,6 +138,18 @@ object DeviceSource : IslandAdapter {
             // Off means nothing listens for the two switches at all, not only that nothing shows.
             if (!current.connectivityAlerts) policy.forgetConnectivity()
             signals?.watchConnectivity(current.connectivityAlerts)
+        }
+        if (previous.layer != current.layer || previous.enabled != current.enabled) {
+            signals?.watchSensors(sensorsWanted(current))
+        }
+        if (previous.accessoryBattery != current.accessoryBattery || previous.audioDeviceAlerts != current.audioDeviceAlerts) {
+            val wanted = accessoryBatteryWanted(current)
+            IslandLog.log(
+                "device",
+                "accessory battery setting=${current.accessoryBattery} audioAlerts=${current.audioDeviceAlerts} " +
+                    "permitted=${appContext?.let(AccessoryBattery::permitted)} listening=$wanted sdk=${Build.VERSION.SDK_INT}",
+            )
+            signals?.watchAccessoryBattery(wanted)
         }
     }
 
@@ -173,7 +230,30 @@ object DeviceSource : IslandAdapter {
                 s.audioOutputs.joinToString(", ").ifEmpty { "phone speaker only" },
                 reportValue = "${s.audioOutputs.size} connected",
             ),
+            DiagnosticLine("Accessory battery", accessoryBatteryState()),
+            DiagnosticLine(
+                "Camera or microphone in use",
+                when {
+                    !privacyIndicator -> "not watched, needs Android 12"
+                    signals?.sensorsWatched != true -> "not watched"
+                    signals?.sensorsInUse == true -> "yes"
+                    else -> "no"
+                },
+            ),
         )
+    }
+
+    private fun accessoryBatteryState(): String {
+        val settings = IslandSettingsStore.settings
+        val listening = signals?.accessoryBatteryListening == true
+        return when {
+            !AccessoryBattery.supported -> "needs Android 12"
+            !settings.accessoryBattery -> "off"
+            !settings.audioDeviceAlerts -> "off, headphone pop ups are off"
+            appContext?.let(AccessoryBattery::permitted) != true -> "on, Nearby devices not allowed"
+            !listening -> "on, not listening"
+            else -> "listening, ${signals?.accessoryBatteryHeard ?: 0} levels heard"
+        }
     }
 
     private fun onSignals(snapshot: DeviceSignalSnapshot) {
@@ -231,7 +311,7 @@ object DeviceSource : IslandAdapter {
     private fun onAudioOutput(change: AudioOutputChange) {
         // The kind and direction; the name is the owner's own and stays out.
         IslandLog.log("device", "audio output ${change.kind} connected=${change.connected}")
-        policy.onAudioOutput(change.name, change.kind, change.connected, toggles(), SystemClock.elapsedRealtime())
+        policy.onAudioOutput(change.name, change.kind, change.connected, toggles(), SystemClock.elapsedRealtime(), change.named)
             ?.let(::post)
     }
 

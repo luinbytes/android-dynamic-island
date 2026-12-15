@@ -17,6 +17,14 @@ import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.draw.alpha
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.CompositionLocalProvider
@@ -61,13 +69,34 @@ internal fun CardContent(
     onAction: (String) -> Unit,
     onSeek: (Long) -> Unit,
     onLevel: (Int) -> Unit = {},
-    /** A ready answer was tapped: the reply button's ID and the answer's words. */
-    onReply: (String, String) -> Unit = { _, _ -> },
+    /**
+     * An answer is to be sent: the reply button's ID, the answer's words, and whether it is a
+     * ready answer sent as it was offered (true) or was typed into the reply field (false).
+     */
+    onReply: (String, String, Boolean) -> Unit = { _, _, _ -> },
+    /** The reply field changed and holds something (true) or nothing. */
+    onReplyTyping: (Boolean) -> Unit = {},
+    /** The reply field's close button was pressed. */
+    onReplyClose: () -> Unit = {},
 ) {
     CompositionLocalProvider(LocalStaleStage provides stage.stale) {
-        CardRows(stage, origin, onAction, onSeek, onLevel, onReply)
+        CardRows(stage, origin, onAction, onSeek, onLevel, onReply, onReplyTyping, onReplyClose)
     }
 }
+
+/**
+ * The answer being typed on one pop up, and what its reply field reports. [draft] lives in the
+ * composition of that pop up and nowhere else: it is not in the engine, not in the snapshot and
+ * not in the debug report, and it goes when the pop up goes.
+ */
+private class ReplyDraft(
+    val draft: TextFieldValue,
+    /** True while the field is on screen. */
+    val composing: Boolean,
+    val onDraft: (TextFieldValue) -> Unit,
+    val onSend: (String, String, Boolean) -> Unit,
+    val onClose: () -> Unit,
+)
 
 @Composable
 private fun CardRows(
@@ -76,12 +105,30 @@ private fun CardRows(
     onAction: (String) -> Unit,
     onSeek: (Long) -> Unit,
     onLevel: (Int) -> Unit = {},
-    onReply: (String, String) -> Unit = { _, _ -> },
+    onReply: (String, String, Boolean) -> Unit = { _, _, _ -> },
+    onReplyTyping: (Boolean) -> Unit = {},
+    onReplyClose: () -> Unit = {},
 ) {
     val plan = stage.plan ?: return
     val content = stage.content
     val accent = Color(content.accent)
     val layout = stage.layout
+    // Kept while this pop up is on screen, so a field that closed by itself has lost nothing.
+    var draft by remember { mutableStateOf(TextFieldValue("")) }
+    val composing = plan.rows.any { it.kind == CardRowKind.REPLY }
+    val typing by rememberUpdatedState(onReplyTyping)
+    // The host hears whether there is text when the field opens, also one filled by a ready answer.
+    LaunchedEffect(composing) { if (composing) typing(draft.text.isNotBlank()) }
+    val reply = ReplyDraft(
+        draft = draft,
+        composing = composing,
+        onDraft = { next ->
+            draft = next
+            if (composing) onReplyTyping(next.text.isNotBlank())
+        },
+        onSend = onReply,
+        onClose = onReplyClose,
+    )
     Box(Modifier.fillMaxSize()) {
         CardHeader(plan, layout, origin, accent, essential = content.appLabel.isNullOrBlank())
         Column(Modifier.placeAt(layout.body, origin)) {
@@ -89,7 +136,7 @@ private fun CardRows(
             for (row in plan.rows) {
                 if (row.gapBeforeDp > 0f) Spacer(Modifier.height(row.gapBeforeDp.dp))
                 Box(Modifier.fillMaxWidth().height(row.heightDp.dp), contentAlignment = Alignment.CenterStart) {
-                    CardRowContent(row, plan, content, accent, bodyWidthDp, stage.pending, onAction, onSeek, onLevel, onReply)
+                    CardRowContent(row, plan, content, accent, bodyWidthDp, stage.pending, onAction, onSeek, onLevel, reply)
                 }
             }
         }
@@ -301,7 +348,7 @@ private fun CardRowContent(
     onAction: (String) -> Unit,
     onSeek: (Long) -> Unit,
     onLevel: (Int) -> Unit,
-    onReply: (String, String) -> Unit,
+    typed: ReplyDraft,
 ) {
     when (row.kind) {
         CardRowKind.LABEL -> LabelRow(plan, accent)
@@ -321,7 +368,29 @@ private fun CardRowContent(
                 BrightnessRow(level, button, accent, onLevel, onAction, pending = button != null && button.id in pending)
             }
         }
-        CardRowKind.CHIPS -> content.reply?.let { reply -> ReplyChipRow(plan.chips) { text -> onReply(reply.actionId, text) } }
+        CardRowKind.CHIPS -> content.reply?.let { reply ->
+            ReplyChipRow(plan.chips, spoken = if (reply.editBeforeSend) REPLY_CHIP_EDIT_SPOKEN else REPLY_CHIP_SPOKEN) { text ->
+                if (reply.editBeforeSend) {
+                    // Its app wants this answer looked at first: it goes into the field, cursor
+                    // at its end, and nothing is sent. The Reply button opens the field, or the
+                    // app where the Island cannot have a keyboard.
+                    typed.onDraft(TextFieldValue(text, TextRange(text.length)))
+                    if (!typed.composing) onAction(reply.actionId)
+                } else {
+                    typed.onSend(reply.actionId, text, true)
+                }
+            }
+        }
+        CardRowKind.REPLY -> content.reply?.let { reply ->
+            ReplyRow(
+                draft = typed.draft,
+                onDraft = typed.onDraft,
+                hint = reply.hint,
+                accent = accent,
+                onSend = { text -> typed.onSend(reply.actionId, text, false) },
+                onClose = typed.onClose,
+            )
+        }
     }
 }
 

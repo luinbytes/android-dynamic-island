@@ -109,6 +109,11 @@ data class IslandSettings(
     val torchActivity: Boolean = true,
     val ringerAlerts: Boolean = true,
     val audioDeviceAlerts: Boolean = true,
+    /**
+     * The battery level on the pop up for headphones that connect. Needs the Nearby devices
+     * permission, asked for only when this is switched on. Off unless the user asks for it.
+     */
+    val accessoryBattery: Boolean = false,
     val focusAlerts: Boolean = true,
     /** A running activity opens briefly when something important about it changes. */
     val alertingUpdates: Boolean = true,
@@ -261,6 +266,7 @@ object IslandSettingsStore {
             torchActivity = p.getBoolean(Keys.TORCH, d.torchActivity),
             ringerAlerts = p.getBoolean(Keys.RINGER, d.ringerAlerts),
             audioDeviceAlerts = p.getBoolean(Keys.AUDIO_DEVICES, d.audioDeviceAlerts),
+            accessoryBattery = p.getBoolean(Keys.ACCESSORY_BATTERY, d.accessoryBattery),
             focusAlerts = p.getBoolean(Keys.FOCUS, d.focusAlerts),
             alertingUpdates = p.getBoolean(Keys.ALERTING_UPDATES, d.alertingUpdates),
             alarmsEnabled = p.getBoolean(Keys.ALARMS, d.alarmsEnabled),
@@ -328,6 +334,7 @@ object IslandSettingsStore {
             .putBoolean(Keys.TORCH, s.torchActivity)
             .putBoolean(Keys.RINGER, s.ringerAlerts)
             .putBoolean(Keys.AUDIO_DEVICES, s.audioDeviceAlerts)
+            .putBoolean(Keys.ACCESSORY_BATTERY, s.accessoryBattery)
             .putBoolean(Keys.FOCUS, s.focusAlerts)
             .putBoolean(Keys.ALERTING_UPDATES, s.alertingUpdates)
             .putBoolean(Keys.ALARMS, s.alarmsEnabled)
@@ -386,6 +393,7 @@ object IslandSettingsStore {
         const val TORCH = "torch_activity"
         const val RINGER = "ringer_alerts"
         const val AUDIO_DEVICES = "audio_device_alerts"
+        const val ACCESSORY_BATTERY = "accessory_battery"
         const val FOCUS = "focus_alerts"
         const val ALERTING_UPDATES = "alerting_updates"
         const val ALARMS = "clock_alarms"

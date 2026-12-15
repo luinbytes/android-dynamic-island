@@ -1,9 +1,12 @@
 package dev.luinbytes.dynamicisland.ui.app
 
+import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -13,8 +16,13 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ImageBitmap
@@ -22,10 +30,15 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.LifecycleOwner
 import dev.luinbytes.dynamicisland.core.IslandAppRegistry
+import dev.luinbytes.dynamicisland.core.IslandLog
 import dev.luinbytes.dynamicisland.core.IslandSettings
 import dev.luinbytes.dynamicisland.core.IslandSettingsStore
 import dev.luinbytes.dynamicisland.sources.DeviceSource
+import dev.luinbytes.dynamicisland.sources.device.AccessoryBattery
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -262,6 +275,7 @@ private fun ThisPhoneSection(settings: IslandSettings) {
         { on -> update { it.copy(audioDeviceAlerts = on) } },
         description = "A pop up when an audio device connects or disconnects.",
     )
+    AccessoryBatteryRow(settings)
     // From Android 15 on, Bedtime, Driving and other modes use the same switch. Android does
     // not say which one it was, so neither does the pop up.
     SwitchRow(
@@ -289,6 +303,74 @@ private fun ThisPhoneSection(settings: IslandSettings) {
             "A pop up when one of them turns on or off. Only the switch, never the network or device."
         } else {
             "A pop up when Wi-Fi turns on or off. Only the switch, never the network."
+        },
+    )
+}
+
+/**
+ * The one switch that needs a permission of its own. Android is asked for Nearby devices only
+ * when this is switched on, never at setup, and the switch stays off when the answer is no.
+ * Not shown before Android 12, where the level cannot be heard without the old Bluetooth permission.
+ */
+@Composable
+private fun AccessoryBatteryRow(settings: IslandSettings) {
+    if (!AccessoryBattery.supported) return
+    val context = LocalContext.current
+    val app = context.applicationContext
+    val actions = LocalAccessActions.current
+    var permitted by remember { mutableStateOf(AccessoryBattery.permitted(app)) }
+    var refused by rememberSaveable { mutableStateOf(false) }
+    // The answer may change in the Settings app while this screen is out of sight.
+    val owner = context as? LifecycleOwner
+    DisposableEffect(owner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                permitted = AccessoryBattery.permitted(app)
+                if (permitted) refused = false
+            }
+        }
+        owner?.lifecycle?.addObserver(observer)
+        onDispose { owner?.lifecycle?.removeObserver(observer) }
+    }
+    val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        IslandLog.log("device", "nearby devices permission asked, granted=$granted")
+        permitted = granted
+        refused = !granted
+        if (granted) update { it.copy(accessoryBattery = true) }
+    }
+    val request = {
+        try {
+            ask.launch(Manifest.permission.BLUETOOTH_CONNECT)
+        } catch (_: RuntimeException) {
+            refused = true
+        }
+    }
+    val on = settings.accessoryBattery
+    SwitchRow(
+        "Show accessory battery",
+        on,
+        { wanted ->
+            when {
+                !wanted -> {
+                    refused = false
+                    update { it.copy(accessoryBattery = false) }
+                }
+                permitted -> update { it.copy(accessoryBattery = true) }
+                // The switch moves only once Android has said yes.
+                else -> request()
+            }
+        },
+        description = "Adds the battery level when headphones connect. Needs the Nearby devices permission, used only for this.",
+        enabled = settings.audioDeviceAlerts,
+        footer = when {
+            permitted || !settings.audioDeviceAlerts -> null
+            refused -> {
+                { InlineNote("Nearby devices is not allowed, so this stays off. Allow it for Island in the Settings app", onClick = actions::openAppInfo) }
+            }
+            on -> {
+                { InlineNote("Allow Nearby devices", onClick = request) }
+            }
+            else -> null
         },
     )
 }

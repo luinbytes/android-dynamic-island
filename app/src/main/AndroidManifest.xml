@@ -6,6 +6,12 @@
     <uses-permission android:name="android.permission.VIBRATE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <!--
+        Optional. Asked for only when "Show accessory battery" is switched on, and used only to
+        hear the battery level a headset reports. Island never scans for, lists, connects to or
+        disconnects a device. Android 12 and newer; the older Bluetooth permission is not taken.
+    -->
+    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
 
     <queries>
         <intent>

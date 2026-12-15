@@ -21,6 +21,12 @@ enum class IslandSwipe { LEFT, RIGHT, UP, DOWN }
  * | Swipe sideways | Next or previous; hide when it is the only one | Next or previous, still open | Dismiss | |
  * | Touch outside | | Collapse | Dismiss, once pulled open to its full text | |
  *
+ * While the reply field of a pop up is open ([IslandSnapshot.composing]) the pop up answers
+ * differently, because every key on the keyboard is a touch outside the Island: a tap and a
+ * hold do nothing, a touch outside closes the field only when the keyboard is known to be down
+ * and nothing is typed, a swipe up closes the field and dismisses, and a sideways swipe does
+ * the same unless something is typed. See [beginReply].
+ *
  * A pop up expands into the card of the activity behind it. One without an activity, such as a
  * message, opens in place to its full text and buttons. [IslandSnapshot.pulledOpen] describes the
  * same outcomes for the renderer and has to stay in step with this object.
@@ -70,6 +76,11 @@ object IslandInteractor {
         val snapshot = IslandStateEngine.snapshot
         if (!stillUnderFinger("tap", snapshot)) return
         IslandRuntime.noteInteraction()
+        if (snapshot.composing) {
+            // The words being typed must not be thrown away by a finger that missed the field.
+            IslandLog.log("gesture", "tap ignored: the reply field is open")
+            return
+        }
         note("tap", snapshot, "tapAction=${IslandSettingsStore.settings.tapAction}")
         when (snapshot.presentation) {
             IslandPresentation.ALERT, IslandPresentation.EXPANDED -> open()
@@ -92,6 +103,7 @@ object IslandInteractor {
     /** Touch and hold expands a pill or a pop up, whatever a tap is set to do. */
     fun longPress() {
         if (!stillUnderFinger("long press", IslandStateEngine.snapshot)) return
+        if (IslandStateEngine.snapshot.composing) return
         note("long press", IslandStateEngine.snapshot)
         pullOpen()
     }
@@ -170,6 +182,19 @@ object IslandInteractor {
         if (!stillUnderFinger("swipe $direction", snapshot)) return false
         IslandRuntime.noteInteraction()
         note("swipe $direction", snapshot)
+        if (snapshot.composing) {
+            when (direction) {
+                // Nothing further to open.
+                IslandSwipe.DOWN -> return true
+                // A finger moving along the words it typed is not asking to throw them away.
+                IslandSwipe.LEFT, IslandSwipe.RIGHT -> if (IslandRuntime.replyHasText) {
+                    IslandLog.log("gesture", "swipe $direction dropped: the reply field has text")
+                    return false
+                }
+                IslandSwipe.UP -> Unit
+            }
+            endReply("swipe $direction")
+        }
         when (snapshot.presentation) {
             IslandPresentation.ALERT -> when (direction) {
                 IslandSwipe.DOWN -> pullOpen()
@@ -232,6 +257,15 @@ object IslandInteractor {
             IslandLog.log("gesture", "outside touch ignored: a finger is on the Island")
             return
         }
+        if (IslandStateEngine.snapshot.composing) {
+            // Every key pressed on the keyboard arrives here, and since Android 12 without a
+            // position, so it cannot be told from a touch on the app underneath. Only when the
+            // keyboard is known to be down can this be a touch on the app, and only an empty
+            // field is given up for it.
+            val keyboard = IslandRuntime.replyKeyboardShown
+            if (keyboard != false || IslandRuntime.replyHasText) return
+            endReply("outside touch with the keyboard down and nothing typed")
+        }
         closeOpened("outside touch")
     }
 
@@ -240,7 +274,16 @@ object IslandInteractor {
      * window has to be a little larger than what it shows, and to the user that margin is outside.
      * The host has already reported this finger with [touch], so being held does not stop it.
      */
-    fun touchBeside() = closeOpened("touch beside the body")
+    fun touchBeside() {
+        if (IslandStateEngine.snapshot.composing) {
+            if (IslandRuntime.replyHasText) {
+                IslandLog.log("gesture", "touch beside the body ignored: the reply field has text")
+                return
+            }
+            endReply("touch beside the body")
+        }
+        closeOpened("touch beside the body")
+    }
 
     private fun closeOpened(why: String) {
         val snapshot = IslandStateEngine.snapshot
@@ -271,6 +314,9 @@ object IslandInteractor {
             IslandLog.log("gesture", "button $actionId on ${IslandLog.ref(sourceId)} ignored: switched off")
             return false
         }
+        // The Reply button of a pulled open message opens the field to type in. Where it
+        // cannot, the press goes on to the app as before, which opens the conversation.
+        if (isReplyButton(snapshot, sourceId, actionId) && beginReply()) return true
         val unlocksAsked = IslandRuntime.unlockRequests
         val performed = IslandRuntime.performAction(sourceId, actionId)
         if (!performed && IslandRuntime.unlockRequests != unlocksAsked) {
@@ -286,9 +332,11 @@ object IslandInteractor {
     }
 
     /**
-     * One of the ready answers under a pulled open message was tapped ([fromChoice]), and is
-     * sent through the app's own reply button. Never on a locked phone. The debug report says
-     * that an answer went and how, never what it said.
+     * One of the ready answers under a pulled open message was tapped ([fromChoice]), or an
+     * answer was typed into its reply field, and is sent through the app's own reply button.
+     * Never on a locked phone. The debug report says that an answer went and how, never what
+     * it said. A typed answer that could not be handed over stays in its field, and the phone
+     * buzzes to say so.
      */
     fun reply(sourceId: String, actionId: String, text: String, fromChoice: Boolean): Boolean {
         IslandRuntime.noteInteraction()
@@ -299,9 +347,74 @@ object IslandInteractor {
         }
         val sent = IslandRuntime.reply(sourceId, actionId, text, fromChoice)
         IslandLog.log("gesture", "reply on ${IslandLog.ref(sourceId)} via $how sent=$sent")
-        IslandRuntime.haptic(if (sent) IslandHaptic.CONFIRM else IslandHaptic.NONE)
+        IslandRuntime.haptic(
+            when {
+                sent -> IslandHaptic.CONFIRM
+                fromChoice -> IslandHaptic.NONE
+                else -> IslandHaptic.ALERT
+            },
+        )
         return sent
     }
+
+    /** True when [actionId] is the button that takes typed text on the pop up [snapshot] shows pulled open. */
+    private fun isReplyButton(snapshot: IslandSnapshot, sourceId: String, actionId: String): Boolean {
+        val alert = snapshot.alert?.takeIf { snapshot.alertOpened && it.sourceId == sourceId } ?: return false
+        val reply = alert.detail?.reply ?: return false
+        return reply.freeForm && reply.actionId == actionId
+    }
+
+    /**
+     * Stands in for "the Island's window can take the keyboard" in unit tests. Null asks the
+     * overlay.
+     */
+    @Volatile
+    internal var canTypeForTest: Boolean? = null
+
+    /**
+     * Opens the reply field of the pop up that is showing, so an answer can be typed without
+     * leaving the app in front. Returns false, and changes nothing, when it cannot:
+     *
+     * - on a locked phone, where a window that takes the keyboard has no business;
+     * - with "Reply from pop ups" switched off;
+     * - where the Island's window was not given the keyboard before, see
+     *   [dev.luinbytes.dynamicisland.overlay.IslandOverlay.replyBlockedReason];
+     * - when no pulled open pop up takes typed text.
+     *
+     * The caller then does what the button did before there was a field: it opens the app.
+     */
+    fun beginReply(): Boolean {
+        IslandRuntime.noteInteraction()
+        val forTest = canTypeForTest
+        val why = when {
+            IslandRuntime.isLocked() || IslandRuntime.deviceLocked -> "the phone is locked"
+            !IslandSettingsStore.settings.quickReply -> "Reply from pop ups is off"
+            forTest == false -> "the keyboard is not available"
+            forTest == true -> null
+            else -> dev.luinbytes.dynamicisland.overlay.IslandOverlay.replyBlockedReason()
+        }
+        if (why != null) {
+            IslandLog.log("gesture", "reply field not opened: $why. The button opens the app instead")
+            return false
+        }
+        val opened = IslandStateEngine.beginReply()
+        IslandLog.log("gesture", "reply field opened=$opened")
+        if (opened) feedback()
+        return opened
+    }
+
+    /**
+     * Closes the reply field and gives the keyboard back to the app in front. The pop up stays,
+     * pulled open, with its buttons. [why] is for the debug report. Safe to call at any time.
+     */
+    fun endReply(why: String): Boolean {
+        val closed = IslandStateEngine.endReply()
+        if (closed) IslandLog.log("gesture", "reply field closed: $why")
+        return closed
+    }
+
+    /** The reply field changed and holds something ([hasText]) or nothing. Never what it holds. */
+    fun typing(hasText: Boolean) = IslandRuntime.noteTyping(hasText)
 
     fun seek(sourceId: String, positionMs: Long): Boolean {
         IslandRuntime.noteInteraction()

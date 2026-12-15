@@ -87,6 +87,11 @@ private object LiveActions : IslandSceneActions {
         IslandInteractor.reply(sourceId, actionId, text, fromChoice)
     }
 
+    override fun onReplyTyping(hasText: Boolean) = IslandInteractor.typing(hasText)
+    override fun onReplyClose() {
+        IslandInteractor.endReply("close button")
+    }
+
     override fun onOpen() {
         IslandInteractor.open()
     }

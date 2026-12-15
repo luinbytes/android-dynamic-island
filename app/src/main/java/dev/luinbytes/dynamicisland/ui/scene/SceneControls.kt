@@ -27,7 +27,24 @@ import androidx.compose.foundation.layout.requiredHeight
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.unit.sp
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -76,6 +93,7 @@ import dev.luinbytes.dynamicisland.core.IslandLevel
 import dev.luinbytes.dynamicisland.core.IslandProgress
 import dev.luinbytes.dynamicisland.core.IslandSegmentedProgress
 import dev.luinbytes.dynamicisland.geometry.IslandCards
+import dev.luinbytes.dynamicisland.geometry.IslandSizing
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
@@ -343,18 +361,24 @@ private val PillSidePad = 12.dp
  * a double tap sends it.
  */
 @Composable
-internal fun ReplyChipRow(chips: List<String>, modifier: Modifier = Modifier, onReply: (String) -> Unit) {
+internal fun ReplyChipRow(
+    chips: List<String>,
+    modifier: Modifier = Modifier,
+    /** What a screen reader says before each answer: [REPLY_CHIP_SPOKEN], or [REPLY_CHIP_EDIT_SPOKEN] where a tap does not send. */
+    spoken: String = REPLY_CHIP_SPOKEN,
+    onReply: (String) -> Unit,
+) {
     Row(
         modifier = modifier.fillMaxSize(),
         horizontalArrangement = Arrangement.spacedBy(IslandCards.REPLY_CHIP_GAP_DP.dp, Alignment.Start),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        chips.forEach { text -> key(text) { ReplyChip(text) { onReply(text) } } }
+        chips.forEach { text -> key(text) { ReplyChip(text, spoken) { onReply(text) } } }
     }
 }
 
 @Composable
-private fun ReplyChip(text: String, onClick: () -> Unit) {
+private fun ReplyChip(text: String, spoken: String, onClick: () -> Unit) {
     val interaction = remember { MutableInteractionSource() }
     val scale = pressScale(interaction, pressed = 0.95f)
     val pressed by interaction.collectIsPressedAsState()
@@ -363,7 +387,7 @@ private fun ReplyChip(text: String, onClick: () -> Unit) {
         modifier = Modifier
             .fillMaxHeight()
             .clickable(interactionSource = interaction, indication = null, role = Role.Button, onClick = onClick)
-            .semantics { contentDescription = "$REPLY_CHIP_SPOKEN $text" }
+            .semantics { contentDescription = "$spoken $text" }
             .graphicsLayer {
                 scaleX = scale
                 scaleY = scale
@@ -384,6 +408,143 @@ private fun ReplyChip(text: String, onClick: () -> Unit) {
 
 /** What a screen reader says before a ready answer, so a double tap is known to send it. */
 internal const val REPLY_CHIP_SPOKEN = "Reply"
+
+/** The same for an answer its app wants changed first: a double tap puts it in the field and sends nothing. */
+internal const val REPLY_CHIP_EDIT_SPOKEN = "Edit reply"
+
+/**
+ * The field an answer is typed into, where the buttons of a pulled open message stood: a tonal
+ * stadium as tall as a text button, starting on the left edge everything in the card starts
+ * at, and a round button after it whose circle ends on the card's right edge. The round button
+ * closes the field while it is empty and sends once there is something to send. The keyboard's
+ * own send key does the same.
+ *
+ * The field asks for the keyboard as soon as its window has the phone's attention, and again
+ * whenever it gets it back. What is typed is [draft] and lives with the caller, in the
+ * composition only. A screen reader hears the field by the app's hint, or "Reply", and finds
+ * "Close reply" among its actions.
+ */
+@Composable
+internal fun ReplyRow(
+    draft: TextFieldValue,
+    onDraft: (TextFieldValue) -> Unit,
+    hint: String?,
+    accent: Color,
+    onSend: (String) -> Unit,
+    onClose: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val tones = LocalSceneTones.current
+    val focus = remember { FocusRequester() }
+    val keyboard = LocalSoftwareKeyboardController.current
+    val windowFocused = LocalWindowInfo.current.isWindowFocused
+    // Only once the window is the one the phone listens to: a keyboard asked for before that is not shown.
+    LaunchedEffect(windowFocused) {
+        if (!windowFocused) return@LaunchedEffect
+        try {
+            focus.requestFocus()
+        } catch (_: IllegalStateException) {
+            // Not laid out yet; the next change of window focus asks again.
+        }
+        keyboard?.show()
+    }
+    DisposableEffect(Unit) { onDispose { keyboard?.hide() } }
+    // From nothing on the first frame, so the field fades in where the buttons were.
+    val started = remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { started.value = true }
+    val appear by animateFloatAsState(
+        targetValue = if (started.value) 1f else 0f,
+        animationSpec = tween(if (LocalReduceMotion.current) 120 else 180),
+        label = "replyField",
+    )
+    val hasText = draft.text.isNotBlank()
+    val placeholder = hint?.trim()?.takeIf { it.isNotEmpty() && it.length <= REPLY_HINT_MAX_CHARS } ?: REPLY_FIELD_HINT
+    val style = ReplyFieldType.copy(color = tones.onContainer)
+    Row(modifier.fillMaxSize().graphicsLayer { alpha = appear }, verticalAlignment = Alignment.CenterVertically) {
+        Box(
+            Modifier
+                .weight(1f)
+                .height(PillButtonHeight)
+                .background(tones.container, CircleShape)
+                .padding(horizontal = IslandCards.REPLY_FIELD_PAD_DP.dp),
+            contentAlignment = Alignment.CenterStart,
+        ) {
+            BasicTextField(
+                value = draft,
+                onValueChange = onDraft,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .focusRequester(focus)
+                    .testTag(REPLY_FIELD_TAG)
+                    .semantics {
+                        contentDescription = placeholder
+                        customActions = listOf(
+                            CustomAccessibilityAction(REPLY_CLOSE_SPOKEN) {
+                                onClose()
+                                true
+                            },
+                        )
+                    },
+                singleLine = true,
+                textStyle = style,
+                cursorBrush = SolidColor(accent),
+                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences, imeAction = ImeAction.Send),
+                keyboardActions = KeyboardActions(onSend = { if (hasText) onSend(draft.text) }),
+                decorationBox = { field ->
+                    Box(contentAlignment = Alignment.CenterStart) {
+                        if (draft.text.isEmpty()) SceneText(placeholder, style.copy(color = tones.onContainer.copy(alpha = 0.6f)))
+                        field()
+                    }
+                },
+            )
+        }
+        Spacer(Modifier.width((IslandCards.REPLY_FIELD_GAP_DP - 2f * ReplyButtonSlackDp).dp))
+        // The circle, not its larger target, ends on the right edge the card's rows share.
+        ReplyRoundButton(hasText, accent, Modifier.offset(x = ReplyButtonSlackDp.dp)) { if (hasText) onSend(draft.text) else onClose() }
+    }
+}
+
+/** Close while the field is empty, send once it is not: a 40 dp circle in a 48 dp target. */
+@Composable
+private fun ReplyRoundButton(send: Boolean, accent: Color, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    val interaction = remember { MutableInteractionSource() }
+    val scale = pressScale(interaction)
+    val pressed by interaction.collectIsPressedAsState()
+    val (fill, ink) = buttonColors(if (send) IslandActionRole.PRIMARY else IslandActionRole.NORMAL, accent, pressed)
+    Box(
+        modifier = modifier
+            .size(TouchTarget)
+            .clickable(interactionSource = interaction, indication = null, role = Role.Button, onClick = onClick)
+            .semantics { contentDescription = if (send) REPLY_SEND_SPOKEN else REPLY_CLOSE_SPOKEN }
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(Modifier.size(RoundButton).background(fill, CircleShape), contentAlignment = Alignment.Center) {
+            GlyphImage(if (send) IslandGlyph.SEND else IslandGlyph.CLOSE, ink, 20.dp)
+        }
+    }
+}
+
+/** The part of the round button's target, on each side, that only exists for the finger. */
+private const val ReplyButtonSlackDp = (IslandCards.TOUCH_ROW_DP - IslandCards.ROUND_BUTTON_DP) / 2f
+
+/** What is typed, and the hint before it: the size of a title in the face of running text. */
+private val ReplyFieldType = SceneType.style(IslandSizing.TITLE_SP.sp, lineHeight = IslandSizing.TITLE_LINE_SP.sp)
+
+/** What the empty field says, and what a screen reader calls it, where the app gave no hint. */
+internal const val REPLY_FIELD_HINT = "Reply"
+
+/** A hint longer than this is a sentence and would be cut short in the field: the plain word is shown instead. */
+private const val REPLY_HINT_MAX_CHARS = 24
+
+internal const val REPLY_SEND_SPOKEN = "Send"
+internal const val REPLY_CLOSE_SPOKEN = "Close reply"
+
+/** Finds the reply field in tests. */
+internal const val REPLY_FIELD_TAG = "island-reply-field"
 
 /**
  * The one button of a status, at the end of a wing. To the eye it is a pill as tall as the [row]

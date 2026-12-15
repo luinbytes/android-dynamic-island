@@ -169,13 +169,15 @@ internal class DeviceAlertPolicy(private val modesEra: Boolean = false) {
     private var lastAudio: AudioEvent? = null
 
     /** The headset that last connected under a name of its own, and when. Gone when it leaves. */
-    private var lastConnect: AudioEvent? = null
+    private var lastConnect: Connect? = null
 
     /** A battery level that arrived before the headset it belongs to was announced. Memory only. */
     private var earlyBattery: BatteryReport? = null
     private val withdrawnNow = ArrayList<String>(1)
 
     private data class AudioEvent(val name: String, val connected: Boolean, val atMs: Long)
+
+    private data class Connect(val name: String, val glyph: IslandGlyph, val atMs: Long)
 
     private data class BatteryReport(val name: String, val percent: Int, val atMs: Long)
 
@@ -250,16 +252,15 @@ internal class DeviceAlertPolicy(private val modesEra: Boolean = false) {
         lastAudio = AudioEvent(name, connected, nowMs)
         // A level heard just before the headset was announced belongs to this pop up.
         val early = earlyBattery?.takeIf { connected && named && sameDevice(it.name, name) && it.atMs.within(nowMs, BATTERY_WINDOW_MS) }
+        val glyph = if (kind == AudioOutputKind.SPEAKER) IslandGlyph.SPEAKER else IslandGlyph.HEADPHONES
         if (!repeat) {
             // The window runs from the first report of a headset, not from its echoes.
-            lastConnect = if (connected && named) AudioEvent(name, true, nowMs) else null
-            lastConnectGlyph = if (kind == AudioOutputKind.SPEAKER) IslandGlyph.SPEAKER else IslandGlyph.HEADPHONES
+            lastConnect = if (connected && named) Connect(name, glyph, nowMs) else null
             earlyBattery = null
         }
         if (repeat || !toggles.audio) {
             return suppressed(ID_AUDIO, if (repeat) "same device reported again" else "audio alerts are off")
         }
-        val glyph = if (kind == AudioOutputKind.SPEAKER) IslandGlyph.SPEAKER else IslandGlyph.HEADPHONES
         if (early != null) {
             IslandLog.log("device", "accessory battery ${early.percent}% joins the connect pop up, heard ${nowMs - early.atMs} ms before it")
             return batterySpec(name, early.percent, glyph, IslandHaptic.LIGHT)
@@ -272,8 +273,6 @@ internal class DeviceAlertPolicy(private val modesEra: Boolean = false) {
             accent = IslandPalette.INFO,
         )
     }
-
-    private var lastConnectGlyph = IslandGlyph.HEADPHONES
 
     /**
      * A paired headset reported its battery. Answers with a pop up only for the headset that has
@@ -293,16 +292,15 @@ internal class DeviceAlertPolicy(private val modesEra: Boolean = false) {
         if (percent !in 0..100) return suppressed(ID_AUDIO, "accessory battery level out of range")
         if (!toggles.audio) return suppressed(ID_AUDIO, "accessory battery: audio alerts are off")
         val connect = lastConnect
-        if (connect == null) {
+        if (connect == null || !sameDevice(connect.name, name)) {
             earlyBattery = BatteryReport(name, percent, nowMs)
-            return suppressed(ID_AUDIO, "accessory battery: no headset has just connected, held for a moment")
+            return suppressed(ID_AUDIO, "accessory battery: not from a headset that has just connected, held for a moment")
         }
-        if (!sameDevice(connect.name, name)) return suppressed(ID_AUDIO, "accessory battery: another device than the one that connected")
         if (!connect.atMs.within(nowMs, BATTERY_WINDOW_MS)) {
             return suppressed(ID_AUDIO, "accessory battery: ${nowMs - connect.atMs} ms after the connect, too late")
         }
         IslandLog.log("device", "accessory battery $percent% replaces the connect pop up after ${nowMs - connect.atMs} ms")
-        return batterySpec(connect.name, percent, lastConnectGlyph, IslandHaptic.NONE)
+        return batterySpec(connect.name, percent, connect.glyph, IslandHaptic.NONE)
     }
 
     private fun sameDevice(a: String, b: String): Boolean = a.trim().equals(b.trim(), ignoreCase = true)

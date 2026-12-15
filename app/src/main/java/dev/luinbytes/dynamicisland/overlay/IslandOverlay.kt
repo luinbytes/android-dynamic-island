@@ -505,6 +505,11 @@ object IslandOverlay {
         return buildList {
             add("display: $display")
             add("landscape=${display.isLandscape}")
+            // Explains a value in a card's top row that ends short of the card's edge.
+            add(
+                "camera and microphone indicator: room=${display.privacyIndicator?.let(::brief) ?: "not reported"} " +
+                    "inUse=${display.sensorsInUse} dot=${IslandGeometry.privacyDot(display)?.let(::brief) ?: "none"}",
+            )
             add("cutout as the phone reports it: ${IslandGeometry.classify(display)}")
             add("cutout as placed (${settings.placement}): ${IslandGeometry.classify(display, settings.placement)}")
             lastHome?.let { addAll(full("home", it)) }

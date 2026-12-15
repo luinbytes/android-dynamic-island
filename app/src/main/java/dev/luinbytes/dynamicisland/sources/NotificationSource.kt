@@ -964,9 +964,10 @@ object NotificationSource : IslandAdapter {
             return pressed(popUp.packageName, key, actionId, parts, sent = false, why = "another button is there now", popUp = true)
         }
         if (parts.reply?.index == index) {
-            // The reply button wants words. Until they can be typed here, it leads to the
-            // conversation in its app, where they can. Behind a lock screen that is no use, so
-            // there the phone asks for the unlock first.
+            // The reply button wants words. A press only gets this far when the field to type
+            // them in could not be opened here (see IslandInteractor.beginReply), so it leads
+            // to the conversation in its app, where they can be typed. Behind a lock screen
+            // that is no use, so there the phone asks for the unlock first.
             val sourceId = SOURCE_PREFIX + key
             if (isLocked(context)) {
                 val asked = unlock("reply ${IslandLog.keyHash(key)}") { open(sourceId) }
@@ -1075,12 +1076,14 @@ object NotificationSource : IslandAdapter {
 
     /**
      * Sends [text] as the answer to the message pop up [sourceId] through its app's own reply
-     * button. The answer has to be one of the ready answers that pop up is showing right now,
-     * word for word: nothing else can be sent from here, and never from a locked phone.
+     * button, and never from a locked phone. A ready answer ([fromChoice]) has to be one of
+     * those the pop up is showing right now, word for word. A typed answer is only taken while
+     * the pop up's reply field is open and its app takes typed text; it is sent as typed, less
+     * the blanks around it, and is never kept or logged here.
      *
-     * It travels the way an answer typed in the shade does: as a result added to the button's
-     * intent, marked as a chosen answer. Nothing is cancelled or marked read from here; the
-     * messaging app does with its notification what it does after any reply.
+     * It travels the way an answer given in the shade does: as a result added to the button's
+     * intent, marked as a chosen answer or as typed text. Nothing is cancelled or marked read
+     * from here; the messaging app does with its notification what it does after any reply.
      */
     override fun reply(sourceId: String, actionId: String, text: String, fromChoice: Boolean): Boolean {
         val key = sourceId.removePrefix(SOURCE_PREFIX)
@@ -1092,7 +1095,16 @@ object NotificationSource : IslandAdapter {
         if (offered == null || offered.actionId != actionId) return refuse("not on the pop up")
         val context = service ?: appContext ?: return refuse("no context")
         if (isLocked(context)) return refuse("the phone is locked")
-        if (!fromChoice || text !in offered.suggestions) return refuse("not one of the answers shown")
+        val answer = if (fromChoice) text else text.trim()
+        if (fromChoice) {
+            if (text !in offered.suggestions) return refuse("not one of the answers shown")
+            // Such an answer goes into the reply field first and is then sent as typed text.
+            if (offered.editBeforeSend) return refuse("its app wants ready answers edited first")
+        } else {
+            if (!offered.freeForm) return refuse("its app takes no typed text")
+            if (!snapshot.composing) return refuse("no reply field is open")
+            if (answer.isEmpty()) return refuse("nothing typed")
+        }
         val parts = popUp.shownParts
         val index = actionIndex(actionId)
         if (index == null || parts.reply?.index != index) return refuse("no such reply button")
@@ -1100,9 +1112,11 @@ object NotificationSource : IslandAdapter {
         val input = NotificationExtractor.replyInput(action) ?: return refuse("no text input")
         val sent = try {
             val fill = Intent().addFlags(Intent.FLAG_RECEIVER_FOREGROUND)
-            val results = Bundle().apply { putCharSequence(input.resultKey, text) }
+            val results = Bundle().apply { putCharSequence(input.resultKey, answer) }
             RemoteInput.addResultsToIntent(action.remoteInputs, fill, results)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) RemoteInput.setResultsSource(fill, RemoteInput.SOURCE_CHOICE)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                RemoteInput.setResultsSource(fill, if (fromChoice) RemoteInput.SOURCE_CHOICE else RemoteInput.SOURCE_FREE_FORM_INPUT)
+            }
             IslandIntents.send(context, action.actionIntent, fill)
         } catch (_: RuntimeException) {
             false

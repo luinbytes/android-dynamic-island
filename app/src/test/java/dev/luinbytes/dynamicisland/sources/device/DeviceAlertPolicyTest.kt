@@ -600,4 +600,121 @@ class DeviceAlertPolicyTest {
         assertTrue(read(wifi = false, bluetooth = false, toggles = radios).isEmpty())
         assertEquals("Bluetooth", read(wifi = false, bluetooth = true, toggles = radios).single().title)
     }
+
+    // Accessory battery: the level a headset reports, on the pop up that says it connected.
+
+    private fun connect(name: String = "Pixel Buds", atMs: Long, named: Boolean = true, toggles: DeviceAlertToggles = on) =
+        policy.onAudioOutput(name, AudioOutputKind.HEADPHONES, connected = true, toggles = toggles, nowMs = atMs, named = named)
+
+    @Test
+    fun aBatteryLevelSoonAfterTheConnectReplacesThePopUpWithoutASecondBuzz() {
+        val connected = connect(atMs = 50_000L)!!
+        assertEquals("Connected", connected.subtitle)
+        assertEquals(IslandHaptic.LIGHT, connected.haptic)
+
+        val level = policy.onAccessoryBattery("Pixel Buds", 82, on, 52_000L)!!
+        // The same ID, so it takes the place of the pop up that is showing.
+        assertEquals(DeviceAlertPolicy.ID_AUDIO, level.id)
+        assertEquals("Pixel Buds", level.title)
+        assertNull(level.subtitle)
+        assertEquals("82%", level.label)
+        assertEquals(IslandGlyph.HEADPHONES, level.glyph)
+        assertEquals(IslandHaptic.NONE, level.haptic)
+        assertEquals(IslandAccessory.Label("82%"), level.toAlert().content.accessory)
+    }
+
+    @Test
+    fun aBatteryLevelIsMatchedToTheHeadsetByNameWhateverTheCaseOrSpacing() {
+        connect("Pixel Buds", atMs = 50_000L)
+        assertEquals("Pixel Buds", policy.onAccessoryBattery(" pixel buds ", 40, on, 50_500L)!!.title)
+    }
+
+    @Test
+    fun aBatteryLevelAtTheEdgeOfTheWindowCountsAndOnePastItDoesNot() {
+        connect(atMs = 50_000L)
+        assertNotNull(policy.onAccessoryBattery("Pixel Buds", 82, on, 50_000L + DeviceAlertPolicy.BATTERY_WINDOW_MS))
+        assertNull(policy.onAccessoryBattery("Pixel Buds", 81, on, 50_001L + DeviceAlertPolicy.BATTERY_WINDOW_MS))
+    }
+
+    @Test
+    fun aBatteryLevelFromAnotherDeviceNeverLandsOnThePopUp() {
+        connect("Pixel Buds", atMs = 50_000L)
+        // A watch reporting at the same moment.
+        assertNull(policy.onAccessoryBattery("Pixel Watch", 55, on, 51_000L))
+        // The right one still gets through after it.
+        assertEquals("82%", policy.onAccessoryBattery("Pixel Buds", 82, on, 52_000L)!!.label)
+    }
+
+    @Test
+    fun aHeadsetWithoutANameOfItsOwnNeverGetsALevel() {
+        // "Bluetooth audio" is Island's own word for a headset that gave no name.
+        assertEquals("Bluetooth audio", connect("Bluetooth audio", atMs = 50_000L, named = false)!!.title)
+        assertNull(policy.onAccessoryBattery("Pixel Buds", 82, on, 51_000L))
+        assertNull(policy.onAccessoryBattery("Bluetooth audio", 82, on, 51_500L))
+    }
+
+    @Test
+    fun aLevelOutsideZeroToAHundredIsNotALevel() {
+        connect(atMs = 50_000L)
+        assertNull(policy.onAccessoryBattery("Pixel Buds", -1, on, 51_000L))
+        assertNull(policy.onAccessoryBattery("Pixel Buds", 101, on, 51_000L))
+        assertEquals("0%", policy.onAccessoryBattery("Pixel Buds", 0, on, 51_000L)!!.label)
+        assertEquals("100%", policy.onAccessoryBattery("Pixel Buds", 100, on, 51_000L)!!.label)
+    }
+
+    @Test
+    fun noBatteryPopUpWhileHeadphonePopUpsAreOff() {
+        val off = DeviceAlertToggles(audio = false)
+        assertNull(connect(atMs = 50_000L, toggles = off))
+        assertNull(policy.onAccessoryBattery("Pixel Buds", 82, off, 51_000L))
+    }
+
+    @Test
+    fun aDisconnectForgetsTheHeadsetSoALateLevelShowsNothing() {
+        connect(atMs = 50_000L)
+        policy.onAudioOutput("Pixel Buds", AudioOutputKind.HEADPHONES, connected = false, toggles = on, nowMs = 51_000L)
+        assertNull(policy.onAccessoryBattery("Pixel Buds", 82, on, 51_500L))
+    }
+
+    @Test
+    fun theWindowRunsFromTheFirstReportOfAHeadsetNotFromItsEchoes() {
+        assertNotNull(connect(atMs = 50_000L))
+        // The same headset again as a second system device: still one event, as before.
+        assertNull(connect(atMs = 50_800L))
+        assertNull(policy.onAccessoryBattery("Pixel Buds", 82, on, 50_801L + DeviceAlertPolicy.BATTERY_WINDOW_MS))
+    }
+
+    @Test
+    fun aLevelHeardJustBeforeTheHeadsetIsAnnouncedJoinsItsConnectPopUp() {
+        // The Bluetooth app can report the battery before the audio system lists the headset.
+        assertNull(policy.onAccessoryBattery("Pixel Buds", 82, on, 49_000L))
+        val joined = connect(atMs = 50_000L)!!
+        assertEquals("Pixel Buds", joined.title)
+        assertNull(joined.subtitle)
+        assertEquals("82%", joined.label)
+        // It is the first pop up for this headset, so it buzzes like any connect.
+        assertEquals(IslandHaptic.LIGHT, joined.haptic)
+    }
+
+    @Test
+    fun anEarlyLevelIsNotKeptForAnotherHeadsetOrForLong() {
+        assertNull(policy.onAccessoryBattery("Pixel Watch", 55, on, 49_000L))
+        assertEquals("Connected", connect("Pixel Buds", atMs = 50_000L)!!.subtitle)
+
+        val later = DeviceAlertPolicy()
+        assertNull(later.onAccessoryBattery("Pixel Buds", 82, on, 10_000L))
+        val stale = later.onAudioOutput("Pixel Buds", AudioOutputKind.HEADPHONES, true, on, 10_001L + DeviceAlertPolicy.BATTERY_WINDOW_MS)!!
+        assertEquals("Connected", stale.subtitle)
+
+        // A disconnect pop up never carries a level.
+        val leaving = DeviceAlertPolicy()
+        assertNull(leaving.onAccessoryBattery("Pixel Buds", 82, on, 10_000L))
+        assertEquals("Disconnected", leaving.onAudioOutput("Pixel Buds", AudioOutputKind.HEADPHONES, false, on, 10_500L)!!.subtitle)
+    }
+
+    @Test
+    fun aSpeakerKeepsItsOwnDrawingWhenItsLevelArrives() {
+        policy.onAudioOutput("Kitchen", AudioOutputKind.SPEAKER, connected = true, toggles = on, nowMs = 50_000L)
+        assertEquals(IslandGlyph.SPEAKER, policy.onAccessoryBattery("Kitchen", 64, on, 51_000L)!!.glyph)
+    }
 }

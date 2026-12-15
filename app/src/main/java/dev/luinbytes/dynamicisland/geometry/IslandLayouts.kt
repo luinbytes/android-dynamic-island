@@ -52,6 +52,8 @@ object IslandLayouts {
             // Measured, not estimated: a pop up is cut to the width of its longest line.
             measure = if (card) PlatformTextWidth.at(display.density) else TextWidth.Estimate,
             firstBubbleWidthDp = if (card) 0f else firstBubbleWidthDp(snapshot, locked, display.fontScale, nowElapsedRealtime),
+            // Never on a locked phone, whatever the snapshot says: there is no field to lay out there.
+            composing = snapshot.composing && !locked,
         )
         return IslandGeometry.layout(display, tuning, request)
     }

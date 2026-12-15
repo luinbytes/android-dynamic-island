@@ -46,6 +46,11 @@ internal data class Stage(
      * arrives. Never an app's notification, which Android has already announced itself.
      */
     val announce: Boolean = false,
+    /**
+     * True for a pulled open pop up whose reply field is open: its buttons have given their row
+     * to the field. Never on a locked phone. See [IslandSnapshot.composing].
+     */
+    val composing: Boolean = false,
 ) {
     val key: String get() = "${family.name}:$id"
 
@@ -68,6 +73,7 @@ private fun planFor(
     mode: IslandPresentation,
     layout: IslandLayout,
     opened: Boolean = false,
+    composing: Boolean = false,
 ): CardPlan = IslandCards.plan(
     content,
     mode,
@@ -80,6 +86,7 @@ private fun planFor(
     headerValueWidthDp = if (layout.body.isEmpty) Float.MAX_VALUE else layout.trailing.width / layout.density,
     // The same measure the layout was sized with, see IslandLayouts.target.
     measure = PlatformTextWidth.at(layout.density),
+    composing = composing,
 )
 
 /** Which of [content]'s buttons wait for their app. The empty set is shared, so most stages stay equal. */
@@ -97,6 +104,7 @@ internal fun resolveStage(snapshot: IslandSnapshot, target: IslandLayout, locked
             val shown = snapshot.alertContent ?: alert.content
             val content = shown.forDisplay(locked)
             val redacted = locked && shown.sensitive
+            val composing = snapshot.composing && !locked
             Stage(
                 family = StageFamily.ALERT,
                 id = alert.id,
@@ -104,11 +112,12 @@ internal fun resolveStage(snapshot: IslandSnapshot, target: IslandLayout, locked
                 content = content,
                 redacted = redacted,
                 layout = target,
-                plan = planFor(content, redacted, snapshot.presentation, target, snapshot.alertOpened),
+                plan = planFor(content, redacted, snapshot.presentation, target, snapshot.alertOpened, composing),
                 // A pop up for a running activity, such as a ringing call, shows that activity's buttons.
                 pending = alert.sourceId?.let { pendingOn(snapshot, it, content) } ?: emptySet(),
                 // On arrival only: pulled open it is being read already.
                 announce = alert.announce && !snapshot.alertOpened,
+                composing = composing,
             )
         }
 

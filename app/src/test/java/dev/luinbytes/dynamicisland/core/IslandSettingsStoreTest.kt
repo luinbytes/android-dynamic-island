@@ -167,4 +167,16 @@ class IslandSettingsStoreTest {
             assertTrue("$name in $all", all.contains(name))
         }
     }
+
+    @Test
+    fun theAccessoryBatteryIsOffUntilAskedForAndIsSavedAndReadBack() {
+        // It needs a permission of its own, so nobody gets it without switching it on.
+        assertFalse(load().accessoryBattery)
+        assertFalse(prefs().getBoolean("accessory_battery", false))
+
+        IslandSettingsStore.update { it.copy(accessoryBattery = true) }
+        assertTrue(load().accessoryBattery)
+        assertTrue(prefs().getBoolean("accessory_battery", false))
+        assertTrue(IslandLog.describeChange(IslandSettings(), IslandSettings(accessoryBattery = true)).contains("accessoryBattery false to true"))
+    }
 }

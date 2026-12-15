@@ -51,6 +51,13 @@ enum class CardRowKind {
 
     /** Up to three ready answers under a message that was pulled open, see [CardPlan.chips]. */
     CHIPS,
+
+    /**
+     * The field an answer is typed into, with its close or send button at the end. It stands
+     * where [ACTIONS] stood and is exactly as tall, so the card keeps its size when the buttons
+     * turn into the field and back.
+     */
+    REPLY,
 }
 
 /** One row of a card. It starts [gapBeforeDp] under the row above, or under the top of the body. */
@@ -235,6 +242,12 @@ object IslandCards {
     /** The size of a ready answer's words, in sp. */
     const val REPLY_CHIP_SP = 13f
 
+    /** Between the reply field and the round button after it. */
+    const val REPLY_FIELD_GAP_DP = 8f
+
+    /** Black either side of the words in the reply field: the same as in a text button. */
+    const val REPLY_FIELD_PAD_DP = 14f
+
     /**
      * The tallest body any plan asks for: a pulled open message with its name in the body, a
      * title, three lines, ready answers and buttons, at the largest text size. The Island's
@@ -332,6 +345,8 @@ object IslandCards {
      * [IslandGeometry.cardHeaderValueWidthDp].
      * @param measure how wide a line of text really is. It decides how many lines a text needs
      * and whether the name fits beside the camera, so it has to be the measure [hug] is given.
+     * @param composing true while the reply field of a pulled open pop up is open. Its buttons
+     * then give their row to the field, see [CardRowKind.REPLY].
      */
     fun plan(
         content: IslandContent,
@@ -343,6 +358,7 @@ object IslandCards {
         headerWidthDp: Float = Float.MAX_VALUE,
         headerValueWidthDp: Float = Float.MAX_VALUE,
         measure: TextWidth = TextWidth.Estimate,
+        composing: Boolean = false,
     ): CardPlan {
         val icon = headerIcon(content)
         if (redacted) {
@@ -417,7 +433,10 @@ object IslandCards {
         // A status with a level and nothing else to say, opened: one row, the bar with the button at its end.
         val levelRow = template == IslandTemplate.STATUS && content.level != null && mode == IslandPresentation.EXPANDED &&
             title == null && text == null && !hasBar
-        val chip = content.actions.singleOrNull()?.takeIf { plain && title == null && text == null && !hasBar && !levelRow }
+        // The field to type an answer in: only on a pop up that was pulled open, whose app takes typed text.
+        val replyField = composing && opened && mode == IslandPresentation.ALERT && plain && content.reply?.freeForm == true
+        val chip = content.actions.singleOrNull()
+            ?.takeIf { plain && title == null && text == null && !hasBar && !levelRow && !replyField }
         var hasMore = false
         var chips = emptyList<String>()
         // The bar shows the level and the camera row says it as a number.
@@ -474,7 +493,15 @@ object IslandCards {
                         if (hasBar) BAR_TO_BUTTONS_DP else IslandSizing.ROW_GAP_DP,
                     )
                 }
-                if (levelRow) {
+                if (replyField) {
+                    // In the buttons' place and at their height: the card does not change size.
+                    rows.add(
+                        CardRowKind.REPLY,
+                        TOUCH_ROW_DP,
+                        (TOUCH_ROW_DP - PILL_BUTTON_DP) / 2f,
+                        if (hasBar) BAR_TO_BUTTONS_DP else IslandSizing.ROW_GAP_DP,
+                    )
+                } else if (levelRow) {
                     rows.add(CardRowKind.LEVEL, TOUCH_ROW_DP, (TOUCH_ROW_DP - PILL_BUTTON_DP) / 2f)
                 } else if (content.actions.isNotEmpty() && chip == null) {
                     rows.add(

@@ -157,13 +157,15 @@ object NotificationCards {
      *   follow, only when the app allows generated replies on that button and the user left
      *   the second switch on.
      * - Short ones only ([MAX_SUGGESTION_CHARS]), each once, at most [MAX_SUGGESTIONS].
-     * - An app that asks for a ready answer to be edited before it is sent gets no ready
-     *   answers here: there is no field to edit one in, and its Reply button opens the app.
+     * - An app that asks for a ready answer to be edited before it is sent has its answers
+     *   shown only where it also takes typed text: a tap then puts the answer into the reply
+     *   field to be changed, and never sends it. Without typed text there is no field, and it
+     *   gets no ready answers.
      */
     internal fun replyOf(parts: NotificationParts, lockScreen: LockScreenFacts, replies: ReplyOptions): IslandReply? {
         val facts = parts.reply ?: return null
         if (lockScreen.locked || !replies.enabled) return null
-        val suggestions = if (facts.editBeforeSend) {
+        val suggestions = if (facts.editBeforeSend && !facts.freeForm) {
             emptyList()
         } else {
             val own = NotificationExtractor.replyChoices(parts.actions.getOrNull(facts.index))

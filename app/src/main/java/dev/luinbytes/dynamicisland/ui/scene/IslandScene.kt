@@ -102,10 +102,20 @@ interface IslandSceneActions {
     fun onLevel(sourceId: String, value: Int) {}
 
     /**
-     * A ready answer under a pulled open message was tapped: send [text] through the reply
-     * button [actionId] of [sourceId]. [fromChoice] is true for an answer sent as it was offered.
+     * An answer to a pulled open message is to be sent: [text] goes through the reply button
+     * [actionId] of [sourceId]. [fromChoice] is true for a ready answer sent as it was offered
+     * and false for one typed into the reply field.
      */
     fun onReply(sourceId: String, actionId: String, text: String, fromChoice: Boolean) {}
+
+    /**
+     * The reply field changed, or has just opened, and holds something ([hasText]) or nothing.
+     * It arrives for every key. A host never learns what the field holds.
+     */
+    fun onReplyTyping(hasText: Boolean) {}
+
+    /** The close button of the reply field was pressed: back to the buttons. */
+    fun onReplyClose() {}
 
     /** Open the app behind what is showing. Only a screen reader's "Open" action asks for this directly. */
     fun onOpen() {}
@@ -578,7 +588,9 @@ private fun StageHost(
                     onAction = { actionId -> sourceId()?.let { actions.value.onAction(it, actionId) } },
                     onSeek = { positionMs -> sourceId()?.let { actions.value.onSeek(it, positionMs) } },
                     onLevel = { value -> sourceId()?.let { actions.value.onLevel(it, value) } },
-                    onReply = { actionId, text -> sourceId()?.let { actions.value.onReply(it, actionId, text, true) } },
+                    onReply = { actionId, text, fromChoice -> sourceId()?.let { actions.value.onReply(it, actionId, text, fromChoice) } },
+                    onReplyTyping = { hasText -> actions.value.onReplyTyping(hasText) },
+                    onReplyClose = { actions.value.onReplyClose() },
                 )
             }
         }
