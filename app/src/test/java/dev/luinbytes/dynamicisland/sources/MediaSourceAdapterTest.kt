@@ -18,6 +18,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.PlaybackInfoBuilder
 
 /**
  * What the adapter reads from a session about its buttons, and that a press is refused when the
@@ -49,6 +50,9 @@ class MediaSourceAdapterTest {
         session = MediaSession(context, "test")
         controller = MediaController(context, session.sessionToken)
         shadowOf(controller).setPackageName("com.example.player")
+        shadowOf(controller).setPlaybackInfo(
+            PlaybackInfoBuilder.newBuilder().setVolumeType(MediaController.PlaybackInfo.PLAYBACK_TYPE_LOCAL).build(),
+        )
         shadowOf(controller).setPlaybackState(state(PlaybackState.ACTION_PLAY_PAUSE, "player.LIKE" to 11, "player.SHUFFLE" to 12))
         shadowOf(manager).addController(controller)
         adapter = MediaSourceAdapter(

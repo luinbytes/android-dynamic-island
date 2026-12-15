@@ -113,6 +113,8 @@ These are properties of Android, not unfinished work:
 - In the standard layer the status bar's clock and icons draw on top of the pill, and the pill cannot appear on the lock screen. The system layer removes both limits.
 - Apps can ask Android to hide overlays, for example on payment and permission screens. The Island disappears there and returns afterwards.
 - Call buttons, media buttons and notification buttons exist only when the other app offers them.
+- A notification button is the other app's own: its label is shown word for word, in the app's order, with the buttons the app marked as fitting the moment after its standing ones. Island reads only the buttons the app put on the notification itself. It does not read the buttons an app adds for a watch or a car, and it does not read the replies and actions the phone suggests, because the app did not offer those. A button gets a small drawing only where the app declared what it does (Android's semantic action). Island never guesses a meaning from the words of a label, in any language, so it never fills or colours another app's button on a guess. Pressing such a button, Mark as read included, is the user's action and the other app carries it out.
+- A pressed notification button dims until the app answers by changing its buttons, for two and a half seconds at most. That is all Android allows: a notification button has no on or off state, so Island cannot show a true toggle and does not pretend to. It shows the label the app posts next.
 - Without notification access the Island shows only device status.
 - The look and motion are designed for this app. They have not been measured against an iPhone, and the app does not claim to match one.
 

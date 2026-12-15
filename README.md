@@ -82,7 +82,7 @@ Installed from a file rather than a store? Recent Android versions hide these pe
 - No internet permission. Nothing leaves your phone.
 - Notification and media content is kept in memory only while it is on screen.
 - On a locked phone, private notification content is replaced with the app's name.
-- Island never cancels, snoozes or marks your notifications as read, and never shows a button the other app did not offer.
+- Island never cancels, snoozes or marks your notifications as read on its own. A button such as Mark as read, Archive or Delete appears only when the other app put it on its notification, in that app's order and with that app's own words, and pressing it is your action, carried out by that app. Island never shows a button the other app did not offer.
 
 ## Good to know
 
@@ -97,6 +97,8 @@ Installed from a file rather than a store? Recent Android versions hide these pe
 - Island makes no sound of its own. When a timer ends, your clock app rings as it always does.
 - The Home tab has two buttons to try things out: one shows a test activity for a minute and the other sends a test pop up. Neither needs music, a call or another app.
 - The design and motion are this app's own. It is inspired by the iPhone's Dynamic Island and does not claim to match it.
+- A pop up pulled open, and any live card, shows up to three of the buttons the other app put on its notification. Where that app says what a button does, the button carries a small drawing: a tick for Mark as read, a box for Archive, a bin for Delete. Where three buttons share a row and there is no room for the drawings beside the whole words, the row shows words only.
+- After you press a button on another app's card it dims for a moment and cannot be pressed again until the app answers or two and a half seconds have passed, so a double tap never fires twice. Android gives Island no on or off state for such a button, so Island shows whatever label the app posts next and never flips a switch on a guess.
 
 ---
 

@@ -310,8 +310,9 @@ internal class MediaSourceAdapter(
         } catch (_: SecurityException) {
             removeSession(token)
             throw SecurityException("Media-session access was revoked")
-        } catch (_: RuntimeException) {
+        } catch (gone: RuntimeException) {
             // A session can disappear between enumeration and callback registration.
+            IslandLog.log("media", "session skipped while reading it: ${gone.javaClass.name}")
             removeSession(token)
         }
     }
