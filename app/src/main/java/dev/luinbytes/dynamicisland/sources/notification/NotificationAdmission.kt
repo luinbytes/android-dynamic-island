@@ -124,7 +124,13 @@ object NotificationAdmission {
      * @param wasAlerting what [isAlerting] said for the post before this one under the same key
      */
     fun alertStep(decision: Decision.Activity, facts: NotificationFacts, wasAlerting: Boolean): AlertStep = when {
-        decision.sticky -> if (decision.popUp && !wasAlerting) AlertStep.RAISE_STICKY else AlertStep.NONE
+        decision.sticky -> when {
+            decision.popUp && !wasAlerting -> AlertStep.RAISE_STICKY
+            // Do Not Disturb came on while it was going off: the card goes, the pill stays. It
+            // still counts as going off, so lifting Do Not Disturb does not announce it again.
+            !decision.popUp && wasAlerting -> AlertStep.DISMISS
+            else -> AlertStep.NONE
+        }
         decision.popUp -> AlertStep.RAISE_CALL
         wasAlerting && !isAlerting(decision, facts) -> AlertStep.DISMISS
         else -> AlertStep.NONE

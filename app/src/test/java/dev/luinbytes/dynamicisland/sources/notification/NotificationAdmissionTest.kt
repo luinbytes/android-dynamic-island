@@ -611,6 +611,20 @@ class NotificationAdmissionTest {
     }
 
     @Test
+    fun doNotDisturbComingOnWhileItGoesOffTakesTheCardAway() {
+        val facts = alarm { copy(matchesInterruptionFilter = false) }
+        val decision = decide(facts) as Decision.Activity
+        assertEquals(NotificationAdmission.AlertStep.DISMISS, NotificationAdmission.alertStep(decision, facts, wasAlerting = true))
+        // Still going off, so lifting Do Not Disturb does not raise the card a second time.
+        assertTrue(NotificationAdmission.isAlerting(decision, facts))
+        val lifted = alarm()
+        assertEquals(
+            NotificationAdmission.AlertStep.NONE,
+            NotificationAdmission.alertStep(decide(lifted) as Decision.Activity, lifted, wasAlerting = true),
+        )
+    }
+
+    @Test
     fun anAlarmSilencedByDoNotDisturbRaisesNothingEvenOnItsFirstPost() {
         val facts = alarm { copy(matchesInterruptionFilter = false) }
         val decision = decide(facts) as Decision.Activity

@@ -265,6 +265,37 @@ class NotificationSourceLifecycleTest {
     }
 
     @Test
+    fun doNotDisturbComingOnTakesTheAlarmCardAwayAndKeepsThePill() {
+        val id = post(clock, alarm())
+        assertNotNull(engine.snapshot.alert)
+        NotificationSource.rankingForTest = RankingFacts(importance = 4, matchesInterruptionFilter = false)
+        post(clock, alarm())
+        assertNull(engine.snapshot.alert)
+        assertNotNull(source(id))
+        // Lifted again: the same alarm is not announced a second time.
+        NotificationSource.rankingForTest = RankingFacts(importance = 4)
+        post(clock, alarm())
+        assertNull(engine.snapshot.alert)
+    }
+
+    private fun message(visibility: Int): Notification = builder("Ana", "See you at eight")
+        .setVisibility(visibility)
+        .setOnlyAlertOnce(true)
+        .build()
+
+    @Test
+    fun aPopUpGoesWhenAQuietRepostTurnsItPrivate() {
+        allowPrivateTextOnTheLockScreen()
+        post(rides, message(Notification.VISIBILITY_PUBLIC))
+        val alert = engine.snapshot.alert
+        assertNotNull(alert)
+        assertFalse(alert!!.content.sensitive)
+        // Alerts only once, so this repost announces nothing and raises no new pop up.
+        post(rides, message(Notification.VISIBILITY_PRIVATE))
+        assertNull(engine.snapshot.alert)
+    }
+
+    @Test
     fun aRunningTimerNeverOpensACard() {
         val id = post(clock, runningTimer())
         assertNull(engine.snapshot.alert)

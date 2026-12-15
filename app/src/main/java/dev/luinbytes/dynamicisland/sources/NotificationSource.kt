@@ -354,6 +354,11 @@ object NotificationSource : IslandAdapter {
             // buttons already on screen keep the actions they were drawn from.
             known.facts = facts.withoutText()
             known.parts = extracted.parts
+            // A quiet repost can turn the notification private under a pop up that is still up.
+            if (!known.shownSensitive && NotificationCards.isSensitive(facts, lockScreen)) {
+                logDecision(packageName, key, "pop up ended", "became private")
+                endPopUp(key)
+            }
         }
 
         val settings = IslandSettingsStore.settings
