@@ -18,6 +18,7 @@ import dev.luinbytes.dynamicisland.core.IslandLifecycle
 import dev.luinbytes.dynamicisland.core.IslandPalette
 import dev.luinbytes.dynamicisland.core.IslandPresentation
 import dev.luinbytes.dynamicisland.core.IslandProgress
+import dev.luinbytes.dynamicisland.core.IslandReply
 import dev.luinbytes.dynamicisland.core.IslandSegmentedProgress
 import dev.luinbytes.dynamicisland.core.IslandSelectionOrigin
 import dev.luinbytes.dynamicisland.core.IslandSnapshot
@@ -370,6 +371,33 @@ object IslandSamples {
             id = "sample:message-read",
             content = glance,
             detail = glance.copy(actions = appButtons("Mark as read" to NotificationButton.SEMANTIC_MARK_AS_READ)),
+        )
+    }
+
+    /**
+     * A message pop up pulled open with ready answers under its text, as [NotificationCards]
+     * builds it: the answers in [suggestions], the app's Reply button where it takes typed text
+     * ([freeForm]) and its Mark as read button.
+     */
+    fun messageWithReplies(
+        vararg suggestions: String = arrayOf("On my way", "Sounds good", "Can't talk now"),
+        freeForm: Boolean = true,
+        text: String = "Running ten minutes late, save me a seat",
+    ): IslandAlert {
+        val glance = message().copy(subtitle = text, actions = emptyList(), sensitive = false)
+        val buttons = listOfNotNull(
+            IslandAction("action:0", "Reply", IslandGlyph.REPLY).takeIf { freeForm },
+            NotificationCards.actionOf(
+                NotificationButton(1, "Mark as read", semantic = NotificationButton.SEMANTIC_MARK_AS_READ), NotificationParts(), null,
+            ).takeIf { freeForm },
+        )
+        return IslandAlert(
+            id = "sample:message-replies",
+            content = glance,
+            detail = glance.copy(
+                actions = buttons,
+                reply = IslandReply(actionId = "action:0", freeForm = freeForm, suggestions = suggestions.toList()),
+            ),
         )
     }
 

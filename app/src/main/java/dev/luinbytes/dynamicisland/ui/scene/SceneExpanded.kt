@@ -61,9 +61,11 @@ internal fun CardContent(
     onAction: (String) -> Unit,
     onSeek: (Long) -> Unit,
     onLevel: (Int) -> Unit = {},
+    /** A ready answer was tapped: the reply button's ID and the answer's words. */
+    onReply: (String, String) -> Unit = { _, _ -> },
 ) {
     CompositionLocalProvider(LocalStaleStage provides stage.stale) {
-        CardRows(stage, origin, onAction, onSeek, onLevel)
+        CardRows(stage, origin, onAction, onSeek, onLevel, onReply)
     }
 }
 
@@ -74,6 +76,7 @@ private fun CardRows(
     onAction: (String) -> Unit,
     onSeek: (Long) -> Unit,
     onLevel: (Int) -> Unit = {},
+    onReply: (String, String) -> Unit = { _, _ -> },
 ) {
     val plan = stage.plan ?: return
     val content = stage.content
@@ -86,7 +89,7 @@ private fun CardRows(
             for (row in plan.rows) {
                 if (row.gapBeforeDp > 0f) Spacer(Modifier.height(row.gapBeforeDp.dp))
                 Box(Modifier.fillMaxWidth().height(row.heightDp.dp), contentAlignment = Alignment.CenterStart) {
-                    CardRowContent(row, plan, content, accent, bodyWidthDp, stage.pending, onAction, onSeek, onLevel)
+                    CardRowContent(row, plan, content, accent, bodyWidthDp, stage.pending, onAction, onSeek, onLevel, onReply)
                 }
             }
         }
@@ -298,6 +301,7 @@ private fun CardRowContent(
     onAction: (String) -> Unit,
     onSeek: (Long) -> Unit,
     onLevel: (Int) -> Unit,
+    onReply: (String, String) -> Unit,
 ) {
     when (row.kind) {
         CardRowKind.LABEL -> LabelRow(plan, accent)
@@ -317,6 +321,7 @@ private fun CardRowContent(
                 BrightnessRow(level, button, accent, onLevel, onAction, pending = button != null && button.id in pending)
             }
         }
+        CardRowKind.CHIPS -> content.reply?.let { reply -> ReplyChipRow(plan.chips) { text -> onReply(reply.actionId, text) } }
     }
 }
 

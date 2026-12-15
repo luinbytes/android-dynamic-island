@@ -269,6 +269,22 @@ class IslandSceneGalleryTest {
             Shot("r7-recording-large-text", Cases.snapshot(IslandPresentation.EXPANDED, listOf(IslandSamples.screenRecording())), fontScale = 1.15f),
             card("r8-recording-no-button", IslandSamples.screenRecording(stop = false)),
             Shot("r9-recording-beside-music", Cases.snapshot(IslandPresentation.MULTIPLE, listOf(IslandSamples.media(), IslandSamples.screenRecording()))),
+            // Ready answers under a message that was pulled open.
+            Shot("s0-replies-three", appButtons(IslandSamples.messageWithReplies())),
+            Shot("s1-replies-one", appButtons(IslandSamples.messageWithReplies("On my way"))),
+            Shot("s2-replies-large-text", appButtons(IslandSamples.messageWithReplies()), fontScale = 1.15f),
+            Shot("s3-replies-only", appButtons(IslandSamples.messageWithReplies("Yes", "No", "Call me", freeForm = false))),
+            Shot(
+                "s4-replies-long-text",
+                appButtons(
+                    IslandSamples.messageWithReplies(
+                        text = "Running ten minutes late, save me a seat near the window if you can and order me a flat white. " +
+                            "If the queue is long just get whatever is quick and I will sort myself out when I get there, thanks",
+                    ),
+                ),
+            ),
+            Shot("s5-replies-locked", appButtons(IslandSamples.messageWithReplies()), locked = true),
+            Shot("s6-replies-hugging", appButtons(IslandSamples.messageWithReplies("Yes", "No")), IslandSettings(balancedSides = false)),
             // The first bubble says what its activity is doing where there is room for it.
             Shot("x0-bubble-countdown", several(IslandSamples.media(), IslandSamples.timer())),
             Shot("x1-bubble-countdown-and-circle", several(IslandSamples.media(), IslandSamples.timer(), IslandSamples.download())),

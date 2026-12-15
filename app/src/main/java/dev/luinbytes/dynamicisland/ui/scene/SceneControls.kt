@@ -334,6 +334,58 @@ private val PillRowGap = 8.dp
 private val PillSidePad = 12.dp
 
 /**
+ * The ready answers under a message that was pulled open: small tonal pills in a row, the first
+ * one on the left edge the text above starts at. Each is [IslandCards.REPLY_CHIP_DP] tall to the
+ * eye and as tall as its row to the finger. A tap sends that answer, word for word.
+ *
+ * They are quieter than the buttons under them on purpose: neutral container, smaller words,
+ * no drawing. A screen reader hears each as "Reply" followed by the answer, so it is clear that
+ * a double tap sends it.
+ */
+@Composable
+internal fun ReplyChipRow(chips: List<String>, modifier: Modifier = Modifier, onReply: (String) -> Unit) {
+    Row(
+        modifier = modifier.fillMaxSize(),
+        horizontalArrangement = Arrangement.spacedBy(IslandCards.REPLY_CHIP_GAP_DP.dp, Alignment.Start),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        chips.forEach { text -> key(text) { ReplyChip(text) { onReply(text) } } }
+    }
+}
+
+@Composable
+private fun ReplyChip(text: String, onClick: () -> Unit) {
+    val interaction = remember { MutableInteractionSource() }
+    val scale = pressScale(interaction, pressed = 0.95f)
+    val pressed by interaction.collectIsPressedAsState()
+    val (fill, ink) = buttonColors(IslandActionRole.NORMAL, Color.Unspecified, pressed)
+    Box(
+        modifier = Modifier
+            .fillMaxHeight()
+            .clickable(interactionSource = interaction, indication = null, role = Role.Button, onClick = onClick)
+            .semantics { contentDescription = "$REPLY_CHIP_SPOKEN $text" }
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(
+            modifier = Modifier
+                .requiredHeight(IslandCards.REPLY_CHIP_DP.dp)
+                .background(fill, CircleShape)
+                .padding(horizontal = IslandCards.REPLY_CHIP_PAD_DP.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            SceneText(text, SceneType.Compact.copy(color = ink))
+        }
+    }
+}
+
+/** What a screen reader says before a ready answer, so a double tap is known to send it. */
+internal const val REPLY_CHIP_SPOKEN = "Reply"
+
+/**
  * The one button of a status, at the end of a wing. To the eye it is a pill as tall as the [row]
  * allows with [IslandCards.CHIP_CLEAR_DP] of black above and below it, up to [IslandCards.CHIP_DP].
  * To the finger it is [touch] tall: the whole row, and at

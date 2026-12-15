@@ -180,6 +180,20 @@ private fun PopUpsAndActivitiesSection(settings: IslandSettings, accessNote: (@C
         footer = accessNote.takeIf { settings.notificationAlertsEnabled },
     )
     SwitchRow(
+        "Reply from pop ups",
+        settings.quickReply,
+        { on -> update { it.copy(quickReply = on) } },
+        description = "Ready answers under a message you pull open. Sent through the app's own Reply button, never on a locked phone.",
+        enabled = settings.notificationAlertsEnabled,
+    )
+    SwitchRow(
+        "Show the phone's suggested replies",
+        settings.suggestedReplies,
+        { on -> update { it.copy(suggestedReplies = on) } },
+        description = "Answers your phone suggests for a message, beside the ones the app offers.",
+        enabled = settings.notificationAlertsEnabled && settings.quickReply,
+    )
+    SwitchRow(
         "Calls",
         settings.callsEnabled,
         { on -> update { it.copy(callsEnabled = on) } },

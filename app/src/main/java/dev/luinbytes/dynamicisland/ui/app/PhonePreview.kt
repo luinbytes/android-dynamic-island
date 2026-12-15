@@ -83,6 +83,10 @@ private object LiveActions : IslandSceneActions {
         IslandInteractor.level(sourceId, value)
     }
 
+    override fun onReply(sourceId: String, actionId: String, text: String, fromChoice: Boolean) {
+        IslandInteractor.reply(sourceId, actionId, text, fromChoice)
+    }
+
     override fun onOpen() {
         IslandInteractor.open()
     }

@@ -23,6 +23,8 @@ import dev.luinbytes.dynamicisland.geometry.RectPx
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlin.math.abs
+import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
 
@@ -246,5 +248,186 @@ internal class BodyMotion(initial: BodyGoal) {
     private companion object {
         /** Longer than the host takes to hand the scene the target a committed drag leads to. */
         const val COMMIT_WAIT_MS = 250L
+    }
+}
+
+/** The body as a bubble that is joining or leaving it sees it, frame by frame. */
+internal class LiquidBody(val shape: () -> BodyShape, val presence: () -> Float)
+
+/**
+ * The liquid joint between the body and a bubble on its way in or out: for those few hundred
+ * milliseconds the two are drawn as one shape with a neck between them, which thins and snaps
+ * as the bubble comes free. At rest nothing of this is drawn, so the settled shapes are exactly
+ * the separate ones, each with its own hairline.
+ *
+ * The shape is the smooth union of two rounded boxes. [reachPx] is how far apart their edges may
+ * be and still pull on each other; it shrinks to the gap the bubble keeps from the body, and at
+ * that point the union is, to the last pixel, the two shapes on their own. So the hand over from
+ * the joined drawing to the separate one has nothing to jump.
+ *
+ * The functions here are the same arithmetic as [AGSL], kept in Kotlin so it can be tested
+ * without a graphics card.
+ */
+internal object LiquidMerge {
+    /** RuntimeShader arrived with Android 13. Older phones keep the plain scale in. */
+    const val MIN_SDK = 33
+
+    /** How far apart two edges still pull on each other when a bubble starts out, in dp. */
+    const val REACH_DP = 22f
+
+    /** A bubble this close to its full size is drawn on its own again. */
+    const val FREE_AT = 0.985f
+
+    /** The last stretch of the way over which whatever is left of the joint fades. */
+    private const val FADE_FROM = 0.9f
+
+    /** How much the outline has to have moved, in pixels, before the joined drawing fully takes over. */
+    const val TAKE_OVER_PX = 0.75f
+
+    /** Set once a shader failed to build, so the plain scale in is used from then on. */
+    @Volatile
+    var broken: Boolean = false
+        private set
+
+    /** Whether a bubble's way in and out is drawn joined to the body at all. */
+    fun wanted(enabled: Boolean, reduceMotion: Boolean, sdkInt: Int = android.os.Build.VERSION.SDK_INT): Boolean =
+        enabled && !reduceMotion && sdkInt >= MIN_SDK && !broken
+
+    /** True for the part of a bubble's scale, 0 gone to 1 there, over which the joint is drawn. */
+    fun joining(scale: Float): Boolean = scale > 0.02f && scale < FREE_AT
+
+    /**
+     * How far two edges pull on each other while a bubble is at [scale]: [REACH_DP] as it starts
+     * out, down to [gapPx], where they no longer touch, as it arrives.
+     */
+    fun reachPx(scale: Float, gapPx: Float, density: Float): Float {
+        val s = scale.coerceIn(0f, 1f)
+        return gapPx + max(0f, REACH_DP * density - gapPx) * (1f - s * s)
+    }
+
+    /** How much of the joint is drawn at [scale]: all of it until the bubble is nearly there. */
+    fun strength(scale: Float): Float = ((1f - scale) / (1f - FADE_FROM)).coerceIn(0f, 1f)
+
+    /** A bubble's shape at [scale], grown out of the middle of the side that faces the body. */
+    fun scaled(bubble: RectPx, scale: Float, pillCenterX: Float): RectPx {
+        val s = scale.coerceIn(0f, 1f)
+        val height = bubble.height * s
+        val width = bubble.width * s
+        val top = bubble.centerY - height / 2f
+        return if (bubble.centerX >= pillCenterX) {
+            RectPx(bubble.left, top, bubble.left + width, top + height)
+        } else {
+            RectPx(bubble.right - width, top, bubble.right, top + height)
+        }
+    }
+
+    /** Distance from a point to the edge of a rounded box, negative inside. */
+    fun box(x: Float, y: Float, rect: RectPx, topRadius: Float, bottomRadius: Float): Float {
+        val qx = x - rect.centerX
+        val qy = y - rect.centerY
+        val radius = min(if (qy < 0f) topRadius else bottomRadius, min(rect.width, rect.height) / 2f)
+        val dx = abs(qx) - rect.width / 2f + radius
+        val dy = abs(qy) - rect.height / 2f + radius
+        val outside = hypot(max(dx, 0f), max(dy, 0f))
+        return min(max(dx, dy), 0f) + outside - radius
+    }
+
+    /** How far the joint moves the outline at a point that is [a] from one shape and [b] from the other. */
+    fun pull(a: Float, b: Float, reach: Float): Float {
+        if (reach <= 0f) return 0f
+        val h = max(reach - abs(a - b), 0f) / reach
+        return h * h * reach * 0.25f
+    }
+
+    /**
+     * What the joint draws over a point, from 0 for nothing to 1 for solid: the black of the
+     * joined shape, but only where joining the two moved the outline. Everywhere else the two
+     * shapes are already drawn, hairlines and all, and are left alone.
+     */
+    fun cover(x: Float, y: Float, pill: BodyShape, bubble: RectPx, reach: Float): Float {
+        val a = box(x, y, pill.rect, pill.topRadius, pill.bottomRadius)
+        val b = box(x, y, bubble, bubble.height / 2f, bubble.height / 2f)
+        val moved = pull(a, b, reach)
+        val inside = (0.5f - (min(a, b) - moved)).coerceIn(0f, 1f)
+        return inside * (moved / TAKE_OVER_PX).coerceIn(0f, 1f)
+    }
+
+    /** Never spoken of again after the first time: one line is all the report needs. */
+    fun failed(reason: String) {
+        if (broken) return
+        broken = true
+        dev.luinbytes.dynamicisland.core.IslandLog.log("scene", "liquid merge off: shader failed ($reason), bubbles scale in plainly")
+    }
+
+    const val AGSL = """
+uniform float4 uPill;
+uniform float2 uPillRadii;
+uniform float4 uBubble;
+uniform float uReach;
+uniform float uHair;
+uniform float uStrength;
+uniform float3 uLine;
+
+float box(float2 p, float4 r, float top, float bottom) {
+    float2 centre = (r.xy + r.zw) * 0.5;
+    float2 half = (r.zw - r.xy) * 0.5;
+    float2 q = p - centre;
+    float radius = min(q.y < 0.0 ? top : bottom, min(half.x, half.y));
+    float2 d = abs(q) - half + radius;
+    return min(max(d.x, d.y), 0.0) + length(max(d, float2(0.0))) - radius;
+}
+
+half4 main(float2 xy) {
+    float a = box(xy, uPill, uPillRadii.x, uPillRadii.y);
+    float round = (uBubble.w - uBubble.y) * 0.5;
+    float b = box(xy, uBubble, round, round);
+    float h = max(uReach - abs(a - b), 0.0) / max(uReach, 0.001);
+    float moved = h * h * uReach * 0.25;
+    float d = min(a, b) - moved;
+    float inside = clamp(0.5 - d, 0.0, 1.0);
+    float takeOver = clamp(moved / 0.75, 0.0, 1.0);
+    float line = clamp(d + uHair + 0.5, 0.0, 1.0);
+    float alpha = inside * takeOver * uStrength;
+    return half4(half3(uLine * line * alpha), half(alpha));
+}
+"""
+}
+
+/**
+ * The shader of [LiquidMerge] and the paint that draws with it. Only ever touched on Android 13
+ * and newer, and anything it throws turns the effect off for good rather than reaching the scene.
+ */
+@androidx.annotation.RequiresApi(33)
+internal class LiquidMergePaint {
+    private val shader = android.graphics.RuntimeShader(LiquidMerge.AGSL)
+    private val paint = android.graphics.Paint()
+
+    fun draw(
+        canvas: android.graphics.Canvas,
+        origin: Offset,
+        pill: BodyShape,
+        bubble: RectPx,
+        reach: Float,
+        hairline: Float,
+        strength: Float,
+        line: androidx.compose.ui.graphics.Color,
+    ) {
+        val ox = origin.x
+        val oy = origin.y
+        shader.setFloatUniform("uPill", pill.rect.left - ox, pill.rect.top - oy, pill.rect.right - ox, pill.rect.bottom - oy)
+        shader.setFloatUniform("uPillRadii", pill.topRadius, pill.bottomRadius)
+        shader.setFloatUniform("uBubble", bubble.left - ox, bubble.top - oy, bubble.right - ox, bubble.bottom - oy)
+        shader.setFloatUniform("uReach", reach)
+        shader.setFloatUniform("uHair", hairline)
+        shader.setFloatUniform("uStrength", strength)
+        // The hairline as it looks on the black it is drawn over.
+        shader.setFloatUniform("uLine", line.red * line.alpha, line.green * line.alpha, line.blue * line.alpha)
+        paint.shader = shader
+        // Only where the two can reach each other: around the gap between them.
+        val left = min(pill.rect.right, bubble.right).coerceAtMost(max(pill.rect.left, bubble.left)) - reach
+        val right = max(pill.rect.left, bubble.left).coerceAtLeast(min(pill.rect.right, bubble.right)) + reach
+        val top = min(pill.rect.top, bubble.top)
+        val bottom = max(pill.rect.bottom, bubble.bottom)
+        canvas.drawRect(left - ox, top - oy, right - ox, bottom - oy, paint)
     }
 }

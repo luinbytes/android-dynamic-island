@@ -101,6 +101,12 @@ interface IslandSceneActions {
      */
     fun onLevel(sourceId: String, value: Int) {}
 
+    /**
+     * A ready answer under a pulled open message was tapped: send [text] through the reply
+     * button [actionId] of [sourceId]. [fromChoice] is true for an answer sent as it was offered.
+     */
+    fun onReply(sourceId: String, actionId: String, text: String, fromChoice: Boolean) {}
+
     /** Open the app behind what is showing. Only a screen reader's "Open" action asks for this directly. */
     fun onOpen() {}
 
@@ -563,6 +569,7 @@ private fun StageHost(
                     onAction = { actionId -> sourceId()?.let { actions.value.onAction(it, actionId) } },
                     onSeek = { positionMs -> sourceId()?.let { actions.value.onSeek(it, positionMs) } },
                     onLevel = { value -> sourceId()?.let { actions.value.onLevel(it, value) } },
+                    onReply = { actionId, text -> sourceId()?.let { actions.value.onReply(it, actionId, text, true) } },
                 )
             }
         }
