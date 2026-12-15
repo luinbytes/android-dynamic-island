@@ -1,0 +1,125 @@
+package dev.luinbytes.dynamicisland.geometry
+
+import android.os.SystemClock
+import dev.luinbytes.dynamicisland.core.IslandContent
+import dev.luinbytes.dynamicisland.core.IslandPresentation
+import dev.luinbytes.dynamicisland.core.IslandSettings
+import dev.luinbytes.dynamicisland.core.IslandSnapshot
+import dev.luinbytes.dynamicisland.core.forDisplay
+
+/** Resolves a snapshot to the layout the renderer should animate towards. */
+object IslandLayouts {
+
+    /**
+     * The content the pill or card is showing for this snapshot, or null when idle. On a [locked]
+     * device this is the redacted content, which is also what the layout is sized for.
+     */
+    fun primaryContent(snapshot: IslandSnapshot, locked: Boolean = false): IslandContent? = when (snapshot.presentation) {
+        IslandPresentation.ALERT -> snapshot.alertContent
+        IslandPresentation.IDLE -> null
+        else -> snapshot.selected?.content
+    }?.forDisplay(locked)
+
+    /**
+     * @param locked whether the device is locked. Pass the same value the scene is given: a
+     * redacted card is a different size from the full one.
+     */
+    fun target(
+        snapshot: IslandSnapshot,
+        display: DisplaySpec,
+        settings: IslandSettings,
+        locked: Boolean = false,
+        nowElapsedRealtime: Long = SystemClock.elapsedRealtime(),
+    ): IslandLayout {
+        val tuning = GeometryTuning.from(settings).let { tuning ->
+            // With everything swiped away the resting pill stays up as the place to pull it back from.
+            if (snapshot.idleBecauseHidden) tuning.copy(showIdlePill = true) else tuning
+        }
+        // Beside a side camera there is one shape, whatever is showing: no card and no pop up.
+        if (snapshot.presentation != IslandPresentation.IDLE && IslandGeometry.isSlim(display, tuning)) {
+            return IslandGeometry.layout(display, tuning, LayoutRequest(IslandPresentation.COMPACT, bubbleCount = 0))
+        }
+        val mode = snapshot.presentation
+        val content = primaryContent(snapshot, locked)
+        val card = mode == IslandPresentation.EXPANDED || mode == IslandPresentation.ALERT
+        val request = IslandSizing.request(
+            mode = mode,
+            content = content,
+            bubbleCount = snapshot.bubbleIds.size,
+            bodyWidthDp = if (card) IslandGeometry.cardBodyWidthDp(display, tuning, mode) else 0f,
+            fontScale = display.fontScale,
+            redacted = locked && content?.sensitive == true,
+            nowElapsedRealtime = nowElapsedRealtime,
+            opened = snapshot.alertOpened,
+            headerWidthDp = if (card) IslandGeometry.cardHeaderWidthDp(display, tuning, mode) else Float.MAX_VALUE,
+            headerValueWidthDp = if (card) IslandGeometry.cardHeaderValueWidthDp(display, tuning, mode) else Float.MAX_VALUE,
+            // Measured, not estimated: a pop up is cut to the width of its longest line.
+            measure = if (card) PlatformTextWidth.at(display.density) else TextWidth.Estimate,
+            firstBubbleWidthDp = if (card) 0f else firstBubbleWidthDp(snapshot, locked, display.fontScale, nowElapsedRealtime),
+            // Never on a locked phone, whatever the snapshot says: there is no field to lay out there.
+            composing = snapshot.composing && !locked,
+        )
+        return IslandGeometry.layout(display, tuning, request)
+    }
+
+    /**
+     * How wide the first bubble would like to be to show what its activity is doing, in dp, or
+     * zero for a circle. It reads the content as it is drawn, so a private activity on a locked
+     * phone, whose reading is taken out, stays a circle. A bubble that has to carry the count of
+     * the activities that got no place stays a circle too: the count sits where the reading would.
+     */
+    fun firstBubbleWidthDp(
+        snapshot: IslandSnapshot,
+        locked: Boolean,
+        fontScale: Float,
+        nowElapsedRealtime: Long,
+    ): Float {
+        val ids = snapshot.bubbleIds
+        val first = ids.firstOrNull()?.let(snapshot.sourcesById::get) ?: return 0f
+        if (ids.size == 1 && snapshot.queuedCount > 0) return 0f
+        return IslandSizing.bubbleCapsuleWidthDp(first.content.forDisplay(locked).accessory, fontScale, nowElapsedRealtime)
+    }
+
+    /**
+     * Where a drag can take the Island from this snapshot's [target], worked out with the same
+     * display, settings and lock state so the three layouts belong together.
+     */
+    fun reach(
+        snapshot: IslandSnapshot,
+        display: DisplaySpec,
+        settings: IslandSettings,
+        locked: Boolean = false,
+        nowElapsedRealtime: Long = SystemClock.elapsedRealtime(),
+    ): IslandReach {
+        // The slim capsule answers a tap only: a drag leads nowhere, so there is nowhere to preview.
+        if (IslandGeometry.isSlim(display, GeometryTuning.from(settings))) return IslandReach.None
+        fun preview(of: IslandSnapshot?): IslandPreview? = of
+            ?.let { IslandPreview(it, target(it, display, settings, locked, nowElapsedRealtime)) }
+            ?.takeIf { it.layout.visible && !it.layout.pill.isEmpty }
+        return IslandReach(
+            opened = preview(snapshot.pulledOpen(locked)),
+            closed = preview(snapshot.pushedClosed()),
+        )
+    }
+
+    /** Where the Island rests when nothing is shown; entrances grow out of this rectangle. */
+    fun home(display: DisplaySpec, settings: IslandSettings): IslandLayout =
+        IslandGeometry.layout(display, GeometryTuning.from(settings), LayoutRequest(IslandPresentation.IDLE))
+}
+
+/** A snapshot the Island is not showing yet, with the layout it would have. */
+data class IslandPreview(val snapshot: IslandSnapshot, val layout: IslandLayout)
+
+/**
+ * Where the finger can take the Island before anything has changed, so the body can follow a
+ * drag and the host can make room for it.
+ *
+ * @property opened what a pull down opens, or null when a pull leads nowhere and only stretches
+ * @property closed the pill an open card shrinks back to on a swipe up, or null when a swipe up
+ * takes what is showing away and the body shrinks towards its resting place instead
+ */
+data class IslandReach(val opened: IslandPreview? = null, val closed: IslandPreview? = null) {
+    companion object {
+        val None = IslandReach()
+    }
+}

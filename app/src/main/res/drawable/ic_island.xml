@@ -1,13 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- Single colour so Android can tint it in the status bar: the pill with its camera lens cut out. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
-    android:width="48dp"
-    android:height="48dp"
-    android:viewportWidth="48"
-    android:viewportHeight="48">
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
     <path
-        android:fillColor="#11181B"
-        android:pathData="M24,0 L24,0 A24,24 0,1 1,24 48 A24,24 0,1 1,24 0" />
-    <path
-        android:fillColor="#66DACA"
-        android:pathData="M13,19 L35,19 A5,5 0,0 1,35 29 L13,29 A5,5 0,0 1,13 19" />
+        android:fillColor="#FFFFFFFF"
+        android:fillType="evenOdd"
+        android:pathData="M7,8 L17,8 A4,4 0,0 1,17 16 L7,16 A4,4 0,0 1,7 8 Z M16.5,10.4 A1.6,1.6 0,1 0,16.5 13.6 A1.6,1.6 0,1 0,16.5 10.4 Z" />
 </vector>

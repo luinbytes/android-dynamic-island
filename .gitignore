@@ -5,3 +5,5 @@
 /.idea/
 *.iml
 *.apk
+/.claude/
+/.kotlin/

@@ -1,0 +1,324 @@
+package dev.luinbytes.dynamicisland.geometry
+
+import dev.luinbytes.dynamicisland.core.IslandAccessory
+import dev.luinbytes.dynamicisland.core.IslandContent
+import dev.luinbytes.dynamicisland.core.IslandPresentation
+import kotlin.math.max
+
+/** Size hints shared by the geometry and the renderer so both agree without measuring. */
+object IslandSizing {
+    const val ICON_DP = 20f
+    const val MIN_PILL_HEIGHT_DP = 30f
+    const val MAX_PILL_HEIGHT_DP = 44f
+    const val SENSOR_PAD_DP = 5f
+
+    /** Black between the end of the pill and its content. */
+    const val END_PAD_DP = 8f
+
+    /** Black between the sensor and the content beside it in the pill. */
+    const val SENSOR_GAP_DP = 4f
+
+    /** Between leading and trailing content where no sensor separates them. */
+    const val CONTENT_GAP_DP = 8f
+    const val BUBBLE_GAP_DP = 6f
+
+    /** The icon of a bubble. Smaller than the pill's, so a round bubble keeps black around it. */
+    const val BUBBLE_ICON_DP = 16f
+
+    /** Between the icon and the reading of a bubble that carries one. */
+    const val BUBBLE_TEXT_GAP_DP = 4f
+
+    /**
+     * The widest a bubble gets when it spells out what its activity is doing. What needs more
+     * stays a circle: a row of side shapes wider than the pill they belong to reads as chunky.
+     */
+    const val MAX_BUBBLE_CAPSULE_DP = 72f
+
+    /**
+     * Beside a centred camera, a widened bubble ends at least this far from the nearer side of
+     * the screen. That is where the phone draws its clock and its status icons, and a circle is
+     * all that may reach in there.
+     */
+    const val STATUS_KEEP_OUT_DP = 72f
+
+    /** A bubble spells out a label of at most this many characters. Android's own status chip has the same rule. */
+    const val BUBBLE_LABEL_MAX_CHARS = 6
+    const val SCREEN_MARGIN_DP = 4f
+    const val CARD_MARGIN_DP = 10f
+    const val CARD_MAX_WIDTH_DP = 400f
+
+    /** A pop up is never wider than the card it opens into, and only as wide as its longest line needs. */
+    const val ALERT_MAX_WIDTH_DP = CARD_MAX_WIDTH_DP
+
+    /**
+     * The roundest a card's corners get, and their radius where the display does not report its
+     * own corners. A card is a card, not a pill: display sized corners on a short card would
+     * turn its ends into half circles.
+     */
+    const val MAX_CARD_RADIUS_DP = 28f
+    const val CARD_RADIUS_DP = MAX_CARD_RADIUS_DP
+    const val MIN_CARD_RADIUS_DP = 24f
+
+    /**
+     * A card's corners never take more than this share of its height, so more than a third of
+     * each end stays straight and a two row pop up reads as a small card. Only a pill is a stadium.
+     */
+    const val CARD_RADIUS_HEIGHT_SHARE = 0.32f
+
+    /** The least black either side of the card content. */
+    const val CARD_PAD_DP = 16f
+
+    /** The side padding as a share of the corner radius, so content never sits in the curve's shoulder. */
+    const val CARD_PAD_RADIUS_SHARE = 0.55f
+
+    /**
+     * Black either side of the content of a card on this display. Every row of the card, the
+     * header included, starts and ends at this distance from the card's edges.
+     */
+    fun cardPadDp(display: DisplaySpec): Float = max(CARD_PAD_DP, CARD_PAD_RADIUS_SHARE * cardRadiusDp(display))
+
+    /** Black between a pulled in card and the far side of the camera it reaches out to. */
+    const val CARD_SENSOR_PAD_DP = 8f
+
+    /** Black under the last thing drawn in a card: the side padding less 2 dp, which reads as the same. */
+    const val CARD_BOTTOM_PAD_DP = CARD_PAD_DP - 2f
+
+    /**
+     * Black above the header of a card on a display with no camera in the row. Nothing sets the
+     * header's line there, so the top follows the same rhythm as the bottom.
+     */
+    const val CARD_TOP_PAD_DP = CARD_BOTTOM_PAD_DP
+
+    /** The least black between the sensor and the card content under it. */
+    const val BODY_DROP_DP = 2f
+
+    /** Between the header line and the first line under it, where the sensor does not ask for more. */
+    const val HEADER_TO_BODY_DP = 4f
+
+    /** The least room either half of a card's header gets: an icon and a few letters, or a clock. */
+    const val HEADER_SIDE_DP = 36f
+
+    /** Between two rows of a card. */
+    const val ROW_GAP_DP = 8f
+
+    /** Black between the sensor and the header content beside it in a card. */
+    const val HEADER_GAP_DP = 8f
+    const val HEADER_ICON_DP = 16f
+
+    /** Room for the header icon and a name such as "Messages" beside the sensor. */
+    const val HEADER_LABEL_DP = 84f
+
+    /** The header row of a card whose sensor leaves no room beside it. */
+    const val HANGING_HEADER_DP = 24f
+    const val IDLE_MIN_WIDTH_DP = 86f
+    const val MIN_REGION_DP = 20f
+    const val ATTACHED_RADIUS_DP = 20f
+
+    /** The widest trailing element a pill carries. Longer text is scaled down to fit. */
+    const val MAX_ACCESSORY_DP = 96f
+
+    /** The widest name a widened pill spells out before it is cut short. */
+    const val MAX_WING_LABEL_DP = 150f
+
+    // The type scale, in sp. Line heights are what a card reserves for one line of each.
+    const val TITLE_SP = 15f
+    const val TITLE_LINE_SP = 20f
+    const val TEXT_SP = 13f
+    const val TEXT_LINE_SP = 18f
+    const val HEADER_SP = 12f
+    const val HEADER_LINE_SP = 16f
+    const val COMPACT_SP = 13f
+
+    /** The system text scales the Island follows; beyond them the cards would no longer fit. */
+    const val MIN_FONT_SCALE = 0.85f
+    const val MAX_FONT_SCALE = 1.15f
+
+    fun fontScale(system: Float): Float =
+        if (system.isNaN()) 1f else system.coerceIn(MIN_FONT_SCALE, MAX_FONT_SCALE)
+
+    /**
+     * Card corners that run parallel to the display's own, where the display reports them, but
+     * never rounder than [MAX_CARD_RADIUS_DP]. [IslandGeometry.layout] also keeps the radius
+     * under [CARD_RADIUS_HEIGHT_SHARE] of the height of the card it lays out.
+     */
+    fun cardRadiusDp(display: DisplaySpec): Float {
+        val corner = display.cornerRadiusPx ?: return CARD_RADIUS_DP
+        return (corner / display.density - CARD_MARGIN_DP).coerceIn(MIN_CARD_RADIUS_DP, MAX_CARD_RADIUS_DP)
+    }
+
+    /**
+     * About how wide one line of [text] is, in dp. The geometry cannot measure text, so this adds
+     * up typical glyph widths of the platform's sans; it lands within a few percent for Latin
+     * text and leans wide for everything else.
+     */
+    fun textWidthDp(text: String, sizeSp: Float, fontScale: Float = 1f, medium: Boolean = false): Float {
+        var em = 0f
+        for (char in text) em += glyphEm(char)
+        return em * sizeSp * fontScale(fontScale) * if (medium) 1.03f else 1f
+    }
+
+    private fun glyphEm(char: Char): Float = when (char) {
+        in '0'..'9' -> 0.57f
+        ' ', '.', ',', ':', ';', '\'', '|', '!', 'i', 'j', 'l', 'I' -> 0.26f
+        'f', 'r', 't', '-', '(', ')', '[', ']', '/', '"', '*' -> 0.36f
+        'm', 'w' -> 0.82f
+        'M', 'W' -> 0.89f
+        '%', '&' -> 0.74f
+        '@' -> 0.9f
+        in 'a'..'z' -> 0.55f
+        in 'A'..'Z' -> 0.64f
+        else -> if (char.code < 0x250) 0.58f else 1f
+    }
+
+    /** Width of a running clock that shows [seconds], or of "00:00" when that is not known. */
+    private fun clockWidthDp(seconds: Long?, fontScale: Float): Float {
+        val text = when {
+            seconds == null -> "00:00"
+            seconds < 600L -> "0:00"
+            seconds < 3_600L -> "00:00"
+            seconds < 36_000L -> "0:00:00"
+            else -> "00:00:00"
+        }
+        return textWidthDp(text, COMPACT_SP, fontScale, medium = true) + 1f
+    }
+
+    /**
+     * Width of the compact trailing element.
+     *
+     * @param nowElapsedRealtime lets a clock take only the room its current reading needs.
+     */
+    fun accessoryWidthDp(
+        accessory: IslandAccessory,
+        fontScale: Float = 1f,
+        nowElapsedRealtime: Long? = null,
+    ): Float = when (accessory) {
+        IslandAccessory.None -> 0f
+        is IslandAccessory.Label ->
+            (textWidthDp(accessory.text, COMPACT_SP, fontScale, medium = true) + 1f).coerceIn(14f, MAX_ACCESSORY_DP)
+        // A countdown only ever gets shorter, so what fits now fits until it ends.
+        is IslandAccessory.Countdown -> clockWidthDp(
+            nowElapsedRealtime?.let { (accessory.endElapsedRealtime - it + 999L) / 1000L },
+            fontScale,
+        )
+        // A stopwatch grows, so it gets room for ten minutes from the start.
+        is IslandAccessory.Stopwatch -> clockWidthDp(
+            nowElapsedRealtime?.let { max(600L, (it - accessory.startElapsedRealtime) / 1000L + 60L) },
+            fontScale,
+        )
+        is IslandAccessory.Frozen ->
+            (textWidthDp(accessory.text, COMPACT_SP, fontScale, medium = true) + 1f).coerceIn(MIN_REGION_DP, MAX_ACCESSORY_DP)
+        is IslandAccessory.Ring -> ICON_DP
+        is IslandAccessory.Waveform -> 23f
+        is IslandAccessory.Glyph -> ICON_DP
+    }
+
+    /**
+     * How wide the first bubble is when it shows [accessory] beside its icon, or zero when it
+     * stays a circle: for anything that is not a clock or a short label, and for a reading that
+     * would need more than [MAX_BUBBLE_CAPSULE_DP]. The black at both ends is the pill's own.
+     */
+    fun bubbleCapsuleWidthDp(
+        accessory: IslandAccessory,
+        fontScale: Float = 1f,
+        nowElapsedRealtime: Long? = null,
+    ): Float {
+        val spelled = when (accessory) {
+            is IslandAccessory.Countdown, is IslandAccessory.Stopwatch -> true
+            is IslandAccessory.Frozen -> accessory.text.isNotBlank()
+            is IslandAccessory.Label -> accessory.text.isNotBlank() && accessory.text.length <= BUBBLE_LABEL_MAX_CHARS
+            else -> false
+        }
+        if (!spelled) return 0f
+        val width = END_PAD_DP + BUBBLE_ICON_DP + BUBBLE_TEXT_GAP_DP +
+            accessoryWidthDp(accessory, fontScale, nowElapsedRealtime) + END_PAD_DP
+        return if (width <= MAX_BUBBLE_CAPSULE_DP) width else 0f
+    }
+
+    /** Width of a widened pill's leading side: the icon and the name beside it. */
+    fun wingLeadingDp(label: String, fontScale: Float = 1f): Float {
+        if (label.isBlank()) return ICON_DP
+        val text = (textWidthDp(label, COMPACT_SP, fontScale, medium = true) + 1f).coerceAtMost(MAX_WING_LABEL_DP)
+        return ICON_DP + WING_ICON_GAP_DP + text
+    }
+
+    const val WING_ICON_GAP_DP = 6f
+
+    /** Width of a widened pill's trailing side: the value, then the button when there is one. */
+    fun wingTrailingDp(plan: CardPlan, fontScale: Float = 1f, nowElapsedRealtime: Long? = null): Float {
+        val value = accessoryWidthDp(plan.value, fontScale, nowElapsedRealtime)
+        val chip = plan.chip?.let { IslandCards.chipWidthDp(it, fontScale) } ?: return value
+        return if (value > 0f) value + IslandCards.CHIP_GAP_DP + chip else chip
+    }
+
+    /**
+     * The layout request for a snapshot's current presentation.
+     *
+     * @param content what is drawn, already redacted when [redacted]
+     * @param bodyWidthDp the width a card's content gets on this display, which decides how its
+     * text wraps. See [IslandGeometry.cardBodyWidthDp].
+     * @param opened true for a pop up the user pulled open. See [IslandCards.plan].
+     * @param headerWidthDp the room beside the camera for a card's icon and name. See
+     * [IslandGeometry.cardHeaderWidthDp].
+     * @param measure how wide a line of text really is, which decides how narrow a pop up can
+     * be. Without one the estimate of [textWidthDp] stands in.
+     * @param firstBubbleWidthDp how wide the first bubble would like to be, from
+     * [bubbleCapsuleWidthDp]. Zero for a circle.
+     * @param composing true while the reply field of a pulled open pop up is open. See [IslandCards.plan].
+     */
+    fun request(
+        mode: IslandPresentation,
+        content: IslandContent?,
+        bubbleCount: Int,
+        bodyWidthDp: Float = CARD_MAX_WIDTH_DP - 2f * CARD_PAD_DP,
+        fontScale: Float = 1f,
+        redacted: Boolean = false,
+        nowElapsedRealtime: Long? = null,
+        opened: Boolean = false,
+        headerWidthDp: Float = Float.MAX_VALUE,
+        headerValueWidthDp: Float = Float.MAX_VALUE,
+        measure: TextWidth = TextWidth.Estimate,
+        firstBubbleWidthDp: Float = 0f,
+        composing: Boolean = false,
+    ): LayoutRequest = when (mode) {
+        IslandPresentation.IDLE -> LayoutRequest(mode)
+        IslandPresentation.COMPACT, IslandPresentation.MULTIPLE -> LayoutRequest(
+            mode = mode,
+            leadingDp = ICON_DP,
+            trailingDp = content?.let { accessoryWidthDp(it.accessory, fontScale, nowElapsedRealtime) } ?: 0f,
+            bubbleCount = bubbleCount.coerceIn(0, 2),
+            firstBubbleWidthDp = if (bubbleCount > 0) firstBubbleWidthDp else 0f,
+        )
+        IslandPresentation.EXPANDED, IslandPresentation.ALERT -> {
+            val plan = content?.let {
+                IslandCards.plan(it, mode, bodyWidthDp, fontScale, redacted, opened, headerWidthDp, headerValueWidthDp, measure, composing)
+            }
+            when {
+                plan == null -> LayoutRequest(mode)
+                // Nothing to put under the camera row: the pill just widens.
+                plan.isWing -> LayoutRequest(
+                    mode = mode,
+                    leadingDp = wingLeadingDp(plan.label, fontScale),
+                    trailingDp = wingTrailingDp(plan, fontScale, nowElapsedRealtime),
+                    // A button needs black above and below it; a row too short for that grows.
+                    minRowDp = if (plan.chip != null) IslandCards.CHIP_ROW_DP else 0f,
+                )
+                else -> {
+                    // A pop up is a glance: only as wide as its longest line. Pulled open it is a card.
+                    val hug = if (mode == IslandPresentation.ALERT && !opened) {
+                        IslandCards.hug(plan, content, fontScale, measure, nowElapsedRealtime)
+                    } else {
+                        null
+                    }
+                    LayoutRequest(
+                        mode = mode,
+                        leadingDp = hug?.leadingDp ?: ICON_DP,
+                        trailingDp = hug?.trailingDp ?: ICON_DP,
+                        bodyHeightDp = plan.bodyHeightDp,
+                        bottomPadDp = plan.bottomPadDp,
+                        hugWidthDp = hug?.bodyDp ?: 0f,
+                    )
+                }
+            }
+        }
+    }
+}
