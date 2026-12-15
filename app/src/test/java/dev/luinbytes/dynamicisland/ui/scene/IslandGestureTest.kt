@@ -154,6 +154,14 @@ class IslandGestureTest {
     }
 
     @Test
+    fun aTallCardAsksNoLongerAPullThanAShortOne() {
+        val gesture = gesture(GestureSurface.PILL, pullTravel = 300f)
+        assertFalse(gesture.onMove(0f, 40f).tick)
+        assertTrue("forty past the slop opens it, however far the card has to grow", gesture.onMove(0f, 48f).tick)
+        assertEquals(swipeDown, gesture.onLift(0f, 48f, 0f, 0f))
+    }
+
+    @Test
     fun aPullLetGoEarlySpringsBack() {
         val gesture = pill()
         gesture.onMove(0f, 30f)

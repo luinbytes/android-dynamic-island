@@ -75,6 +75,11 @@ internal data class GestureRules(
     val hysteresis: Float,
     /** The share of the travel past which letting go completes a pull or a push. */
     val commitFraction: Float = COMMIT_FRACTION,
+    /**
+     * The longest pull that is ever needed to open something. A tall card has a long way to
+     * grow, and a share of that way alone would ask more of the finger the taller the card is.
+     */
+    val commitPull: Float = Float.MAX_VALUE,
 ) {
     /** The furthest a pop up follows a sideways drag from where it sits. */
     val maxSlide: Float get() = deliberateX + band
@@ -98,6 +103,7 @@ internal data class GestureRules(
         const val BAND_DP = 48f
         const val HYSTERESIS_DP = 8f
         const val COMMIT_FRACTION = 0.4f
+        const val COMMIT_PULL_DP = 40f
 
         /** A swipe up always has at least this much travel, so a small pill is not hidden by a twitch. */
         const val MIN_PUSH_TRAVEL_DP = 50f
@@ -126,6 +132,7 @@ internal data class GestureRules(
             flingY = FLING_Y_DP_PER_S * density,
             band = BAND_DP * density,
             hysteresis = HYSTERESIS_DP * density,
+            commitPull = COMMIT_PULL_DP * density,
         )
     }
 }
@@ -302,7 +309,7 @@ internal class IslandGesture(private val rules: GestureRules, private val contex
         val travel = context.pullTravel
         return if (travel > 0f) {
             val progress = travelled / travel
-            Drag(DragKind.PULL, min(progress, 1f), rules.rubberBand(travelled - travel), arm(progress, rules.commitFraction, rules.hysteresis / travel))
+            Drag(DragKind.PULL, min(progress, 1f), rules.rubberBand(travelled - travel), arm(progress, min(rules.commitFraction, rules.commitPull / travel), rules.hysteresis / travel))
         } else {
             Drag(DragKind.PULL, 0f, rules.rubberBand(travelled), canPull && arm(travelled, rules.swipeY, rules.hysteresis))
         }
