@@ -33,6 +33,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import dev.luinbytes.dynamicisland.core.SystemMotion
 import dev.luinbytes.dynamicisland.core.FullscreenMode
 import dev.luinbytes.dynamicisland.core.IslandLayer
 import dev.luinbytes.dynamicisland.core.IslandPlacement
@@ -286,11 +287,19 @@ private fun LazyListScope.controls(
             { on -> update { it.copy(accentGlow = on) } },
             description = "A subtle edge in the colour of the current activity, instead of a plain hairline.",
         )
+        // The phone's own "Remove animations" wins: the switch shows what is drawn and says why.
+        val systemCalm = SystemMotion.reduced
         SwitchRow(
             "Reduce motion",
-            settings.reduceMotion,
+            settings.reduceMotion || systemCalm,
             { on -> update { it.copy(reduceMotion = on) } },
             description = "Fade between states instead of stretching and bouncing.",
+            enabled = !systemCalm,
+            footer = if (systemCalm) {
+                { InlineNote(SystemMotion.FORCED_NOTE) }
+            } else {
+                null
+            },
         )
     }
 

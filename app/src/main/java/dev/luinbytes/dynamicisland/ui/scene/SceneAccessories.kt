@@ -122,13 +122,13 @@ internal fun rememberLiveFraction(progress: IslandProgress): State<Float?> =
 @Composable
 internal fun CountdownText(endElapsedRealtime: Long, style: TextStyle, modifier: Modifier = Modifier) {
     val seconds by rememberCountdownSeconds(endElapsedRealtime)
-    SceneText(formatClock(seconds), style, modifier)
+    RollingText(formatClock(seconds), style, modifier)
 }
 
 @Composable
 internal fun StopwatchText(startElapsedRealtime: Long, style: TextStyle, modifier: Modifier = Modifier) {
     val seconds by rememberStopwatchSeconds(startElapsedRealtime)
-    SceneText(formatClock(seconds), style, modifier)
+    RollingText(formatClock(seconds), style, modifier)
 }
 
 /** How long ago a message came, kept up to date while it is on screen. */
@@ -144,6 +144,10 @@ internal fun AgoText(postedAtMillis: Long, style: TextStyle, modifier: Modifier 
     SceneText(text, style, modifier)
 }
 
+/** "54%" and nothing else: one to three digits and the sign. */
+internal fun isPercent(text: String): Boolean =
+    text.length in 2..4 && text.last() == '%' && text.dropLast(1).all { it in '0'..'9' }
+
 /** The small trailing element, at its natural size. Callers scale it to fit their slot. */
 @Composable
 internal fun AccessoryView(
@@ -154,7 +158,12 @@ internal fun AccessoryView(
 ) {
     when (accessory) {
         IslandAccessory.None -> Unit
-        is IslandAccessory.Label -> SceneText(accessory.text, style.copy(color = accent), modifier)
+        // A percentage rolls as it climbs or falls. Any other label is words, and simply changes.
+        is IslandAccessory.Label -> if (isPercent(accessory.text)) {
+            RollingText(accessory.text, style.copy(color = accent), modifier)
+        } else {
+            SceneText(accessory.text, style.copy(color = accent), modifier)
+        }
         is IslandAccessory.Countdown -> CountdownText(accessory.endElapsedRealtime, style.copy(color = accent), modifier)
         is IslandAccessory.Stopwatch -> StopwatchText(accessory.startElapsedRealtime, style.copy(color = accent), modifier)
         is IslandAccessory.Frozen -> SceneText(accessory.text, style.copy(color = SceneColors.InkSecondary), modifier)

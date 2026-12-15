@@ -115,6 +115,9 @@ object NotificationSource : IslandAdapter {
 
         /** The parts the card on screen was drawn from. Buttons are pressed through these. */
         var publishedParts: NotificationParts? = null
+
+        /** A hash of the last line [logButtons] wrote, so a repost with the same buttons is not a new line. */
+        var loggedButtons: Int? = null
         val pacer = PublishPacer()
         var flushQueued = false
         val flush = Runnable {
@@ -370,7 +373,7 @@ object NotificationSource : IslandAdapter {
                         key,
                         "activity",
                         "kind=${decision.kind} template=${decision.template} popUp=${decision.popUp} " +
-                            "newPost=$isNewPost fromSnapshot=$fromSnapshot",
+                            "newPost=$isNewPost fromSnapshot=$fromSnapshot recorder=${decision.recorder}" + systemDetail(facts),
                     )
                     records[key] = it
                     shownCount++
@@ -393,7 +396,8 @@ object NotificationSource : IslandAdapter {
                     decision.reason,
                 ) {
                     "ongoing=${facts.isOngoing} promoted=${facts.promoted} importance=${facts.importance} " +
-                        "category=${IslandLog.category(facts.category)} newPost=$isNewPost canBeForced=${decision.canBeForced}"
+                        "category=${IslandLog.category(facts.category)} newPost=$isNewPost canBeForced=${decision.canBeForced}" +
+                        systemDetail(facts)
                 }
                 endActivity(key)
                 // Hidden while locked covers the pop up as well as the activity.
@@ -436,6 +440,7 @@ object NotificationSource : IslandAdapter {
         }
         assessStaleness(record, now)
         rebuild(record)
+        logButtons(record)
         keepItsPopUpsTrue(record)
         requestImages(record)
         requestPublish(record)
@@ -893,6 +898,10 @@ object NotificationSource : IslandAdapter {
             else -> {
                 val action = actionIndex(actionId)?.let(parts.actions::getOrNull)
                     ?: return pressed(record.packageName, key, actionId, parts, sent = false, why = "no such action")
+                // The app may have put another button in this place since the card was drawn.
+                if (!NotificationCards.isSameButton(shown, actionId, parts)) {
+                    return pressed(record.packageName, key, actionId, parts, sent = false, why = "another button is there now")
+                }
                 if (needsUnlock(action) && isLocked(context)) {
                     return pressed(record.packageName, key, actionId, parts, sent = false, why = "needs the phone unlocked")
                 }
@@ -923,6 +932,35 @@ object NotificationSource : IslandAdapter {
         if (sent) IslandStateEngine.dismissAlert(alertId)
         return pressed(popUp.packageName, key, actionId, parts, sent, popUp = true)
     }
+
+    /**
+     * One line for the debug report whenever the buttons of a call or of the screen recorder
+     * change: how many the app offered, which of them carry a picture, and how many the card
+     * draws. It answers "does my phone app offer Speaker and Mute at all". Never a label.
+     */
+    private fun logButtons(record: Record) {
+        val recorder = record.decision.recorder
+        if (!recorder && record.decision.kind != IslandSourceKind.CALL) return
+        val parts = record.parts
+        val line = "offered=${parts.actions.size} usable=${parts.buttons.size} " +
+            "icons=${parts.buttons.joinToString("") { if (it.hasIcon) "1" else "0" }.ifEmpty { "none" }} " +
+            "callStyle=${record.facts.isCallStyle} ringing=${record.facts.isRinging} drawn=${record.content.actions.size}"
+        if (record.loggedButtons == line.hashCode()) return
+        record.loggedButtons = line.hashCode()
+        IslandLog.log("notif", "${if (recorder) "recorder" else "call"} buttons ${record.packageName} ${IslandLog.keyHash(record.key)} $line")
+    }
+
+    /**
+     * What the system's own interface posted on, for the debug report: the channel is a name
+     * Android's developers chose, the same on every phone of a build, and it is how the screen
+     * recorder is told apart. Empty for every other app, whose channel names are its own business.
+     */
+    private fun systemDetail(facts: NotificationFacts): String =
+        if (facts.packageName == NotificationAdmission.SYSTEM_UI) {
+            " channel=${facts.channelId} chronometer=${facts.hasChronometer} actions=${facts.actionCount}"
+        } else {
+            ""
+        }
 
     /** The place in Notification.actions that an "action:<index>" ID names. Null for any other ID. */
     private fun actionIndex(actionId: String): Int? =

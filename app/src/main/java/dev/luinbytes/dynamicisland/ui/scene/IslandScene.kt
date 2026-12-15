@@ -51,6 +51,8 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -830,7 +832,7 @@ private fun Modifier.islandSemantics(
     actions: State<IslandSceneActions>,
 ): Modifier = semantics {
     val content = stage.content
-    contentDescription = listOfNotNull(content.title, content.subtitle?.takeIf { it.isNotBlank() }).joinToString(", ")
+    contentDescription = stageLabel(stage)
     role = Role.Button
     // Every gesture has an action a screen reader can run: expand, collapse, dismiss, open, switch.
     fun action(label: String, run: IslandSceneActions.() -> Unit) = CustomAccessibilityAction(label) {
@@ -869,6 +871,9 @@ private fun Modifier.islandSemantics(
 
         StageFamily.ALERT -> {
             stateDescription = stageDescription(stage)
+            // Read out as it appears, without moving focus. Pills and cards never are: a
+            // countdown must not chatter, and an app's notification was announced by Android.
+            if (stage.announce) liveRegion = LiveRegionMode.Polite
             onClick(if (stage.sourceId != null) "Open" else "Dismiss") {
                 actions.value.onTap()
                 true

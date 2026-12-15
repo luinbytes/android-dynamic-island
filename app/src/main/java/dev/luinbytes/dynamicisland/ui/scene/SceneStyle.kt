@@ -5,6 +5,13 @@ import android.os.Build
 import androidx.annotation.RequiresApi
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.layout.FirstBaseline
+import androidx.compose.ui.layout.LastBaseline
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.mutableStateOf
@@ -258,6 +265,186 @@ internal fun FadingText(
         Crossfade(targetState = text, modifier = modifier, animationSpec = tween(220), label = "text") {
             if (words) WordText(it, style, maxLines = maxLines) else SceneText(it, style, maxLines = maxLines)
         }
+    }
+}
+
+/** How long one digit takes to roll to the next. */
+internal const val ROLL_MS = 180
+
+/** How a figure gets from the text it showed to the text it shows now. */
+internal enum class RollKind { NONE, ROLL_UP, ROLL_DOWN, FADE }
+
+/** The number a clock or a percentage stands for: seconds for "1:08:42", 54 for "54%". Null for anything else. */
+internal fun figureValue(text: String): Long? {
+    var total = 0L
+    var part = 0L
+    var digits = 0
+    for (char in text) {
+        when {
+            char in '0'..'9' -> {
+                part = part * 10 + (char - '0')
+                if (++digits > 12) return null
+            }
+            char == ':' -> {
+                total = (total + part) * 60
+                part = 0
+            }
+            char == '%' -> Unit
+            else -> return null
+        }
+    }
+    return if (digits == 0) null else total + part
+}
+
+/**
+ * How [from] becomes [to]. Digits roll when the figure moved by one step ("1:00" to "0:59",
+ * "19%" to "20%") or when only one digit changed: up for a rising value, down for a falling
+ * one. A jump ("12%" to "80%"), or anything that is not a figure, fades as a whole, because
+ * several digits rolling at once to unrelated values is noise.
+ */
+internal fun rollKind(from: String, to: String): RollKind {
+    if (from == to) return RollKind.NONE
+    val before = figureValue(from) ?: return RollKind.FADE
+    val after = figureValue(to) ?: return RollKind.FADE
+    // Slots are counted from the right, so the seconds stay the seconds when the text gets shorter.
+    var changed = 0
+    for (offset in 1..maxOf(from.length, to.length)) {
+        val old = from.getOrNull(from.length - offset)
+        val new = to.getOrNull(to.length - offset)
+        if (old == new) continue
+        val oldDigit = old == null || old in '0'..'9'
+        val newDigit = new == null || new in '0'..'9'
+        if (!oldDigit || !newDigit) return RollKind.FADE
+        changed++
+    }
+    return when {
+        after == before -> RollKind.FADE
+        changed > 1 && after - before != 1L && before - after != 1L -> RollKind.FADE
+        after > before -> RollKind.ROLL_UP
+        else -> RollKind.ROLL_DOWN
+    }
+}
+
+/** Whether every digit of [text] got the same width in [layout], within a pixel. Without that, slots cannot roll. */
+internal fun tabularDigits(layout: TextLayoutResult, text: String): Boolean {
+    var narrow = Float.MAX_VALUE
+    var wide = 0f
+    for (i in text.indices) {
+        if (text[i] !in '0'..'9' || i >= layout.layoutInput.text.length) continue
+        val box = layout.getBoundingBox(i)
+        narrow = min(narrow, box.width)
+        wide = maxOf(wide, box.width)
+    }
+    return wide == 0f || wide - narrow <= 1f
+}
+
+/** What a [RollingText] shows and what it is moving away from. Plain fields: only [frame] redraws. */
+private class RollState(var text: String) {
+    var layout: TextLayoutResult? = null
+    var fromText: String? = null
+    var fromLayout: TextLayoutResult? = null
+    var kind = RollKind.NONE
+    var startNanos = -1L
+    val frame = mutableLongStateOf(0L)
+
+    fun settle() {
+        fromText = null
+        fromLayout = null
+        kind = RollKind.NONE
+        startNanos = -1L
+    }
+}
+
+/**
+ * A clock or a percentage whose digits roll: only the digit that changes slides out and the
+ * new one slides in, up for a rising value and down for a falling one.
+ *
+ * It measures exactly as [SceneText] does with the same text and style, and at rest it draws
+ * the same single line, so the room the geometry reserves fits either. Nothing moves the first
+ * time it is shown, with Reduce motion on, or in a face without tabular figures.
+ */
+@Composable
+internal fun RollingText(text: String, style: TextStyle, modifier: Modifier = Modifier) {
+    if (LocalReduceMotion.current) {
+        SceneText(text, style, modifier)
+        return
+    }
+    val measurer = rememberTextMeasurer(cacheSize = 4)
+    val state = remember { RollState(text) }
+    if (state.text != text) {
+        // A change in the middle of a roll starts from what was on its way in.
+        state.kind = rollKind(state.text, text)
+        state.fromText = state.text
+        state.fromLayout = state.layout
+        state.text = text
+        state.startNanos = -1L
+    }
+    LaunchedEffect(text) {
+        if (state.fromText == null) return@LaunchedEffect
+        do {
+            val done = withFrameNanos { now ->
+                if (state.startNanos < 0L) state.startNanos = now
+                state.frame.longValue = now
+                now - state.startNanos >= ROLL_MS * 1_000_000L
+            }
+        } while (!done)
+        state.settle()
+        state.frame.longValue++
+    }
+    Layout(
+        content = {},
+        modifier = modifier
+            .clearAndSetSemantics { }
+            .drawBehind {
+                val now = state.frame.longValue
+                val to = state.layout ?: return@drawBehind
+                val from = state.fromLayout
+                val fromText = state.fromText
+                if (from == null || fromText == null || state.kind == RollKind.NONE) {
+                    drawText(to)
+                    return@drawBehind
+                }
+                val linear = if (state.startNanos < 0L) 0f else ((now - state.startNanos) / (ROLL_MS * 1_000_000f)).coerceIn(0f, 1f)
+                val p = FastOutSlowInEasing.transform(linear)
+                // Both lines end at the same place, as the trailing value of a pill does.
+                val shift = (to.size.width - from.size.width).toFloat()
+                if (state.kind == RollKind.FADE || !tabularDigits(to, state.text) || !tabularDigits(from, fromText)) {
+                    drawText(from, topLeft = Offset(shift, 0f), alpha = 1f - p)
+                    drawText(to, alpha = p)
+                    return@drawBehind
+                }
+                val toText = state.text
+                val height = to.size.height.toFloat()
+                val travel = height * 0.6f * if (state.kind == RollKind.ROLL_UP) 1f else -1f
+                for (i in toText.indices) {
+                    val old = fromText.getOrNull(fromText.length - (toText.length - i))
+                    val box = to.getBoundingBox(i)
+                    clipRect(box.left, 0f, box.right, height) {
+                        if (old == toText[i]) {
+                            drawText(to)
+                        } else {
+                            drawText(to, topLeft = Offset(0f, travel * (1f - p)), alpha = p)
+                            if (old != null) drawText(from, topLeft = Offset(shift, -travel * p), alpha = 1f - p)
+                        }
+                    }
+                }
+            },
+    ) { _, constraints ->
+        // The same single line SceneText lays out: never wrapped, cut with an ellipsis.
+        val result = measurer.measure(
+            text = text,
+            style = style,
+            overflow = TextOverflow.Ellipsis,
+            softWrap = false,
+            maxLines = 1,
+            constraints = Constraints(maxWidth = constraints.maxWidth),
+        )
+        state.layout = result
+        layout(
+            constraints.constrainWidth(result.size.width),
+            constraints.constrainHeight(result.size.height),
+            mapOf(FirstBaseline to result.firstBaseline.roundToInt(), LastBaseline to result.lastBaseline.roundToInt()),
+        ) { }
     }
 }
 

@@ -1,5 +1,7 @@
 package dev.luinbytes.dynamicisland.overlay
 
+import dev.luinbytes.dynamicisland.core.SystemMotion
+import dev.luinbytes.dynamicisland.core.frameSettings
 import dev.luinbytes.dynamicisland.core.IslandLog
 import android.accessibilityservice.AccessibilityService
 import android.annotation.SuppressLint
@@ -329,6 +331,9 @@ object IslandOverlay {
 
     private fun pass() {
         val context = appContext ?: return
+        // Two cheap reads. This is also what catches the first window being added: only then
+        // does the platform tell the process whether animators are enabled at all.
+        SystemMotion.refresh()
         val settings = IslandSettingsStore.settings
         val screenOn = IslandRuntime.screenOn
         val locked = IslandRuntime.deviceLocked
@@ -434,7 +439,7 @@ object IslandOverlay {
         }
 
         val reach = IslandLayouts.reach(snapshot, display, settings, locked)
-        when (current.render(IslandFrame(snapshot, settings, display, target, home, locked, reach))) {
+        when (current.render(IslandFrame(snapshot, frameSettings(settings, SystemMotion.reduced), display, target, home, locked, reach))) {
             RenderResult.FAILED -> {
                 outcome("render failed", "window call refused", target)
                 removeWindow()

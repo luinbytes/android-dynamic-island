@@ -18,6 +18,8 @@ data class NotificationFacts(
     val isClearable: Boolean = true,
     val flags: Int = 0,
     val category: String? = null,
+    /** The ID of the channel the app posted to. A name the app's developer chose, never shown. */
+    val channelId: String? = null,
     /** The style class name from the "android.template" extra. */
     val template: String? = null,
     val title: String? = null,

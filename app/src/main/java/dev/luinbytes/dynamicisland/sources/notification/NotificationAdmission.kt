@@ -22,6 +22,7 @@ object NotificationAdmission {
          * A lasting activity. [popUp] is set when it should also announce itself once.
          * [sticky] is set for something that is going off, such as an alarm: its pop up stays
          * until it is dealt with. [priority] is where it stands among the other activities.
+         * [recorder] is set for the phone's own screen recorder, which gets a card of its own.
          */
         data class Activity(
             val kind: IslandSourceKind,
@@ -29,6 +30,7 @@ object NotificationAdmission {
             val popUp: Boolean = false,
             val sticky: Boolean = false,
             val priority: Int = IslandPriority.forKind(kind),
+            val recorder: Boolean = false,
         ) : Decision
 
         /** A short banner that disappears on its own. */
@@ -81,11 +83,45 @@ object NotificationAdmission {
             )
         }
 
+        // With the switch off the recorder is a notification like any other.
+        if (settings.recordingActivity && isScreenRecorder(facts)) {
+            return Decision.Activity(
+                kind = IslandSourceKind.SYSTEM,
+                template = IslandTemplate.STATUS,
+                // Ahead of a download or a paused song, behind a call, a route and a clock.
+                priority = IslandPriority.LIVE_UPDATE,
+                recorder = true,
+            )
+        }
+
         if (facts.isOngoing || facts.promoted) {
             return liveActivity(facts, settings)
         }
         return popUp(facts, settings, isNewPost)
     }
+
+    /**
+     * The phone's own screen recorder while it records. Android has no public signal for this,
+     * so it is recognised by the notification the recorder posts, and by all of these at once:
+     *
+     * - it comes from the system's own interface, [SYSTEM_UI]
+     * - on the channel it keeps for the recorder, [RECORDER_CHANNEL]
+     * - it is ongoing
+     * - it counts the time up, which the "saving" and "saved" notifications on the same channel do not
+     *
+     * These are the values in Android's open source recorder. They are not a promise: a phone
+     * whose recorder posts something else is simply not recognised, and its notification is
+     * then treated like any other. See docs/android/25-screen-recording-ownership.md.
+     */
+    fun isScreenRecorder(facts: NotificationFacts): Boolean =
+        facts.packageName == SYSTEM_UI &&
+            facts.channelId == RECORDER_CHANNEL &&
+            facts.isOngoing &&
+            facts.hasChronometer &&
+            !facts.chronometerCountDown
+
+    const val SYSTEM_UI = "com.android.systemui"
+    const val RECORDER_CHANNEL = "screen_record"
 
     /**
      * An alarm or a clock's timer that is going off right now. A clock app asks for the whole

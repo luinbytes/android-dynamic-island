@@ -13,6 +13,7 @@ import android.os.PowerManager
 import android.os.SystemClock
 import android.os.VibrationEffect
 import android.os.Vibrator
+import android.view.accessibility.AccessibilityManager
 import android.service.notification.NotificationListenerService
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -27,6 +28,7 @@ import dev.luinbytes.dynamicisland.core.IslandLog
 import dev.luinbytes.dynamicisland.core.IslandSettingsStore
 import dev.luinbytes.dynamicisland.core.IslandSnapshot
 import dev.luinbytes.dynamicisland.core.IslandStateEngine
+import dev.luinbytes.dynamicisland.core.SystemMotion
 import dev.luinbytes.dynamicisland.core.forDisplay
 import dev.luinbytes.dynamicisland.core.pendingKey
 import dev.luinbytes.dynamicisland.overlay.IslandKeepAliveService
@@ -131,6 +133,9 @@ object IslandRuntime {
 
         IslandStateEngine.addListener(::onSnapshot)
         IslandSettingsStore.addListener(::onSettingsChanged)
+        // Before the overlay, so the first frame is already calm on a phone with animations removed.
+        SystemMotion.onChange = { IslandOverlay.sync() }
+        guarded { SystemMotion.start(appContext) }
         IslandOverlay.initialize(appContext)
         adapters.forEach { adapter -> guarded { adapter.start(appContext) } }
         IslandKeepAliveService.sync(appContext)
@@ -237,6 +242,7 @@ object IslandRuntime {
     /** Called when the app's own screen is resumed. */
     fun onForeground() {
         IslandLog.log("app", "app screen resumed")
+        SystemMotion.refresh()
         refreshLockState(screenOff = false)
         adapters.forEach { adapter -> guarded { adapter.onForeground() } }
         IslandKeepAliveService.sync(appContext)
@@ -334,15 +340,28 @@ object IslandRuntime {
             handler.removeCallbacks(expireAlert)
             if (alert != null) {
                 val settings = IslandSettingsStore.settings
-                val stay = alertStayMs(alert, opened, settings.autoCollapseSeconds, settings.popUpSeconds)
+                val asked = alertStayMs(alert, opened, settings.autoCollapseSeconds, settings.popUpSeconds)
+                // An alarm keeps its own cap: it is not waiting to be read, it is waiting to be stopped.
+                val stay = if (alert.untilDismissed) {
+                    asked
+                } else {
+                    val controls = opened || alert.detail?.actions?.isNotEmpty() == true ||
+                        (snapshot.alertContent ?: alert.content).actions.isNotEmpty()
+                    accessibleStayMs(asked, controls, ::recommendedTimeout)
+                }
                 alertDeadline = if (stay > 0L) now + stay else Long.MAX_VALUE
                 IslandLog.log(
                     "alert",
                     "showing ${IslandLog.ref(alert.id)} arrived=$arrived opened=$opened " +
-                        "stays=${if (stay > 0L) "${stay}ms" else "until closed"} touching=$touching",
+                        "stays=${if (stay > 0L) "${stay}ms" else "until closed"}" +
+                        (if (stay != asked) " (${asked}ms before the phone's time to take action)" else "") +
+                        " touching=$touching",
                 )
                 scheduleAlertExpiry()
-                if (arrived) announce(alert)
+                if (arrived) {
+                    announce(alert)
+                    if (alert.announce) logSpoken(alert)
+                }
             }
         }
         // A pop up covers an open card without closing it. The countdown stops while the card
@@ -353,7 +372,7 @@ object IslandRuntime {
             IslandLog.log(
                 "timing",
                 if (expanded != null) {
-                    "auto collapse armed for ${IslandLog.ref(expanded)} in ${IslandSettingsStore.settings.autoCollapseSeconds}s" +
+                    "auto collapse armed for ${IslandLog.ref(expanded)} in ${autoCollapseMs()}ms" +
                         (if (touching) ", held by a finger" else "")
                 } else {
                     "auto collapse cancelled: no card on screen"
@@ -407,8 +426,54 @@ object IslandRuntime {
     private fun scheduleAutoCollapse() {
         handler.removeCallbacks(autoCollapse)
         if (touching) return
-        val seconds = IslandSettingsStore.settings.autoCollapseSeconds
-        if (seconds > 0) handler.postDelayed(autoCollapse, seconds * 1_000L)
+        val stay = autoCollapseMs()
+        if (stay > 0L) handler.postDelayed(autoCollapse, stay)
+    }
+
+    /** How long an open card stays untouched, or 0 for until it is closed. A card has buttons to reach. */
+    private fun autoCollapseMs(): Long =
+        accessibleStayMs(IslandSettingsStore.settings.autoCollapseSeconds * 1_000L, controls = true, ::recommendedTimeout)
+
+    /**
+     * [stayMs] as long as Android's "Time to take action" setting asks for. That setting gives
+     * back the time it was handed when the user set nothing, so nothing changes for anyone
+     * else. Zero is "until closed" and stays zero. [recommend] takes the time asked for and
+     * what the user has to take in: text and icons always, and [controls] where there is a
+     * button to reach. It never makes a stay shorter.
+     */
+    internal fun accessibleStayMs(stayMs: Long, controls: Boolean, recommend: (Int, Int) -> Int): Long {
+        if (stayMs <= 0L) return stayMs
+        val flags = AccessibilityManager.FLAG_CONTENT_TEXT or
+            AccessibilityManager.FLAG_CONTENT_ICONS or
+            (if (controls) AccessibilityManager.FLAG_CONTENT_CONTROLS else 0)
+        val asked = stayMs.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+        val recommended = try {
+            recommend(asked, flags)
+        } catch (_: RuntimeException) {
+            asked
+        }
+        return maxOf(stayMs, recommended.toLong())
+    }
+
+    /** The phone's own answer, where it has one: the setting came with Android 10. */
+    private fun recommendedTimeout(originalMs: Int, flags: Int): Int {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return originalMs
+        val manager = appContext.getSystemService(AccessibilityManager::class.java) ?: return originalMs
+        return manager.getRecommendedTimeoutMillis(originalMs, flags)
+    }
+
+    /**
+     * One of the phone's own pop ups went to the screen marked to be read out. Whether a screen
+     * reader then says it from a window that never takes focus can only be heard on a phone, so
+     * the report says what was offered: no words, only whether a screen reader was listening.
+     */
+    private fun logSpoken(alert: IslandAlert) {
+        val manager = guarded { appContext.getSystemService(AccessibilityManager::class.java) }
+        IslandLog.log(
+            "alert",
+            "marked to be read out ${IslandLog.ref(alert.id)} screenReader=${manager?.isTouchExplorationEnabled == true} " +
+                "accessibility=${manager?.isEnabled == true} layer=${IslandSettingsStore.settings.layer}",
+        )
     }
 
     private fun onSettingsChanged(previous: IslandSettings, current: IslandSettings) {

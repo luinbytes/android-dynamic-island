@@ -42,6 +42,8 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.min
+import dev.luinbytes.dynamicisland.core.SystemMotion
+import dev.luinbytes.dynamicisland.core.frameSettings
 import dev.luinbytes.dynamicisland.core.IslandInteractor
 import dev.luinbytes.dynamicisland.core.IslandSettings
 import dev.luinbytes.dynamicisland.core.IslandSnapshot
@@ -204,7 +206,8 @@ fun PhonePreview(
                         snapshot = snapshot,
                         target = target,
                         home = home,
-                        settings = settings,
+                        // As the real Island draws it: calm whenever the phone has animations turned off.
+                        settings = frameSettings(settings, SystemMotion.reduced),
                         origin = Offset.Zero,
                         locked = locked,
                         actions = if (interactive) LiveActions else InertActions,

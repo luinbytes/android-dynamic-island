@@ -250,7 +250,8 @@ object DeviceSource : IslandAdapter {
 
     private fun post(spec: DeviceAlertSpec) {
         IslandLog.log("device", "alert raised ${spec.id} ms=${spec.durationMillis} haptic=${spec.haptic}")
-        IslandStateEngine.postAlert(spec.toAlert())
+        // The phone's own news: nothing else tells a screen reader about it, so the Island does.
+        IslandStateEngine.postAlert(spec.toAlert().copy(announce = true))
     }
 
     private fun syncActivities() {

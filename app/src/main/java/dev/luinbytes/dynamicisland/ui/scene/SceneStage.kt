@@ -1,5 +1,6 @@
 package dev.luinbytes.dynamicisland.ui.scene
 
+import dev.luinbytes.dynamicisland.core.IslandAccessory
 import dev.luinbytes.dynamicisland.core.IslandContent
 import dev.luinbytes.dynamicisland.core.IslandLifecycle
 import dev.luinbytes.dynamicisland.core.IslandPresentation
@@ -40,6 +41,11 @@ internal data class Stage(
      * nothing is written about it: only a screen reader is told, see [stageDescription].
      */
     val stale: Boolean = false,
+    /**
+     * True for a pop up a screen reader reads out as it appears: the phone's own news, as it
+     * arrives. Never an app's notification, which Android has already announced itself.
+     */
+    val announce: Boolean = false,
 ) {
     val key: String get() = "${family.name}:$id"
 
@@ -101,6 +107,8 @@ internal fun resolveStage(snapshot: IslandSnapshot, target: IslandLayout, locked
                 plan = planFor(content, redacted, snapshot.presentation, target, snapshot.alertOpened),
                 // A pop up for a running activity, such as a ringing call, shows that activity's buttons.
                 pending = alert.sourceId?.let { pendingOn(snapshot, it, content) } ?: emptySet(),
+                // On arrival only: pulled open it is being read already.
+                announce = alert.announce && !snapshot.alertOpened,
             )
         }
 
@@ -142,4 +150,35 @@ internal fun stageDescription(stage: Stage): String {
         StageFamily.ALERT -> "Pop up"
     }
     return if (stage.stale) "$size, $STALE_DESCRIPTION" else size
+}
+
+/**
+ * What a screen reader says the Island is showing: the words that are drawn, in reading order,
+ * each said once. A card or pop up is read from its plan, so the value beside the camera is
+ * part of it ("Charging, 54%") and a locked private one is only who it is from ("Messages,
+ * 1 new"): [Stage.content] and [Stage.plan] are already what may be drawn. A pill draws almost
+ * no words, so it is read as its activity's title and subtitle with the value it shows.
+ * A running clock is left out everywhere: it would be out of date as soon as it was said.
+ */
+internal fun stageLabel(stage: Stage): String {
+    val content = stage.content
+    val plan = stage.plan
+    val parts = if (plan != null) {
+        listOf(plan.label, plan.note, spoken(plan.value), plan.title, plan.text)
+    } else {
+        listOf(content.title, content.subtitle, spoken(content.accessory))
+    }
+    val said = ArrayList<String>(parts.size)
+    for (part in parts) {
+        val words = part?.trim().orEmpty()
+        if (words.isNotEmpty() && said.none { it.equals(words, ignoreCase = true) }) said += words
+    }
+    return if (said.isEmpty()) content.title.trim() else said.joinToString(", ")
+}
+
+/** The words of a value that stands still. Clocks, rings and glyphs have none worth saying. */
+private fun spoken(value: IslandAccessory): String? = when (value) {
+    is IslandAccessory.Label -> value.text
+    is IslandAccessory.Frozen -> value.text
+    else -> null
 }

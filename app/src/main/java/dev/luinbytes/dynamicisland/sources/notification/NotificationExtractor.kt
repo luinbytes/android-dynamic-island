@@ -118,6 +118,7 @@ object NotificationExtractor {
             isClearable = sbn.isClearable,
             flags = n.flags,
             category = n.category,
+            channelId = n.channelId,
             template = template,
             title = callerName ?: extras.text(Notification.EXTRA_TITLE),
             text = extras.text(Notification.EXTRA_TEXT),

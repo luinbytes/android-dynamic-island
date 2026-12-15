@@ -27,6 +27,15 @@ object NotificationCards {
     private const val MAX_LIVE_ACTIONS = 3
     private const val MAX_CALL_ACTIONS = 2
 
+    /** How many of the phone app's own extra buttons a call card shows beside Hang up. */
+    private const val MAX_CALL_CONTROLS = 2
+
+    /** The most buttons the card of a call has. */
+    private const val MAX_CALL_BUTTONS = 3
+
+    /** What the card of the phone's screen recorder is called. */
+    const val RECORDING_TITLE = "Recording"
+
     // Notification.ProgressStyle draws no more than this, however much the app lists.
     private const val MAX_PROGRESS_SEGMENTS = 10
     private const val MAX_PROGRESS_POINTS = 4
@@ -50,12 +59,11 @@ object NotificationCards {
         images: NotificationImages,
         chronometerBase: Long?,
         lockScreen: LockScreenFacts = LockScreenFacts(),
-    ): IslandContent =
-        if (decision.kind == IslandSourceKind.CALL) {
-            call(facts, parts, appLabel, images.main, chronometerBase)
-        } else {
-            live(decision, facts, parts, appLabel, images, chronometerBase, lockScreen)
-        }
+    ): IslandContent = when {
+        decision.recorder -> recording(parts, chronometerBase)
+        decision.kind == IslandSourceKind.CALL -> call(facts, parts, appLabel, images.main, chronometerBase)
+        else -> live(decision, facts, parts, appLabel, images, chronometerBase, lockScreen)
+    }
 
     /** @param image the sender's photo, when the notification is a conversation and it is loaded */
     fun popUp(
@@ -122,13 +130,40 @@ object NotificationCards {
         } else {
             IslandAccessory.Glyph(IslandGlyph.PHONE)
         },
-        actions = callActions(parts),
+        actions = callActions(facts, parts),
         // The phone's own call screen already shows the caller on a locked device.
         sensitive = false,
         canOpen = facts.hasContentIntent,
     )
 
-    private fun callActions(parts: NotificationParts): List<IslandAction> {
+    /**
+     * The phone's own screen recorder while it records: a red dot, how long it has been going
+     * and the recorder's own stop button. None of the notification's words are shown, so there
+     * is nothing private in it. Tapping the card does nothing: the only control is the button.
+     *
+     * Nothing is made up. The button is there only when the notification has exactly one, which
+     * on the recorder is the one that stops it; with none, or with several that cannot be told
+     * apart without reading their labels, the card has no button.
+     */
+    private fun recording(parts: NotificationParts, chronometerBase: Long?): IslandContent = IslandContent(
+        template = IslandTemplate.STATUS,
+        icon = IslandIcon.Glyph(IslandGlyph.RECORD),
+        accent = IslandPalette.DANGER,
+        title = RECORDING_TITLE,
+        accessory = if (chronometerBase != null) IslandAccessory.Stopwatch(chronometerBase) else IslandAccessory.Glyph(IslandGlyph.RECORD),
+        actions = listOfNotNull(parts.buttons.singleOrNull()?.let { IslandAction(actionId(it), it.label) }),
+        sensitive = false,
+        canOpen = false,
+    )
+
+    /**
+     * The buttons of a call card. While it rings: Decline and Answer, and nothing else. Once it
+     * is answered: Hang up at the trailing edge, and before it up to [MAX_CALL_CONTROLS] of the
+     * buttons the phone app itself put on its call notification, such as Speaker and Mute.
+     * Those do exactly what the notification's buttons do. A phone app that offers only Hang up
+     * gets only Hang up.
+     */
+    private fun callActions(facts: NotificationFacts, parts: NotificationParts): List<IslandAction> {
         val styled = buildList {
             if (parts.declineIntent != null) {
                 add(IslandAction(ACTION_DECLINE, "Decline", IslandGlyph.PHONE_END, IslandActionRole.DESTRUCTIVE))
@@ -140,16 +175,102 @@ object NotificationCards {
                 add(IslandAction(ACTION_ANSWER, "Answer", IslandGlyph.PHONE, IslandActionRole.POSITIVE))
             }
         }
-        if (styled.isNotEmpty()) return styled
-        return parts.buttons.take(MAX_CALL_ACTIONS).map { button ->
-            when (button.callRole) {
-                CallActionRole.ANSWER ->
-                    IslandAction(actionId(button), button.label, IslandGlyph.PHONE, IslandActionRole.POSITIVE)
-                CallActionRole.END ->
-                    IslandAction(actionId(button), button.label, IslandGlyph.PHONE_END, IslandActionRole.DESTRUCTIVE)
-                CallActionRole.OTHER -> IslandAction(actionId(button), button.label)
-            }
+        if (styled.isNotEmpty()) {
+            if (facts.isRinging) return styled
+            return callControls(parts, facts.packageName).take(MAX_CALL_CONTROLS) + styled
         }
+        // No CallStyle: which button answers and which one ends is a guess from its label.
+        val guessed = parts.buttons.filter { it.callRole != CallActionRole.OTHER }
+        if (facts.isRinging || guessed.any { it.callRole == CallActionRole.ANSWER }) {
+            return guessed.take(MAX_CALL_ACTIONS).map(::guessedCallAction)
+        }
+        val end = guessed.take(1).map(::guessedCallAction)
+        return callControls(parts, facts.packageName).take(MAX_CALL_BUTTONS - end.size) + end
+    }
+
+    private fun guessedCallAction(button: NotificationButton): IslandAction =
+        if (button.callRole == CallActionRole.ANSWER) {
+            IslandAction(actionId(button), button.label, IslandGlyph.PHONE, IslandActionRole.POSITIVE)
+        } else {
+            IslandAction(actionId(button), button.label, IslandGlyph.PHONE_END, IslandActionRole.DESTRUCTIVE)
+        }
+
+    /**
+     * The phone app's own buttons beside answering and ending, in its order. A button that
+     * sends the very intent CallStyle already answers, declines or hangs up with is the same
+     * button again under another label, in whatever language, and is left out.
+     */
+    private fun callControls(parts: NotificationParts, packageName: String): List<IslandAction> =
+        parts.buttons.mapNotNull { button ->
+            if (button.callRole != CallActionRole.OTHER) return@mapNotNull null
+            val intent = parts.actions.getOrNull(button.index)?.actionIntent
+            val styled = intent != null && (intent == parts.hangUpIntent || intent == parts.answerIntent || intent == parts.declineIntent)
+            if (styled) null else callControl(button, parts, packageName)
+        }
+
+    /**
+     * One of the phone app's own call buttons as a round button, which has no room for words.
+     * So it is only shown when it can be drawn: with the Island's drawing where the label is an
+     * English word it knows (see [guessCallControl]), else with the picture the app put on the
+     * button. A button with neither is left off the card, and tapping the card still opens the
+     * call screen. The label is kept word for word for screen readers.
+     *
+     * The button is filled only where its label proves the state: "Unmute" can only be offered
+     * while muted, "Resume" only while on hold. Everything else is tonal, and nothing is ever
+     * filled because it was pressed: the phone app posts the new state itself.
+     */
+    internal fun callControl(button: NotificationButton, parts: NotificationParts, packageName: String?): IslandAction? {
+        val known = guessCallControl(button.label)
+        val picture = if (known == null && button.hasIcon && packageName != null) {
+            parts.actions.getOrNull(button.index)?.getIcon()?.let { IslandIcon.Platform(it, packageName) }
+        } else {
+            null
+        }
+        if (known == null && picture == null) return null
+        return IslandAction(
+            id = actionId(button),
+            label = button.label,
+            glyph = known?.glyph,
+            role = if (known?.active == true) IslandActionRole.PRIMARY else IslandActionRole.NORMAL,
+            icon = picture,
+        )
+    }
+
+    /** What a call button is drawn with, and whether its label proves that the state it names is on. */
+    internal data class CallControl(val glyph: IslandGlyph, val active: Boolean = false)
+
+    /**
+     * Reads a call button's label for the handful of English words every phone app uses. Whole
+     * words only. Only a drawing is chosen from it, and the two labels that can only be offered
+     * in one state mark that state: "Speaker off" could name the state or the action, so it
+     * marks nothing.
+     */
+    internal fun guessCallControl(label: String): CallControl? {
+        val words = label.lowercase().split(NOT_A_LETTER).filter { it.isNotEmpty() }
+        fun has(vararg any: String) = any.any { it in words }
+        return when {
+            has("unmute") -> CallControl(IslandGlyph.MIC_OFF, active = true)
+            has("mute") -> CallControl(IslandGlyph.MIC_OFF)
+            has("resume") -> CallControl(IslandGlyph.PAUSE, active = true)
+            has("hold") -> CallControl(IslandGlyph.PAUSE)
+            has("speaker", "speakerphone") -> CallControl(IslandGlyph.SPEAKER)
+            has("keypad", "dialpad") || (has("dial") && has("pad")) -> CallControl(IslandGlyph.KEYPAD)
+            has("video") -> CallControl(IslandGlyph.VIDEO)
+            else -> null
+        }
+    }
+
+    /**
+     * True when the button [actionId] names on [shown] is still the button at that place in
+     * [parts]. An app that posts again may put another button there; a press must never reach a
+     * button other than the one that was drawn. IDs that do not name a place, such as the three
+     * of CallStyle, are always the same button.
+     */
+    fun isSameButton(shown: IslandContent, actionId: String, parts: NotificationParts): Boolean {
+        if (!actionId.startsWith(ACTION_PREFIX)) return true
+        val index = actionId.removePrefix(ACTION_PREFIX).toIntOrNull() ?: return false
+        val drawn = shown.actions.firstOrNull { it.id == actionId } ?: return false
+        return parts.buttons.firstOrNull { it.index == index }?.label == drawn.label
     }
 
     private fun live(
@@ -408,6 +529,7 @@ object NotificationCards {
         parts.smallIcon?.let { IslandIcon.Platform(it, facts.packageName) } ?: IslandIcon.App(facts.packageName)
 
     private const val SNOOZE_WORD = "snooze"
+    private val NOT_A_LETTER = Regex("[^a-z]+")
     private val ANSWER_WORDS = listOf("answer", "accept", "pick up")
     private val END_WORDS = listOf("decline", "reject", "hang up", "end call", "dismiss", "ignore")
 }
