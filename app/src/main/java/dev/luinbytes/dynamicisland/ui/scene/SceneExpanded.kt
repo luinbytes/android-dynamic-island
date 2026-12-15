@@ -17,6 +17,9 @@ import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.draw.alpha
+import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -53,6 +56,19 @@ private val TouchSlack = ((IslandCards.TOUCH_ROW_DP - IslandCards.ROUND_BUTTON_D
  */
 @Composable
 internal fun CardContent(
+    stage: Stage,
+    origin: Offset,
+    onAction: (String) -> Unit,
+    onSeek: (Long) -> Unit,
+    onLevel: (Int) -> Unit = {},
+) {
+    CompositionLocalProvider(LocalStaleStage provides stage.stale) {
+        CardRows(stage, origin, onAction, onSeek, onLevel)
+    }
+}
+
+@Composable
+private fun CardRows(
     stage: Stage,
     origin: Offset,
     onAction: (String) -> Unit,
@@ -106,12 +122,18 @@ private val IconEdge = 1.5.dp
 private val HeaderValueGap = 8.dp
 private val MinValueRoom = 36.dp
 
+/** True inside the header of a card whose activity stopped updating, see [Stage.stale]. */
+private val LocalStaleStage = compositionLocalOf { false }
+
 /** The one live detail of a card, or how long ago it arrived when it has no other. */
 @Composable
 private fun HeaderValue(plan: CardPlan, accent: Color) {
     val posted = plan.postedAtMillis
     val quiet = SceneType.Header.copy(color = SceneColors.InkSecondary)
     when {
+        // An activity that stopped updating keeps its last value, dimmed: it may no longer be true.
+        plan.value != IslandAccessory.None && LocalStaleStage.current ->
+            Box(Modifier.alpha(STALE_ALPHA)) { AccessoryView(plan.value, accent) }
         plan.value != IslandAccessory.None -> AccessoryView(plan.value, accent)
         !plan.ago -> Box(Modifier)
         posted != null -> AgoText(posted, quiet)

@@ -259,7 +259,7 @@ object IslandInteractor {
     fun level(sourceId: String, value: Int): Boolean {
         IslandRuntime.noteInteraction()
         val set = IslandRuntime.setLevel(sourceId, value)
-        val now = SystemClock.elapsedRealtime()
+        val now = android.os.SystemClock.elapsedRealtime()
         if (sourceId != levelLoggedFor || set != levelLoggedSet || now - levelLoggedAt >= LEVEL_LOG_GAP_MS) {
             IslandLog.log("gesture", "level ${IslandLog.ref(sourceId)} to $value set=$set")
         }

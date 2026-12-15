@@ -77,6 +77,10 @@ private object LiveActions : IslandSceneActions {
         IslandInteractor.seek(sourceId, positionMs)
     }
 
+    override fun onLevel(sourceId: String, value: Int) {
+        IslandInteractor.level(sourceId, value)
+    }
+
     override fun onOpen() {
         IslandInteractor.open()
     }

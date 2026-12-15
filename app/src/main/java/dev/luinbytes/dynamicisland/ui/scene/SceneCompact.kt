@@ -1,5 +1,7 @@
 package dev.luinbytes.dynamicisland.ui.scene
 
+import dev.luinbytes.dynamicisland.core.IslandLifecycle
+import androidx.compose.ui.draw.alpha
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.VectorConverter
 import androidx.compose.animation.core.spring
@@ -36,6 +38,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
@@ -85,7 +88,8 @@ internal fun CompactContent(stage: Stage, origin: Offset) {
     val content = stage.content
     val layout = stage.layout
     val accent = Color(content.accent)
-    Box(Modifier.fillMaxSize()) {
+    // An activity that stopped updating is dimmed. Nothing is written about it: it may just be slow.
+    Box(if (stage.stale) Modifier.fillMaxSize().alpha(STALE_ALPHA) else Modifier.fillMaxSize()) {
         FitBox(Modifier.placeAt(layout.leading, origin), hug(layout.leading, layout, leading = true)) {
             Box {
                 CompactIcon(content, accent, IslandSizing.ICON_DP.dp)
@@ -146,7 +150,7 @@ internal fun WingContent(stage: Stage, origin: Offset, onAction: (String) -> Uni
     }
 }
 
-private class BubbleData(val rect: RectPx, val sourceId: String, val content: IslandContent, val label: String, val badge: Int)
+private class BubbleData(val rect: RectPx, val sourceId: String, val content: IslandContent, val label: String, val badge: Int, val stale: Boolean = false)
 
 /** The other visible activities, as detached circles beside the body. */
 @Composable
@@ -173,6 +177,7 @@ internal fun BubbleLayer(
                 content = content,
                 label = content.title,
                 badge = if (isLast) undrawnActivities(snapshot, placed) else 0,
+                stale = source.lifecycle == IslandLifecycle.STALE,
             )
         } else {
             null
@@ -249,7 +254,10 @@ private fun Bubble(data: BubbleData?, origin: Offset, pillCenterX: Float, onTap:
                             role = Role.Button,
                             onClickLabel = "Show",
                         ) { currentOnTap(currentData.sourceId) }
-                        .semantics { contentDescription = currentData.label }
+                        .semantics {
+                            contentDescription = currentData.label
+                            if (currentData.stale) stateDescription = STALE_DESCRIPTION
+                        }
                 } else {
                     Modifier
                 },
@@ -259,7 +267,7 @@ private fun Bubble(data: BubbleData?, origin: Offset, pillCenterX: Float, onTap:
         // A ring only where there is an amount to show. Music gets the glyph and the hairline.
         val progress = shown.content.progress
         val badge = bubbleBadge(shown.badge, sizeDp.value)
-        if (bubbleHasRing(progress, badge)) {
+        if (bubbleHasRing(progress, badge, shown.stale)) {
             progress!!
             val track = SceneColors.Ink.copy(alpha = 0.12f)
             if (badge == BubbleBadge.CORNER) {
@@ -273,7 +281,9 @@ private fun Bubble(data: BubbleData?, origin: Offset, pillCenterX: Float, onTap:
             // Too small for a glyph and a badge: the count is what the bubble has to say.
             SceneText("+${shown.badge.coerceAtMost(99)}", SceneType.style(12.sp, FontWeight.Medium, lineHeight = 16.sp))
         } else {
-            CompactIcon(shown.content, accent, if (shown.content.artwork != null) sizeDp * 0.5f else 16.dp)
+            Box(if (shown.stale) Modifier.alpha(STALE_ALPHA) else Modifier) {
+                CompactIcon(shown.content, accent, if (shown.content.artwork != null) sizeDp * 0.5f else 16.dp)
+            }
             // Inside the circle's own box, so it never hangs below the row or into the pill.
             if (badge == BubbleBadge.CORNER) CountBadge(shown.badge, Modifier.align(Alignment.BottomEnd))
         }
@@ -303,10 +313,11 @@ internal fun bubbleBadge(count: Int, sizeDp: Float): BubbleBadge = when {
 
 /**
  * Whether a bubble draws a progress ring. One that shows a count never does: a ring around a
- * number reads as the progress of the number.
+ * number reads as the progress of the number. Neither does an activity that stopped updating:
+ * a ring would state an amount nobody vouches for any more.
  */
-internal fun bubbleHasRing(progress: IslandProgress?, badge: BubbleBadge): Boolean =
-    badge != BubbleBadge.CONTENT && (progress is IslandProgress.Fraction || progress is IslandProgress.Timed)
+internal fun bubbleHasRing(progress: IslandProgress?, badge: BubbleBadge, stale: Boolean = false): Boolean =
+    !stale && badge != BubbleBadge.CONTENT && (progress is IslandProgress.Fraction || progress is IslandProgress.Timed)
 
 /** The part of a bubble's ring that is left open for the badge in its bottom corner, in degrees. */
 private const val BadgeGap = 104f
