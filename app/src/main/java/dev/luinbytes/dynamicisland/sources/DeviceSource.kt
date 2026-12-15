@@ -16,6 +16,7 @@ import dev.luinbytes.dynamicisland.core.IslandAdapter
 import dev.luinbytes.dynamicisland.core.IslandContent
 import dev.luinbytes.dynamicisland.core.IslandGlyph
 import dev.luinbytes.dynamicisland.core.IslandIcon
+import dev.luinbytes.dynamicisland.core.IslandLevel
 import dev.luinbytes.dynamicisland.core.IslandLifecycle
 import dev.luinbytes.dynamicisland.core.IslandPalette
 import dev.luinbytes.dynamicisland.core.IslandSettings
@@ -67,12 +68,15 @@ object DeviceSource : IslandAdapter {
     }
     private var state = DeviceSignalSnapshot()
     private val activities = HashMap<String, Published>()
+    private var torchLevelLoggedAt = -LEVEL_LOG_GAP_MS
+    private var torchLevelLoggedSet = true
+    private const val LEVEL_LOG_GAP_MS = 1_000L
 
     private class Published(val startedAt: Long, var revision: Long, var content: IslandContent)
 
     override fun start(context: Context) {
         if (signals != null) return
-        signals = DeviceSignals(context, ::onAudioOutput, ::onSignals).also {
+        signals = DeviceSignals(context, ::onAudioOutput, ::onSignals, ::onTorchLevel).also {
             it.watchConnectivity(IslandSettingsStore.settings.connectivityAlerts)
             it.start()
         }
@@ -94,6 +98,23 @@ object DeviceSource : IslandAdapter {
     override fun performAction(sourceId: String, actionId: String): Boolean =
         sourceId == TORCH_ID && actionId == ACTION_TORCH_OFF &&
             sourceId in activities && signals?.turnTorchOff() == true
+
+    /**
+     * The flashlight's brightness, from a finger on the slider. Once this has run Island is the
+     * app that last turned the flashlight on, so the flashlight goes out if Island is stopped.
+     */
+    override fun setLevel(sourceId: String, value: Int): Boolean {
+        if (sourceId != TORCH_ID || sourceId !in activities) return false
+        val set = signals?.setTorchLevel(value) == true
+        // Once for a drag, not once for each step of it.
+        val now = SystemClock.elapsedRealtime()
+        if (now - torchLevelLoggedAt >= LEVEL_LOG_GAP_MS || set != torchLevelLoggedSet) {
+            torchLevelLoggedAt = now
+            torchLevelLoggedSet = set
+            IslandLog.log("device", "flashlight level asked=$value of ${state.torchMaxLevel} set=$set")
+        }
+        return set
+    }
 
     override fun open(sourceId: String): Boolean = false
 
@@ -161,6 +182,7 @@ object DeviceSource : IslandAdapter {
             "reading battery=${snapshot.batteryPercent} powered=${powered(snapshot)} full=${snapshot.batteryFull} " +
                 "charging=${snapshot.charging} plug=${snapshot.plugType} fullInMs=${snapshot.chargeTimeRemainingMs} " +
                 "ringer=${ringer(snapshot.ringerMode)} focus=${snapshot.focus} torch=${snapshot.torchEnabled} " +
+                "torchLevel=${snapshot.torchLevel}/${snapshot.torchMaxLevel} " +
                 "airplane=${snapshot.airplaneMode} saver=${snapshot.powerSave} wifi=${snapshot.wifiOn} " +
                 "bluetooth=${snapshot.bluetoothOn} audioOutputs=${snapshot.audioOutputs.size}",
         )
@@ -184,6 +206,12 @@ object DeviceSource : IslandAdapter {
         }
         alerts.forEach(::post)
         scheduleSettle()
+        syncActivities()
+    }
+
+    /** Only the brightness moved: the card follows, and nothing else is looked at again. */
+    private fun onTorchLevel() {
+        state = signals?.snapshot ?: return
         syncActivities()
     }
 
@@ -228,7 +256,7 @@ object DeviceSource : IslandAdapter {
     private fun syncActivities() {
         val settings = IslandSettingsStore.settings
         val s = state
-        show(TORCH_ID, torchContent().takeIf { settings.torchActivity && s.torchEnabled == true })
+        show(TORCH_ID, torchContent(s.torchLevel, s.torchMaxLevel).takeIf { settings.torchActivity && s.torchEnabled == true })
         show(
             CHARGING_ID,
             chargingContent(
@@ -273,15 +301,27 @@ object DeviceSource : IslandAdapter {
         )
     }
 
-    private fun torchContent() = IslandContent(
-        template = IslandTemplate.STATUS,
-        icon = IslandIcon.Glyph(IslandGlyph.FLASHLIGHT),
-        accent = IslandPalette.WARNING,
-        title = "Flashlight",
-        subtitle = "On",
-        accessory = IslandAccessory.Glyph(IslandGlyph.FLASHLIGHT),
-        actions = listOf(IslandAction(ACTION_TORCH_OFF, "Turn off", IslandGlyph.FLASHLIGHT, IslandActionRole.PRIMARY)),
-    )
+    /**
+     * The flashlight. On a phone that lets the brightness be set, [level] of [maxLevel], the open
+     * card carries a slider and the camera row says the brightness; see [IslandCards.plan]. The
+     * resting pill says nothing after the icon: a number that only moves when the user drags it
+     * is not live, and would make the pill wider for nothing. Everywhere else it is the one line
+     * with its Turn off button that it always was.
+     */
+    internal fun torchContent(level: Int? = null, maxLevel: Int = 1): IslandContent {
+        val off = IslandAction(ACTION_TORCH_OFF, "Turn off", IslandGlyph.FLASHLIGHT, IslandActionRole.PRIMARY)
+        val base = IslandContent(
+            template = IslandTemplate.STATUS,
+            icon = IslandIcon.Glyph(IslandGlyph.FLASHLIGHT),
+            accent = IslandPalette.WARNING,
+            title = "Flashlight",
+            subtitle = "On",
+            accessory = IslandAccessory.Glyph(IslandGlyph.FLASHLIGHT),
+            actions = listOf(off),
+        )
+        if (level == null || maxLevel <= 1) return base
+        return base.copy(subtitle = null, accessory = IslandAccessory.None, level = IslandLevel(level.coerceIn(1, maxLevel), maxLevel))
+    }
 
     /** External power is connected. The plug is the better witness; status is the fallback. */
     private fun powered(s: DeviceSignalSnapshot): Boolean? = s.plugType?.let { it != 0 } ?: s.charging

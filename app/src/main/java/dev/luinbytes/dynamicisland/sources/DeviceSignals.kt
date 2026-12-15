@@ -23,6 +23,8 @@ import android.provider.Settings
 import dev.luinbytes.dynamicisland.core.IslandLog
 import dev.luinbytes.dynamicisland.sources.device.AudioOutputKind
 import dev.luinbytes.dynamicisland.sources.device.FocusLevel
+import dev.luinbytes.dynamicisland.sources.media.MediaRoute
+import dev.luinbytes.dynamicisland.sources.media.OutputKind
 
 /** Read-only device facts. These do not by themselves assert an Island activity. */
 internal data class DeviceSignalSnapshot(
@@ -36,6 +38,13 @@ internal data class DeviceSignalSnapshot(
     val focus: FocusLevel? = null,
     val torchAvailable: Boolean? = null,
     val torchEnabled: Boolean? = null,
+    /**
+     * How bright the flashlight is, from 1 to [torchMaxLevel], while it is on and the phone lets
+     * the brightness be set. Null while it is off and on phones with one brightness only.
+     */
+    val torchLevel: Int? = null,
+    /** The brightest level the flash has. 1 means it is only on or off. */
+    val torchMaxLevel: Int = 1,
     /** External headphones and speakers connected right now, one entry per physical device. */
     val audioOutputs: List<String> = emptyList(),
     val airplaneMode: Boolean? = null,
@@ -57,6 +66,11 @@ internal class DeviceSignals(
     context: Context,
     private val onAudioOutput: (AudioOutputChange) -> Unit,
     private val onChanged: (DeviceSignalSnapshot) -> Unit,
+    /**
+     * The flashlight's brightness alone changed. Kept apart from [onChanged] because it arrives
+     * once for every step of a drag, and nothing but the flashlight card has to hear it.
+     */
+    private val onTorchLevel: () -> Unit = {},
 ) {
     private val appContext = context.applicationContext
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -79,6 +93,7 @@ internal class DeviceSignals(
     private var audioRegistered = false
     private var audioEnumerated = false
     private var torchCameraId: String? = null
+    private var torchMaxLevel = 1
     private var current = DeviceSignalSnapshot()
     private val outputs = LinkedHashMap<Int, AudioOutputChange>()
 
@@ -124,11 +139,24 @@ internal class DeviceSignals(
 
     private val torchCallback = object : CameraManager.TorchCallback() {
         override fun onTorchModeChanged(cameraId: String, enabled: Boolean) {
-            if (cameraId == torchCameraId) publish(current.copy(torchAvailable = true, torchEnabled = enabled))
+            if (cameraId != torchCameraId) return
+            // Off has no level: Android reports its default one then, which would read as a setting.
+            val level = if (enabled) readTorchLevel(cameraId) else null
+            publish(current.copy(torchAvailable = true, torchEnabled = enabled, torchLevel = level, torchMaxLevel = torchMaxLevel))
         }
 
         override fun onTorchModeUnavailable(cameraId: String) {
-            if (cameraId == torchCameraId) publish(current.copy(torchAvailable = false, torchEnabled = null))
+            if (cameraId == torchCameraId) publish(current.copy(torchAvailable = false, torchEnabled = null, torchLevel = null))
+        }
+
+        // Android 13 and newer only; an older phone never calls it. This is how the card stays in
+        // step with the phone's own brightness control.
+        override fun onTorchStrengthLevelChanged(cameraId: String, newStrengthLevel: Int) {
+            if (cameraId != torchCameraId || torchMaxLevel <= 1 || current.torchEnabled != true) return
+            val level = newStrengthLevel.coerceIn(1, torchMaxLevel)
+            if (level == current.torchLevel) return
+            current = current.copy(torchLevel = level)
+            if (started && !starting) onTorchLevel()
         }
     }
 
@@ -185,6 +213,8 @@ internal class DeviceSignals(
             receiverRegistered = false
         }
         torchCameraId = findBackTorch()
+        torchMaxLevel = torchCameraId?.let(::readTorchMaxLevel) ?: 1
+        IslandLog.log("device", "flashlight found=${torchCameraId != null} levels=$torchMaxLevel sdk=${Build.VERSION.SDK_INT}")
         if (torchCameraId != null) {
             try {
                 cameraManager.registerTorchCallback(torchCallback, mainHandler)
@@ -358,6 +388,58 @@ internal class DeviceSignals(
         }
     }
 
+    /** The latest facts, for a listener that was only told that something changed. */
+    val snapshot: DeviceSignalSnapshot get() = current
+
+    /**
+     * Sets how bright the flashlight is, from 1 to the phone's brightest level. Only while it is
+     * already on: this never switches it on. Needs no camera permission. Returns false where the
+     * phone has one brightness only, the flashlight is off, or the camera is in use.
+     *
+     * Android switches the flashlight off when the app that last turned it on goes away, and
+     * setting a level counts as turning it on. So this is only ever called for a finger on the
+     * slider, never to restore or copy a level.
+     */
+    fun setTorchLevel(level: Int): Boolean {
+        val cameraId = torchCameraId ?: return false
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU || torchMaxLevel <= 1) return false
+        if (current.torchEnabled != true) return false
+        return try {
+            cameraManager.turnOnTorchWithStrengthLevel(cameraId, level.coerceIn(1, torchMaxLevel))
+            true
+        } catch (_: CameraAccessException) {
+            false
+        } catch (_: IllegalArgumentException) {
+            false
+        } catch (_: RuntimeException) {
+            false
+        }
+    }
+
+    private fun readTorchLevel(cameraId: String): Int? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU || torchMaxLevel <= 1) return null
+        return try {
+            cameraManager.getTorchStrengthLevel(cameraId).coerceIn(1, torchMaxLevel)
+        } catch (_: CameraAccessException) {
+            null
+        } catch (_: RuntimeException) {
+            null
+        }
+    }
+
+    /** The brightest level of the flash of [cameraId], or 1 where it cannot be set or read. */
+    private fun readTorchMaxLevel(cameraId: String): Int {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return 1
+        return try {
+            cameraManager.getCameraCharacteristics(cameraId)
+                .get(CameraCharacteristics.FLASH_INFO_STRENGTH_MAXIMUM_LEVEL)?.coerceAtLeast(1) ?: 1
+        } catch (_: CameraAccessException) {
+            1
+        } catch (_: RuntimeException) {
+            1
+        }
+    }
+
     private fun startAudioOutputs() {
         try {
             // Known before the callback is registered, so its first delivery adds nothing new
@@ -388,19 +470,12 @@ internal class DeviceSignals(
                 false
             }
         }
-        val product = device.productName?.toString()?.trim().orEmpty()
-        // A plain headphone jack has no name of its own and reports the phone's model instead.
-        val unnamed = product.isEmpty() || product.equals(Build.MODEL, ignoreCase = true)
-        val name = when {
-            !unnamed -> product
-            wired -> "Headphones"
-            else -> "Bluetooth audio"
-        }
-        val speaker = (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && device.type == AudioDeviceInfo.TYPE_BLE_SPEAKER) ||
-            SPEAKER_WORDS.any { name.contains(it, ignoreCase = true) }
+        // The words come from the same rules the music card names its output by.
+        val route = MediaRoute.describeOutput(device.type, device.productName?.toString(), Build.MODEL)
+        val name = route.name ?: if (wired) MediaRoute.HEADPHONES else MediaRoute.BLUETOOTH
         return AudioOutputChange(
             name = name,
-            kind = if (speaker) AudioOutputKind.SPEAKER else AudioOutputKind.HEADPHONES,
+            kind = if (route.kind == OutputKind.SPEAKER) AudioOutputKind.SPEAKER else AudioOutputKind.HEADPHONES,
             connected = true,
         )
     }
@@ -480,9 +555,5 @@ internal class DeviceSignals(
         if (next == current) return
         current = next
         if (started && !starting) onChanged(next)
-    }
-
-    private companion object {
-        val SPEAKER_WORDS = listOf("speaker", "soundbar", "sound bar")
     }
 }

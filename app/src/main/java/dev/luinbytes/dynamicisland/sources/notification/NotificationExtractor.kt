@@ -157,6 +157,10 @@ object NotificationExtractor {
             shortCriticalText = extras.text(EXTRA_SHORT_CRITICAL_TEXT),
             actionCount = actions.size,
             hasContentIntent = n.contentIntent != null,
+            hasFullScreenIntent = n.fullScreenIntent != null,
+            // Android 14 is the first version that strips the request and leaves this bit behind.
+            fullScreenDenied = Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE &&
+                n.flags and NotificationFacts.FLAG_FSI_REQUESTED_BUT_DENIED != 0,
         )
         val parts = NotificationParts(
             postTimeMillis = sbn.postTime,

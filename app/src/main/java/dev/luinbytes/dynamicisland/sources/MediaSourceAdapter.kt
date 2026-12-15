@@ -6,6 +6,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.graphics.Bitmap
 import android.media.MediaMetadata
+import android.media.VolumeProvider
 import android.media.session.MediaController
 import android.media.session.MediaSession
 import android.media.session.MediaSessionManager
@@ -23,7 +24,7 @@ import java.util.Collections
  *
  * This adapter reports the session token and facts actually published by each session. It does
  * not infer a task identity from a package or title or persist publisher content. Calls to [send],
- * [sendCustom] and [seekTo] recheck the exact active token and what it offers before dispatch. Call [start],
+ * [sendCustom], [seekTo] and [setVolume] recheck the exact active token and what it offers before dispatch. Call [start],
  * [stop], and [reconcile] from any thread; listener callbacks are delivered on the main thread.
  */
 internal class MediaSourceAdapter(
@@ -176,6 +177,26 @@ internal class MediaSourceAdapter(
             false
         } else {
             controller.transportControls.sendCustomAction(custom, custom.extras)
+            true
+        }
+    }
+
+    /**
+     * Sets the volume of the device a session plays on, under the same checks as [send]: the
+     * session must still be active, must play somewhere else at the moment of the call, and that
+     * place must accept a set volume. The phone's own volume is never touched: a session that
+     * plays on the phone returns false. No volume panel is shown. Main thread only.
+     */
+    fun setVolume(token: MediaSession.Token, value: Int): Boolean = dispatch(token, actionBit = null) { controller ->
+        val info = controller.playbackInfo
+        if (info == null ||
+            info.playbackType != MediaController.PlaybackInfo.PLAYBACK_TYPE_REMOTE ||
+            info.volumeControl != VolumeProvider.VOLUME_CONTROL_ABSOLUTE ||
+            info.maxVolume <= 0
+        ) {
+            false
+        } else {
+            controller.setVolumeTo(value.coerceIn(0, info.maxVolume), 0)
             true
         }
     }
@@ -369,6 +390,11 @@ internal class MediaSourceAdapter(
             playbackSpeed = playbackState?.playbackSpeed,
             playbackPositionUpdatedAtRealtimeMs = playbackState?.lastPositionUpdateTime,
             playbackType = playbackInfo?.playbackType,
+            // Kept for playback on another device only. The phone's own volume is not this
+            // card's business, and a key press must not publish a new card.
+            volumeControl = playbackInfo?.takeIf(::isRemote)?.volumeControl,
+            volumeMax = playbackInfo?.takeIf(::isRemote)?.maxVolume,
+            volume = playbackInfo?.takeIf(::isRemote)?.currentVolume,
             playbackActions = immutableActions(actions),
             customActions = Collections.unmodifiableList(customActions),
             reservePrevious = controller.reserves(RESERVE_PREVIOUS),
@@ -513,6 +539,9 @@ internal class MediaSourceAdapter(
             false
         }
 
+        fun isRemote(info: MediaController.PlaybackInfo): Boolean =
+            info.playbackType == MediaController.PlaybackInfo.PLAYBACK_TYPE_REMOTE
+
         fun MediaMetadata?.text(key: String): String? = try {
             this?.getText(key)?.toString()
         } catch (_: RuntimeException) {
@@ -597,6 +626,14 @@ internal data class MediaSessionFacts(
     /** The session asks for the previous place to stay free while it has no previous command. */
     val reservePrevious: Boolean = false,
     val reserveNext: Boolean = false,
+    /**
+     * The volume of the device the session plays on, while that is not the phone: how it may be
+     * set (a VolumeProvider.VOLUME_CONTROL_* value), its highest value and where it stands. All
+     * three are null while the session plays on the phone.
+     */
+    val volumeControl: Int? = null,
+    val volumeMax: Int? = null,
+    val volume: Int? = null,
     /** Monotonic revision for changed facts during this active token's lifetime. */
     val revision: Long,
 )

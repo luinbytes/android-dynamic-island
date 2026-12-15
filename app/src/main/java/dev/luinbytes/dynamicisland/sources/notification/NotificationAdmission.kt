@@ -2,6 +2,7 @@ package dev.luinbytes.dynamicisland.sources.notification
 
 import android.annotation.SuppressLint
 import android.app.Notification
+import dev.luinbytes.dynamicisland.core.IslandPriority
 import dev.luinbytes.dynamicisland.core.IslandSettings
 import dev.luinbytes.dynamicisland.core.IslandSourceKind
 import dev.luinbytes.dynamicisland.core.IslandTemplate
@@ -17,11 +18,17 @@ import dev.luinbytes.dynamicisland.core.IslandTemplate
 object NotificationAdmission {
 
     sealed interface Decision {
-        /** A lasting activity. [popUp] is set when it should also announce itself once. */
+        /**
+         * A lasting activity. [popUp] is set when it should also announce itself once.
+         * [sticky] is set for something that is going off, such as an alarm: its pop up stays
+         * until it is dealt with. [priority] is where it stands among the other activities.
+         */
         data class Activity(
             val kind: IslandSourceKind,
             val template: IslandTemplate,
             val popUp: Boolean = false,
+            val sticky: Boolean = false,
+            val priority: Int = IslandPriority.forKind(kind),
         ) : Decision
 
         /** A short banner that disappears on its own. */
@@ -62,11 +69,150 @@ object NotificationAdmission {
             )
         }
 
+        if (isAlarmRinging(facts)) {
+            if (!settings.alarmsEnabled) return Decision.Ignore("alarms are turned off")
+            return Decision.Activity(
+                kind = IslandSourceKind.TIMER,
+                template = IslandTemplate.STATUS,
+                // Do Not Disturb that silences alarms silences the card too. The pill stays.
+                popUp = facts.matchesInterruptionFilter,
+                sticky = true,
+                priority = IslandPriority.TIMER_FINISHED,
+            )
+        }
+
         if (facts.isOngoing || facts.promoted) {
             return liveActivity(facts, settings)
         }
         return popUp(facts, settings, isNewPost)
     }
+
+    /**
+     * An alarm or a clock's timer that is going off right now. A clock app asks for the whole
+     * screen only for that, so the request is the signal: an ongoing notification in the alarm
+     * category that carries one, or had one taken away by Android. A running or paused timer
+     * and a "next alarm" reminder have neither, however loud their channel is.
+     */
+    fun isAlarmRinging(facts: NotificationFacts): Boolean =
+        facts.category == Notification.CATEGORY_ALARM &&
+            facts.isOngoing &&
+            (facts.hasFullScreenIntent || facts.fullScreenDenied)
+
+    /** What is remembered between posts to tell a new stage from a tick. No text. */
+    data class UpdateMemory(
+        val signature: Int,
+        val firstSeenElapsed: Long,
+        val lastAlertElapsed: Long? = null,
+    )
+
+    /** [alert] says whether the Island opens for this post. [reason] is for the debug report. */
+    data class UpdateVerdict(val alert: Boolean, val memory: UpdateMemory, val reason: String)
+
+    /**
+     * Decides whether an update to a running activity is worth opening the Island for. Android
+     * has no way for an app to say so, so the only thing that counts is a new stage, see
+     * [NotificationFacts.stageSignature]. Ticking numbers and body text never count, and
+     * whether the app asked to alert only once is not looked at: most live notifications do,
+     * and not doing so proves nothing.
+     *
+     * @param previous what the last post under this key left behind, or null when it is the first
+     * @param nowElapsed SystemClock.elapsedRealtime()
+     */
+    fun updateAlert(
+        previous: UpdateMemory?,
+        facts: NotificationFacts,
+        kind: IslandSourceKind,
+        fromSnapshot: Boolean,
+        nowElapsed: Long,
+    ): UpdateVerdict {
+        val signature = facts.stageSignature
+        if (previous == null) return UpdateVerdict(false, UpdateMemory(signature, nowElapsed), "first appearance")
+        if (previous.signature == signature) return UpdateVerdict(false, previous, "same stage")
+        // The new stage is remembered whatever happens next: one that was passed over is not replayed later.
+        val moved = previous.copy(signature = signature)
+        val refused = when {
+            kind != IslandSourceKind.LIVE_UPDATE && kind != IslandSourceKind.PROGRESS -> "not for this kind of activity"
+            fromSnapshot -> "not news"
+            facts.importance < NotificationFacts.IMPORTANCE_DEFAULT -> "quiet channel"
+            !facts.matchesInterruptionFilter -> "silenced by Do Not Disturb"
+            facts.isSuspended -> "app is paused"
+            nowElapsed - previous.firstSeenElapsed < UPDATE_SETTLE_MS -> "just appeared"
+            previous.lastAlertElapsed != null && nowElapsed - previous.lastAlertElapsed < UPDATE_GAP_MS -> "opened a moment ago"
+            else -> null
+        }
+        if (refused != null) return UpdateVerdict(false, moved, refused)
+        return UpdateVerdict(true, moved.copy(lastAlertElapsed = nowElapsed), "new stage")
+    }
+
+    /** An activity that has only just appeared is still settling: its first changes are not news. */
+    const val UPDATE_SETTLE_MS = 3_000L
+
+    /** One activity opens the Island at most this often. */
+    const val UPDATE_GAP_MS = 20_000L
+
+    /**
+     * How an activity stands that may have stopped being kept up to date.
+     *
+     * @property clockPassed its countdown has reached zero, so the clock is no longer shown
+     * @property stale it is drawn dimmed and gives way to everything still alive
+     * @property recheckAtElapsed when to look again, or null when only a new post can change it
+     */
+    data class Staleness(val clockPassed: Boolean, val stale: Boolean, val recheckAtElapsed: Long?) {
+        companion object {
+            val FRESH = Staleness(clockPassed = false, stale = false, recheckAtElapsed = null)
+        }
+    }
+
+    /**
+     * Android has no date after which an activity counts as out of date, so this is inferred
+     * from the only two signs that are safe:
+     *
+     * - A countdown that has passed zero. Its clock goes at once, as it does on Android's own
+     *   status bar chip, and [STALE_AFTER_COUNTDOWN_MS] later the activity is stale.
+     * - A bar with a known length that is not full and where nothing changed for
+     *   [STALE_AFTER_NO_PROGRESS_MS]. Not for a Live Update: the system keeps showing those
+     *   itself, so it is not second guessed.
+     *
+     * Calls, navigation, stopwatches, bars of unknown length and activities with neither a bar
+     * nor a countdown are never stale. There is no maximum lifetime.
+     *
+     * @param countdownEndElapsed where the notification's countdown points, as an elapsedRealtime
+     * instant, or null when it has none
+     * @param lastChangeElapsed when [NotificationFacts.freshnessSignature] last changed
+     */
+    fun staleness(
+        facts: NotificationFacts,
+        kind: IslandSourceKind,
+        countdownEndElapsed: Long?,
+        lastChangeElapsed: Long,
+        nowElapsed: Long,
+    ): Staleness {
+        if (kind == IslandSourceKind.CALL || kind == IslandSourceKind.NAVIGATION) return Staleness.FRESH
+        var clockPassed = false
+        var stale = false
+        var recheck: Long? = null
+        fun lookAgainAt(instant: Long) {
+            if (instant > nowElapsed) recheck = minOf(recheck ?: Long.MAX_VALUE, instant)
+        }
+        if (facts.hasChronometer && facts.chronometerCountDown && countdownEndElapsed != null) {
+            clockPassed = nowElapsed >= countdownEndElapsed
+            stale = nowElapsed >= countdownEndElapsed + STALE_AFTER_COUNTDOWN_MS
+            lookAgainAt(countdownEndElapsed)
+            lookAgainAt(countdownEndElapsed + STALE_AFTER_COUNTDOWN_MS)
+        }
+        val unfinishedBar = !facts.indeterminate && facts.progressMax > 0 && facts.progress < facts.progressMax
+        if (unfinishedBar && !facts.promoted) {
+            if (nowElapsed - lastChangeElapsed >= STALE_AFTER_NO_PROGRESS_MS) stale = true
+            lookAgainAt(lastChangeElapsed + STALE_AFTER_NO_PROGRESS_MS)
+        }
+        return Staleness(clockPassed, stale, recheck.takeUnless { stale })
+    }
+
+    const val STALE_AFTER_COUNTDOWN_MS = 120_000L
+    const val STALE_AFTER_NO_PROGRESS_MS = 30 * 60_000L
+
+    /** A stale activity that stays stale this long leaves the Island until its app updates it. */
+    const val PARK_AFTER_STALE_MS = 30 * 60_000L
 
     /**
      * True when a post should be treated as news: the first time a key is seen after connecting,

@@ -62,6 +62,13 @@ data class NotificationFacts(
     val shortCriticalText: String? = null,
     val actionCount: Int = 0,
     val hasContentIntent: Boolean = false,
+    /** The app asked to take the whole screen for this, as a clock does for an alarm that is going off. */
+    val hasFullScreenIntent: Boolean = false,
+    /**
+     * The app asked for the whole screen and Android took the request away, because the user
+     * withdrew that permission. Only a hint: the bit behind it has no public name.
+     */
+    val fullScreenDenied: Boolean = false,
 ) {
     val isCallStyle: Boolean get() = template == TEMPLATE_CALL
 
@@ -97,6 +104,44 @@ data class NotificationFacts(
      */
     val alertSignature: Int get() = 31 * (alertTitle?.hashCode() ?: 0) + (alertText?.hashCode() ?: 0)
 
+    /**
+     * Identifies the stage an activity is at: which part of a ProgressStyle bar it has reached
+     * and how many of its points it has passed, plus the wording of its title and of what the
+     * app calls critical with every number taken out. A ticking minute or percentage leaves it
+     * alone; "Arriving" turning into "Arrived" changes it. The body text is never part of it.
+     * A hash, so no text has to be kept for it.
+     */
+    val stageSignature: Int
+        get() {
+            var signature = 0
+            val style = progressStyle
+            if (style != null) {
+                var end = 0L
+                var index = 0
+                for (segment in style.segments) {
+                    end += segment.length
+                    if (progress < end) break
+                    index++
+                }
+                signature = 31 * index + style.points.count { it.position <= progress }
+            }
+            signature = 31 * signature + skeletonHash(title)
+            return 31 * signature + skeletonHash(shortCriticalText)
+        }
+
+    /**
+     * Identifies everything that shows an activity is still being kept up to date: how far it
+     * is, what it says and where its clock points. Reposting the same thing leaves it alone.
+     */
+    val freshnessSignature: Int
+        get() {
+            var signature = 31 * progress + progressMax
+            signature = 31 * signature + (title?.hashCode() ?: 0)
+            signature = 31 * signature + (text?.hashCode() ?: 0)
+            signature = 31 * signature + (shortCriticalText?.hashCode() ?: 0)
+            return 31 * signature + if (hasChronometer) whenMillis.hashCode() else 0
+        }
+
     fun withRanking(ranking: RankingFacts): NotificationFacts = copy(
         importance = ranking.importance,
         matchesInterruptionFilter = ranking.matchesInterruptionFilter,
@@ -116,6 +161,16 @@ data class NotificationFacts(
 
         const val CALL_TYPE_UNKNOWN = 0
         const val CALL_TYPE_INCOMING = 1
+
+        /** NotificationManager.IMPORTANCE_DEFAULT: the notification makes a sound. */
+        const val IMPORTANCE_DEFAULT = 3
+
+        /**
+         * "Full screen intent requested but denied", a bit Android 14 and newer set on a
+         * notification when they strip its full screen request. It has no public name, so the
+         * number may change; it is only ever a hint.
+         */
+        const val FLAG_FSI_REQUESTED_BUT_DENIED = 0x4000
 
         /** Notification.FLAG_PROMOTED_ONGOING, which only has a name from API 36. */
         const val FLAG_PROMOTED_ONGOING = 0x40000
@@ -241,3 +296,24 @@ data class NotificationButton(
 }
 
 internal fun String?.orNullIfBlank(): String? = this?.takeIf { it.isNotBlank() }
+
+/**
+ * A hash of [text] with every run of digits read as one sign and every run of spaces as one
+ * space, so "12 min away" and "9 min away" are the same and "Arrived" is something else.
+ */
+internal fun skeletonHash(text: String?): Int {
+    if (text.isNullOrBlank()) return 0
+    var hash = 17
+    var last = ' '
+    for (raw in text.trim()) {
+        val c = when {
+            raw.isDigit() -> '#'
+            raw.isWhitespace() -> ' '
+            else -> raw
+        }
+        if ((c == '#' || c == ' ') && c == last) continue
+        hash = 31 * hash + c.code
+        last = c
+    }
+    return hash
+}

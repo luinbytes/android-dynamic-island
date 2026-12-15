@@ -162,7 +162,13 @@ object NotificationCards {
         lockScreen: LockScreenFacts,
     ): IslandContent {
         val navigation = decision.kind == IslandSourceKind.NAVIGATION
-        val accent = if (navigation) IslandPalette.NAVIGATION else readableOnBlack(facts.color)
+        // Something going off: an alarm, or a clock's timer that has run out.
+        val goingOff = decision.sticky
+        val accent = when {
+            navigation -> IslandPalette.NAVIGATION
+            goingOff -> IslandPalette.TIMER
+            else -> readableOnBlack(facts.color)
+        }
         val appIcon = appIcon(facts, parts)
         val progress = progressOf(facts)
         val bigText = facts.bigText.orNullIfBlank()
@@ -178,9 +184,17 @@ object NotificationCards {
             title = facts.title.orNullIfBlank() ?: appLabel ?: facts.packageName,
             subtitle = subtitle,
             appLabel = appLabel,
-            accessory = accessoryOf(facts, progress, chronometerBase),
+            accessory = when {
+                !goingOff -> accessoryOf(facts, progress, chronometerBase)
+                // How long it has been going off, when the clock app counts that. A bell otherwise.
+                chronometerBase != null && facts.chronometerCountDown -> IslandAccessory.Countdown(chronometerBase)
+                chronometerBase != null -> IslandAccessory.Stopwatch(chronometerBase)
+                else -> IslandAccessory.Glyph(IslandGlyph.BELL)
+            },
             progress = progress,
-            actions = parts.buttons.take(MAX_LIVE_ACTIONS).map { actionOf(it, parts, facts.packageName) },
+            actions = parts.buttons.take(MAX_LIVE_ACTIONS).map {
+                if (goingOff) alarmActionOf(it, parts, facts.packageName) else actionOf(it, parts, facts.packageName)
+            },
             sensitive = sensitive,
             canOpen = facts.hasContentIntent,
             details = if (lockScreen.locked && sensitive) {
@@ -352,6 +366,21 @@ object NotificationCards {
         return IslandAction(id = actionId(button), label = button.label, glyph = glyph, icon = picture)
     }
 
+    /**
+     * A button of an alarm that is going off. It is the clock app's own button with its own
+     * words, like every other. The one that stops the alarm is filled, but only when the app
+     * itself says that is what it does; a label is never trusted with that. A label is only
+     * read for the small snooze drawing, which changes nothing about how the button ranks.
+     */
+    internal fun alarmActionOf(button: NotificationButton, parts: NotificationParts, packageName: String?): IslandAction {
+        val action = actionOf(button, parts, packageName)
+        return when {
+            button.semantic == NotificationButton.SEMANTIC_STOP -> action.copy(role = IslandActionRole.PRIMARY)
+            action.glyph == null && SNOOZE_WORD in button.label.lowercase() -> action.copy(glyph = IslandGlyph.SNOOZE, icon = null)
+            else -> action
+        }
+    }
+
     /** The drawing for what the app says a button does. Null for a number that is not known here. */
     internal fun glyphFor(semantic: Int): IslandGlyph? = when (semantic) {
         NotificationButton.SEMANTIC_REPLY -> IslandGlyph.REPLY
@@ -377,6 +406,7 @@ object NotificationCards {
     private fun appIcon(facts: NotificationFacts, parts: NotificationParts): IslandIcon =
         parts.smallIcon?.let { IslandIcon.Platform(it, facts.packageName) } ?: IslandIcon.App(facts.packageName)
 
+    private const val SNOOZE_WORD = "snooze"
     private val ANSWER_WORDS = listOf("answer", "accept", "pick up")
     private val END_WORDS = listOf("decline", "reject", "hang up", "end call", "dismiss", "ignore")
 }
