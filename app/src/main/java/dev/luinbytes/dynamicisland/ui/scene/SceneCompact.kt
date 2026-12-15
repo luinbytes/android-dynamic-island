@@ -113,6 +113,53 @@ internal fun CompactContent(stage: Stage, origin: Offset) {
     }
 }
 
+/** The ring in the slim capsule, across. */
+internal const val SLIM_RING_DP = 16f
+
+/** The dot that stands in the slim capsule where there is no amount to show, across. */
+internal const val SLIM_DOT_DP = 6f
+
+/**
+ * What the slot under the camera of the slim capsule shows as a ring: an activity's own ring,
+ * a countdown between two known moments, or a known share of something. Null for everything
+ * else, which gets the dot: there is no room for a word, a clock or dancing bars.
+ */
+internal fun slimRing(content: IslandContent): IslandProgress? {
+    (content.accessory as? IslandAccessory.Ring)?.let { return it.progress }
+    return when (val progress = content.progress) {
+        is IslandProgress.Timed, is IslandProgress.Fraction -> progress
+        else -> null
+    }
+}
+
+/**
+ * The slim upright capsule beside a side camera: the icon in the slot above the camera and a
+ * ring or a dot in the slot below it. Two things and no more, each centred on the camera's own
+ * line, so the capsule reads as one piece with the hole.
+ */
+@Composable
+internal fun SlimContent(stage: Stage, origin: Offset) {
+    val content = stage.content
+    val layout = stage.layout
+    val accent = Color(content.accent)
+    Box(if (stage.stale) Modifier.fillMaxSize().alpha(STALE_ALPHA) else Modifier.fillMaxSize()) {
+        FitBox(Modifier.placeAt(layout.leading, origin), Alignment.Center) {
+            CompactIcon(content, accent, IslandSizing.ICON_DP.dp)
+        }
+        Box(Modifier.placeAt(layout.trailing, origin).testTag(SLIM_MARK_TAG), contentAlignment = Alignment.Center) {
+            val ring = slimRing(content)
+            if (ring != null) {
+                ProgressRing(ring, accent, SLIM_RING_DP.dp, stroke = 2.dp)
+            } else {
+                Box(Modifier.size(SLIM_DOT_DP.dp).background(accent, CircleShape))
+            }
+        }
+    }
+}
+
+/** Finds the ring or dot of the slim capsule in a test. */
+internal const val SLIM_MARK_TAG = "slim-mark"
+
 /**
  * A pop up or card with one thing to say: the pill widens at row height, with what happened on
  * one side of the camera and the detail on the other. Nothing drops below the camera.

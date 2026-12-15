@@ -97,6 +97,7 @@ private fun pendingOn(snapshot: IslandSnapshot, sourceId: String, content: Islan
 
 internal fun resolveStage(snapshot: IslandSnapshot, target: IslandLayout, locked: Boolean): Stage? {
     if (!target.visible || target.pill.isEmpty) return null
+    if (target.isVertical) return slimStage(snapshot, target, locked)
     return when (snapshot.presentation) {
         IslandPresentation.IDLE -> null
 
@@ -140,6 +141,38 @@ internal fun resolveStage(snapshot: IslandSnapshot, target: IslandLayout, locked
             )
         }
     }
+}
+
+/**
+ * What the slim upright capsule shows. It has one size, so everything is a compact stage: the
+ * selected activity, or for as long as a pop up lasts, what the pop up is about. Its icon takes
+ * the capsule for that time and the capsule pulses once; a tap opens the app behind it. No
+ * plan, no buttons and no count: the capsule holds an icon and a ring or a dot, nothing else.
+ */
+private fun slimStage(snapshot: IslandSnapshot, target: IslandLayout, locked: Boolean): Stage? {
+    val alert = snapshot.alert?.takeIf { snapshot.presentation == IslandPresentation.ALERT }
+    if (alert != null) {
+        val shown = snapshot.alertContent ?: alert.content
+        return Stage(
+            family = StageFamily.COMPACT,
+            id = alert.id,
+            sourceId = alert.sourceId,
+            content = shown.forDisplay(locked),
+            redacted = locked && shown.sensitive,
+            layout = target,
+        )
+    }
+    if (snapshot.presentation == IslandPresentation.IDLE) return null
+    val source = snapshot.selected ?: return null
+    return Stage(
+        family = StageFamily.COMPACT,
+        id = source.id,
+        sourceId = source.id,
+        content = source.content.forDisplay(locked),
+        redacted = locked && source.content.sensitive,
+        layout = target,
+        stale = source.lifecycle == IslandLifecycle.STALE,
+    )
 }
 
 /** How much of its ink an activity keeps once its app has stopped updating it. */

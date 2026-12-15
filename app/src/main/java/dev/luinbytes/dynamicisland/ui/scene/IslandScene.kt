@@ -6,6 +6,7 @@ import android.os.SystemClock
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.EnterExitState
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -66,6 +67,7 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import dev.luinbytes.dynamicisland.core.IslandPresentation
 import dev.luinbytes.dynamicisland.core.IslandSettings
 import dev.luinbytes.dynamicisland.core.IslandSnapshot
 import dev.luinbytes.dynamicisland.core.IslandSwipe
@@ -352,6 +354,18 @@ private fun SceneRoot(
         label = "press",
     )
 
+    // Beside a side camera a pop up is not a card: the capsule swells once as it takes the icon.
+    val pulse = remember { Animatable(1f) }
+    val pulseFor = slimPulseKey(snapshot, target)
+    LaunchedEffect(pulseFor, reduceMotion) {
+        if (pulseFor == null || reduceMotion) {
+            pulse.snapTo(1f)
+        } else {
+            pulse.animateTo(SLIM_PULSE_SCALE, tween(SLIM_PULSE_UP_MS))
+            pulse.animateTo(1f, spring(dampingRatio = 0.7f, stiffness = 260f))
+        }
+    }
+
     var lastAccent by remember { mutableStateOf(Color.White) }
     val stageAccent = shownStage?.let { Color(it.content.accent) }
     SideEffect { if (stageAccent != null) lastAccent = stageAccent }
@@ -375,8 +389,8 @@ private fun SceneRoot(
                 .fillMaxSize()
                 .graphicsLayer {
                     alpha = motion.presence.coerceIn(0f, 1f)
-                    scaleX = pressScale
-                    scaleY = pressScale
+                    scaleX = pressScale * pulse.value
+                    scaleY = pressScale * pulse.value
                     val body = motion.current()
                     if (size.width > 0f && size.height > 0f) {
                         transformOrigin = TransformOrigin(
@@ -458,6 +472,17 @@ private fun SceneRoot(
     }
 }
 
+/** How far the slim capsule swells for a pop up, and how long the way up takes. */
+internal const val SLIM_PULSE_SCALE = 1.08f
+private const val SLIM_PULSE_UP_MS = 140
+
+/**
+ * The pop up the slim capsule pulses for, or null when it does not pulse: once for each pop up,
+ * and only beside a side camera, where the pop up has no card of its own to arrive in.
+ */
+internal fun slimPulseKey(snapshot: IslandSnapshot, target: IslandLayout): String? =
+    snapshot.alert?.id?.takeIf { target.isVertical && target.visible && snapshot.presentation == IslandPresentation.ALERT }
+
 /** The [GestureModel.key] of the resting pill that stands in for everything swiped away. */
 private const val RESTORE_KEY = "RESTORE"
 
@@ -475,6 +500,15 @@ private fun hitSlop(pill: RectPx, rules: GestureRules, density: Float): Offset {
     return Offset(slop, max(slop, (GestureRules.MIN_TARGET_DP * density - pill.height) / 2f))
 }
 
+/**
+ * The slim capsule is narrow and tall, so its touch target reaches [GestureRules.HIT_SLOP_DP]
+ * past it and is at least [GestureRules.MIN_TARGET_DP] wide.
+ */
+internal fun slimHitSlop(pill: RectPx, density: Float): Offset {
+    val slop = GestureRules.HIT_SLOP_DP * density
+    return Offset(max(slop, (GestureRules.MIN_TARGET_DP * density - pill.width) / 2f), slop)
+}
+
 private fun gestureModel(
     stage: Stage,
     snapshot: IslandSnapshot,
@@ -484,6 +518,20 @@ private fun gestureModel(
     rules: GestureRules,
 ): GestureModel {
     val density = target.density
+    if (target.isVertical) {
+        // One shape, one gesture: nothing opens, nothing closes, nothing follows the finger.
+        return GestureModel(
+            key = stage.key,
+            context = GestureContext(GestureSurface.SLIM),
+            opened = null,
+            closed = BodyShape.of(target),
+            leaving = false,
+            hitSlop = slimHitSlop(target.pill, density),
+            reach = target.bounds,
+            target = target.pill,
+            bubbles = emptyList(),
+        )
+    }
     val surface = when (stage.family) {
         StageFamily.COMPACT -> GestureSurface.PILL
         StageFamily.EXPANDED -> GestureSurface.CARD
@@ -580,6 +628,7 @@ private fun StageHost(
             fun sourceId(): String? = (currentStage.value?.takeIf { it.key == shown.key }?.sourceId ?: shown.sourceId)
                 .takeIf { guard.allows(SystemClock.uptimeMillis()) }
             when {
+                shown.layout.isVertical -> SlimContent(shown, origin)
                 shown.family == StageFamily.COMPACT -> CompactContent(shown, origin)
                 shown.isWing -> WingContent(shown, origin) { actionId -> sourceId()?.let { actions.value.onAction(it, actionId) } }
                 else -> CardContent(
@@ -704,8 +753,10 @@ private fun Modifier.islandGestures(
             reaching = true
             room.ask(actions.value, from.rect.union(touched.reach))
         }
+        val tapOnly = touched.context.surface == GestureSurface.SLIM
         pressed.value = owned
-        if (owned) reach()
+        // A capsule that only takes taps is never dragged, so it needs no room.
+        if (owned && !tapOnly) reach()
         try {
             while (true) {
                 val event = if (owned && gesture.canHold) {
@@ -770,7 +821,8 @@ private fun Modifier.islandGestures(
                     when (end) {
                         GestureEnd.Tap -> if (allowed) {
                             change.consume()
-                            actions.value.onTap()
+                            // The slim capsule has nothing to expand into: its tap opens the app.
+                            if (tapOnly) actions.value.onOpen() else actions.value.onTap()
                         }
                         is GestureEnd.Swipe -> {
                             change.consume()
@@ -862,6 +914,15 @@ private fun Modifier.islandSemantics(
     val content = stage.content
     contentDescription = stageLabel(stage)
     role = Role.Button
+    if (stage.layout.isVertical) {
+        // The slim capsule does one thing, for a finger and for a screen reader alike.
+        stateDescription = if (stage.stale) "Slim, $STALE_DESCRIPTION" else "Slim"
+        onClick("Open") {
+            actions.value.onOpen()
+            true
+        }
+        return@semantics
+    }
     // Every gesture has an action a screen reader can run: expand, collapse, dismiss, open, switch.
     fun action(label: String, run: IslandSceneActions.() -> Unit) = CustomAccessibilityAction(label) {
         actions.value.run()

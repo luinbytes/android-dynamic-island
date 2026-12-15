@@ -20,6 +20,13 @@ internal enum class GestureSurface {
 
     /** The resting pill that stands in for everything the user swiped away. */
     RESTORE,
+
+    /**
+     * The slim upright capsule beside a side camera. It answers a tap and nothing else: it sits
+     * in the strip where a sideways drag is the phone's own Back gesture, so no drag, swipe or
+     * hold on it is ever the Island's.
+     */
+    SLIM,
 }
 
 /**
@@ -192,6 +199,8 @@ internal sealed interface GestureEnd {
  *   follow the finger at [GestureRules.slop], and the sideways flick of a finger leaving the
  *   glass after that little must not dismiss it.
  * - Anything else springs back and does nothing.
+ * - On [GestureSurface.SLIM] nothing is ever dragged, swiped or held: a lift inside the tap area
+ *   is a tap, and every other touch is nothing.
  * - A touch the system takes away ([onCancel]) never completes anything, however far it had got.
  */
 internal class IslandGesture(private val rules: GestureRules, private val context: GestureContext) {
@@ -210,6 +219,7 @@ internal class IslandGesture(private val rules: GestureRules, private val contex
     val canHold: Boolean
         get() = !over && axis == Axis.UNDECIDED && withinTap && context.holdOpens &&
             (context.surface == GestureSurface.PILL || context.surface == GestureSurface.POP_UP)
+    // GestureSurface.SLIM is in neither list, so a hold on it is nothing whatever the context says.
 
     private val canPull: Boolean
         get() = context.pullTravel > 0f || context.surface == GestureSurface.RESTORE
@@ -219,6 +229,11 @@ internal class IslandGesture(private val rules: GestureRules, private val contex
     /** The finger moved to ([dx], [dy]) from where it landed. */
     fun onMove(dx: Float, dy: Float): GestureStep {
         if (over) return GestureStep()
+        if (context.surface == GestureSurface.SLIM) {
+            // Never an axis: a finger that wanders off has left, and a drag there is not ours.
+            if (!isTap(dx, dy)) withinTap = false
+            return GestureStep()
+        }
         if (axis == Axis.UNDECIDED) {
             if (!isTap(dx, dy)) withinTap = false
             val surface = context.surface
