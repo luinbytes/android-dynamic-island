@@ -143,6 +143,9 @@ object NotificationSource : IslandAdapter {
 
         /** Whether the pop up on screen was built as one to redact on the lock screen. */
         var shownSensitive = false
+
+        /** Counts the times this was shown, so a photo asked for by an older showing is not used. */
+        var appearance = 0
     }
 
     private val handler = Handler(Looper.getMainLooper())
@@ -806,6 +809,7 @@ object NotificationSource : IslandAdapter {
             return
         }
         entry.lastShownAt = now
+        val appearance = ++entry.appearance
         // The buttons on the pop up are pressed through these, so they are the ones just shown.
         entry.parts = extracted.parts
         entry.shownParts = extracted.parts
@@ -846,6 +850,9 @@ object NotificationSource : IslandAdapter {
         val photo = parts.largeIcon.takeIf { facts.isConversation || facts.isMessagingStyle }
         val loader = iconLoader()
         if (photo == null || loader == null) {
+            // A photo still loading for an earlier message of this conversation must not come
+            // back later and put that message's words over this one.
+            loader?.cancel(alertId)
             post(null)
             return
         }
@@ -853,7 +860,7 @@ object NotificationSource : IslandAdapter {
         // photo comes from another app and may be slow or never arrive, so the wait is short.
         var posted = false
         val withoutPhoto = Runnable {
-            if (!posted && popUps[key] === entry) {
+            if (!posted && popUps[key] === entry && entry.appearance == appearance) {
                 posted = true
                 post(null)
             }
@@ -861,7 +868,7 @@ object NotificationSource : IslandAdapter {
         handler.postDelayed(withoutPhoto, POP_UP_PHOTO_WAIT_MS)
         loader.load(alertId, photo) { image ->
             handler.removeCallbacks(withoutPhoto)
-            if (popUps[key] !== entry) return@load
+            if (popUps[key] !== entry || entry.appearance != appearance) return@load
             if (!posted) {
                 posted = true
                 post(image)
