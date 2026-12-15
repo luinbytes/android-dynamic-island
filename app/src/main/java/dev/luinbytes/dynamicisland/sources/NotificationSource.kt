@@ -274,7 +274,7 @@ object NotificationSource : IslandAdapter {
         val own = ownPackage()
         val lock = lockScreen
         for (record in records.values.toList()) {
-            val facts = record.facts.withRanking(NotificationExtractor.ranking(rankingMap, record.key))
+            val facts = record.facts.withRanking(rankingForTest ?: NotificationExtractor.ranking(rankingMap, record.key))
             if (facts == record.facts) continue
             when (val decision = NotificationAdmission.decide(facts, settings, isNewPost = false, own, lock)) {
                 // A change of ranking is not a post, so it is never news.
@@ -619,6 +619,12 @@ object NotificationSource : IslandAdapter {
             if (alert.sourceId != sourceId) continue
             // A glance at a new stage carries no buttons.
             val glance = alert.id.startsWith(UPDATE_ALERT_PREFIX)
+            // Do Not Disturb came on under it: the activity stays, the glance that announced it goes.
+            if (glance && !record.facts.matchesInterruptionFilter) {
+                IslandStateEngine.dismissAlert(alert.id)
+                logDecision(record.packageName, record.key, "pop up ended", "silenced by Do Not Disturb")
+                continue
+            }
             val becamePrivate = record.content.sensitive && !alert.content.sensitive
             val buttonsChanged = !glance && buttonsOf(alert.content) != buttonsOf(record.content)
             // Built for the lock screen, without its details, and the phone is unlocked now.

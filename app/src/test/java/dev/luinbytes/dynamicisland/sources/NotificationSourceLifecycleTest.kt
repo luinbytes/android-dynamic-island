@@ -507,6 +507,20 @@ class NotificationSourceLifecycleTest {
             .build()
 
     @Test
+    fun aNewStageGlanceGoesWhenDoNotDisturbComesOnAndItsActivityStays() {
+        val id = post(rides, ride("Arriving in 12 min"))
+        pass(5_000L)
+        post(rides, ride("Arrived"))
+        assertTrue(engine.snapshot.alert!!.id.startsWith("notif-update:"))
+        NotificationSource.rankingForTest = RankingFacts(importance = 4, matchesInterruptionFilter = false)
+        NotificationSource.onNotificationRankingUpdate(
+            org.robolectric.shadow.api.Shadow.newInstanceOf(android.service.notification.NotificationListenerService.RankingMap::class.java),
+        )
+        assertNull(engine.snapshot.alert)
+        assertNotNull("the activity itself is kept", source(id))
+    }
+
+    @Test
     fun aNewStageOpensTheIslandForAMomentWithoutButtons() {
         val id = post(rides, ride("Arriving in 12 min"))
         assertNull(engine.snapshot.alert)

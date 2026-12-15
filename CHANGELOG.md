@@ -4,6 +4,7 @@ What's new. The first part of each section is for everyone; "Technical notes" is
 
 ## Unreleased
 
+- When Do Not Disturb comes on, the short pop up that announces a new stage of an activity goes away. The activity itself stays.
 - A call or a ringing alarm no longer waits behind an ordinary pop up. It goes in front of it, also when that pop up was pulled open, and the pop up it pushed aside comes back afterwards. A waiting call banner is never dropped as old news, and never dropped to make room for a message.
 - Opening a card no longer throws away the banner of a call or the card of a ringing alarm that belongs to something else. It covers the opened card and gives it back when it goes.
 - A pop up you pulled open closes when the screen goes off or the phone locks, like an open card does. With "Close an open card after" set to Off it now leaves after 30 seconds untouched, so it can no longer hold every later pop up back.
