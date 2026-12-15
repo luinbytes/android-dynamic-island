@@ -104,7 +104,7 @@ class ReplyFieldPlanTest {
 
     @Test
     fun everyPresetLaysTheFieldOutAtTheSizeOfTheButtons() {
-        for ((name, display) in DevicePresets.all) {
+        for (display in DevicePresets.all) {
             for (scale in listOf(1f, 1.15f)) {
                 val sized = display.copy(fontScale = scale)
                 val tuning = GeometryTuning()
@@ -124,7 +124,7 @@ class ReplyFieldPlanTest {
                         composing = composing,
                     ),
                 )
-                assertEquals("$name at $scale", layout(false), layout(true))
+                assertEquals("$display at $scale", layout(false), layout(true))
             }
         }
     }
