@@ -378,6 +378,44 @@ class IslandSceneGalleryTest {
         renderRolls(out, only)
         if (only.isEmpty() || "merge" in only) renderMerge(out)
         renderReply(out, only)
+        if (only.isEmpty() || "slim" in only) renderSlim(out)
+    }
+
+    /**
+     * The slim upright capsule beside the camera of a phone turned on its side, which no
+     * portrait preset shows: with a ring, with the dot, with artwork, dimmed, and holding the
+     * icon of a pop up. The frame is the camera end of the turned display.
+     * `-Pisland.gallery.only=slim` renders just these.
+     */
+    private fun renderSlim(out: File) {
+        val slim = IslandSettings(landscapeMode = dev.luinbytes.dynamicisland.core.LandscapeMode.SLIM)
+        fun pill(content: dev.luinbytes.dynamicisland.core.IslandContent) = Cases.snapshot(IslandPresentation.COMPACT, listOf(content))
+        val shots = listOf(
+            Shot("slim0-timer-ring", pill(IslandSamples.timer()), slim),
+            Shot("slim1-music-dot", IslandSamples.snapshot(SampleState.COMPACT_MEDIA), slim),
+            Shot("slim2-download-ring", pill(IslandSamples.download()), slim),
+            Shot("slim3-call-dot", pill(IslandSamples.call()), slim),
+            Shot("slim4-pop-up-over-music", over(IslandSamples.media(), Cases.messageAlert), slim),
+            Shot("slim5-pop-up-alone", Cases.snapshot(IslandPresentation.ALERT, emptyList(), alert = Cases.messageAlert), slim),
+            Shot("slim6-card-asked-for", Cases.snapshot(IslandPresentation.EXPANDED, listOf(IslandSamples.timer())), slim),
+            Shot("slim7-stale", stale(pill(IslandSamples.download()), "case:0"), slim),
+            Shot("slim8-glow", pill(IslandSamples.timer()), slim.copy(accentGlow = true)),
+            Shot("slim9-large-text", pill(IslandSamples.timer()), slim, fontScale = 1.5f),
+            Shot("slim10-several", several(IslandSamples.media(), IslandSamples.timer(), IslandSamples.download()), slim),
+            Shot("slim11-locked-private", pill(IslandSamples.timer().copy(sensitive = true)), slim, locked = true),
+            Shot("slim12-idle", IslandSamples.snapshot(SampleState.IDLE), slim.copy(showIdlePill = true)),
+        )
+        for (key in listOf("pixel9ProXl", "centerHole", "centerHoleCoarse", "smallCenterHole", "compactPhone", "leftHole", "wideNotch")) {
+            val preset = DevicePresets.landscape(presets.getValue(key))
+            for (next in shots) {
+                display = preset
+                shot = next
+                generation++
+                compose.waitForIdle()
+                compose.mainClock.advanceTimeBy(2_400L)
+                capture(preset, File(out, "$key--${next.name}.png"))
+            }
+        }
     }
 
     /**
@@ -553,7 +591,7 @@ class IslandSceneGalleryTest {
     }
 
     private fun capture(display: DisplaySpec, file: File) {
-        val width = display.widthPx
+        val width = leftAreaWidth(display)
         val height = topAreaHeight(display)
         val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
         PixelCopy.request(compose.activity.window, Rect(0, 0, width, height), bitmap, { }, Handler(Looper.getMainLooper()))

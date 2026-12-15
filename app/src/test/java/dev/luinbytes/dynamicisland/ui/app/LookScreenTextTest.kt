@@ -1,6 +1,8 @@
 package dev.luinbytes.dynamicisland.ui.app
 
 import dev.luinbytes.dynamicisland.core.FullscreenMode
+import dev.luinbytes.dynamicisland.core.LandscapeMode
+import dev.luinbytes.dynamicisland.geometry.DevicePresets
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -33,5 +35,41 @@ class LookScreenTextTest {
             assertFalse(text, text.contains(" - ") || text.contains('–') || text.contains('—'))
             assertTrue(text, text.endsWith("."))
         }
+    }
+
+    @Test
+    fun everyLandscapeChoiceSaysWhatItDoesOnThisPhone() {
+        val hide = landscapeDescription(LandscapeMode.HIDE, phone = true, slimFits = true)
+        val full = landscapeDescription(LandscapeMode.FULL, phone = true, slimFits = true)
+        val slim = landscapeDescription(LandscapeMode.SLIM, phone = true, slimFits = true)
+        val noHole = landscapeDescription(LandscapeMode.SLIM, phone = true, slimFits = false)
+        assertEquals(4, setOf(hide, full, slim, noHole).size)
+        assertTrue(hide.startsWith("Nothing shows"))
+        assertTrue(slim.contains("Tap it to open the app"))
+        assertTrue(slim.contains("No text, cards or bubbles"))
+        // A phone that Slim cannot serve is told so, not left wondering why nothing shows.
+        assertTrue(noHole.contains("needs a punch hole camera"))
+        assertTrue(noHole.contains("nothing shows"))
+        for (text in listOf(hide, full, slim, noHole)) {
+            assertFalse(text, text.contains(" - ") || text.contains('–') || text.contains('—'))
+            assertTrue(text, text.endsWith("."))
+        }
+    }
+
+    @Test
+    fun aLargeScreenIsToldTheLandscapeChoiceIsNotForIt() {
+        val texts = LandscapeMode.entries.flatMap { mode -> listOf(true, false).map { landscapeDescription(mode, phone = false, slimFits = it) } }
+        assertEquals(setOf("Only for phones turned sideways. On a screen this large the Island stays."), texts.toSet())
+    }
+
+    @Test
+    fun thePreviewTurnsAnUprightPhoneAndLeavesATurnedOneAlone() {
+        val upright = DevicePresets.pixel9ProXl
+        val turned = sideways(upright)
+        assertTrue(turned.isLandscape)
+        assertEquals(upright.heightPx, turned.widthPx)
+        assertEquals(turned, sideways(turned))
+        val reversed = DevicePresets.landscapeReversed(upright)
+        assertEquals(reversed, sideways(reversed))
     }
 }

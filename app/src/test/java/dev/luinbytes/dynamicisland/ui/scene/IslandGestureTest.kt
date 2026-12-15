@@ -595,4 +595,63 @@ class IslandGestureTest {
     }
 
     // endregion
+
+    // region The slim capsule
+
+    private fun slim(holds: Boolean = false) = gesture(GestureSurface.SLIM, pullTravel = 100f, pushTravel = 50f, holds = holds)
+
+    @Test
+    fun theSlimCapsuleTakesATap() {
+        assertEquals(GestureEnd.Tap, slim().onLift(0f, 0f, 0f, 0f))
+        assertEquals(GestureEnd.Tap, slim().apply { onMove(3f, 2f) }.onLift(3f, 2f, 0f, 0f))
+    }
+
+    @Test
+    fun theSlimCapsuleNeverFollowsADragOrCompletesASwipe() {
+        // Every direction, far past every threshold, slow and flung: the Back gesture's strip is not ours.
+        for ((dx, dy) in listOf(200f to 0f, -200f to 0f, 0f to 200f, 0f to -200f, 150f to 150f, 30f to 0f, 0f to 30f)) {
+            for (speed in listOf(0f, 5_000f, -5_000f)) {
+                val gesture = slim()
+                var x = 0f
+                var y = 0f
+                repeat(10) {
+                    x += dx / 10f
+                    y += dy / 10f
+                    val step = gesture.onMove(x, y)
+                    assertNull(step.swipe)
+                    assertFalse(step.tick)
+                    assertNull(gesture.drag)
+                }
+                assertEquals("$dx,$dy at $speed", GestureEnd.None, gesture.onLift(dx, dy, speed, speed))
+            }
+        }
+    }
+
+    @Test
+    fun aFingerThatWanderedOffTheSlimCapsuleAndCameBackIsNoTap() {
+        val gesture = slim()
+        gesture.onMove(60f, 0f)
+        gesture.onMove(0f, 0f)
+        assertEquals(GestureEnd.None, gesture.onLift(0f, 0f, 0f, 0f))
+    }
+
+    @Test
+    fun aHoldOnTheSlimCapsuleIsNothingEvenWhereSomethingCouldOpen() {
+        for (holds in listOf(false, true)) {
+            val gesture = slim(holds)
+            assertFalse(gesture.canHold)
+            assertFalse(gesture.onHold())
+            // Still a tap when the finger lifts, however long it rested.
+            assertEquals(GestureEnd.Tap, gesture.onLift(0f, 0f, 0f, 0f))
+        }
+    }
+
+    @Test
+    fun aTouchTakenFromTheSlimCapsuleIsNothing() {
+        val gesture = slim()
+        gesture.onCancel()
+        assertEquals(GestureEnd.None, gesture.onLift(0f, 0f, 0f, 0f))
+    }
+
+    // endregion
 }

@@ -119,7 +119,19 @@ internal class RecordingActions : IslandSceneActions {
     override fun onReach(bounds: RectPx?) { reaches += bounds }
 }
 
-internal fun topAreaHeight(display: DisplaySpec): Int = (display.heightPx * 0.3f).roundToInt()
+/** The test window is this tall, see [WINDOW_QUALIFIERS]. */
+private const val WINDOW_HEIGHT_PX = 1000
+
+/**
+ * How much of the display the frame shows, from the top. A phone on its side is shown down to
+ * the bottom of the test window, since its camera sits half way down the edge.
+ */
+internal fun topAreaHeight(display: DisplaySpec): Int =
+    if (display.isLandscape) minOf(display.heightPx, WINDOW_HEIGHT_PX) else (display.heightPx * 0.3f).roundToInt()
+
+/** How much of the display the frame shows, from the left: all of it, or the camera end of a phone on its side. */
+internal fun leftAreaWidth(display: DisplaySpec): Int =
+    if (display.isLandscape) (display.widthPx * 0.3f).roundToInt() else display.widthPx
 
 /** The scene over a wallpaper, with the camera drawn on top so anything hidden by it shows. */
 @Composable
@@ -140,7 +152,7 @@ internal fun SceneFrame(
     val reach = IslandLayouts.reach(snapshot, scaled, settings, locked)
     Box(
         Modifier
-            .size(display.widthPx.dp, topAreaHeight(display).dp)
+            .size(leftAreaWidth(display).dp, topAreaHeight(display).dp)
             .drawBehind {
                 if (!backdrop) return@drawBehind
                 drawRect(
@@ -154,7 +166,7 @@ internal fun SceneFrame(
     ) {
         IslandScene(snapshot, target, home, settings, Offset.Zero, locked, actions, reach = reach, onSettled = onSettled)
         if (backdrop) {
-            val sensor = IslandGeometry.classify(display, settings.placement).sensor
+            val sensor = IslandGeometry.classify(display, settings.placement).sensor ?: IslandGeometry.sideCutout(display)?.sensor
             Canvas(Modifier.fillMaxSize()) {
                 if (sensor == null) return@Canvas
                 val attached = sensor.top <= 1.5f * display.density

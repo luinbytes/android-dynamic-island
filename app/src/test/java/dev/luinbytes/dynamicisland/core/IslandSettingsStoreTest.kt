@@ -179,4 +179,56 @@ class IslandSettingsStoreTest {
         assertTrue(prefs().getBoolean("accessory_battery", false))
         assertTrue(IslandLog.describeChange(IslandSettings(), IslandSettings(accessoryBattery = true)).contains("accessoryBattery false to true"))
     }
+
+    @Test
+    fun landscapeHidesOnANewInstallAndEveryChoiceIsSavedAndReadBack() {
+        assertEquals(LandscapeMode.HIDE, load().landscapeMode)
+        assertTrue(IslandSettingsStore.settings.hideInLandscape)
+        for (mode in LandscapeMode.entries) {
+            IslandSettingsStore.update { it.copy(landscapeMode = mode) }
+            assertEquals(mode, load().landscapeMode)
+            assertEquals(mode == LandscapeMode.HIDE, IslandSettingsStore.settings.hideInLandscape)
+            assertEquals(mode.name, prefs().getString("landscape_mode", null))
+        }
+    }
+
+    @Test
+    fun anInstallWithTheOlderLandscapeSwitchKeepsItsChoice() {
+        // On meant hide.
+        prefs().edit().putBoolean("enabled", true).putBoolean("hide_in_landscape", true).commit()
+        assertEquals(LandscapeMode.HIDE, load().landscapeMode)
+        assertTrue(IslandLog.lines().joinToString("\n").contains("landscape choice taken from the older switch: HIDE"))
+        assertEquals("HIDE", prefs().getString("landscape_mode", null))
+
+        // Off meant the floating pill, never the new capsule.
+        prefs().edit().clear().putBoolean("enabled", true).putBoolean("hide_in_landscape", false).commit()
+        assertEquals(LandscapeMode.FULL, load().landscapeMode)
+        assertFalse(IslandSettingsStore.settings.hideInLandscape)
+        assertEquals("FULL", prefs().getString("landscape_mode", null))
+    }
+
+    @Test
+    fun aLaterLandscapeChoiceWinsOverTheOlderSwitch() {
+        prefs().edit().putBoolean("enabled", true).putBoolean("hide_in_landscape", false).commit()
+        load()
+        IslandSettingsStore.update { it.copy(landscapeMode = LandscapeMode.SLIM) }
+
+        // The older key is still on disk and says show. It is not asked again, and not written again.
+        assertFalse(prefs().getBoolean("hide_in_landscape", true))
+        assertEquals(LandscapeMode.SLIM, load().landscapeMode)
+    }
+
+    @Test
+    fun aSavedInstallWithNoLandscapeKeyOrAnUnknownOneHides() {
+        prefs().edit().putBoolean("enabled", true).commit()
+        assertEquals(LandscapeMode.HIDE, load().landscapeMode)
+        prefs().edit().putString("landscape_mode", "SOMETHING").commit()
+        assertEquals(LandscapeMode.HIDE, load().landscapeMode)
+    }
+
+    @Test
+    fun aLandscapeChangeIsNamedInTheDebugLog() {
+        val change = IslandLog.describeChange(IslandSettings(), IslandSettings(landscapeMode = LandscapeMode.SLIM))
+        assertEquals("landscapeMode HIDE to SLIM", change)
+    }
 }
