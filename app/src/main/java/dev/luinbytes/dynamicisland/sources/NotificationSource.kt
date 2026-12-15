@@ -61,6 +61,7 @@ object NotificationSource : IslandAdapter {
 
     private const val SOURCE_PREFIX = "notif:"
     private const val ALERT_PREFIX = "notif-alert:"
+    private const val UPDATE_ALERT_PREFIX = "notif-update:"
     private const val MESSAGE_POP_UP_MS = 4_500L
     private const val CALL_POP_UP_MS = 8_000L
     private const val POP_UP_GAP_MS = 2_000L
@@ -68,6 +69,9 @@ object NotificationSource : IslandAdapter {
     private const val MAX_SEEN = 256
     private const val MAX_LABELS = 200
     private const val MAX_REASONS = 6
+
+    /** A look at an activity's age lands just past the moment it is waiting for, never just before. */
+    private const val RECHECK_SLACK_MS = 50L
 
     /** How long a pop up waits for its contact photo before it is shown without one. */
     private const val POP_UP_PHOTO_WAIT_MS = 150L
@@ -83,10 +87,31 @@ object NotificationSource : IslandAdapter {
         lateinit var decision: Decision.Activity
         lateinit var content: IslandContent
         var images = NotificationImages()
-        var ringing = false
+
+        /** A call that rings or an alarm that is going off, as of the last post. */
+        var alerting = false
         var revision = 0L
         var published: IslandContent? = null
         var publishedKind: IslandSourceKind? = null
+        var publishedStale = false
+        var publishedPriority = Int.MIN_VALUE
+
+        /** What tells a new stage from a tick. A hash and two times, no text. */
+        var updateMemory: NotificationAdmission.UpdateMemory? = null
+
+        /** A hash of everything that shows the activity is kept up to date, and when it last changed. */
+        var freshness: Int? = null
+        var lastChangeElapsed = 0L
+
+        /** Its countdown has passed zero, so the card is built without the clock. */
+        var clockPassed = false
+
+        /** Since when the activity counts as no longer kept up to date. Null while it is fresh. */
+        var staleSince: Long? = null
+
+        /** Stale for so long that it left the Island. The notification is untouched and the record waits for news. */
+        var parked = false
+        val recheck = Runnable { if (records[key] === this) reviewStaleness(this) }
 
         /** The parts the card on screen was drawn from. Buttons are pressed through these. */
         var publishedParts: NotificationParts? = null
@@ -210,7 +235,8 @@ object NotificationSource : IslandAdapter {
             val facts = record.facts.withRanking(NotificationExtractor.ranking(rankingMap, record.key))
             if (facts == record.facts) continue
             when (val decision = NotificationAdmission.decide(facts, settings, isNewPost = false, own, lock)) {
-                is Decision.Activity -> show(record, facts, record.parts, decision)
+                // A change of ranking is not a post, so it is never news.
+                is Decision.Activity -> show(record, facts, record.parts, decision, fromSnapshot = true)
                 is Decision.Ignore -> {
                     logDecision(record.packageName, record.key, "ranking changed, ended", decision.reason)
                     endActivity(record.key)
@@ -246,9 +272,15 @@ object NotificationSource : IslandAdapter {
         val relevant = previous.callsEnabled != current.callsEnabled ||
             previous.liveNotificationsEnabled != current.liveNotificationsEnabled ||
             previous.notificationAlertsEnabled != current.notificationAlertsEnabled ||
+            previous.alarmsEnabled != current.alarmsEnabled ||
             previous.blockedPackages != current.blockedPackages ||
             previous.alwaysShowPackages != current.alwaysShowPackages
         if (relevant) reconcile()
+    }
+
+    /** Handler delays stop in deep sleep, so every activity's age is checked against the clock again. */
+    override fun onScreenOn() {
+        records.values.toList().forEach(::reviewStaleness)
     }
 
     /**
@@ -291,6 +323,8 @@ object NotificationSource : IslandAdapter {
             }
         }
         for (sbn in active) process(sbn, NotificationExtractor.ranking(ranking, sbn.key), fromSnapshot = true)
+        // A post that says nothing new changes nobody's age, so the ages are looked at here too.
+        records.values.toList().forEach(::reviewStaleness)
     }
 
     // endregion
@@ -333,7 +367,7 @@ object NotificationSource : IslandAdapter {
                     shownCount++
                     IslandAppRegistry.record(packageName)
                 }
-                show(record, facts, extracted.parts, decision)
+                show(record, facts, extracted.parts, decision, fromSnapshot)
             }
             Decision.PopUp -> {
                 logDecision(packageName, key, "pop up", "new and urgent") {
@@ -362,7 +396,14 @@ object NotificationSource : IslandAdapter {
         }
     }
 
-    private fun show(record: Record, facts: NotificationFacts, parts: NotificationParts, decision: Decision.Activity) {
+    private fun show(
+        record: Record,
+        facts: NotificationFacts,
+        parts: NotificationParts,
+        decision: Decision.Activity,
+        fromSnapshot: Boolean,
+    ) {
+        val now = SystemClock.elapsedRealtime()
         record.facts = facts
         record.parts = parts
         record.decision = decision
@@ -371,31 +412,190 @@ object NotificationSource : IslandAdapter {
             record.chronometerBase = null
         } else if (record.chronometerWhen != facts.whenMillis) {
             record.chronometerWhen = facts.whenMillis
-            record.chronometerBase = SystemClock.elapsedRealtime() - (System.currentTimeMillis() - facts.whenMillis)
+            record.chronometerBase = now - (System.currentTimeMillis() - facts.whenMillis)
         }
+        // Only a post that says something different proves the activity is still looked after.
+        val freshness = facts.freshnessSignature
+        if (record.freshness != freshness) {
+            record.freshness = freshness
+            record.lastChangeElapsed = now
+            if (record.staleSince != null) {
+                IslandLog.log("notif", "updating again ${record.packageName} ${IslandLog.keyHash(record.key)} parked=${record.parked}")
+            }
+            record.staleSince = null
+            record.parked = false
+        }
+        assessStaleness(record, now)
         rebuild(record)
         requestImages(record)
         requestPublish(record)
 
         val alertId = ALERT_PREFIX + record.key
-        if (decision.popUp) {
-            IslandStateEngine.postAlert(
+        val sourceId = SOURCE_PREFIX + record.key
+        when (NotificationAdmission.alertStep(decision, facts, record.alerting)) {
+            NotificationAdmission.AlertStep.RAISE_CALL -> IslandStateEngine.postAlert(
                 IslandAlert(
                     id = alertId,
                     content = record.content,
                     durationMillis = CALL_POP_UP_MS,
                     // The phone is already ringing and vibrating.
                     haptic = IslandHaptic.NONE,
-                    sourceId = SOURCE_PREFIX + record.key,
+                    sourceId = sourceId,
                     // A call still shows over a fullscreen app set to "Important only".
                     urgent = true,
                 ),
             )
-        } else if (record.ringing && !facts.isRinging) {
-            // Answered or handed off: the "incoming call" banner is no longer true.
-            IslandStateEngine.dismissAlert(alertId)
+            NotificationAdmission.AlertStep.RAISE_STICKY -> {
+                // The card must not be for something the pill does not show yet.
+                publishNow(record)
+                val shown = IslandStateEngine.postAlert(
+                    IslandAlert(
+                        id = alertId,
+                        content = record.content,
+                        // The clock app is already making the noise.
+                        haptic = IslandHaptic.NONE,
+                        sourceId = sourceId,
+                        // An alarm matters as much as a call does.
+                        urgent = true,
+                        untilDismissed = true,
+                    ),
+                )
+                IslandLog.log(
+                    "notif",
+                    "alarm ringing ${record.packageName} ${IslandLog.keyHash(record.key)} " +
+                        "fsi=${if (facts.hasFullScreenIntent) "true" else "denied"} buttons=${parts.buttons.size} alert raised=$shown",
+                )
+            }
+            NotificationAdmission.AlertStep.DISMISS -> {
+                // Answered, handed off, stopped or snoozed: the banner is no longer true.
+                IslandStateEngine.dismissAlert(alertId)
+            }
+            NotificationAdmission.AlertStep.NONE -> if (decision.sticky && !record.alerting) {
+                IslandLog.log(
+                    "notif",
+                    "alarm ringing ${record.packageName} ${IslandLog.keyHash(record.key)} " +
+                        "fsi=${if (facts.hasFullScreenIntent) "true" else "denied"} alert not raised: silenced by Do Not Disturb",
+                )
+            }
         }
-        record.ringing = facts.isRinging
+        record.alerting = NotificationAdmission.isAlerting(decision, facts)
+
+        val verdict = NotificationAdmission.updateAlert(record.updateMemory, facts, decision.kind, fromSnapshot, now)
+        val before = record.updateMemory
+        record.updateMemory = verdict.memory
+        if (verdict.alert) {
+            val refused = openForUpdate(record)
+            if (refused != null) {
+                // An opening that did not happen does not count against the next one.
+                record.updateMemory = verdict.memory.copy(lastAlertElapsed = before?.lastAlertElapsed)
+            }
+            IslandLog.log(
+                "notif",
+                "new stage ${record.packageName} ${IslandLog.keyHash(record.key)} " + (refused?.let { "not opened: $it" } ?: "opened"),
+            )
+        } else if (before != null && before.signature != verdict.memory.signature) {
+            IslandLog.log("notif", "new stage ${record.packageName} ${IslandLog.keyHash(record.key)} not opened: ${verdict.reason}")
+        }
+    }
+
+    /**
+     * Opens the Island for a moment because [record] reached a new stage. Returns why it did
+     * not, or null when it did. A change that cannot be shown right now is let go, not kept
+     * for later: the pill already shows it, and a late replay is worse than none.
+     */
+    private fun openForUpdate(record: Record): String? {
+        val sourceId = SOURCE_PREFIX + record.key
+        val snapshot = IslandStateEngine.snapshot
+        when {
+            !IslandSettingsStore.settings.alertingUpdates -> return "turned off"
+            record.parked || record.staleSince != null -> return "no longer updating"
+            snapshot.expandedSourceId == sourceId -> return "its card is open"
+            IslandStateEngine.alerts.isNotEmpty() -> return "another pop up is up or waiting"
+            IslandStateEngine.isHeld -> return "a finger is on the Island"
+        }
+        // Swiped away earlier: a new stage is the kind of change that brings it back.
+        if (sourceId in snapshot.hiddenIds) IslandStateEngine.setHidden(sourceId, false)
+        publishNow(record)
+        val shown = IslandStateEngine.postAlert(
+            IslandAlert(
+                id = UPDATE_ALERT_PREFIX + record.key,
+                // A glance, so no buttons. Pulling it down opens the activity's own card.
+                content = record.content.copy(actions = emptyList()),
+                durationMillis = MESSAGE_POP_UP_MS,
+                // The app has already made its own sound if it wanted one.
+                haptic = IslandHaptic.NONE,
+                sourceId = sourceId,
+            ),
+        )
+        return if (shown) null else "held back by the fullscreen rule"
+    }
+
+    /** Publishes what the record holds at once, ahead of the pacing gap. */
+    private fun publishNow(record: Record) {
+        handler.removeCallbacks(record.flush)
+        record.flushQueued = false
+        publish(record)
+    }
+
+    /**
+     * Works out whether [record] is still kept up to date, see [NotificationAdmission.staleness],
+     * and sets the one timer that looks again. An activity that has been stale for
+     * [NotificationAdmission.PARK_AFTER_STALE_MS] leaves the Island: its source is discarded and
+     * the record is kept, so the next post that says something new brings it back. Nothing is
+     * done to the notification itself.
+     */
+    private fun assessStaleness(record: Record, now: Long) {
+        handler.removeCallbacks(record.recheck)
+        val decision = record.decision
+        val verdict = if (decision.sticky) {
+            // Something that is going off is as alive as it gets.
+            NotificationAdmission.Staleness.FRESH
+        } else {
+            NotificationAdmission.staleness(
+                facts = record.facts,
+                kind = decision.kind,
+                countdownEndElapsed = record.chronometerBase.takeIf { record.facts.chronometerCountDown },
+                lastChangeElapsed = record.lastChangeElapsed,
+                nowElapsed = now,
+            )
+        }
+        val key = IslandLog.keyHash(record.key)
+        if (verdict.clockPassed != record.clockPassed) {
+            record.clockPassed = verdict.clockPassed
+            if (verdict.clockPassed) IslandLog.log("notif", "countdown passed zero ${record.packageName} $key, clock dropped")
+        }
+        if (!verdict.stale) {
+            record.staleSince = null
+            record.parked = false
+        } else if (record.staleSince == null) {
+            record.staleSince = now
+            IslandLog.log("notif", "no longer updating ${record.packageName} $key, dimmed")
+        }
+        val since = record.staleSince
+        if (since != null && !record.parked && now - since >= NotificationAdmission.PARK_AFTER_STALE_MS) park(record)
+        val lookAgain = verdict.recheckAtElapsed
+            ?: since?.plus(NotificationAdmission.PARK_AFTER_STALE_MS)?.takeUnless { record.parked }
+        if (lookAgain != null) handler.postDelayed(record.recheck, (lookAgain - now).coerceAtLeast(0L) + RECHECK_SLACK_MS)
+    }
+
+    /** The age of [record] against the clock, outside a post: its timer fired or the screen came on. */
+    private fun reviewStaleness(record: Record) {
+        if (records[record.key] !== record) return
+        assessStaleness(record, SystemClock.elapsedRealtime())
+        if (record.parked) return
+        rebuild(record)
+        requestPublish(record)
+    }
+
+    private fun park(record: Record) {
+        record.parked = true
+        handler.removeCallbacks(record.flush)
+        record.flushQueued = false
+        record.published = null
+        record.publishedKind = null
+        IslandLog.log("notif", "still not updating ${record.packageName} ${IslandLog.keyHash(record.key)}, left the Island until its app updates it")
+        // Not a hide: nothing is "hidden by you", and the next real update brings it back.
+        IslandStateEngine.discard(SOURCE_PREFIX + record.key)
     }
 
     private fun rebuild(record: Record) {
@@ -405,7 +605,8 @@ object NotificationSource : IslandAdapter {
             parts = record.parts,
             appLabel = appLabel(record.packageName, record.parts.appInfo),
             images = record.images,
-            chronometerBase = record.chronometerBase,
+            // A countdown that has passed zero would stand still at 0:00, so it is not shown.
+            chronometerBase = record.chronometerBase.takeUnless { record.clockPassed && !record.decision.sticky },
             lockScreen = lockScreen,
         )
     }
@@ -480,7 +681,8 @@ object NotificationSource : IslandAdapter {
      * when it fires, so however fast a download ticks, its final state is what ends up shown.
      */
     private fun requestPublish(record: Record) {
-        if (record.content == record.published && record.decision.kind == record.publishedKind) {
+        if (record.parked) return
+        if (isPublished(record)) {
             // Same card on screen, but the intents behind its buttons may be new.
             record.publishedParts = record.parts
             return
@@ -498,25 +700,37 @@ object NotificationSource : IslandAdapter {
         val kind = record.decision.kind
         // Same card, possibly new intents behind the same buttons: those may follow at once.
         record.publishedParts = record.parts
-        if (record.content == record.published && kind == record.publishedKind) return
+        if (record.parked || isPublished(record)) return
+        val stale = record.staleSince != null
+        val priority = if (stale) IslandPriority.STALE else record.decision.priority
         record.revision++
         record.published = record.content
         record.publishedKind = kind
+        record.publishedStale = stale
+        record.publishedPriority = priority
         record.pacer.published(SystemClock.uptimeMillis())
         IslandStateEngine.upsert(
             IslandSource(
                 id = SOURCE_PREFIX + record.key,
                 kind = kind,
-                lifecycle = IslandLifecycle.ACTIVE,
+                // Dimmed, and behind everything that is still alive.
+                lifecycle = if (stale) IslandLifecycle.STALE else IslandLifecycle.ACTIVE,
                 revision = record.revision,
                 publisherId = record.packageName,
                 startedAtMillis = record.startedAtMillis,
                 updatedAtMillis = System.currentTimeMillis(),
                 content = record.content,
-                priority = IslandPriority.forKind(kind),
+                priority = priority,
             ),
         )
     }
+
+    /** True when the Island already shows exactly what [record] holds. */
+    private fun isPublished(record: Record): Boolean =
+        record.content == record.published &&
+            record.decision.kind == record.publishedKind &&
+            (record.staleSince != null) == record.publishedStale &&
+            (if (record.staleSince != null) IslandPriority.STALE else record.decision.priority) == record.publishedPriority
 
     private fun raisePopUp(extracted: ExtractedNotification) {
         val facts = extracted.facts
@@ -600,10 +814,14 @@ object NotificationSource : IslandAdapter {
     /** Notification keys are reused, so the activity is discarded outright, not tombstoned. */
     private fun endActivity(key: String) {
         val record = records.remove(key) ?: return
-        IslandLog.log("notif", "activity ended ${record.packageName} ${IslandLog.keyHash(key)} ringing=${record.ringing}")
+        IslandLog.log(
+            "notif",
+            "activity ended ${record.packageName} ${IslandLog.keyHash(key)} alerting=${record.alerting} parked=${record.parked}",
+        )
         handler.removeCallbacks(record.flush)
+        handler.removeCallbacks(record.recheck)
         ImageSlot.entries.forEach { icons?.cancel(it.idPrefix + key) }
-        if (record.ringing) IslandStateEngine.dismissAlert(ALERT_PREFIX + key)
+        if (record.alerting) IslandStateEngine.dismissAlert(ALERT_PREFIX + key)
         IslandStateEngine.discard(SOURCE_PREFIX + key)
     }
 
