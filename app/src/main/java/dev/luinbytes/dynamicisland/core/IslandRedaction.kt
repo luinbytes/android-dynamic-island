@@ -5,7 +5,8 @@ const val PRIVATE_TITLE = "Notification"
 
 /**
  * What may be shown on a locked device: who it is from, and nothing about what it says. The
- * result is small enough that the Island draws it as a widened pill instead of a card.
+ * result is small enough that the Island draws it as a widened pill instead of a card. A call
+ * is the exception: it loses the caller's name, words and photo and keeps its buttons.
  */
 fun IslandContent.redactedForLock(): IslandContent = copy(
     title = appLabel?.takeIf { it.isNotBlank() } ?: PRIVATE_TITLE,
@@ -13,7 +14,9 @@ fun IslandContent.redactedForLock(): IslandContent = copy(
     // The name is now the title; showing it again as a caption would just repeat it.
     appLabel = null,
     artwork = null,
-    actions = emptyList(),
+    // A call keeps Decline, Answer and Hang up: they say nothing about who is calling, and a
+    // call that cannot be answered from where it is shown is no use to anyone.
+    actions = if (template == IslandTemplate.CALL) actions.filterNot { it.needsUnlock } else emptyList(),
     progress = null,
     // A contact photo or a picture preview is as private as the text.
     icon = when {

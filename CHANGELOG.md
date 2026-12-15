@@ -4,6 +4,7 @@ What's new. The first part of each section is for everyone; "Technical notes" is
 
 ## Unreleased
 
+- A call on a locked phone no longer names the caller when the notification is private or you hide sensitive content on the lock screen. It shows the app's name and keeps Decline, Answer and Hang up.
 - New app icon: a black island pill with a live dot on a sky blue tile. It adapts to your launcher's icon shape and supports Android's themed icons.
 - Island has been rebuilt from the ground up. It now wraps whatever camera cutout your phone has: a centre punch hole, a corner punch hole, a pill, a small or wide notch, two cameras side by side, or no cutout at all.
 - Works on Android 8.0 and newer, on phones, foldables and tablets.

@@ -228,7 +228,8 @@ class CallControlsTest {
         val content = card(ongoing, parts(action("Speaker")))
         assertEquals(IslandTemplate.CALL, content.template)
         assertEquals(IslandPalette.CALL, content.accent)
-        assertFalse(content.sensitive)
+        // Its notification is private, as most are, so a locked phone does not name the caller.
+        assertTrue(content.sensitive)
     }
 
     // region A press reaches the button that was drawn

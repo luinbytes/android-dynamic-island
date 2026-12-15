@@ -373,6 +373,32 @@ class NotificationCardsTest {
     }
 
     @Test
+    fun aPrivateCallOnALockedPhoneKeepsItsButtonsAndHidesTheCaller() {
+        val parts = NotificationParts(
+            buttons = listOf(
+                NotificationButton(0, "Decline", CallActionRole.END),
+                NotificationButton(1, "Answer", CallActionRole.ANSWER),
+            ),
+        )
+        val caller = base.copy(title = "Ana", text = "Mobile")
+        val hidden = LockScreenFacts(locked = true, allowPrivateContent = false)
+
+        val private = card(call, caller, parts, lockScreen = hidden)
+        assertTrue(private.sensitive)
+        val drawn = private.forDisplay(locked = true)
+        assertEquals("Example", drawn.title)
+        assertNull(drawn.subtitle)
+        assertEquals(listOf("action:0", "action:1"), drawn.actions.map { it.id })
+        // Unlocked, the same card says who is calling.
+        assertEquals("Ana", private.forDisplay(locked = false).title)
+
+        // A call the app marked public still names the caller on a locked phone.
+        val public = card(call, caller.copy(visibility = Notification.VISIBILITY_PUBLIC), parts, lockScreen = LockScreenFacts(locked = true))
+        assertFalse(public.sensitive)
+        assertEquals("Ana", public.forDisplay(locked = true).title)
+    }
+
+    @Test
     fun callCardGuessesButtonsWhenThereIsNoCallStyle() {
         val parts = NotificationParts(
             buttons = listOf(

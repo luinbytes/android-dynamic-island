@@ -62,7 +62,7 @@ object NotificationCards {
         lockScreen: LockScreenFacts = LockScreenFacts(),
     ): IslandContent = when {
         decision.recorder -> recording(parts, chronometerBase)
-        decision.kind == IslandSourceKind.CALL -> call(facts, parts, appLabel, images.main, chronometerBase)
+        decision.kind == IslandSourceKind.CALL -> call(facts, parts, appLabel, images.main, chronometerBase, lockScreen)
         else -> live(decision, facts, parts, appLabel, images, chronometerBase, lockScreen)
     }
 
@@ -200,6 +200,7 @@ object NotificationCards {
         appLabel: String?,
         image: Bitmap?,
         chronometerBase: Long?,
+        lockScreen: LockScreenFacts,
     ): IslandContent = IslandContent(
         template = IslandTemplate.CALL,
         icon = if (image != null) IslandIcon.Image(image, circular = true) else IslandIcon.Glyph(IslandGlyph.PHONE),
@@ -213,8 +214,10 @@ object NotificationCards {
             IslandAccessory.Glyph(IslandGlyph.PHONE)
         },
         actions = callActions(facts, parts),
-        // The phone's own call screen already shows the caller on a locked device.
-        sensitive = false,
+        // Who is calling is as private as any other notification's words: where the app or the
+        // user keeps it off the lock screen, a locked phone shows the app's name and the call's
+        // buttons, and not the caller. See [redactedForLock], which keeps a call's buttons.
+        sensitive = isSensitive(facts, lockScreen),
         canOpen = facts.hasContentIntent,
     )
 
