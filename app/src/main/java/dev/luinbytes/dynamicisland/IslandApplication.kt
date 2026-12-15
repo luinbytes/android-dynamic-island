@@ -76,6 +76,28 @@ object IslandRuntime {
     /** True while a finger is down on the Island; nothing closes or times out under it. */
     var touching = false
         private set
+
+    /** Whether the reply field of [shownAlert] is open. See [trackReply]. */
+    private var shownComposing = false
+
+    /**
+     * Whether the open reply field holds anything. Only that: what it holds never leaves the
+     * renderer. False whenever no field is open.
+     */
+    var replyHasText = false
+        private set
+
+    /**
+     * Whether the keyboard is on screen for the open reply field, as far as the window can
+     * tell. Null when it cannot tell, and whenever no field is open.
+     */
+    var replyKeyboardShown: Boolean? = null
+        private set
+
+    private val replyIdle = Runnable {
+        IslandLog.log("timing", "reply field left alone for ${replyIdleMs(replyHasText)}ms hasText=$replyHasText, closing it")
+        IslandStateEngine.endReply()
+    }
     private val expireAlert = Runnable {
         shownAlert?.let {
             IslandLog.log(
@@ -236,6 +258,15 @@ object IslandRuntime {
         val offered = snapshot.alert?.takeIf { it.sourceId == sourceId && snapshot.alertOpened }?.detail?.reply
         if (offered == null || offered.actionId != actionId) {
             IslandLog.log("route", "reply refused: ${IslandLog.ref(sourceId)} is not showing a reply")
+            return false
+        }
+        // Typed words only go where the field is open and the app takes them.
+        if (!fromChoice && (!snapshot.composing || !offered.freeForm)) {
+            IslandLog.log("route", "typed reply refused: ${IslandLog.ref(sourceId)} has no reply field open")
+            return false
+        }
+        if (text.isBlank()) {
+            IslandLog.log("route", "reply refused: nothing to send")
             return false
         }
         return guarded { ownerOf(sourceId)?.reply(sourceId, actionId, text, fromChoice) } == true
@@ -425,7 +456,12 @@ object IslandRuntime {
         if (!screenOn) noteTouch(false)
         // And nobody is typing a PIN on a dark screen.
         if (!screenOn && unlockRequest != null) onUnlockResult(false, "the screen went off")
-        if (!screenOn || deviceLocked) IslandStateEngine.collapse()
+        if (!screenOn || deviceLocked) {
+            // First of all the reply field: a window that takes the keyboard has no place on a
+            // dark or locked screen, where it could sit between the user and the PIN.
+            if (IslandStateEngine.endReply()) IslandLog.log("screen", "reply field closed: screenOn=$screenOn locked=$deviceLocked")
+            IslandStateEngine.collapse()
+        }
         if (screenOn) {
             dropStaleAlerts()
             if (!wasOn) {
@@ -461,6 +497,55 @@ object IslandRuntime {
     /** Any gesture on the Island restarts the auto-collapse countdown. */
     fun noteInteraction() {
         if (expandedId != null) scheduleAutoCollapse()
+        if (shownComposing) scheduleReplyIdle()
+    }
+
+    /**
+     * The reply field changed and now holds something ([hasText]) or nothing. Every key counts
+     * as the user still being there, so the time the field may be left alone starts again.
+     */
+    fun noteTyping(hasText: Boolean) {
+        if (!shownComposing && !IslandStateEngine.isComposing) return
+        replyHasText = hasText
+        scheduleReplyIdle()
+    }
+
+    /** The window learned whether the keyboard is on screen for the reply field, or that it cannot tell (null). */
+    fun noteReplyKeyboard(shown: Boolean?) {
+        if (shown != null && !IslandStateEngine.isComposing) return
+        if (replyKeyboardShown == shown) return
+        replyKeyboardShown = shown
+        IslandLog.log("reply", "keyboard shown=${shown ?: "unknown"}")
+    }
+
+    /**
+     * How long an open reply field may be left alone before it closes by itself: its window
+     * holds the keyboard away from the app underneath, so an abandoned one must not linger.
+     * Shorter while nothing is typed, when nothing is lost by closing it.
+     */
+    internal fun replyIdleMs(hasText: Boolean): Long = if (hasText) REPLY_IDLE_TEXT_MS else REPLY_IDLE_BLANK_MS
+
+    private fun scheduleReplyIdle() {
+        handler.removeCallbacks(replyIdle)
+        if (touching || !IslandStateEngine.isComposing) return
+        handler.postDelayed(replyIdle, accessibleStayMs(replyIdleMs(replyHasText), controls = true, ::recommendedTimeout))
+    }
+
+    /**
+     * Follows the reply field as it opens and closes with [snapshot]. Opening starts the time
+     * it may be left alone; closing forgets everything that was known about it.
+     */
+    internal fun trackReply(snapshot: IslandSnapshot) {
+        if (snapshot.composing == shownComposing) return
+        shownComposing = snapshot.composing
+        replyHasText = false
+        replyKeyboardShown = null
+        if (shownComposing) {
+            IslandLog.log("timing", "reply field open, closes after ${replyIdleMs(false)}ms left alone, ${replyIdleMs(true)}ms with text")
+            scheduleReplyIdle()
+        } else {
+            handler.removeCallbacks(replyIdle)
+        }
     }
 
     /**
@@ -476,6 +561,7 @@ object IslandRuntime {
         if (down) {
             handler.removeCallbacks(autoCollapse)
             handler.removeCallbacks(expireAlert)
+            handler.removeCallbacks(replyIdle)
         }
         // Lifting publishes whatever waited, and with it the timers for what shows now.
         IslandStateEngine.setHeld(down)
@@ -493,7 +579,9 @@ object IslandRuntime {
         alertPostedAt.keys.retainAll { known -> pending.any { it === known } }
         pending.forEach { if (it !in alertPostedAt) alertPostedAt[it] = now }
         val opened = snapshot.alertOpened
-        if (alert !== shownAlert || opened != shownAlertOpened) {
+        val composingChanged = snapshot.composing != shownComposing
+        trackReply(snapshot)
+        if (alert !== shownAlert || opened != shownAlertOpened || composingChanged) {
             val arrived = alert !== shownAlert
             if (arrived && alert != null && isStaleWhileQueued(alert, now - (alertPostedAt[alert] ?: now))) {
                 // It waited behind an alarm or a pop up that was held open, and is no longer news.
@@ -509,7 +597,7 @@ object IslandRuntime {
             handler.removeCallbacks(expireAlert)
             if (alert != null) {
                 val settings = IslandSettingsStore.settings
-                val asked = alertStayMs(alert, opened, settings.autoCollapseSeconds, settings.popUpSeconds)
+                val asked = alertStayMs(alert, opened, settings.autoCollapseSeconds, settings.popUpSeconds, snapshot.composing)
                 // An alarm keeps its own cap: it is not waiting to be read, it is waiting to be stopped.
                 val stay = if (alert.untilDismissed) {
                     asked
@@ -521,7 +609,7 @@ object IslandRuntime {
                 alertDeadline = if (stay > 0L) now + stay else Long.MAX_VALUE
                 IslandLog.log(
                     "alert",
-                    "showing ${IslandLog.ref(alert.id)} arrived=$arrived opened=$opened " +
+                    "showing ${IslandLog.ref(alert.id)} arrived=$arrived opened=$opened composing=${snapshot.composing} " +
                         "stays=${if (stay > 0L) "${stay}ms" else "until closed"}" +
                         (if (stay != asked) " (${asked}ms before the phone's time to take action)" else "") +
                         " touching=$touching",
@@ -560,8 +648,17 @@ object IslandRuntime {
      * - Pulled open, a pop up is something being read: it stays as long as a card would.
      * - Sources time their pop ups against a 4.5 second message; the setting moves that
      *   baseline, so quick status blips stay shorter and calls stay longer.
+     * - While its reply field is open ([composing]) it never leaves by this clock. The field
+     *   has its own, see [replyIdleMs], and the pop up gets a full stay again once it closes.
      */
-    internal fun alertStayMs(alert: IslandAlert, opened: Boolean, autoCollapseSeconds: Int, popUpSeconds: Int): Long = when {
+    internal fun alertStayMs(
+        alert: IslandAlert,
+        opened: Boolean,
+        autoCollapseSeconds: Int,
+        popUpSeconds: Int,
+        composing: Boolean = false,
+    ): Long = when {
+        composing -> 0L
         alert.untilDismissed -> UNTIL_DISMISSED_CAP_MS
         opened -> autoCollapseSeconds * 1_000L
         else -> (alert.durationMillis * popUpSeconds * 1_000L / POP_UP_BASELINE_MS).coerceAtLeast(1_500L)
@@ -701,6 +798,12 @@ object IslandRuntime {
 
     /** The longest a pop up that waits to be dealt with covers the camera row when nobody deals with it. */
     internal const val UNTIL_DISMISSED_CAP_MS = 30 * 60_000L
+
+    /** An empty reply field that nobody touches closes after this long. */
+    internal const val REPLY_IDLE_BLANK_MS = 20_000L
+
+    /** A reply field with words in it is given this long between keys before it closes. */
+    internal const val REPLY_IDLE_TEXT_MS = 60_000L
 
     /** A pressed button stays dimmed at least this long, so a double tap cannot land on what replaces it. */
     internal const val PENDING_MIN_MS = 400L

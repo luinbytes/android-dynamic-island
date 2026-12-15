@@ -1,6 +1,7 @@
 package dev.luinbytes.dynamicisland.sources.device
 
 import android.Manifest
+import android.annotation.SuppressLint
 import android.bluetooth.BluetoothDevice
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -26,6 +27,8 @@ import dev.luinbytes.dynamicisland.core.IslandLog
  *
  * Android 12 and newer only. Main thread only.
  */
+// Every call that needs the permission is inside a try that expects to be refused.
+@SuppressLint("MissingPermission")
 internal class AccessoryBattery(
     context: Context,
     private val onLevel: (name: String, percent: Int) -> Unit,

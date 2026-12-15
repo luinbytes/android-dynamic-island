@@ -13,14 +13,18 @@ import android.hardware.camera2.CameraManager
 import android.media.AudioDeviceCallback
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
+import android.media.AudioRecordingConfiguration
+import android.media.MediaRecorder
 import android.net.wifi.WifiManager
 import android.os.BatteryManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
+import android.os.SystemClock
 import android.provider.Settings
 import dev.luinbytes.dynamicisland.core.IslandLog
+import dev.luinbytes.dynamicisland.sources.device.AccessoryBattery
 import dev.luinbytes.dynamicisland.sources.device.AudioOutputKind
 import dev.luinbytes.dynamicisland.sources.device.FocusLevel
 import dev.luinbytes.dynamicisland.sources.media.MediaRoute
@@ -59,8 +63,53 @@ internal data class DeviceSignalSnapshot(
     val chargeTimeRemainingMs: Long? = null,
 )
 
-/** An external audio output that was plugged in, paired, unplugged or switched off. */
-internal data class AudioOutputChange(val name: String, val kind: AudioOutputKind, val connected: Boolean)
+/**
+ * An external audio output that was plugged in, paired, unplugged or switched off.
+ *
+ * @property named false when the device gave no name of its own and [name] is a general word
+ * such as "Bluetooth audio". Such a name identifies nothing, so nothing is ever matched to it.
+ */
+internal data class AudioOutputChange(
+    val name: String,
+    val kind: AudioOutputKind,
+    val connected: Boolean,
+    val named: Boolean = true,
+)
+
+/**
+ * Whether a camera or the microphone counts as in use, which is when Android's own indicator
+ * rests as a dot. Use has to last [holdMs] without a break before it counts, so face unlock and
+ * other glances never move anything; the end of use counts at once. Plain values, so it can be
+ * checked without a device.
+ */
+internal class SensorUse(private val holdMs: Long = HOLD_MS) {
+    private var since: Long? = null
+
+    /** What the phone says now. */
+    fun onReading(inUse: Boolean, nowMs: Long) {
+        if (!inUse) since = null else if (since == null) since = nowMs
+    }
+
+    fun inUse(nowMs: Long): Boolean = since?.let { nowMs - it >= holdMs } ?: false
+
+    /** How long until use that is still going on will count, or null when nothing is waiting. */
+    fun dueInMs(nowMs: Long): Long? = since?.let { holdMs - (nowMs - it) }?.takeIf { it > 0L }
+
+    companion object {
+        const val HOLD_MS = 1_000L
+
+        /** A recording counts when it takes sound from a microphone a person would mean by the word. */
+        fun usesMicrophone(audioSource: Int): Boolean = audioSource in MICROPHONE_SOURCES
+
+        private val MICROPHONE_SOURCES = setOf(
+            MediaRecorder.AudioSource.MIC,
+            MediaRecorder.AudioSource.CAMCORDER,
+            MediaRecorder.AudioSource.VOICE_RECOGNITION,
+            MediaRecorder.AudioSource.VOICE_COMMUNICATION,
+            MediaRecorder.AudioSource.UNPROCESSED,
+        )
+    }
+}
 
 internal class DeviceSignals(
     context: Context,
@@ -71,6 +120,13 @@ internal class DeviceSignals(
      * once for every step of a drag, and nothing but the flashlight card has to hear it.
      */
     private val onTorchLevel: () -> Unit = {},
+    /**
+     * A camera or the microphone came into use or was let go, after [SensorUse] had its say.
+     * Only while [watchSensors] is on.
+     */
+    private val onSensorsInUse: (Boolean) -> Unit = {},
+    /** A paired headset reported its battery. Only while [watchAccessoryBattery] is on. */
+    onAccessoryBattery: (name: String, percent: Int) -> Unit = { _, _ -> },
 ) {
     private val appContext = context.applicationContext
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -85,6 +141,19 @@ internal class DeviceSignals(
     private var connectivityWanted = false
     private var wifiRegistered = false
     private var bluetoothRegistered = false
+
+    /** Whether camera and microphone use is wanted at all. Off until asked for. */
+    private var sensorsWanted = false
+    private var cameraRegistered = false
+    private var recordingRegistered = false
+    private val camerasBusy = HashSet<String>()
+    private var microphoneBusy = false
+    private val sensorUse = SensorUse()
+    private var sensorsReported = false
+    private val sensorsDue = Runnable { settleSensors() }
+
+    private var accessoryWanted = false
+    private val accessoryBattery = AccessoryBattery(appContext, onAccessoryBattery)
 
     /** True while [start] gathers the first values, so they arrive as one snapshot. */
     private var starting = false
@@ -160,6 +229,30 @@ internal class DeviceSignals(
         }
     }
 
+    /**
+     * Says only that some camera is open somewhere. Needs no permission, and never says which
+     * app has it. The flashlight does not count: it has its own callback.
+     */
+    private val cameraCallback = object : CameraManager.AvailabilityCallback() {
+        override fun onCameraAvailable(cameraId: String) {
+            if (camerasBusy.remove(cameraId)) sensorsRead()
+        }
+
+        override fun onCameraUnavailable(cameraId: String) {
+            if (camerasBusy.add(cameraId)) sensorsRead()
+        }
+    }
+
+    /** Says only that something is recording. Needs no permission; Android hides who it is. */
+    private val recordingCallback = object : AudioManager.AudioRecordingCallback() {
+        override fun onRecordingConfigChanged(configs: MutableList<AudioRecordingConfiguration>?) {
+            val busy = recording(configs)
+            if (busy == microphoneBusy) return
+            microphoneBusy = busy
+            sensorsRead()
+        }
+    }
+
     private val audioCallback = object : AudioDeviceCallback() {
         override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>?) {
             // Registration answers with everything already connected. That is state, not news.
@@ -227,9 +320,43 @@ internal class DeviceSignals(
         }
         startAudioOutputs()
         if (connectivityWanted) startConnectivity()
+        if (sensorsWanted) startSensors()
+        accessoryBattery.watch(accessoryWanted)
         starting = false
         onChanged(current)
     }
+
+    /**
+     * Turns the watch on camera and microphone use on or off. While it is off nothing is
+     * registered for it and use reads as none.
+     */
+    fun watchSensors(enabled: Boolean) {
+        check(Looper.myLooper() == Looper.getMainLooper())
+        if (sensorsWanted == enabled) return
+        sensorsWanted = enabled
+        if (!started) return
+        if (enabled) startSensors() else stopSensors()
+    }
+
+    /** Whether a camera or the microphone is in use, as last told to the listener. */
+    val sensorsInUse: Boolean get() = sensorsReported
+
+    /** Whether both callbacks behind [sensorsInUse] are registered. */
+    val sensorsWatched: Boolean get() = cameraRegistered || recordingRegistered
+
+    /**
+     * Turns listening for a headset's battery level on or off. The caller has already checked
+     * the setting and the permission: see [AccessoryBattery.wanted].
+     */
+    fun watchAccessoryBattery(enabled: Boolean) {
+        check(Looper.myLooper() == Looper.getMainLooper())
+        accessoryWanted = enabled
+        if (started) accessoryBattery.watch(enabled)
+    }
+
+    /** Whether the battery receiver is registered, and how many levels it has heard since. */
+    val accessoryBatteryListening: Boolean get() = accessoryBattery.listening
+    val accessoryBatteryHeard: Int get() = accessoryBattery.heard
 
     /**
      * Turns the watch on the Wi-Fi and Bluetooth switches on or off. While it is off nothing is
@@ -271,6 +398,84 @@ internal class DeviceSignals(
         outputs.clear()
         audioEnumerated = false
         unregisterConnectivity()
+        unregisterSensors()
+        accessoryBattery.watch(false)
+    }
+
+    private fun startSensors() {
+        try {
+            // Answers at once with every camera that is free; one that is open is reported busy.
+            cameraManager.registerAvailabilityCallback(cameraCallback, mainHandler)
+            cameraRegistered = true
+        } catch (_: RuntimeException) {
+            cameraRegistered = false
+        }
+        try {
+            audioManager.registerAudioRecordingCallback(recordingCallback, mainHandler)
+            recordingRegistered = true
+            microphoneBusy = recording(audioManager.activeRecordingConfigurations)
+        } catch (_: RuntimeException) {
+            recordingRegistered = false
+        }
+        IslandLog.log("device", "sensor use watch on: camera listening=$cameraRegistered microphone listening=$recordingRegistered")
+        sensorsRead()
+    }
+
+    private fun stopSensors() {
+        unregisterSensors()
+        IslandLog.log("device", "sensor use watch off")
+        settleSensors()
+    }
+
+    private fun unregisterSensors() {
+        if (cameraRegistered) {
+            try {
+                cameraManager.unregisterAvailabilityCallback(cameraCallback)
+            } catch (_: RuntimeException) {
+                // The camera service may be restarting; there is nothing left to detach.
+            }
+            cameraRegistered = false
+        }
+        if (recordingRegistered) {
+            try {
+                audioManager.unregisterAudioRecordingCallback(recordingCallback)
+            } catch (_: RuntimeException) {
+                // The audio service may be restarting; there is nothing left to detach.
+            }
+            recordingRegistered = false
+        }
+        camerasBusy.clear()
+        microphoneBusy = false
+        sensorUse.onReading(false, SystemClock.elapsedRealtime())
+        mainHandler.removeCallbacks(sensorsDue)
+    }
+
+    /** True when something records from a microphone and Android has not silenced it. */
+    private fun recording(configs: List<AudioRecordingConfiguration>?): Boolean = configs.orEmpty().any { config ->
+        try {
+            SensorUse.usesMicrophone(config.clientAudioSource) &&
+                !(Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && config.isClientSilenced)
+        } catch (_: RuntimeException) {
+            false
+        }
+    }
+
+    private fun sensorsRead() {
+        sensorUse.onReading(camerasBusy.isNotEmpty() || microphoneBusy, SystemClock.elapsedRealtime())
+        settleSensors()
+    }
+
+    /** Tells the listener when use has lasted long enough to count, and at once when it ends. */
+    private fun settleSensors() {
+        val now = SystemClock.elapsedRealtime()
+        mainHandler.removeCallbacks(sensorsDue)
+        val inUse = sensorUse.inUse(now)
+        if (!inUse) sensorUse.dueInMs(now)?.let { mainHandler.postDelayed(sensorsDue, it) }
+        if (inUse == sensorsReported) return
+        sensorsReported = inUse
+        // A yes or a no. Which camera, which app and what was recorded are not known here at all.
+        IslandLog.log("device", "sensor use inUse=$inUse camera=${camerasBusy.isNotEmpty()} microphone=$microphoneBusy")
+        if (started) onSensorsInUse(inUse)
     }
 
     private fun startConnectivity() {
@@ -477,6 +682,7 @@ internal class DeviceSignals(
             name = name,
             kind = if (route.kind == OutputKind.SPEAKER) AudioOutputKind.SPEAKER else AudioOutputKind.HEADPHONES,
             connected = true,
+            named = route.name != null && route.name != MediaRoute.HEADPHONES && route.name != MediaRoute.BLUETOOTH,
         )
     }
 
