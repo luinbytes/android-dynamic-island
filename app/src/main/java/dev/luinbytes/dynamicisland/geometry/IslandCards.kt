@@ -578,6 +578,8 @@ object IslandCards {
             }
             accessory is IslandAccessory.Glyph && (content.icon as? IslandIcon.Glyph)?.glyph == accessory.glyph ->
                 IslandAccessory.None
+            // The sound output button of the card already shows this drawing, right under the camera row.
+            accessory is IslandAccessory.Glyph && content.output?.glyph == accessory.glyph -> IslandAccessory.None
             accessory == IslandAccessory.None -> content.details?.chronometer?.let {
                 if (it.countsDown) IslandAccessory.Countdown(it.baseElapsedRealtime) else IslandAccessory.Stopwatch(it.baseElapsedRealtime)
             } ?: IslandAccessory.None

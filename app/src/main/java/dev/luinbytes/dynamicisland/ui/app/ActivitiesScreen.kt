@@ -139,6 +139,20 @@ private fun MusicSection(settings: IslandSettings, accessNote: (@Composable () -
         description = "Like, shuffle and other buttons your player offers.",
         enabled = settings.mediaEnabled,
     )
+    SwitchRow(
+        "Sound output button",
+        settings.mediaOutputButton,
+        { on -> update { it.copy(mediaOutputButton = on) } },
+        description = "Opens your phone's output switcher from the music card.",
+        enabled = settings.mediaEnabled,
+    )
+    SwitchRow(
+        "Volume bar when casting",
+        settings.mediaCastVolume,
+        { on -> update { it.copy(mediaCastVolume = on) } },
+        description = "Set the volume of the TV or speaker from the music card.",
+        enabled = settings.mediaEnabled,
+    )
 }
 
 /** Live activities, pop ups and calls from other apps. */

@@ -15,6 +15,11 @@
         <intent>
             <action android:name="android.media.browse.MediaBrowserService" />
         </intent>
+        <!-- To find the phone's own sound output switcher. These make it visible; they are not permissions. -->
+        <package android:name="com.android.systemui" />
+        <intent>
+            <action android:name="com.android.settings.panel.action.MEDIA_OUTPUT" />
+        </intent>
     </queries>
 
     <application

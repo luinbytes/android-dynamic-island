@@ -140,6 +140,38 @@ object IslandSamples {
         canOpen = true,
     )
 
+    /** The music card with the sound output button, playing on the phone's own speaker. */
+    fun mediaOutput(now: Long = SystemClock.elapsedRealtime()) = media(now).copy(
+        output = IslandAction("output", "Sound output", IslandGlyph.PHONE_SPEAKER),
+    )
+
+    /** The music card while the sound goes to a pair of headphones: their name rides in the camera row. */
+    fun mediaOnHeadphones(now: Long = SystemClock.elapsedRealtime()) = media(now).copy(
+        details = IslandDetails(headerText = "Pixel Buds Pro"),
+        output = IslandAction("output", "Sound output, Pixel Buds Pro", IslandGlyph.HEADPHONES),
+    )
+
+    /**
+     * The music card while a television or a speaker plays and the phone only steers it. The bars
+     * give way to the cast drawing, and that device's volume can be set from the card.
+     */
+    fun mediaCasting(now: Long = SystemClock.elapsedRealtime(), volume: Boolean = true) = media(now).copy(
+        accessory = IslandAccessory.Glyph(IslandGlyph.CAST),
+        details = IslandDetails(headerText = "Casting"),
+        output = IslandAction("output", "Sound output, Casting", IslandGlyph.CAST),
+        level = IslandLevel(12, 20).takeIf { volume },
+    )
+
+    /** The flashlight on a phone that lets its brightness be set. */
+    fun flashlight(level: Int = 27, max: Int = 45) = IslandContent(
+        template = IslandTemplate.STATUS,
+        icon = IslandIcon.Glyph(IslandGlyph.FLASHLIGHT),
+        accent = IslandPalette.WARNING,
+        title = "Flashlight",
+        actions = listOf(IslandAction("torch_off", "Turn off", IslandGlyph.FLASHLIGHT, IslandActionRole.PRIMARY)),
+        level = IslandLevel(level, max),
+    )
+
     /**
      * The music card of a player that publishes two buttons of its own, which fills all five
      * places. The pictures here are built in; a real player sends its own.
