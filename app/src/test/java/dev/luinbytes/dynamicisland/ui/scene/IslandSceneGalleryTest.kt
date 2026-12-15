@@ -90,6 +90,17 @@ class IslandSceneGalleryTest {
     private fun waiting(snapshot: IslandSnapshot, actionId: String) =
         snapshot.copy(pendingActions = setOf(dev.luinbytes.dynamicisland.core.pendingKey("case:0", actionId)))
 
+    /** The same snapshot with the named activities no longer kept up to date by their apps. */
+    private fun stale(snapshot: IslandSnapshot, vararg ids: String) = snapshot.copy(
+        sourcesById = snapshot.sourcesById.mapValues { (id, source) ->
+            if (id in ids) source.copy(lifecycle = dev.luinbytes.dynamicisland.core.IslandLifecycle.STALE) else source
+        },
+    )
+
+    /** A pop up over the activity it belongs to. */
+    private fun over(content: dev.luinbytes.dynamicisland.core.IslandContent, alert: IslandAlert) =
+        Cases.snapshot(IslandPresentation.ALERT, listOf(content), alert = alert)
+
     private fun extras(): List<Shot> {
         fun card(name: String, content: dev.luinbytes.dynamicisland.core.IslandContent, locked: Boolean = false) =
             Shot(name, Cases.snapshot(IslandPresentation.EXPANDED, listOf(content)), locked = locked)
@@ -211,6 +222,28 @@ class IslandSceneGalleryTest {
             Shot("n3-media-five-large-text", Cases.snapshot(IslandPresentation.EXPANDED, listOf(IslandSamples.mediaFiveButtons())), fontScale = 1.5f),
             pill("n4-pill-buffering", IslandSamples.mediaBuffering()),
             pill("n5-pill-paused-music", IslandSamples.media().copy(accessory = IslandAccessory.Waveform(animating = false))),
+            // Something going off: the clock app's own card, which stays until it is dealt with.
+            Shot("t0-alarm-ringing", over(IslandSamples.alarmRinging(), IslandSamples.goingOffAlert(IslandSamples.alarmRinging()))),
+            Shot("t1-clock-timer-finished", over(IslandSamples.clockTimerFinished(), IslandSamples.goingOffAlert(IslandSamples.clockTimerFinished()))),
+            Shot("t2-alarm-large-text", over(IslandSamples.alarmRinging(), IslandSamples.goingOffAlert(IslandSamples.alarmRinging())), fontScale = 1.15f),
+            Shot("t3-clock-timer-large-text", over(IslandSamples.clockTimerFinished(), IslandSamples.goingOffAlert(IslandSamples.clockTimerFinished())), fontScale = 1.15f),
+            pill("t4-alarm-pill", IslandSamples.alarmRinging()),
+            pill("t5-clock-timer-pill", IslandSamples.clockTimerFinished()),
+            card("t6-alarm-card", IslandSamples.alarmRinging()),
+            Shot("t7-alarm-locked", over(IslandSamples.alarmRinging().copy(sensitive = true), IslandSamples.goingOffAlert(IslandSamples.alarmRinging().copy(sensitive = true))), locked = true),
+            // A running activity reached a new stage: the Island opens for a moment, without buttons.
+            Shot("u0-update-progress", over(IslandSamples.delivery(), IslandSamples.updateAlert(IslandSamples.delivery()))),
+            Shot("u1-update-one-line", over(IslandSamples.rideArrived(), IslandSamples.updateAlert(IslandSamples.rideArrived()))),
+            Shot("u2-update-locked", over(IslandSamples.rideArrived(), IslandSamples.updateAlert(IslandSamples.rideArrived())), locked = true),
+            Shot("u3-update-download", over(Cases.downloadWithActions, IslandSamples.updateAlert(Cases.downloadWithActions))),
+            Shot("u4-update-large-text", over(IslandSamples.delivery(), IslandSamples.updateAlert(IslandSamples.delivery())), fontScale = 1.15f),
+            // An activity whose app stopped updating it: dimmed, and nothing written about it.
+            Shot("v0-stale-pill", stale(Cases.snapshot(IslandPresentation.COMPACT, listOf(IslandSamples.download())), "case:0")),
+            Shot("v1-fresh-pill", Cases.snapshot(IslandPresentation.COMPACT, listOf(IslandSamples.download()))),
+            Shot("v2-stale-bubble", stale(Cases.snapshot(IslandPresentation.MULTIPLE, listOf(IslandSamples.media(), IslandSamples.download(), IslandSamples.timer())), "case:1")),
+            Shot("v3-stale-card", stale(Cases.snapshot(IslandPresentation.EXPANDED, listOf(IslandSamples.download())), "case:0")),
+            Shot("v4-stale-label-pill", stale(Cases.snapshot(IslandPresentation.COMPACT, listOf(IslandSamples.delivery())), "case:0")),
+            Shot("v5-stale-live-card", stale(Cases.snapshot(IslandPresentation.EXPANDED, listOf(IslandSamples.delivery())), "case:0")),
             // Where the sound goes, the volume of what is cast to, and the flashlight's brightness.
             card("q0-media-output", IslandSamples.mediaOutput()),
             card("q1-media-headphones", IslandSamples.mediaOnHeadphones()),

@@ -24,8 +24,11 @@ class AlertStayTest {
 
     @Test
     fun anOrdinaryPopUpStaysForWhatTheSettingSays() {
-        assertEquals(4_500L, IslandRuntime.alertStayMs(message, opened = false, autoCollapseSeconds = 6, popUpSeconds = 4_500 / 1_000))
+        // A message is the baseline: it stays exactly as many seconds as the setting says.
+        assertEquals(4_000L, IslandRuntime.alertStayMs(message, opened = false, autoCollapseSeconds = 6, popUpSeconds = 4))
         assertEquals(8_000L, IslandRuntime.alertStayMs(message, opened = false, autoCollapseSeconds = 6, popUpSeconds = 8))
+        // A call asks for longer than a message and gets it in the same proportion.
+        assertEquals(16_000L, IslandRuntime.alertStayMs(message.copy(durationMillis = 9_000L), opened = false, autoCollapseSeconds = 6, popUpSeconds = 8))
         // Never so short that it cannot be read.
         assertEquals(1_500L, IslandRuntime.alertStayMs(message.copy(durationMillis = 300L), opened = false, autoCollapseSeconds = 6, popUpSeconds = 2))
     }

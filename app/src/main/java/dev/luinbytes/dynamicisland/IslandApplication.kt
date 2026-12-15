@@ -213,10 +213,10 @@ object IslandRuntime {
     }
 
     /** Sets the level of a running activity: see [IslandSourceOwner.setLevel]. Never while the level is not shown. */
-    fun setLevel(sourceId: String, value: Int): Boolean {
+    fun setLevel(sourceId: String, value: Int, locked: Boolean = deviceLocked): Boolean {
         val content = IslandStateEngine.snapshot.sourcesById[sourceId]?.content ?: return false
         // What is drawn decides: a level the lock screen hides cannot be set from it.
-        if (content.forDisplay(deviceLocked).level == null) return false
+        if (content.forDisplay(locked).level == null) return false
         return guarded { ownerOf(sourceId)?.setLevel(sourceId, value) } == true
     }
 

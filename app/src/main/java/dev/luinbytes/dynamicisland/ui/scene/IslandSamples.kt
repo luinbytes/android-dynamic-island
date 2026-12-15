@@ -445,9 +445,10 @@ object IslandSamples {
             whenMillis = if (chronometerBase != null) 1L else 0L,
             visibility = android.app.Notification.VISIBILITY_PUBLIC,
         )
-        return NotificationCards.activity(decision, facts, parts, "Clock", NotificationImages(), chronometerBase)
-            // The clock app's own small icon stands here on a phone.
-            .copy(icon = IslandIcon.Glyph(IslandGlyph.TIMER))
+        val card = NotificationCards.activity(decision, facts, parts, "Clock", NotificationImages(), chronometerBase)
+        // The clock app's own small icon stands here on a phone.
+        val clockIcon = IslandIcon.Glyph(IslandGlyph.TIMER)
+        return card.copy(icon = clockIcon, details = card.details?.copy(appIcon = clockIcon))
     }
 
     /** An alarm that is going off. This clock says which of its buttons stops it, so that one is filled. */

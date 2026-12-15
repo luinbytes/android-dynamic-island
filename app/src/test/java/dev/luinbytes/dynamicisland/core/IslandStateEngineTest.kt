@@ -2006,4 +2006,120 @@ class IslandStateEngineTest {
     }
 
     // endregion
+
+    // region Notification lifecycle: going off, new stages, stopped updating
+
+    @Test
+    fun anActivityThatStoppedUpdatingGivesThePillToOneThatIsAlive() {
+        engine.upsert(source("upload", IslandSourceKind.PROGRESS))
+        engine.upsert(source("note", IslandSourceKind.OTHER))
+        assertEquals("upload", snapshot.selectedId)
+        engine.upsert(source("upload", IslandSourceKind.PROGRESS, lifecycle = IslandLifecycle.STALE, revision = 2L, priority = IslandPriority.STALE))
+        assertEquals("note", snapshot.selectedId)
+        // Still there, as a bubble, and still something that may take a slot.
+        assertEquals(listOf("note", "upload"), snapshot.visibleIds)
+        assertTrue(snapshot.isRunning("upload"))
+        // Alive again, it is back where it was.
+        engine.upsert(source("upload", IslandSourceKind.PROGRESS, revision = 3L))
+        assertEquals("upload", snapshot.selectedId)
+        assertConsistent()
+    }
+
+    @Test
+    fun aStaleActivityAloneStillShows() {
+        engine.upsert(source("upload", IslandSourceKind.PROGRESS, lifecycle = IslandLifecycle.STALE, priority = IslandPriority.STALE))
+        assertEquals(IslandPresentation.COMPACT, snapshot.presentation)
+        assertEquals("upload", snapshot.selectedId)
+    }
+
+    @Test
+    fun parkingAnActivityIsNotHidingIt() {
+        engine.upsert(source("upload", IslandSourceKind.PROGRESS, lifecycle = IslandLifecycle.STALE, revision = 7L, priority = IslandPriority.STALE))
+        assertTrue(engine.discard("upload"))
+        assertEquals(IslandPresentation.IDLE, snapshot.presentation)
+        assertTrue(snapshot.hiddenIds.isEmpty())
+        assertFalse("nothing to bring back by pulling on the camera", snapshot.idleBecauseHidden)
+        assertFalse(engine.restoreHidden())
+        assertNull(snapshot.sourcesById["upload"])
+        // No tombstone: the same ID is taken again, at any revision, the moment its app updates it.
+        assertTrue(engine.upsert(source("upload", IslandSourceKind.PROGRESS, revision = 8L)))
+        assertEquals("upload", snapshot.selectedId)
+        assertEquals(IslandLifecycle.ACTIVE, snapshot.selected!!.lifecycle)
+        assertConsistent()
+    }
+
+    @Test
+    fun aHiddenActivityThatWasParkedIsNoLongerListedAsHidden() {
+        engine.upsert(source("upload", IslandSourceKind.PROGRESS))
+        engine.setHidden("upload", true)
+        assertTrue("upload" in snapshot.hiddenIds)
+        engine.discard("upload")
+        assertTrue(snapshot.hiddenIds.isEmpty())
+    }
+
+    @Test
+    fun aPopUpForARestoredActivityShowsAndPullsOpenToItsCard() {
+        engine.upsert(source("ride", IslandSourceKind.LIVE_UPDATE))
+        engine.setHidden("ride", true)
+        assertEquals(IslandPresentation.IDLE, snapshot.presentation)
+        // What the adapter does on a new stage: bring it back, then open for a moment.
+        assertTrue(engine.setHidden("ride", false))
+        assertTrue(engine.postAlert(alert("notif-update:ride", sourceId = "ride")))
+        assertEquals(IslandPresentation.ALERT, snapshot.presentation)
+        assertEquals("ride", snapshot.alert!!.sourceId)
+        val goal = snapshot.pulledOpen(locked = false)!!
+        assertEquals(IslandPresentation.EXPANDED, goal.presentation)
+        assertEquals("ride", goal.expandedSourceId)
+        assertNull(goal.alert)
+    }
+
+    @Test
+    fun aPopUpGoesWhenItsActivityIsDiscarded() {
+        engine.upsert(source("ride", IslandSourceKind.LIVE_UPDATE))
+        engine.postAlert(alert("first"))
+        engine.postAlert(alert("notif-update:ride", sourceId = "ride"))
+        engine.postAlert(alert("notif-alert:ride", sourceId = "ride"))
+        assertEquals(3, engine.alerts.size)
+        engine.discard("ride")
+        // Showing or waiting, both are gone. The unrelated one stays.
+        assertEquals(listOf("first"), engine.alerts.map { it.id })
+    }
+
+    @Test
+    fun aCardThatStaysExpandsOnAPullAndLeavesThePillOnASwipe() {
+        engine.upsert(source("alarm", IslandSourceKind.TIMER, priority = IslandPriority.TIMER_FINISHED))
+        val card = alert("notif-alert:alarm", sourceId = "alarm").copy(untilDismissed = true, urgent = true)
+        engine.postAlert(card)
+        assertEquals(IslandPresentation.ALERT, snapshot.presentation)
+        // Pull down: the alarm's own card.
+        val goal = snapshot.pulledOpen(locked = false)!!
+        assertEquals("alarm", goal.expandedSourceId)
+        // Swipe away: the card goes and the pill with its bell stays.
+        assertTrue(engine.dismissAlert(card.id))
+        assertEquals(IslandPresentation.COMPACT, snapshot.presentation)
+        assertEquals("alarm", snapshot.selectedId)
+        assertEquals(IslandPriority.TIMER_FINISHED, snapshot.selected!!.priority)
+    }
+
+    @Test
+    fun aCardThatStaysIsShownOverAFullscreenAppSetToImportantOnly() {
+        engine.setFloor(IslandPriority.TIMER_FINISHED)
+        assertFalse(engine.postAlert(alert("message")))
+        assertTrue(engine.postAlert(alert("alarm").copy(untilDismissed = true, urgent = true)))
+        assertEquals("alarm", snapshot.alert!!.id)
+    }
+
+    @Test
+    fun theEngineSaysWhetherAFingerIsDown() {
+        assertFalse(engine.isHeld)
+        engine.setHeld(true)
+        assertTrue(engine.isHeld)
+        engine.setHeld(false)
+        assertFalse(engine.isHeld)
+        engine.setHeld(true)
+        engine.reset()
+        assertFalse(engine.isHeld)
+    }
+
+    // endregion
 }
