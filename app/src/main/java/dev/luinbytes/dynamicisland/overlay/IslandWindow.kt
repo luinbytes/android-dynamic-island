@@ -8,10 +8,16 @@ import android.graphics.Region
 import android.os.Build
 import android.os.SystemClock
 import android.util.Log
+import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
+import android.view.WindowInsets
 import android.view.WindowManager
+import android.view.inputmethod.InputMethodManager
+import android.window.OnBackInvokedCallback
+import android.window.OnBackInvokedDispatcher
+import dev.luinbytes.dynamicisland.IslandRuntime
 import android.widget.FrameLayout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.getValue
@@ -149,6 +155,25 @@ internal enum class RenderResult {
  * The same goes for a transition. From a new target until [settle] the region is the body the
  * Island is leaving together with the one it is going to, so a card that is still closing does
  * not let touches through to the app under it. One extra call per transition.
+ *
+ * ## Typing
+ *
+ * The window cannot take focus, so keys, Back and the keyboard belong to the app underneath.
+ * The one exception is an open reply field ([IslandSnapshot.composing]): for as long as it is
+ * open, and never on a locked phone, `FLAG_NOT_FOCUSABLE` is cleared ([WindowFlags]). The scene
+ * then asks for the keyboard itself, once the window reports focus. While it is open:
+ *
+ * - Back closes the field: through an `OnBackInvokedCallback` from Android 13 on, where a
+ *   window is no longer sent the key, and through the key before that.
+ * - [KeyboardWatch] decides whether the keyboard really came. If it did not, the host is told
+ *   ([onKeyboard]), which closes the field and opens the app instead.
+ * - Where the phone says whether the keyboard is on screen (Android 11 on), putting it away
+ *   with nothing typed closes the field.
+ *
+ * The moment the field closes the flag is set again in the same pass, the keyboard is sent
+ * away, and focus is back with the app underneath. A window that is removed gives it back by
+ * going. Nothing about this has been seen on a phone yet; every step writes a line to the
+ * debug report.
  */
 internal class IslandWindow(
     val host: WindowHost,
@@ -156,6 +181,8 @@ internal class IslandWindow(
     private val onConfigurationChanged: () -> Unit,
     /** The scene's finger landed on, or lifted from, the body of this window. Answered with [reach]. */
     private val onReach: (IslandWindow, RectPx?) -> Unit,
+    /** Whether the keyboard came up for the reply field of this window: once per field, see [KeyboardWatch]. */
+    private val onKeyboard: (IslandWindow, KeyboardWatch.Verdict) -> Unit = { _, _ -> },
 ) {
     private val owner = WindowOwner()
     private val root = Root(host.context)
@@ -169,6 +196,29 @@ internal class IslandWindow(
     private var touchRegion: Region? = null
     private var touchable = true
     private var removed = false
+
+    /** True while the window may take the keyboard for an open reply field. See "Typing". */
+    private var typing = false
+
+    /** When [typing] began, on the uptime clock. */
+    private var typingSince = 0L
+
+    /** Whether the phone sends its keys to this window right now. */
+    private var windowFocused = false
+
+    /** Whether the keyboard is on screen: null until the phone has said so one way or the other. */
+    private var imeVisible: Boolean? = null
+
+    /** True once the keyboard was seen on screen for the reply field that is open. */
+    private var imeWasVisible = false
+
+    /** What [KeyboardWatch] said about the reply field that is open, once it has said it. */
+    private var keyboardVerdict: KeyboardWatch.Verdict? = null
+
+    /** The Back callback registered for the open reply field, on Android 13 and later. */
+    private var backCallback: Any? = null
+
+    private val keyboardCheck = Runnable { checkKeyboard() }
 
     /** The target the body is still on its way from, until [settle]. Part of the envelope's touchable region. */
     private var leaving: IslandLayout? = null
@@ -203,6 +253,10 @@ internal class IslandWindow(
         root.setViewTreeLifecycleOwner(owner)
         root.setViewTreeViewModelStoreOwner(owner)
         root.setViewTreeSavedStateRegistryOwner(owner)
+        // What is typed into the reply field is an answer to someone, not a form to fill in.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            composeView.importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
+        }
         root.addView(
             composeView,
             ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT),
@@ -239,8 +293,11 @@ internal class IslandWindow(
         val secure = next.settings.hideFromCapture
         // Only something with a stage answers gestures, and the resting pill while it stands in for
         // what the user hid; see the scene, which attaches none otherwise.
-        val touches = resolveStage(next.snapshot, next.target, next.locked) != null ||
+        val stage = resolveStage(next.snapshot, next.target, next.locked)
+        val touches = stage != null ||
             (next.snapshot.idleBecauseHidden && next.target.visible && !next.target.pill.isEmpty)
+        // Only for a reply field that is really drawn, and never on a locked phone.
+        val types = WindowFlags.takesFocus(typing = stage?.composing == true, locked = next.locked)
 
         val nextRect = when {
             envelope -> envelopeRect(next)
@@ -258,7 +315,7 @@ internal class IslandWindow(
         val current = params
         val ok = when {
             current == null -> {
-                val created = buildParams(nextRect, secure).apply { place(nextRect, secure, touches) }
+                val created = buildParams(nextRect, secure).apply { place(nextRect, secure, touches, types, next.locked) }
                 params = created
                 WindowOps.add(host, root, created).also {
                     if (it) owner.resume()
@@ -269,19 +326,27 @@ internal class IslandWindow(
                     )
                 }
             }
-            nextRect != rect || secure != current.isSecure || (!envelope && touches != current.takesTouches) -> {
-                current.place(nextRect, secure, touches)
+            nextRect != rect || secure != current.isSecure || (!envelope && touches != current.takesTouches) ||
+                types != current.takesFocus -> {
+                // The keyboard goes before the window stops being the one it belongs to.
+                if (!types && typing) hideKeyboard()
+                current.place(nextRect, secure, touches, types, next.locked)
                 WindowOps.update(host, root, current).also {
                     IslandLog.log(
                         "window",
                         "update ok=$it ${if (nextRect != rect) "resize ${rect.toShortString()} to ${nextRect.toShortString()}" else "same rect"} " +
-                            "touches=$touches secure=$secure target=${next.target.mode} displayChanged=$displayChanged",
+                            "touches=$touches secure=$secure takesKeys=$types target=${next.target.mode} displayChanged=$displayChanged",
                     )
                 }
             }
             else -> true
         }
-        if (!ok) return RenderResult.FAILED
+        if (!ok) {
+            // The window is about to be thrown away, and with it whatever focus it held.
+            setTyping(false)
+            return RenderResult.FAILED
+        }
+        setTyping(types)
 
         val moved = nextRect != rect
         val touchesChanged = touches != touchable
@@ -328,7 +393,7 @@ internal class IslandWindow(
             "drag room asked: ${if (grown != rect) "resize ${rect.toShortString()} to ${grown.toShortString()}" else "already covered by ${rect.toShortString()}"}",
         )
         if (grown != rect) {
-            layoutParams.place(grown, layoutParams.isSecure, touchable)
+            layoutParams.place(grown, layoutParams.isSecure, touchable, layoutParams.takesFocus, current.locked)
             if (!WindowOps.update(host, root, layoutParams)) return false
             rect = grown
             scene = Scene(current, Offset(rect.left.toFloat(), rect.top.toFloat()))
@@ -355,7 +420,7 @@ internal class IslandWindow(
         // last render decided, not by what the window happens to carry.
         if (resting == rect && touchable == layoutParams.takesTouches) return true
         IslandLog.log("window", "settle: resize ${rect.toShortString()} to ${resting.toShortString()} touches=$touchable")
-        layoutParams.place(resting, layoutParams.isSecure, touchable)
+        layoutParams.place(resting, layoutParams.isSecure, touchable, layoutParams.takesFocus, current.locked)
         if (!WindowOps.update(host, root, layoutParams)) return false
         rect = resting
         scene = Scene(current, Offset(rect.left.toFloat(), rect.top.toFloat()))
@@ -367,6 +432,9 @@ internal class IslandWindow(
         if (removed) return
         removed = true
         IslandLog.log("window", "remove from ${host.layer} added=${params != null} rect=${rect.toShortString()} settled=$settled")
+        // A window that goes while a reply field is open sends the keyboard away first.
+        if (typing) hideKeyboard()
+        setTyping(false)
         if (params != null) WindowOps.remove(host, root)
         try {
             composeView.disposeComposition()
@@ -412,8 +480,15 @@ internal class IslandWindow(
                 if (secure) WindowManager.LayoutParams.FLAG_SECURE else 0,
         )
         params.title = "Island"
+        // The keyboard never moves or resizes the Island; it is asked for by the reply field
+        // itself and by nothing the window says here.
+        params.softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING or
+            WindowManager.LayoutParams.SOFT_INPUT_STATE_UNCHANGED
         return params
     }
+
+    private val WindowManager.LayoutParams.takesFocus: Boolean
+        get() = WindowFlags.focusable(flags)
 
     private val WindowManager.LayoutParams.isSecure: Boolean
         get() = flags and WindowManager.LayoutParams.FLAG_SECURE != 0
@@ -421,22 +496,157 @@ internal class IslandWindow(
     private val WindowManager.LayoutParams.takesTouches: Boolean
         get() = flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE == 0
 
-    private fun WindowManager.LayoutParams.place(rect: Rect, secure: Boolean, touches: Boolean) {
+    private fun WindowManager.LayoutParams.place(rect: Rect, secure: Boolean, touches: Boolean, types: Boolean, locked: Boolean) {
         x = rect.left
         y = rect.top
         width = rect.width()
         height = rect.height()
-        flags = if (secure) {
-            flags or WindowManager.LayoutParams.FLAG_SECURE
-        } else {
-            flags and WindowManager.LayoutParams.FLAG_SECURE.inv()
-        }
         // The envelope limits input with its touchable region instead, and keeps the flag off so
-        // the region is all that decides.
-        flags = if (touches || envelope) {
-            flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
+        // the region is all that decides. Whether the window may take the keyboard is decided
+        // in one place, see WindowFlags.
+        flags = WindowFlags.of(touches = touches, secure = secure, typing = types, locked = locked, envelope = envelope)
+    }
+
+    // endregion
+
+    // region Typing
+
+    /** The window started or stopped taking the keyboard for a reply field. See "Typing" in the class description. */
+    private fun setTyping(next: Boolean) {
+        if (next == typing) return
+        typing = next
+        root.removeCallbacks(keyboardCheck)
+        keyboardVerdict = null
+        imeWasVisible = false
+        if (next) {
+            typingSince = SystemClock.uptimeMillis()
+            imeVisible = readImeVisible()
+            IslandLog.log(
+                "reply",
+                "window on ${host.layer} may take the keyboard, sdk=${Build.VERSION.SDK_INT} strategy=${strategy()} " +
+                    "focused=$windowFocused imeVisible=${imeVisible ?: "unknown"}",
+            )
+            registerBack()
+            root.postDelayed(keyboardCheck, KeyboardWatch.STEP_MS)
         } else {
-            flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+            IslandLog.log(
+                "reply",
+                "window on ${host.layer} gave the keyboard back after ${SystemClock.uptimeMillis() - typingSince}ms, " +
+                    "focused=$windowFocused removed=$removed",
+            )
+            unregisterBack()
+            IslandRuntime.noteReplyKeyboard(null)
+        }
+    }
+
+    /** Looks whether the keyboard came, until [KeyboardWatch] has an answer, and tells the host once. */
+    private fun checkKeyboard() {
+        if (!typing || removed || keyboardVerdict != null) return
+        registerBack(quiet = true)
+        val elapsed = SystemClock.uptimeMillis() - typingSince
+        noteIme(readImeVisible())
+        val accepting = isAcceptingText()
+        val typed = IslandRuntime.replyHasText
+        val verdict = KeyboardWatch.verdict(elapsed, windowFocused, imeVisible, accepting, typed)
+        if (verdict == KeyboardWatch.Verdict.WAIT) {
+            root.postDelayed(keyboardCheck, KeyboardWatch.STEP_MS)
+            return
+        }
+        keyboardVerdict = verdict
+        IslandLog.log(
+            "reply",
+            "keyboard check $verdict after ${elapsed}ms on ${host.layer}: focused=$windowFocused " +
+                "imeVisible=${imeVisible ?: "unknown"} accepting=$accepting typed=$typed sdk=${Build.VERSION.SDK_INT}",
+        )
+        onKeyboard(this, verdict)
+    }
+
+    /** Whether the keyboard is on screen, where the phone says (Android 11 on). Null where it does not. */
+    private fun readImeVisible(): Boolean? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R || !root.isAttachedToWindow) return null
+        return try {
+            root.rootWindowInsets?.isVisible(WindowInsets.Type.ime())
+        } catch (_: RuntimeException) {
+            null
+        }
+    }
+
+    /**
+     * The phone said whether the keyboard is on screen. Only a keyboard that was seen for this
+     * field and then went away counts as put away: insets that never reach this window must not
+     * close a field the user is typing into.
+     */
+    private fun noteIme(visible: Boolean?) {
+        if (visible == null) return
+        val changed = visible != imeVisible
+        imeVisible = visible
+        if (!typing) return
+        if (visible) {
+            imeWasVisible = true
+            IslandRuntime.noteReplyKeyboard(true)
+        } else if (imeWasVisible) {
+            IslandRuntime.noteReplyKeyboard(false)
+            if (changed && !IslandRuntime.replyHasText) {
+                // Posted: this arrives in the middle of a layout pass.
+                root.post { if (typing && !removed) IslandInteractor.endReply("the keyboard was put away with nothing typed") }
+            }
+        }
+    }
+
+    private fun inputMethods(): InputMethodManager? = try {
+        host.context.getSystemService(InputMethodManager::class.java)
+    } catch (_: RuntimeException) {
+        null
+    }
+
+    /** Whether a text field of this process has a keyboard connected to it. Only asked while this window has focus. */
+    private fun isAcceptingText(): Boolean = try {
+        inputMethods()?.let { it.isActive && it.isAcceptingText } == true
+    } catch (_: RuntimeException) {
+        false
+    }
+
+    private fun hideKeyboard() {
+        try {
+            val token = root.windowToken ?: return
+            val asked = inputMethods()?.hideSoftInputFromWindow(token, 0)
+            IslandLog.log("reply", "keyboard sent away asked=$asked")
+        } catch (error: RuntimeException) {
+            IslandLog.log("reply", "keyboard could not be sent away: ${error.javaClass.simpleName}")
+        }
+    }
+
+    /**
+     * From Android 13 a window is told about Back through a callback, and from Android 16 an
+     * app that targets it is no longer sent the key at all. Registered only while the reply
+     * field is open, so Back belongs to the app underneath at every other moment.
+     */
+    private fun registerBack(quiet: Boolean = false) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU || backCallback != null) return
+        try {
+            val dispatcher = root.findOnBackInvokedDispatcher()
+            if (dispatcher == null) {
+                // A window that was only just added has none yet; the keyboard check asks again.
+                if (!quiet) IslandLog.log("reply", "no Back dispatcher on this window yet, asking again shortly")
+                return
+            }
+            val callback = OnBackInvokedCallback { IslandInteractor.endReply("back") }
+            dispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, callback)
+            backCallback = callback
+            IslandLog.log("reply", "Back closes the reply field through the callback")
+        } catch (error: RuntimeException) {
+            IslandLog.log("reply", "Back callback refused: ${error.javaClass.simpleName}")
+        }
+    }
+
+    private fun unregisterBack() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
+        val callback = backCallback as? OnBackInvokedCallback ?: return
+        backCallback = null
+        try {
+            root.findOnBackInvokedDispatcher()?.unregisterOnBackInvokedCallback(callback)
+        } catch (error: RuntimeException) {
+            IslandLog.log("reply", "Back callback could not be taken back: ${error.javaClass.simpleName}")
         }
     }
 
@@ -471,6 +681,7 @@ internal class IslandWindow(
     fun debugLine(): String =
         "window on ${host.layer} strategy=${strategy()} rect=${rect.toShortString()} settled=$settled " +
             "touchable=$touchable dragRoom=${reachBounds != null} removed=$removed " +
+            "takesKeys=$typing focused=$windowFocused imeVisible=${imeVisible ?: "unknown"} keyboardCheck=${keyboardVerdict ?: "none"} " +
             "touchRegion=${touchRegion?.let { if (it.isEmpty) "empty" else it.bounds.toShortString() } ?: "not used"}"
 
     /** The body with its touch slop: a pill, a wing and the resting pill answer a little past their edge; a card does not. */
@@ -522,6 +733,34 @@ internal class IslandWindow(
             super.onConfigurationChanged(newConfig)
             this@IslandWindow.onConfigurationChanged()
         }
+
+        /** Back and Escape close the reply field. No other key is read, and none at all while no field is open. */
+        override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+            if (typing && (event.keyCode == KeyEvent.KEYCODE_BACK || event.keyCode == KeyEvent.KEYCODE_ESCAPE)) {
+                if (event.action == KeyEvent.ACTION_UP && !event.isCanceled) IslandInteractor.endReply("back key")
+                return true
+            }
+            return super.dispatchKeyEvent(event)
+        }
+
+        override fun onWindowFocusChanged(hasWindowFocus: Boolean) {
+            super.onWindowFocusChanged(hasWindowFocus)
+            if (hasWindowFocus == windowFocused) return
+            windowFocused = hasWindowFocus
+            // Only ever expected while a reply field is open; anything else is worth a line too.
+            IslandLog.log("reply", "window focus=$hasWindowFocus takesKeys=$typing on ${host.layer}")
+        }
+
+        override fun onApplyWindowInsets(insets: WindowInsets): WindowInsets {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                try {
+                    noteIme(insets.isVisible(WindowInsets.Type.ime()))
+                } catch (_: RuntimeException) {
+                    // The answer is only a hint; see noteIme.
+                }
+            }
+            return super.onApplyWindowInsets(insets)
+        }
     }
 
     private val sceneActions = object : IslandSceneActions {
@@ -543,6 +782,11 @@ internal class IslandWindow(
 
         override fun onReply(sourceId: String, actionId: String, text: String, fromChoice: Boolean) {
             IslandInteractor.reply(sourceId, actionId, text, fromChoice)
+        }
+
+        override fun onReplyTyping(hasText: Boolean) = IslandInteractor.typing(hasText)
+        override fun onReplyClose() {
+            IslandInteractor.endReply("close button")
         }
 
         override fun onOpen() {

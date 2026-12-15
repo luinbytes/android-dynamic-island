@@ -748,6 +748,9 @@ object IslandRuntime {
 
     private fun onSettingsChanged(previous: IslandSettings, current: IslandSettings) {
         IslandLog.log("settings", "changed: ${IslandLog.describeChange(previous, current)}")
+        // Switched off: an open reply field closes. Switched on again: the keyboard gets another try.
+        if (previous.quickReply && !current.quickReply) IslandStateEngine.endReply()
+        if (!previous.quickReply && current.quickReply) IslandOverlay.retryReplyKeyboard()
         adapters.forEach { adapter -> guarded { adapter.onSettingsChanged(previous, current) } }
         if (previous.persistentService != current.persistentService || previous.enabled != current.enabled) {
             IslandKeepAliveService.sync(appContext)

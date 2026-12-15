@@ -25,7 +25,9 @@ import dev.luinbytes.dynamicisland.core.IslandLayer
 import dev.luinbytes.dynamicisland.core.IslandPresentation
 import dev.luinbytes.dynamicisland.core.IslandSettings
 import dev.luinbytes.dynamicisland.core.IslandSettingsStore
+import dev.luinbytes.dynamicisland.core.IslandInteractor
 import dev.luinbytes.dynamicisland.core.IslandStateEngine
+import java.lang.ref.WeakReference
 import dev.luinbytes.dynamicisland.geometry.CutoutKind
 import dev.luinbytes.dynamicisland.geometry.CutoutSide
 import dev.luinbytes.dynamicisland.geometry.DisplayProbe
@@ -434,7 +436,7 @@ object IslandOverlay {
                 publish(false, idleReason, geometry)
                 return
             }
-            current = IslandWindow(host, ::onSceneSettled, ::sync, ::onSceneReach)
+            current = IslandWindow(host, ::onSceneSettled, ::sync, ::onSceneReach, ::onReplyKeyboard)
             window = current
         }
 
@@ -550,6 +552,79 @@ object IslandOverlay {
             handler.postDelayed(settleTimedOut, SETTLE_TIMEOUT_MS)
         }
     }
+
+    // region The keyboard for a reply field
+
+    /**
+     * The host whose window was not given the keyboard [KeyboardWatch.STRIKES] times in a row.
+     * Held weakly: a dead accessibility service must not be kept alive by this.
+     */
+    private var keyboardRefusedBy: WeakReference<WindowHost>? = null
+
+    /** The host the failures in [keyboardStrikes] were counted on, by identity. */
+    private var keyboardStrikeHost = 0
+    private var keyboardStrikes = 0
+
+    /**
+     * Why a reply field cannot be opened in the Island's window right now, or null when it can
+     * be tried. Android does not promise an overlay the keyboard, least of all the window of an
+     * accessibility service, so the Island finds out by trying: a layer that did not give it
+     * the keyboard twice in a row is not asked again, and Reply opens the app there, until the
+     * layer changes, the service reconnects, "Reply from pop ups" is switched off and on, or
+     * the app restarts. Main thread only.
+     */
+    fun replyBlockedReason(): String? {
+        val current = window ?: return null
+        val refused = keyboardRefusedBy?.get() ?: return null
+        return if (refused === current.host) "the ${current.host.layer} layer gave the Island no keyboard before" else null
+    }
+
+    /** True when the layer the Island is on has been found not to give it the keyboard. See [replyBlockedReason]. */
+    val keyboardUnavailable: Boolean get() = replyBlockedReason() != null
+
+    /** Forgets that a layer refused the keyboard, so the next Reply tries again. */
+    fun retryReplyKeyboard() {
+        if (keyboardRefusedBy == null && keyboardStrikes == 0) return
+        IslandLog.log("reply", "the keyboard will be tried again, strikes were $keyboardStrikes")
+        keyboardRefusedBy = null
+        keyboardStrikes = 0
+    }
+
+    /**
+     * [KeyboardWatch] has an answer for the reply field that [source] opened. A keyboard that
+     * came clears the count. One that did not closes the field, which gives focus back to the
+     * app underneath, and opens the conversation in its app instead: what Reply did before
+     * there was a field.
+     */
+    private fun onReplyKeyboard(source: IslandWindow, verdict: KeyboardWatch.Verdict) {
+        if (window !== source) return
+        val host = source.host
+        val hostId = System.identityHashCode(host)
+        if (hostId != keyboardStrikeHost) {
+            keyboardStrikeHost = hostId
+            keyboardStrikes = 0
+        }
+        if (verdict == KeyboardWatch.Verdict.READY) {
+            keyboardStrikes = 0
+            return
+        }
+        keyboardStrikes++
+        val givenUp = keyboardStrikes >= KeyboardWatch.STRIKES
+        if (givenUp) keyboardRefusedBy = WeakReference(host)
+        IslandLog.log(
+            "reply",
+            "no keyboard on ${host.layer} ($verdict), strike $keyboardStrikes of ${KeyboardWatch.STRIKES}" +
+                (if (givenUp) ": Reply opens the app on this layer from now on" else "") + ". Opening the app instead",
+        )
+        // Posted: the answer can arrive in the middle of a window pass.
+        handler.post {
+            if (!IslandStateEngine.snapshot.composing) return@post
+            IslandInteractor.endReply("the keyboard did not come up")
+            IslandInteractor.open()
+        }
+    }
+
+    // endregion
 
     private fun finishTransition(current: IslandWindow) {
         handler.removeCallbacks(settleTimedOut)

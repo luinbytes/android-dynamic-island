@@ -52,7 +52,39 @@ class IslandSceneGalleryTest {
         val settings: IslandSettings = IslandSettings(),
         val locked: Boolean = false,
         val fontScale: Float = 1f,
+        /** A camera or the microphone is in use: Android's own dot is drawn where a Pixel puts it. */
+        val sensorsInUse: Boolean = false,
     )
+
+    /** The pop up for headphones that connected, as the policy words it, with or without a battery level. */
+    private fun headset(name: String, percent: Int?): IslandAlert {
+        val policy = dev.luinbytes.dynamicisland.sources.device.DeviceAlertPolicy()
+        val toggles = dev.luinbytes.dynamicisland.sources.device.DeviceAlertToggles()
+        val kind = dev.luinbytes.dynamicisland.sources.device.AudioOutputKind.HEADPHONES
+        val connected = policy.onAudioOutput(name, kind, connected = true, toggles = toggles, nowMs = 0L)!!
+        val shown = if (percent == null) connected else policy.onAccessoryBattery(name, percent, toggles, 500L)!!
+        return dev.luinbytes.dynamicisland.sources.DeviceSource.spokenAlert(shown)
+    }
+
+    /** Camera and microphone in use, and the headphone battery level. */
+    private fun indicatorAndBattery(): List<Shot> {
+        fun card(name: String, content: dev.luinbytes.dynamicisland.core.IslandContent) =
+            Shot(name, Cases.snapshot(IslandPresentation.EXPANDED, listOf(content)), sensorsInUse = true)
+        fun popUp(name: String, alert: IslandAlert, fontScale: Float = 1f) =
+            Shot(name, Cases.snapshot(IslandPresentation.ALERT, emptyList(), alert = alert), fontScale = fontScale)
+        return listOf(
+            card("o0-dot-call-card", IslandSamples.call()),
+            card("o1-dot-music-card-headphones", IslandSamples.mediaOnHeadphones()),
+            card("o2-dot-timer-card", IslandSamples.timer()),
+            card("o3-dot-download-card", IslandSamples.download()),
+            Shot("o4-dot-pill-unmoved", Cases.snapshot(IslandPresentation.COMPACT, listOf(IslandSamples.timer())), sensorsInUse = true),
+            Shot("o5-dot-pop-up-opened", opened, sensorsInUse = true),
+            popUp("o6-headphones-connected", headset("Pixel Buds", null)),
+            popUp("o7-headphones-battery", headset("Pixel Buds", 82)),
+            popUp("o8-headphones-battery-full", headset("Pixel Buds Pro", 100)),
+            popUp("o9-headphones-battery-long-name-large", headset("Bose QuietComfort Ultra Earbuds", 82), fontScale = 1.15f),
+        )
+    }
 
     private var display by mutableStateOf(DevicePresets.centerHole)
     private var shot by mutableStateOf(Shot("idle", IslandSamples.snapshot(SampleState.IDLE)))
@@ -312,14 +344,25 @@ class IslandSceneGalleryTest {
 
         compose.mainClock.autoAdvance = false
         compose.setContent {
-            key(generation) { SceneFrame(display, shot.snapshot, shot.settings, RecordingActions(), shot.locked, fontScale = shot.fontScale) }
+            key(generation) {
+                androidx.compose.foundation.layout.Box {
+                    SceneFrame(display, shot.snapshot, shot.settings, RecordingActions(), shot.locked, fontScale = shot.fontScale)
+                    // Android draws its dot above everything, the Island included. So does this.
+                    val dot = dev.luinbytes.dynamicisland.geometry.IslandGeometry.privacyDot(display)
+                    if (dot != null) {
+                        androidx.compose.foundation.Canvas(androidx.compose.ui.Modifier.matchParentSize()) {
+                            drawCircle(androidx.compose.ui.graphics.Color(0xFF3DDC84), 3f * display.density, Offset(dot.centerX, dot.centerY))
+                        }
+                    }
+                }
+            }
         }
         val extraPresets = setOf("centerHole", "pixel9ProXl", "centerPill", "leftHole", "rightPill", "teardrop", "wideNotch", "tallNotch", "noCutout", "compactPhone", "foldableInner", "dualHoles")
         for ((key, preset) in presets) {
             if (only.isNotEmpty() && key !in only) continue
-            val shots = samples() + if (key in extraPresets) extras() else emptyList()
+            val shots = samples() + if (key in extraPresets) extras() + indicatorAndBattery() else emptyList()
             for (next in shots) {
-                display = preset
+                display = if (next.sensorsInUse) dev.luinbytes.dynamicisland.geometry.PrivacyDotTest.indicator(preset) else preset
                 shot = next
                 generation++
                 // Deliver the state change first; the paused clock alone does not.

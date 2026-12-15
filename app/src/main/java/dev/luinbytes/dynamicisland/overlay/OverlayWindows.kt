@@ -117,6 +117,98 @@ internal object WindowOps {
     private const val PRIVATE_FLAG_NO_MOVE_ANIMATION = 0x00000040
 }
 
+/**
+ * The flags of the Island's window, as one rule with no window behind it, so that every
+ * combination can be checked.
+ *
+ * The window takes the keyboard only while an answer is being typed, and never on a locked
+ * phone: a window that takes keys over the lock screen could sit between the user and the PIN
+ * field. That is decided here as well as by everything that calls this. At all other times the
+ * window cannot take focus, so keys, Back and the keyboard belong to the app underneath.
+ *
+ * It never sets `FLAG_ALT_FOCUSABLE_IM`, which would keep the keyboard away from a window that
+ * can take focus, and it always sets `FLAG_NOT_TOUCH_MODAL`, so a touch outside the Island
+ * reaches the app underneath, and the keyboard, whether the window can take focus or not.
+ */
+internal object WindowFlags {
+    /** What the window carries whatever is showing. */
+    const val ALWAYS: Int = WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+        WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH or
+        WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED or
+        WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+        WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
+
+    /**
+     * @param touches whether anything showing answers a touch
+     * @param secure whether the window is kept out of screenshots and recordings
+     * @param typing whether a reply field is open in the window
+     * @param locked whether the phone is locked
+     * @param envelope whether the window limits its touches with a touchable region instead
+     * of a flag, see [IslandWindow]
+     */
+    fun of(touches: Boolean, secure: Boolean, typing: Boolean, locked: Boolean, envelope: Boolean): Int {
+        var flags = ALWAYS
+        if (secure) flags = flags or WindowManager.LayoutParams.FLAG_SECURE
+        if (!takesFocus(typing, locked)) flags = flags or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+        if (!touches && !envelope) flags = flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+        return flags
+    }
+
+    /** Whether the window may take the keyboard: only for a reply field, and never on a locked phone. */
+    fun takesFocus(typing: Boolean, locked: Boolean): Boolean = typing && !locked
+
+    /** Whether a window with these [flags] can take the keyboard. */
+    fun focusable(flags: Int): Boolean = flags and WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE == 0
+}
+
+/**
+ * Decides whether the keyboard came up for a reply field, from what a window can know. Nothing
+ * here has been seen on a phone, so it leans towards leaving a field open: only a window that
+ * was never given the phone's attention, or one that has it and still has no text input
+ * connection, is called a failure.
+ */
+internal object KeyboardWatch {
+    enum class Verdict {
+        /** Too early to say. */
+        WAIT,
+
+        /** The keyboard is there, or as good as: the field can be typed into. */
+        READY,
+
+        /** The window never became the one the phone sends keys to. */
+        NO_FOCUS,
+
+        /** The window has the phone's attention, but no keyboard was connected to its field. */
+        NO_KEYBOARD,
+    }
+
+    /** A window that has not been given focus after this long is not going to get it. */
+    const val FOCUS_MS = 1_000L
+
+    /** A focused window whose field has no keyboard connected after this long is not going to get one. */
+    const val KEYBOARD_MS = 2_000L
+
+    /** How often the window looks again while the answer is [Verdict.WAIT]. */
+    const val STEP_MS = 250L
+
+    /**
+     * @param elapsedMs since the window asked for focus
+     * @param windowFocused whether the window is the one the phone sends keys to
+     * @param imeVisible whether the keyboard is on screen, or null where that cannot be asked
+     * @param accepting whether a text input connection to the field is open
+     * @param typed whether anything was typed, which settles it whatever else is reported
+     */
+    fun verdict(elapsedMs: Long, windowFocused: Boolean, imeVisible: Boolean?, accepting: Boolean, typed: Boolean): Verdict = when {
+        typed -> Verdict.READY
+        windowFocused && (imeVisible == true || accepting) -> Verdict.READY
+        !windowFocused -> if (elapsedMs >= FOCUS_MS) Verdict.NO_FOCUS else Verdict.WAIT
+        else -> if (elapsedMs >= KEYBOARD_MS) Verdict.NO_KEYBOARD else Verdict.WAIT
+    }
+
+    /** After this many failures in a row on one layer, Reply opens the app there without trying. */
+    const val STRIKES = 2
+}
+
 /** Grows by [marginPx], snaps outward to whole pixels and clips to the display. Never empty. */
 internal fun RectPx.toWindowRect(marginPx: Float, display: DisplaySpec): Rect {
     val left = max(0, floor(left - marginPx).toInt())
