@@ -178,6 +178,14 @@ private fun Attention(settings: IslandSettings, access: Access) {
                 )
             }
         }
+        if (settings.layer == IslandLayer.OVERLAY && settings.notificationAlertsEnabled) {
+            // Only the system layer sits above Android's own banners, so on Standard both show.
+            AttentionRow(
+                "Hide Android's own banners",
+                "On Standard, Android's banners show over Island's pop ups. Tap to use the system layer.",
+                { IslandSettingsStore.update { it.copy(layer = IslandLayer.ACCESSIBILITY) } },
+            )
+        }
         if (needsListener && !access.listener) {
             AttentionRow(
                 "Allow notification access",

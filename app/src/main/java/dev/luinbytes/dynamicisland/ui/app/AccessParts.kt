@@ -34,6 +34,7 @@ fun LayerChoice(selected: IslandLayer, onSelect: (IslandLayer) -> Unit, modifier
                 "Uses Android's display over other apps permission. The simplest to set up.",
                 "Sits just under the status bar icons.",
                 "Does not show on the lock screen.",
+                "Android's own notification banners show on top of it.",
             ),
             selected = selected == IslandLayer.OVERLAY,
             onClick = { onSelect(IslandLayer.OVERLAY) },
@@ -43,6 +44,7 @@ fun LayerChoice(selected: IslandLayer, onSelect: (IslandLayer) -> Unit, modifier
             points = listOf(
                 "Sits above the status bar, like a real part of the cutout.",
                 "Can show on the lock screen.",
+                "Its pop ups cover Android's own notification banners.",
                 "Uses an accessibility service. Island uses it only to place its window. " +
                     "It reads nothing on your screen and collects nothing.",
             ),
