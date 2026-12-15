@@ -167,9 +167,17 @@ internal class DeviceAlertPolicy(private val modesEra: Boolean = false) {
     private var fullAnnounced = false
     private val lowArmed = HashMap<Int, Boolean>()
     private var lastAudio: AudioEvent? = null
+
+    /** The headset that last connected under a name of its own, and when. Gone when it leaves. */
+    private var lastConnect: AudioEvent? = null
+
+    /** A battery level that arrived before the headset it belongs to was announced. Memory only. */
+    private var earlyBattery: BatteryReport? = null
     private val withdrawnNow = ArrayList<String>(1)
 
     private data class AudioEvent(val name: String, val connected: Boolean, val atMs: Long)
+
+    private data class BatteryReport(val name: String, val percent: Int, val atMs: Long)
 
     /**
      * Banners the last [onReading] takes back, by ID: one that was right when raised and that a
@@ -232,6 +240,7 @@ internal class DeviceAlertPolicy(private val modesEra: Boolean = false) {
         connected: Boolean,
         toggles: DeviceAlertToggles,
         nowMs: Long,
+        named: Boolean = true,
     ): DeviceAlertSpec? {
         val previous = lastAudio
         val repeat = previous != null &&
@@ -239,17 +248,74 @@ internal class DeviceAlertPolicy(private val modesEra: Boolean = false) {
             previous.connected == connected &&
             nowMs - previous.atMs in 0L..AUDIO_DEBOUNCE_MS
         lastAudio = AudioEvent(name, connected, nowMs)
+        // A level heard just before the headset was announced belongs to this pop up.
+        val early = earlyBattery?.takeIf { connected && named && sameDevice(it.name, name) && it.atMs.within(nowMs, BATTERY_WINDOW_MS) }
+        if (!repeat) {
+            // The window runs from the first report of a headset, not from its echoes.
+            lastConnect = if (connected && named) AudioEvent(name, true, nowMs) else null
+            lastConnectGlyph = if (kind == AudioOutputKind.SPEAKER) IslandGlyph.SPEAKER else IslandGlyph.HEADPHONES
+            earlyBattery = null
+        }
         if (repeat || !toggles.audio) {
             return suppressed(ID_AUDIO, if (repeat) "same device reported again" else "audio alerts are off")
+        }
+        val glyph = if (kind == AudioOutputKind.SPEAKER) IslandGlyph.SPEAKER else IslandGlyph.HEADPHONES
+        if (early != null) {
+            IslandLog.log("device", "accessory battery ${early.percent}% joins the connect pop up, heard ${nowMs - early.atMs} ms before it")
+            return batterySpec(name, early.percent, glyph, IslandHaptic.LIGHT)
         }
         return DeviceAlertSpec(
             id = ID_AUDIO,
             title = name,
             subtitle = if (connected) "Connected" else "Disconnected",
-            glyph = if (kind == AudioOutputKind.SPEAKER) IslandGlyph.SPEAKER else IslandGlyph.HEADPHONES,
+            glyph = glyph,
             accent = IslandPalette.INFO,
         )
     }
+
+    private var lastConnectGlyph = IslandGlyph.HEADPHONES
+
+    /**
+     * A paired headset reported its battery. Answers with a pop up only for the headset that has
+     * just connected: the same name, no more than [BATTERY_WINDOW_MS] after its "Connected". It
+     * takes the place of that pop up, with the level where "Connected" was, and does not buzz
+     * again.
+     *
+     * Anything else gets nothing. A watch, a stylus or a second headset reporting at that moment
+     * would otherwise put its number beside the wrong name, and a missing level is better than a
+     * wrong one. For the same reason a headset that gave no name of its own never gets a level.
+     * A level that comes before its headset is announced is held in memory for
+     * [BATTERY_WINDOW_MS] and joins the "Connected" pop up if the same name follows.
+     *
+     * [name] is used to compare and is never logged.
+     */
+    fun onAccessoryBattery(name: String, percent: Int, toggles: DeviceAlertToggles, nowMs: Long): DeviceAlertSpec? {
+        if (percent !in 0..100) return suppressed(ID_AUDIO, "accessory battery level out of range")
+        if (!toggles.audio) return suppressed(ID_AUDIO, "accessory battery: audio alerts are off")
+        val connect = lastConnect
+        if (connect == null) {
+            earlyBattery = BatteryReport(name, percent, nowMs)
+            return suppressed(ID_AUDIO, "accessory battery: no headset has just connected, held for a moment")
+        }
+        if (!sameDevice(connect.name, name)) return suppressed(ID_AUDIO, "accessory battery: another device than the one that connected")
+        if (!connect.atMs.within(nowMs, BATTERY_WINDOW_MS)) {
+            return suppressed(ID_AUDIO, "accessory battery: ${nowMs - connect.atMs} ms after the connect, too late")
+        }
+        IslandLog.log("device", "accessory battery $percent% replaces the connect pop up after ${nowMs - connect.atMs} ms")
+        return batterySpec(connect.name, percent, lastConnectGlyph, IslandHaptic.NONE)
+    }
+
+    private fun sameDevice(a: String, b: String): Boolean = a.trim().equals(b.trim(), ignoreCase = true)
+
+    /** "Pixel Buds" and "82%": the name where it was, the level where "Connected" was. */
+    private fun batterySpec(name: String, percent: Int, glyph: IslandGlyph, haptic: IslandHaptic) = DeviceAlertSpec(
+        id = ID_AUDIO,
+        title = name,
+        label = "$percent%",
+        glyph = glyph,
+        accent = IslandPalette.INFO,
+        haptic = haptic,
+    )
 
     private fun power(reading: DeviceReading, toggles: DeviceAlertToggles, nowMs: Long): DeviceAlertSpec? {
         val now = reading.powered ?: return null
@@ -490,6 +556,12 @@ internal class DeviceAlertPolicy(private val modesEra: Boolean = false) {
         const val ID_CONNECTION = "system-alert:connection"
         const val ID_SAVER = "system-alert:saver"
         const val AUDIO_DEBOUNCE_MS = 1_000L
+
+        /**
+         * How long before or after a headset's "Connected" its battery level still belongs to
+         * that pop up. A first value: no phone has yet shown how late the level really comes.
+         */
+        const val BATTERY_WINDOW_MS = 8_000L
 
         /** How long after the plug the battery gets to say that it is charging. */
         const val SETTLE_MS = 1_500L

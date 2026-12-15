@@ -341,7 +341,7 @@ internal class DeviceSignals(
     /** Whether a camera or the microphone is in use, as last told to the listener. */
     val sensorsInUse: Boolean get() = sensorsReported
 
-    /** Whether both callbacks behind [sensorsInUse] are registered. */
+    /** Whether anything behind [sensorsInUse] is registered. */
     val sensorsWatched: Boolean get() = cameraRegistered || recordingRegistered
 
     /**
@@ -399,6 +399,7 @@ internal class DeviceSignals(
         audioEnumerated = false
         unregisterConnectivity()
         unregisterSensors()
+        sensorsReported = false
         accessoryBattery.watch(false)
     }
 
