@@ -38,6 +38,9 @@ jobs:
             ./gradlew --no-daemon help && exit 0
             echo "Plugin download failed (attempt $attempt), waiting before the next try"
             sleep $((attempt * 30))
+            # A repository answer of "not there" is remembered; ask again and show who said so.
+            ./gradlew --no-daemon --refresh-dependencies --info help > plugin-fetch.log 2>&1 && exit 0
+            grep -E "Resource missing|Could not|HTTP|status code|Failed to" plugin-fetch.log | head -40 || true
           done
           exit 1
       - name: Build, test and lint
