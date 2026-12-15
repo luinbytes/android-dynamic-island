@@ -193,6 +193,13 @@ private fun PopUpsAndActivitiesSection(settings: IslandSettings, accessNote: (@C
         description = "Opens with your clock app's own buttons, such as Stop and Snooze.",
         footer = accessNote.takeIf { settings.alarmsEnabled },
     )
+    SwitchRow(
+        "Screen recording",
+        settings.recordingActivity,
+        { on -> update { it.copy(recordingActivity = on) } },
+        description = "Shows while your phone's screen recorder is running, with its Stop button.",
+        footer = accessNote.takeIf { settings.recordingActivity },
+    )
 }
 
 /** What the phone itself reports: power, sound, the flashlight. */
@@ -228,12 +235,6 @@ private fun ThisPhoneSection(settings: IslandSettings) {
         settings.torchActivity,
         { on -> update { it.copy(torchActivity = on) } },
         description = "Shows while the flashlight is on, so you do not leave it running.",
-    )
-    SwitchRow(
-        "Screen recording",
-        settings.recordingActivity,
-        { on -> update { it.copy(recordingActivity = on) } },
-        description = "Shows while your phone's screen recorder is running, with its Stop button.",
     )
     SwitchRow(
         "Ring and silent changes",

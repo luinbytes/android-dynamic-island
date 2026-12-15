@@ -469,6 +469,45 @@ object IslandSamples {
         "Stop" to NotificationButton.SEMANTIC_NONE,
     )
 
+    /**
+     * An answered call whose phone app puts its own buttons beside the one that ends it, built
+     * by the same code the app runs. Each label is the phone app's own word.
+     */
+    fun callWithControls(now: Long = SystemClock.elapsedRealtime(), vararg labels: String = arrayOf("Speaker", "Mute")): IslandContent {
+        val buttons = (labels.toList() + "End call").mapIndexed { index, label ->
+            NotificationButton(index, label, NotificationCards.guessCallRole(label))
+        }
+        return NotificationCards.activity(
+            NotificationAdmission.Decision.Activity(IslandSourceKind.CALL, IslandTemplate.CALL),
+            NotificationFacts(key = "sample", packageName = "com.example.phone", isOngoing = true, category = "call", title = "Sam Rivera", text = "Mobile", hasContentIntent = true),
+            NotificationParts(buttons = buttons),
+            "Phone",
+            NotificationImages(),
+            now - 83_000L,
+        )
+    }
+
+    /** The phone's screen recorder while it records, as its notification is recognised and drawn. */
+    fun screenRecording(now: Long = SystemClock.elapsedRealtime(), stop: Boolean = true): IslandContent {
+        val facts = NotificationFacts(
+            key = "sample",
+            packageName = NotificationAdmission.SYSTEM_UI,
+            channelId = NotificationAdmission.RECORDER_CHANNEL,
+            isOngoing = true,
+            title = "Recording screen",
+            showChronometer = true,
+            whenMillis = 1L,
+        )
+        val decision = NotificationAdmission.decide(
+            facts,
+            dev.luinbytes.dynamicisland.core.IslandSettings(),
+            isNewPost = true,
+            ownPackage = "",
+        ) as NotificationAdmission.Decision.Activity
+        val parts = NotificationParts(buttons = if (stop) listOf(NotificationButton(0, "Stop")) else emptyList())
+        return NotificationCards.activity(decision, facts, parts, "System UI", NotificationImages(), now - 47_000L)
+    }
+
     /** The pop up for something that is going off: it stays until it is dealt with. */
     fun goingOffAlert(content: IslandContent): IslandAlert = IslandAlert(
         id = "sample:going-off",

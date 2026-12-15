@@ -255,6 +255,17 @@ class IslandSceneGalleryTest {
             Shot("q7-casting-large-text", Cases.snapshot(IslandPresentation.EXPANDED, listOf(IslandSamples.mediaCasting())), fontScale = 1.5f),
             pill("q8-flashlight-pill", IslandSamples.flashlight()),
             card("q9-media-artwork-output", Cases.mediaArtworkNoProgress().copy(output = IslandSamples.mediaOnHeadphones().output, details = IslandSamples.mediaOnHeadphones().details)),
+            // The phone app's own call buttons beside Hang up, and the phone's screen recorder.
+            card("r0-call-speaker-mute", IslandSamples.callWithControls()),
+            card("r1-call-muted", IslandSamples.callWithControls(labels = arrayOf("Speaker", "Unmute"))),
+            Shot("r2-call-controls-large-text", Cases.snapshot(IslandPresentation.EXPANDED, listOf(IslandSamples.callWithControls())), fontScale = 1.15f),
+            card("r3-call-controls-photo-long-name", IslandSamples.callWithControls(labels = arrayOf("Keypad", "Hold")).copy(icon = Cases.incomingCall().icon, title = Cases.incomingCall().title)),
+            Shot("r4-call-waiting-mute", waiting(Cases.snapshot(IslandPresentation.EXPANDED, listOf(IslandSamples.callWithControls())), "action:1")),
+            pill("r5-recording-pill", IslandSamples.screenRecording()),
+            card("r6-recording-card", IslandSamples.screenRecording()),
+            Shot("r7-recording-large-text", Cases.snapshot(IslandPresentation.EXPANDED, listOf(IslandSamples.screenRecording())), fontScale = 1.15f),
+            card("r8-recording-no-button", IslandSamples.screenRecording(stop = false)),
+            Shot("r9-recording-beside-music", Cases.snapshot(IslandPresentation.MULTIPLE, listOf(IslandSamples.media(), IslandSamples.screenRecording()))),
         )
     }
 
