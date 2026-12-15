@@ -134,6 +134,43 @@ object IslandSamples {
         canOpen = true,
     )
 
+    /**
+     * The music card of a player that publishes two buttons of its own, which fills all five
+     * places. The pictures here are built in; a real player sends its own.
+     */
+    fun mediaFiveButtons(now: Long = SystemClock.elapsedRealtime()) = media(now).copy(
+        actions = listOf(
+            IslandAction("custom:shuffle", "Shuffle", IslandGlyph.REPLAY),
+            IslandAction("previous", "Previous", IslandGlyph.PREVIOUS),
+            IslandAction("toggle", "Pause", IslandGlyph.PAUSE, IslandActionRole.PRIMARY),
+            IslandAction("next", "Next", IslandGlyph.NEXT),
+            IslandAction("custom:like", "Like", IslandGlyph.CHECK),
+        ),
+    )
+
+    /** One button of the player's own: four in the row, with play still on the centre line. */
+    fun mediaFourButtons(now: Long = SystemClock.elapsedRealtime()) = media(now).copy(
+        actions = mediaFiveButtons(now).actions.drop(1),
+    )
+
+    /** An audiobook player with no tracks to skip between: rewind and fast forward take the side places. */
+    fun mediaRewind(now: Long = SystemClock.elapsedRealtime()) = media(now).copy(
+        title = "Chapter 12",
+        subtitle = "The Long Way Home",
+        appLabel = "Audiobooks",
+        actions = listOf(
+            IslandAction("rewind", "Rewind", IslandGlyph.REWIND),
+            IslandAction("toggle", "Pause", IslandGlyph.PAUSE, IslandActionRole.PRIMARY),
+            IslandAction("forward", "Fast forward", IslandGlyph.FAST_FORWARD),
+        ),
+    )
+
+    /** The player is waiting for data: the bars ripple in grey and the position stands still. */
+    fun mediaBuffering(now: Long = SystemClock.elapsedRealtime()) = media(now).copy(
+        accessory = IslandAccessory.Waveform(animating = false, busy = true),
+        progress = IslandProgress.Playback(74_000L, 221_000L, 0f, now, seekable = true),
+    )
+
     fun call(now: Long = SystemClock.elapsedRealtime()) = IslandContent(
         template = IslandTemplate.CALL,
         icon = IslandIcon.Glyph(IslandGlyph.PHONE),

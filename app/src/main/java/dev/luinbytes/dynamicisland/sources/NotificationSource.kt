@@ -623,36 +623,76 @@ object NotificationSource : IslandAdapter {
         // Only a button that is on the card right now can be pressed.
         // A paced update may already sit in the record; the card still shows the published one.
         val shown = record.published ?: record.content
-        if (shown.actions.none { it.id == actionId && it.enabled }) return false
-        val context = service ?: appContext ?: return false
         val parts = record.publishedParts ?: record.parts
+        if (shown.actions.none { it.id == actionId && it.enabled }) {
+            return pressed(record.packageName, key, actionId, parts, sent = false, why = "not on the card")
+        }
+        val context = service ?: appContext
+            ?: return pressed(record.packageName, key, actionId, parts, sent = false, why = "no context")
         val intent = when (actionId) {
             NotificationCards.ACTION_ANSWER -> parts.answerIntent
             NotificationCards.ACTION_DECLINE -> parts.declineIntent
             NotificationCards.ACTION_HANG_UP -> parts.hangUpIntent
             else -> {
-                val index = actionId.removePrefix(NotificationCards.ACTION_PREFIX).toIntOrNull() ?: return false
-                val action = parts.actions.getOrNull(index) ?: return false
-                if (needsUnlock(action) && isLocked(context)) return false
+                val action = actionIndex(actionId)?.let(parts.actions::getOrNull)
+                    ?: return pressed(record.packageName, key, actionId, parts, sent = false, why = "no such action")
+                if (needsUnlock(action) && isLocked(context)) {
+                    return pressed(record.packageName, key, actionId, parts, sent = false, why = "needs the phone unlocked")
+                }
                 action.actionIntent
             }
         }
-        return IslandIntents.send(context, intent)
+        return pressed(record.packageName, key, actionId, parts, sent = IslandIntents.send(context, intent))
     }
 
     /** A button on a pop up that was pulled open. The pop up has done its job once it is pressed. */
     private fun performPopUpAction(key: String, actionId: String): Boolean {
         val popUp = popUps[key] ?: return false
         val alertId = ALERT_PREFIX + key
+        val parts = popUp.shownParts
         // Only a button that is on the pop up right now can be pressed.
-        val shown = IslandStateEngine.snapshot.alert?.takeIf { it.id == alertId }?.detail ?: return false
-        if (shown.actions.none { it.id == actionId && it.enabled }) return false
-        val context = service ?: appContext ?: return false
-        val index = actionId.removePrefix(NotificationCards.ACTION_PREFIX).toIntOrNull() ?: return false
-        val action = popUp.shownParts.actions.getOrNull(index) ?: return false
-        if (needsUnlock(action) && isLocked(context)) return false
+        val shown = IslandStateEngine.snapshot.alert?.takeIf { it.id == alertId }?.detail
+        if (shown == null || shown.actions.none { it.id == actionId && it.enabled }) {
+            return pressed(popUp.packageName, key, actionId, parts, sent = false, why = "not on the pop up")
+        }
+        val context = service ?: appContext
+            ?: return pressed(popUp.packageName, key, actionId, parts, sent = false, why = "no context")
+        val action = actionIndex(actionId)?.let(parts.actions::getOrNull)
+            ?: return pressed(popUp.packageName, key, actionId, parts, sent = false, why = "no such action")
+        if (needsUnlock(action) && isLocked(context)) {
+            return pressed(popUp.packageName, key, actionId, parts, sent = false, why = "needs the phone unlocked")
+        }
         val sent = IslandIntents.send(context, action.actionIntent)
         if (sent) IslandStateEngine.dismissAlert(alertId)
+        return pressed(popUp.packageName, key, actionId, parts, sent, popUp = true)
+    }
+
+    /** The place in Notification.actions that an "action:<index>" ID names. Null for any other ID. */
+    private fun actionIndex(actionId: String): Int? =
+        actionId.takeIf { it.startsWith(NotificationCards.ACTION_PREFIX) }?.removePrefix(NotificationCards.ACTION_PREFIX)?.toIntOrNull()
+
+    /**
+     * One line per pressed button for the debug report, and the answer handed back to the press.
+     * It names the app, the notification by hash, which button by its place and what the app
+     * said the button does as a number. Never the label: that is the other app's wording.
+     */
+    private fun pressed(
+        packageName: String,
+        key: String,
+        actionId: String,
+        parts: NotificationParts,
+        sent: Boolean,
+        why: String? = null,
+        popUp: Boolean = false,
+    ): Boolean {
+        val index = actionIndex(actionId)
+        val semantic = parts.buttons.firstOrNull { it.index == index }?.semantic
+        IslandLog.log(
+            "notif",
+            "button $packageName ${IslandLog.keyHash(key)} " +
+                (if (index != null) "index=$index semantic=${semantic ?: "none"}" else "call=$actionId") +
+                (if (popUp) " popUp=true" else "") + " sent=$sent" + (if (why != null) " ($why)" else ""),
+        )
         return sent
     }
 

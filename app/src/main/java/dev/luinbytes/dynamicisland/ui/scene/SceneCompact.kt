@@ -135,7 +135,7 @@ internal fun WingContent(stage: Stage, origin: Offset, onAction: (String) -> Uni
                         AccessoryView(plan.value, accent)
                         Spacer(Modifier.width(IslandCards.CHIP_GAP_DP.dp))
                     }
-                    WingChip(chip, (row / layout.density).dp, (touch / layout.density).dp) { onAction(chip.id) }
+                    WingChip(chip, (row / layout.density).dp, (touch / layout.density).dp, pending = chip.id in stage.pending) { onAction(chip.id) }
                 }
             }
         } else if (plan.value != IslandAccessory.None && !layout.trailing.isEmpty) {

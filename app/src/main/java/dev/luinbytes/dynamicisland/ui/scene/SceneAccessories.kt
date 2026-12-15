@@ -13,6 +13,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
@@ -20,6 +21,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.Dp
@@ -31,6 +33,7 @@ import dev.luinbytes.dynamicisland.geometry.IslandCards
 import dev.luinbytes.dynamicisland.geometry.IslandSizing
 import kotlinx.coroutines.delay
 import kotlin.math.PI
+import kotlin.math.max
 import kotlin.math.sin
 
 /** Whole seconds left until [endElapsedRealtime], rounded up so 0:00 means finished. */
@@ -156,7 +159,7 @@ internal fun AccessoryView(
         is IslandAccessory.Stopwatch -> StopwatchText(accessory.startElapsedRealtime, style.copy(color = accent), modifier)
         is IslandAccessory.Frozen -> SceneText(accessory.text, style.copy(color = SceneColors.InkSecondary), modifier)
         is IslandAccessory.Ring -> ProgressRing(accessory.progress, accent, 20.dp, modifier = modifier)
-        is IslandAccessory.Waveform -> Waveform(accessory.animating, accent, modifier)
+        is IslandAccessory.Waveform -> Waveform(accessory, accent, modifier)
         // A lock is not a state of the app, so it is small and grey, not in the app's colour.
         is IslandAccessory.Glyph -> if (accessory.glyph == IslandGlyph.LOCK) {
             GlyphImage(accessory.glyph, SceneColors.InkSecondary, 14.dp, modifier)
@@ -219,44 +222,102 @@ private val BAR_TEMPO = floatArrayOf(1.9f, 2.7f, 2.2f, 3.1f, 2.4f)
 private val BAR_PHASE = floatArrayOf(0.3f, 1.7f, 3.9f, 2.6f, 5.1f)
 private val BAR_REST = floatArrayOf(0.34f, 0.62f, 0.9f, 0.55f, 0.4f)
 
-/** Five rounded bars. They dance while audio plays and rest as short dots when it does not. */
+/** The lowest and highest a dancing bar goes, as a share of the waveform's height. */
+internal const val WAVE_MIN = 0.16f
+internal const val WAVE_MAX = 1f
+
+/** The time between two redraws of the bars: about thirty a second, whatever the display runs at. */
+private const val WAVE_FRAME_GAP_MS = 24L
+
+/** A number in 0..1 that is always the same for the same track and bar. */
+private fun waveHash(seed: Int, salt: Int): Float {
+    var x = seed * 0x9E3779B1.toInt() + salt * 0x85EBCA6B.toInt()
+    x = x xor (x ushr 15)
+    x *= 0x2C1B3C6D
+    x = x xor (x ushr 12)
+    return (x and 0xFFFF) / 65535f
+}
+
+/**
+ * How fast the bars run for a playback speed: livelier at double speed, calmer at half, never
+ * frantic. Normal speed is exactly 1.
+ */
+internal fun waveRate(tempo: Float): Float {
+    val t = if (tempo.isNaN()) 1f else tempo.coerceIn(0.5f, 2f)
+    return if (t <= 1f) 0.8f + (t - 0.5f) * 0.4f else 1f + (t - 1f) * 0.4f
+}
+
+/**
+ * The height of bar [i] at [beat] seconds of animation, as a share of the full height.
+ *
+ * This is a drawing, not a measurement: Island never hears the sound. [seed] gives each track
+ * its own pattern by nudging every bar's tempo and phase. While the player is [busy] one low
+ * crest travels from left to right instead.
+ */
+internal fun waveLevel(i: Int, beat: Float, seed: Int, busy: Boolean): Float {
+    val bar = ((i % BARS) + BARS) % BARS
+    if (busy) return 0.25f + 0.35f * max(0f, sin(beat * 2.2f - bar * 0.9f))
+    val tempo = BAR_TEMPO[bar] + (waveHash(seed, bar) - 0.5f) * 0.5f
+    val phase = BAR_PHASE[bar] + waveHash(seed, bar + BARS) * 2f * PI.toFloat()
+    val a = sin(beat * tempo * PI.toFloat() + phase)
+    val b = sin(beat * 1.3f * PI.toFloat() + bar * 1.1f)
+    return (0.58f + 0.3f * a + 0.12f * b).coerceIn(WAVE_MIN, WAVE_MAX)
+}
+
+/** The height of bar [i] while nothing moves: paused, or with reduced motion. */
+internal fun waveRest(i: Int): Float = BAR_REST[((i % BARS) + BARS) % BARS]
+
+/**
+ * Five rounded bars. They dance while the player says it is playing, ripple in grey while it
+ * waits for data, and rest as short dots when it is paused. See [waveLevel].
+ */
 @Composable
 internal fun Waveform(
-    animating: Boolean,
+    wave: IslandAccessory.Waveform,
     accent: Color,
     modifier: Modifier = Modifier,
     width: Dp = 23.dp,
     height: Dp = 18.dp,
 ) {
     val reduceMotion = LocalReduceMotion.current
-    val seconds = remember { mutableFloatStateOf(0f) }
-    val moving = animating && !reduceMotion
+    val beat = remember { mutableFloatStateOf(0f) }
+    val busy = wave.busy && !wave.animating
+    val alive = wave.animating || busy
+    val moving = alive && !reduceMotion
+    val rate by rememberUpdatedState(waveRate(wave.tempo))
     if (moving) {
-        // Runs only while this waveform is composed, which is only while it is on screen.
+        // Runs only while this waveform is composed, which is only while it is on screen. The
+        // bars stay up for hours, so they are redrawn about thirty times a second, not on every
+        // frame of a 120 Hz display.
         LaunchedEffect(Unit) {
-            val start = withFrameNanos { it }
-            while (true) withFrameNanos { seconds.floatValue = (it - start) / 1_000_000_000f }
+            var last = withFrameNanos { it }
+            while (true) {
+                delay(WAVE_FRAME_GAP_MS)
+                withFrameNanos { now ->
+                    // Time is added up, so a change of speed bends the motion without a jump.
+                    beat.floatValue += (now - last).coerceIn(0L, 250_000_000L) / 1_000_000_000f * rate
+                    last = now
+                }
+            }
         }
     }
-    val energy = remember { Animatable(if (animating) 1f else 0f) }
-    LaunchedEffect(animating) { energy.animateTo(if (animating) 1f else 0f, tween(if (reduceMotion) 160 else 320)) }
+    val energy = remember { Animatable(if (alive) 1f else 0f) }
+    LaunchedEffect(alive) { energy.animateTo(if (alive) 1f else 0f, tween(if (reduceMotion) 160 else 320)) }
+    val grey = remember { Animatable(if (busy) 1f else 0f) }
+    LaunchedEffect(busy) { grey.animateTo(if (busy) 1f else 0f, tween(if (reduceMotion) 160 else 320)) }
+    val quiet = SceneColors.InkSecondary
     Canvas(modifier.size(width, height)) {
         val slot = size.width / (BARS * 3f + (BARS - 1) * 2f)
         val bar = slot * 3f
         val gap = slot * 2f
-        val t = seconds.floatValue
+        val t = beat.floatValue
+        val color = lerp(accent, quiet, grey.value)
         for (i in 0 until BARS) {
-            val wave = if (moving) {
-                val a = sin(t * BAR_TEMPO[i] * PI.toFloat() + BAR_PHASE[i])
-                val b = sin(t * 1.3f * PI.toFloat() + i * 1.1f)
-                (0.58f + 0.3f * a + 0.12f * b).coerceIn(0.16f, 1f)
-            } else {
-                BAR_REST[i]
-            }
-            val level = 0.2f + (wave - 0.2f) * energy.value
-            val h = (size.height * level).coerceAtLeast(bar)
+            val level = if (moving) waveLevel(i, t, wave.seed, busy) else waveRest(i)
+            val shown = 0.2f + (level - 0.2f) * energy.value
+            val h = (size.height * shown).coerceAtLeast(bar)
             drawRoundRect(
-                color = accent,
+                color = color,
                 topLeft = Offset(i * (bar + gap), (size.height - h) / 2f),
                 size = Size(bar, h),
                 cornerRadius = CornerRadius(bar / 2f),

@@ -29,6 +29,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -77,6 +78,12 @@ private val RoundButton = IslandCards.ROUND_BUTTON_DP.dp
 private val PillButtonHeight = IslandCards.PILL_BUTTON_DP.dp
 private const val DISABLED_ALPHA = 0.4f
 
+/** A pressed button that waits for its app: dimmed, but less than one that cannot be pressed at all. */
+private const val PENDING_ALPHA = 0.6f
+
+/** What a screen reader says of a button that was pressed and waits for its app. */
+internal const val PENDING_STATE = "Working"
+
 /** How strongly the accent washes the emphasised button where the phone's colours are not followed. */
 private const val TINT = 0.24f
 private const val TINT_PRESSED = 0.36f
@@ -86,14 +93,17 @@ private val DestructiveInk = Color(0xFFF2B8B5)
 
 /**
  * Makes an element a labelled button with its own touch handling. A disabled button still
- * swallows touches, so pressing it can never fall through and open or expand the Island.
+ * swallows touches, so pressing it can never fall through and open or expand the Island. So
+ * does a [pending] one: it was pressed, the press went to its app, and until the app answers a
+ * second press must not go anywhere.
  */
 @Composable
 private fun Modifier.sceneButton(
     action: IslandAction,
     interaction: MutableInteractionSource,
     onClick: () -> Unit,
-): Modifier = if (action.enabled) {
+    pending: Boolean = false,
+): Modifier = if (action.enabled && !pending) {
     clickable(
         interactionSource = interaction,
         indication = null,
@@ -109,8 +119,28 @@ private fun Modifier.sceneButton(
     }.semantics {
         contentDescription = action.label
         role = Role.Button
+        if (pending && action.enabled) stateDescription = PENDING_STATE
         disabled()
     }
+}
+
+/**
+ * How solid a button is drawn: full, dimmed while it waits for its app, fainter when it cannot
+ * be pressed at all. The change is a short fade, so a wait that is over in a moment does not
+ * flicker. There is no spinner: nothing new moves in an overlay that is always on screen.
+ */
+@Composable
+private fun buttonAlpha(action: IslandAction, pending: Boolean): Float {
+    val alpha by animateFloatAsState(
+        targetValue = when {
+            !action.enabled -> DISABLED_ALPHA
+            pending -> PENDING_ALPHA
+            else -> 1f
+        },
+        animationSpec = tween(140),
+        label = "buttonAlpha",
+    )
+    return alpha
 }
 
 @Composable
@@ -173,7 +203,14 @@ internal fun TransportButton(action: IslandAction, onClick: () -> Unit, modifier
         contentAlignment = Alignment.Center,
     ) {
         Box(Modifier.size(RoundButton).background(fill, CircleShape), contentAlignment = Alignment.Center) {
-            GlyphImage(action.glyphOrDefault(), if (primary) tones.onContainer else SceneColors.Ink, 24.dp)
+            val ink = if (primary) tones.onContainer else SceneColors.Ink
+            val own = action.icon
+            if (action.glyph == null && own != null) {
+                // The player's own picture, flattened to one colour as the phone's media player does.
+                IslandIconView(own, ink, 24.dp)
+            } else {
+                GlyphImage(action.glyphOrDefault(), ink, 24.dp)
+            }
         }
     }
 }
@@ -185,10 +222,12 @@ internal fun RoundActionButton(
     accent: Color,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    pending: Boolean = false,
 ) {
     val interaction = remember { MutableInteractionSource() }
     val scale = pressScale(interaction)
     val pressed by interaction.collectIsPressedAsState()
+    val solid = buttonAlpha(action, pending)
     // Answering and hanging up are the two buttons that must be impossible to confuse.
     val (fill, ink) = when (action.role) {
         IslandActionRole.DESTRUCTIVE -> SceneColors.Destructive to SceneColors.Ink
@@ -198,11 +237,11 @@ internal fun RoundActionButton(
     Box(
         modifier = modifier
             .size(TouchTarget)
-            .sceneButton(action, interaction, onClick)
+            .sceneButton(action, interaction, onClick, pending)
             .graphicsLayer {
                 scaleX = scale
                 scaleY = scale
-                alpha = if (action.enabled) 1f else DISABLED_ALPHA
+                alpha = solid
             },
         contentAlignment = Alignment.Center,
     ) {
@@ -224,6 +263,7 @@ internal fun PillButtonRow(
     accent: Color,
     onAction: (String) -> Unit,
     modifier: Modifier = Modifier,
+    pending: Set<String> = emptySet(),
 ) {
     Row(
         modifier = modifier.fillMaxWidth().height(TouchTarget),
@@ -231,7 +271,13 @@ internal fun PillButtonRow(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         val shown = actions.take(3)
-        shown.forEach { action -> PillButton(action, accent, alone = shown.size == 1, onClick = { onAction(action.id) }) }
+        shown.forEach { action ->
+            // By its ID, so a button whose label the app swaps (Pause to Resume) stays the same
+            // button and only its words fade over.
+            key(action.id) {
+                PillButton(action, accent, alone = shown.size == 1, pending = action.id in pending, onClick = { onAction(action.id) })
+            }
+        }
     }
 }
 
@@ -242,20 +288,21 @@ internal fun PillButtonRow(
  * least [IslandCards.CHIP_TOUCH_DP] even where the row itself is shorter.
  */
 @Composable
-internal fun WingChip(action: IslandAction, row: Dp, touch: Dp, onClick: () -> Unit) {
+internal fun WingChip(action: IslandAction, row: Dp, touch: Dp, pending: Boolean = false, onClick: () -> Unit) {
     val interaction = remember { MutableInteractionSource() }
     val scale = pressScale(interaction, pressed = 0.94f)
     val pressed by interaction.collectIsPressedAsState()
+    val solid = buttonAlpha(action, pending)
     val (fill, ink) = buttonColors(if (action.role == IslandActionRole.PRIMARY) IslandActionRole.NORMAL else action.role, Color.Unspecified, pressed)
     Box(
         modifier = Modifier
             .height(touch)
             .widthIn(min = TouchTarget)
-            .sceneButton(action, interaction, onClick)
+            .sceneButton(action, interaction, onClick, pending)
             .graphicsLayer {
                 scaleX = scale
                 scaleY = scale
-                alpha = if (action.enabled) 1f else DISABLED_ALPHA
+                alpha = solid
             },
         contentAlignment = Alignment.Center,
     ) {
@@ -274,20 +321,21 @@ internal fun WingChip(action: IslandAction, row: Dp, touch: Dp, onClick: () -> U
 }
 
 @Composable
-private fun RowScope.PillButton(action: IslandAction, accent: Color, alone: Boolean, onClick: () -> Unit) {
+private fun RowScope.PillButton(action: IslandAction, accent: Color, alone: Boolean, pending: Boolean, onClick: () -> Unit) {
     val interaction = remember { MutableInteractionSource() }
     val scale = pressScale(interaction, pressed = 0.96f)
     val pressed by interaction.collectIsPressedAsState()
+    val solid = buttonAlpha(action, pending)
     val role = if (alone && action.role == IslandActionRole.PRIMARY) IslandActionRole.NORMAL else action.role
     val (fill, ink) = buttonColors(role, accent, pressed)
     Box(
         modifier = (if (alone) Modifier.weight(1f, fill = false) else Modifier.weight(1f))
             .fillMaxHeight()
-            .sceneButton(action, interaction, onClick)
+            .sceneButton(action, interaction, onClick, pending)
             .graphicsLayer {
                 scaleX = scale
                 scaleY = scale
-                alpha = if (action.enabled) 1f else DISABLED_ALPHA
+                alpha = solid
             },
         contentAlignment = Alignment.Center,
     ) {
@@ -300,7 +348,7 @@ private fun RowScope.PillButton(action: IslandAction, accent: Color, alone: Bool
             verticalAlignment = Alignment.CenterVertically,
         ) {
             action.glyph?.let { GlyphImage(it, ink, 18.dp) }
-            SceneText(action.label, SceneType.Button.copy(color = ink), Modifier.weight(1f, fill = false))
+            FadingText(action.label, SceneType.Button.copy(color = ink), Modifier.weight(1f, fill = false))
         }
     }
 }

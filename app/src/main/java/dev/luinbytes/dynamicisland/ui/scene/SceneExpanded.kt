@@ -3,7 +3,6 @@ package dev.luinbytes.dynamicisland.ui.scene
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -29,6 +28,7 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import dev.luinbytes.dynamicisland.core.IslandAccessory
 import dev.luinbytes.dynamicisland.core.IslandAction
+import dev.luinbytes.dynamicisland.core.IslandActionRole
 import dev.luinbytes.dynamicisland.core.IslandContent
 import dev.luinbytes.dynamicisland.core.IslandProgress
 import dev.luinbytes.dynamicisland.geometry.CardPlan
@@ -68,7 +68,7 @@ internal fun CardContent(
             for (row in plan.rows) {
                 if (row.gapBeforeDp > 0f) Spacer(Modifier.height(row.gapBeforeDp.dp))
                 Box(Modifier.fillMaxWidth().height(row.heightDp.dp), contentAlignment = Alignment.CenterStart) {
-                    CardRowContent(row, plan, content, accent, bodyWidthDp, onAction, onSeek)
+                    CardRowContent(row, plan, content, accent, bodyWidthDp, stage.pending, onAction, onSeek)
                 }
             }
         }
@@ -270,6 +270,7 @@ private fun CardRowContent(
     content: IslandContent,
     accent: Color,
     bodyWidthDp: Float,
+    pending: Set<String>,
     onAction: (String) -> Unit,
     onSeek: (Long) -> Unit,
 ) {
@@ -278,11 +279,11 @@ private fun CardRowContent(
         CardRowKind.MEDIA -> MediaRow(plan, content, accent)
         CardRowKind.SEEK -> (content.progress as? IslandProgress.Playback)?.let { SeekRow(it, onSeek) }
         CardRowKind.TRANSPORT -> TransportRow(content.actions, bodyWidthDp, onAction)
-        CardRowKind.TIMER -> TimerRow(content, accent, onAction)
-        CardRowKind.CALL -> CallRow(plan, content, accent, onAction)
+        CardRowKind.TIMER -> TimerRow(content, accent, pending, onAction)
+        CardRowKind.CALL -> CallRow(plan, content, accent, pending, onAction)
         CardRowKind.TEXT -> TextRow(plan, accent)
         CardRowKind.PROGRESS -> ProgressRow(content, accent, row.heightDp)
-        CardRowKind.ACTIONS -> PillButtonRow(content.actions, accent, onAction)
+        CardRowKind.ACTIONS -> PillButtonRow(content.actions, accent, onAction, pending = pending)
     }
 }
 
@@ -314,39 +315,68 @@ private fun MediaRow(plan: CardPlan, content: IslandContent, accent: Color) {
     }
 }
 
+/**
+ * The left edge of each button in a row of media buttons, in dp from the left of the card body.
+ *
+ * Play or pause ([primary], an index or -1) sits on the card's centre line whatever stands beside
+ * it, so it does not jump when a player adds or drops a button between tracks. The others step
+ * outwards from it at one even pitch, sized as if both sides were as full as the fuller one.
+ * Without a main button the group is simply centred.
+ */
+internal fun transportOffsets(count: Int, primary: Int, bodyWidthDp: Float, targetDp: Float): List<Float> {
+    if (count <= 0) return emptyList()
+    val anchor = primary.takeIf { it in 0 until count }
+    val places = if (anchor == null) count else 2 * max(anchor, count - 1 - anchor) + 1
+    // On a card too narrow for every target the targets overlap a little; the 40 dp circles do not.
+    val spacing = if (places > 1) ((bodyWidthDp - places * targetDp) / (places - 1)).coerceIn(-8f, 24f) else 0f
+    val pitch = targetDp + spacing
+    val first = if (anchor == null) {
+        (bodyWidthDp - (count * targetDp + (count - 1) * spacing)) / 2f
+    } else {
+        bodyWidthDp / 2f - targetDp / 2f - anchor * pitch
+    }
+    return List(count) { first + it * pitch }
+}
+
 @Composable
 private fun TransportRow(all: List<IslandAction>, bodyWidthDp: Float, onAction: (String) -> Unit) {
     val actions = all.take(5)
-    val spacing = if (actions.size > 1) {
-        ((bodyWidthDp - actions.size * TouchTarget.value) / (actions.size - 1)).coerceIn(0f, 24f)
-    } else {
-        0f
-    }
-    Row(
+    val primary = actions.indexOfFirst { it.role == IslandActionRole.PRIMARY }
+    Layout(
+        content = { actions.forEach { action -> TransportButton(action, { onAction(action.id) }) } },
         modifier = Modifier.fillMaxSize(),
-        horizontalArrangement = Arrangement.spacedBy(spacing.dp, Alignment.CenterHorizontally),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        actions.forEach { action -> TransportButton(action, { onAction(action.id) }) }
+    ) { measurables, constraints ->
+        val placeables = measurables.map { it.measure(Constraints()) }
+        // The width the row really got, which is the body width but for rounding.
+        val widthDp = if (constraints.hasBoundedWidth) constraints.maxWidth.toDp().value else bodyWidthDp
+        val offsets = transportOffsets(placeables.size, primary, widthDp, TouchTarget.value)
+        val height = if (constraints.hasBoundedHeight) constraints.maxHeight else placeables.maxOfOrNull { it.height } ?: 0
+        layout(constraints.maxWidth.takeIf { constraints.hasBoundedWidth } ?: bodyWidthDp.dp.roundToPx(), height) {
+            placeables.forEachIndexed { i, placeable ->
+                placeable.placeRelative(offsets[i].dp.roundToPx(), (height - placeable.height) / 2)
+            }
+        }
     }
 }
 
 @Composable
-private fun ActionCluster(actions: List<IslandAction>, accent: Color, onAction: (String) -> Unit) {
+private fun ActionCluster(actions: List<IslandAction>, accent: Color, pending: Set<String>, onAction: (String) -> Unit) {
     // The 48 dp targets touch, which leaves 8 dp between the 40 dp circles.
     Row(verticalAlignment = Alignment.CenterVertically) {
-        actions.take(3).forEach { action -> RoundActionButton(action, accent, { onAction(action.id) }) }
+        actions.take(3).forEach { action ->
+            RoundActionButton(action, accent, { onAction(action.id) }, pending = action.id in pending)
+        }
     }
 }
 
 /** Round controls at the leading edge, the large clock at the trailing edge. */
 @Composable
-private fun TimerRow(content: IslandContent, accent: Color, onAction: (String) -> Unit) {
+private fun TimerRow(content: IslandContent, accent: Color, pending: Set<String>, onAction: (String) -> Unit) {
     val style = SceneType.Hero.copy(color = accent)
     Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
         // The circles line up with the header icon, not the edge of their touch targets.
         Box(Modifier.offset(x = -TouchSlack)) {
-            ActionCluster(content.actions, accent, onAction)
+            ActionCluster(content.actions, accent, pending, onAction)
         }
         Spacer(Modifier.width(8.dp))
         FitBox(Modifier.weight(1f).fillMaxHeight(), Alignment.CenterEnd) {
@@ -367,7 +397,7 @@ private fun TimerRow(content: IslandContent, accent: Color, onAction: (String) -
 
 /** The caller, with hang up and answer at the trailing edge. */
 @Composable
-private fun CallRow(plan: CardPlan, content: IslandContent, accent: Color, onAction: (String) -> Unit) {
+private fun CallRow(plan: CardPlan, content: IslandContent, accent: Color, pending: Set<String>, onAction: (String) -> Unit) {
     Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
         plan.avatar?.let {
             BitmapImage(it.bitmap, IslandCards.AVATAR_DP.dp, CircleShape, accent)
@@ -377,7 +407,7 @@ private fun CallRow(plan: CardPlan, content: IslandContent, accent: Color, onAct
         if (content.actions.isNotEmpty()) {
             Spacer(Modifier.width(8.dp))
             Box(Modifier.offset(x = TouchSlack)) {
-                ActionCluster(content.actions, accent, onAction)
+                ActionCluster(content.actions, accent, pending, onAction)
             }
         }
     }

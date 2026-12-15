@@ -50,6 +50,9 @@ object IslandStateEngine {
     /** What the last "groups" log line said, so it is written only when the grouping changes. */
     private var loggedGroups = ""
 
+    /** Buttons that were pressed and wait for the other app, by [pendingKey]. See [markPending]. */
+    private val pendingMarks = LinkedHashMap<String, PendingMark>()
+
     /** True while a finger is down on the Island. See [setHeld]. */
     private var held = false
     /** The pop up that was showing when the finger landed, or null when there was none. */
@@ -90,8 +93,10 @@ object IslandStateEngine {
             return terminalize(source.id, source.revision, source.lifecycle)
         }
 
-        sourceRecords[source.id] = source.scrubIfUnavailable()
+        val stored = source.scrubIfUnavailable()
+        sourceRecords[source.id] = stored
         reviewHidden(source)
+        reviewPending(stored)
         publish()
         return true
     }
@@ -121,7 +126,9 @@ object IslandStateEngine {
 
         if (lifecycle.isTerminal()) return terminalize(id, revision, lifecycle)
 
-        sourceRecords[id] = previous.copy(lifecycle = lifecycle, revision = revision).scrubIfUnavailable()
+        val stored = previous.copy(lifecycle = lifecycle, revision = revision).scrubIfUnavailable()
+        sourceRecords[id] = stored
+        reviewPending(stored)
         publish()
         return true
     }
@@ -138,6 +145,7 @@ object IslandStateEngine {
         val known = sourceRecords.remove(id) != null
         val tombstoned = terminalIds.remove(id)
         hiddenIds.remove(id)
+        dropPending(id, "the activity is gone")
         // An alert that opens this activity must not outlive it, or its tap would lead nowhere.
         val alerted = alertQueue.removeAll { it.sourceId == id }
         if (!known && !tombstoned && !alerted) return false
@@ -306,6 +314,79 @@ object IslandStateEngine {
     /** The IDs kept out by [setWithheld]. */
     val withheldIds: Set<String> get() = withheld
 
+    /**
+     * A button was pressed and the press went to another app. Until that app answers, the button
+     * is named in [IslandSnapshot.pendingActions], so the renderer can dim it and a second press
+     * can be refused. The source's content is not touched: its owner and the hidden marks compare
+     * content, and a decorated copy would be taken for a change by the app.
+     *
+     * The mark goes by itself when the app answers by changing the labels or the set of its
+     * buttons, and when the source ends. A plain update, such as a download moving on, leaves it:
+     * that is not an answer. An answer that arrives before [releasePending] is kept until then,
+     * so the button that takes the pressed one's place cannot be hit by the second half of a
+     * double tap. Whoever marks also has to call [releasePending] a moment later and
+     * [clearPending] after a while, because an app may never answer; the engine keeps no clock.
+     *
+     * Returns false when the source or the button is not there, the button is switched off, or
+     * it is marked already.
+     */
+    fun markPending(sourceId: String, actionId: String): Boolean {
+        threadGuard()
+        val source = sourceRecords[sourceId] ?: return false
+        if (source.content.actions.none { it.id == actionId && it.enabled }) return false
+        val key = pendingKey(sourceId, actionId)
+        if (key in pendingMarks) return false
+        pendingMarks[key] = PendingMark(sourceId, buttonSignature(source))
+        IslandLog.log("engine", "button $actionId on ${IslandLog.ref(sourceId)} waits for its app, waiting=${pendingMarks.size}")
+        publish()
+        return true
+    }
+
+    /**
+     * The shortest time a pressed button stays dimmed is over. A mark whose app has answered
+     * meanwhile goes now; one still waiting stays until the answer or [clearPending].
+     */
+    fun releasePending(sourceId: String, actionId: String): Boolean {
+        threadGuard()
+        val key = pendingKey(sourceId, actionId)
+        val mark = pendingMarks[key] ?: return false
+        mark.settling = false
+        if (!mark.answered) return false
+        pendingMarks.remove(key)
+        IslandLog.log("engine", "button $actionId on ${IslandLog.ref(sourceId)} free again: its app had answered")
+        publish()
+        return true
+    }
+
+    /**
+     * True for the moment after the app answered a press by changing the buttons of [sourceId],
+     * until [releasePending]. What sits under the finger now is not what was pressed, so the
+     * second half of a double tap must not land on it: Answer must not become Hang up.
+     */
+    fun buttonsJustChanged(sourceId: String): Boolean {
+        if (pendingMarks.isEmpty()) return false
+        return pendingMarks.values.any { it.sourceId == sourceId && it.answered }
+    }
+
+    /** Stops waiting for one pressed button, answered or not. */
+    fun clearPending(sourceId: String, actionId: String): Boolean {
+        threadGuard()
+        if (pendingMarks.remove(pendingKey(sourceId, actionId)) == null) return false
+        IslandLog.log("engine", "button $actionId on ${IslandLog.ref(sourceId)} free again: stopped waiting")
+        publish()
+        return true
+    }
+
+    /** Stops waiting for every pressed button. */
+    fun clearPending(): Boolean {
+        threadGuard()
+        if (pendingMarks.isEmpty()) return false
+        IslandLog.log("engine", "stopped waiting for ${pendingMarks.size} pressed buttons")
+        pendingMarks.clear()
+        publish()
+        return true
+    }
+
     /** Every alert that has not gone yet: the one showing first, then the ones waiting their turn. */
     val alerts: List<IslandAlert> get() = alertQueue.toList()
 
@@ -433,6 +514,7 @@ object IslandStateEngine {
         withheld = emptySet()
         parkedSelectionId = null
         loggedGroups = ""
+        pendingMarks.clear()
         publish()
     }
 
@@ -444,6 +526,7 @@ object IslandStateEngine {
         IslandLog.log("engine", "ended ${IslandLog.ref(id)} as $lifecycle known=${previous != null}")
         terminalIds += id
         hiddenIds -= id
+        dropPending(id, "the activity ended")
         alertQueue.removeAll { it.sourceId == id }
         // Terminal records carry no content, so only the tombstone needs to be kept.
         sourceRecords.remove(id)
@@ -464,6 +547,42 @@ object IslandStateEngine {
             hiddenIds[source.id] = mark.lowered(source.priority)
         }
     }
+
+    /**
+     * Lets go of the pressed buttons of [source] once its app has answered: the labels or the set
+     * of its buttons are not what they were at the press. Inside the shortest dimmed time the
+     * answer is only noted, see [releasePending].
+     */
+    private fun reviewPending(source: IslandSource) {
+        if (pendingMarks.isEmpty()) return
+        val signature = buttonSignature(source)
+        val iterator = pendingMarks.entries.iterator()
+        while (iterator.hasNext()) {
+            val mark = iterator.next().value
+            if (mark.sourceId != source.id || mark.signature == signature) continue
+            if (mark.settling) {
+                mark.answered = true
+            } else {
+                iterator.remove()
+                IslandLog.log("engine", "a button on ${IslandLog.ref(source.id)} free again: its app answered")
+            }
+        }
+    }
+
+    /** Forgets the pressed buttons of a source that is gone. The caller publishes. */
+    private fun dropPending(sourceId: String, why: String) {
+        if (pendingMarks.isEmpty()) return
+        if (pendingMarks.values.removeAll { it.sourceId == sourceId }) {
+            IslandLog.log("engine", "buttons on ${IslandLog.ref(sourceId)} free again: $why")
+        }
+    }
+
+    /**
+     * The IDs and labels of a source's buttons as one number, so a later update can be told
+     * from an answer without keeping what the buttons say.
+     */
+    private fun buttonSignature(source: IslandSource): Int =
+        source.content.actions.fold(1) { hash, action -> 31 * (31 * hash + action.id.hashCode()) + action.label.hashCode() }
 
     private fun publish() {
         val eligible = orderedEligibleSources()
@@ -525,6 +644,7 @@ object IslandStateEngine {
             queuedCount = eligible.size - visible.size,
             hiddenIds = Collections.unmodifiableSet(LinkedHashSet(hiddenIds.keys)),
             alertOpened = alert != null && openedAlertId == alert.id,
+            pendingActions = if (pendingMarks.isEmpty()) emptySet() else Collections.unmodifiableSet(LinkedHashSet(pendingMarks.keys)),
         )
         val published = observableSnapshot.value
         listeners.toList().forEach { it(published) }
@@ -667,6 +787,15 @@ object IslandStateEngine {
                 return content.accessory::class.java.simpleName + content.actions.joinToString(prefix = ":") { it.id }
             }
         }
+    }
+
+    /**
+     * One pressed button that waits for its app. [signature] is [buttonSignature] at the press.
+     * [settling] is true until [releasePending]; [answered] once the app changed its buttons.
+     */
+    private class PendingMark(val sourceId: String, val signature: Int) {
+        var settling = true
+        var answered = false
     }
 
     private fun IslandLifecycle.isEligible(): Boolean =

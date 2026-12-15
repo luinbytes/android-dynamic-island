@@ -217,10 +217,30 @@ object IslandInteractor {
         if (snapshot.alertOpened) snapshot.alert?.let { IslandStateEngine.dismissAlert(it.id) }
     }
 
+    /**
+     * A button on a card, a pop up or a wing was pressed. A button that is switched off, or that
+     * still waits for its app after an earlier press, does nothing: the press is not passed on.
+     * A press that went to another app leaves the button waiting until that app answers, see
+     * [IslandStateEngine.markPending]. A press that was refused marks nothing.
+     */
     fun action(sourceId: String, actionId: String): Boolean {
         IslandRuntime.noteInteraction()
+        val snapshot = IslandStateEngine.snapshot
+        if (snapshot.isPending(sourceId, actionId)) {
+            IslandLog.log("gesture", "button $actionId on ${IslandLog.ref(sourceId)} ignored: still waiting for its app")
+            return false
+        }
+        if (IslandStateEngine.buttonsJustChanged(sourceId)) {
+            IslandLog.log("gesture", "button $actionId on ${IslandLog.ref(sourceId)} ignored: the buttons changed a moment ago")
+            return false
+        }
+        if (snapshot.sourcesById[sourceId]?.content?.actions?.any { it.id == actionId && !it.enabled } == true) {
+            IslandLog.log("gesture", "button $actionId on ${IslandLog.ref(sourceId)} ignored: switched off")
+            return false
+        }
         val performed = IslandRuntime.performAction(sourceId, actionId)
-        IslandLog.log("gesture", "button $actionId on ${IslandLog.ref(sourceId)} performed=$performed")
+        val waiting = performed && IslandRuntime.awaitAnswer(sourceId, actionId)
+        IslandLog.log("gesture", "button $actionId on ${IslandLog.ref(sourceId)} performed=$performed waiting=$waiting")
         IslandRuntime.haptic(if (performed) IslandHaptic.CONFIRM else IslandHaptic.NONE)
         return performed
     }

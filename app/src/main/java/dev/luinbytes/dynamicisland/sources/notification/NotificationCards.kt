@@ -99,7 +99,7 @@ object NotificationCards {
      */
     fun popUpDetail(glance: IslandContent, parts: NotificationParts, lockScreen: LockScreenFacts = LockScreenFacts()): IslandContent? {
         if (lockScreen.locked && glance.sensitive) return null
-        val actions = parts.buttons.take(MAX_LIVE_ACTIONS).map { IslandAction(actionId(it), it.label) }
+        val actions = parts.buttons.take(MAX_LIVE_ACTIONS).map { actionOf(it, parts, glance.details?.appIcon.packageName()) }
         if (actions.isEmpty() && glance.subtitle.isNullOrBlank() && glance.details?.longText == null) return null
         return glance.copy(actions = actions)
     }
@@ -180,7 +180,7 @@ object NotificationCards {
             appLabel = appLabel,
             accessory = accessoryOf(facts, progress, chronometerBase),
             progress = progress,
-            actions = parts.buttons.take(MAX_LIVE_ACTIONS).map { IslandAction(actionId(it), it.label) },
+            actions = parts.buttons.take(MAX_LIVE_ACTIONS).map { actionOf(it, parts, facts.packageName) },
             sensitive = sensitive,
             canOpen = facts.hasContentIntent,
             details = if (lockScreen.locked && sensitive) {
@@ -327,6 +327,52 @@ object NotificationCards {
     }
 
     fun actionId(button: NotificationButton): String = ACTION_PREFIX + button.index
+
+    /**
+     * One of the other app's own buttons as the Island shows it: the app's label word for word,
+     * and a small drawing where the app said what the button does. Nothing is read out of the
+     * label, in any language, so the button is never filled or coloured on a guess: every one is
+     * [IslandActionRole.NORMAL].
+     *
+     * The app's own picture for the button rides along as [IslandAction.icon] for the round
+     * buttons that have no room for a label. It needs [packageName], whose resources it comes
+     * from, and is left out without one.
+     *
+     * TODO: Notification.Action has an emphasis hint and a style hint on newer SDKs than the one
+     * this is compiled against. Read them here once compileSdk has them, and never through a
+     * guessed extras key.
+     */
+    internal fun actionOf(button: NotificationButton, parts: NotificationParts, packageName: String?): IslandAction {
+        val glyph = glyphFor(button.semantic)
+        val picture = if (glyph == null && button.hasIcon && packageName != null) {
+            parts.actions.getOrNull(button.index)?.getIcon()?.let { IslandIcon.Platform(it, packageName) }
+        } else {
+            null
+        }
+        return IslandAction(id = actionId(button), label = button.label, glyph = glyph, icon = picture)
+    }
+
+    /** The drawing for what the app says a button does. Null for a number that is not known here. */
+    internal fun glyphFor(semantic: Int): IslandGlyph? = when (semantic) {
+        NotificationButton.SEMANTIC_REPLY -> IslandGlyph.REPLY
+        NotificationButton.SEMANTIC_MARK_AS_READ -> IslandGlyph.CHECK
+        NotificationButton.SEMANTIC_DELETE -> IslandGlyph.TRASH
+        NotificationButton.SEMANTIC_ARCHIVE -> IslandGlyph.ARCHIVE
+        // Silencing a conversation or what is playing, not the microphone of a call.
+        NotificationButton.SEMANTIC_MUTE -> IslandGlyph.BELL_OFF
+        NotificationButton.SEMANTIC_UNMUTE -> IslandGlyph.BELL
+        NotificationButton.SEMANTIC_CALL -> IslandGlyph.PHONE
+        NotificationButton.SEMANTIC_PLAY -> IslandGlyph.PLAY
+        NotificationButton.SEMANTIC_PAUSE -> IslandGlyph.PAUSE
+        NotificationButton.SEMANTIC_STOP -> IslandGlyph.CLOSE
+        else -> null
+    }
+
+    private fun IslandIcon?.packageName(): String? = when (this) {
+        is IslandIcon.Platform -> packageName
+        is IslandIcon.App -> packageName
+        else -> null
+    }
 
     private fun appIcon(facts: NotificationFacts, parts: NotificationParts): IslandIcon =
         parts.smallIcon?.let { IslandIcon.Platform(it, facts.packageName) } ?: IslandIcon.App(facts.packageName)

@@ -209,11 +209,35 @@ class NotificationParts(
 
 enum class CallActionRole { ANSWER, END, OTHER }
 
-/** One notification action in plain form. */
+/**
+ * One notification action in plain form. The action's own picture stays in
+ * [NotificationParts.actions] at [index]; [hasIcon] only says there is one.
+ */
 data class NotificationButton(
     val index: Int,
     val label: String,
     val callRole: CallActionRole = CallActionRole.OTHER,
-)
+    /** What the app says the button does, a Notification.Action semantic number. Zero when it said nothing. */
+    val semantic: Int = SEMANTIC_NONE,
+    /** The app marked the button as fitting the moment, not as one of its standing buttons. Shown after those. */
+    val contextual: Boolean = false,
+    val hasIcon: Boolean = false,
+) {
+    companion object {
+        // Notification.Action's semantic numbers, written out: the three newest have no
+        // confirmed API level, so they are compared as plain numbers and never by name.
+        const val SEMANTIC_NONE = 0
+        const val SEMANTIC_REPLY = 1
+        const val SEMANTIC_MARK_AS_READ = 2
+        const val SEMANTIC_DELETE = 4
+        const val SEMANTIC_ARCHIVE = 5
+        const val SEMANTIC_MUTE = 6
+        const val SEMANTIC_UNMUTE = 7
+        const val SEMANTIC_CALL = 10
+        const val SEMANTIC_PLAY = 13
+        const val SEMANTIC_PAUSE = 14
+        const val SEMANTIC_STOP = 15
+    }
+}
 
 internal fun String?.orNullIfBlank(): String? = this?.takeIf { it.isNotBlank() }

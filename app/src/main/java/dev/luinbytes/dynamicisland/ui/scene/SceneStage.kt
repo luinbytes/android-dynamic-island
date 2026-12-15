@@ -32,6 +32,8 @@ internal data class Stage(
      * placed to carry the "+N". Zero when a bubble shows it, and for cards and pop ups.
      */
     val uncounted: Int = 0,
+    /** The IDs of the buttons that were pressed and wait for their app. See [IslandSnapshot.pendingActions]. */
+    val pending: Set<String> = emptySet(),
 ) {
     val key: String get() = "${family.name}:$id"
 
@@ -68,6 +70,12 @@ private fun planFor(
     measure = PlatformTextWidth.at(layout.density),
 )
 
+/** Which of [content]'s buttons wait for their app. The empty set is shared, so most stages stay equal. */
+private fun pendingOn(snapshot: IslandSnapshot, sourceId: String, content: IslandContent): Set<String> {
+    if (snapshot.pendingActions.isEmpty()) return emptySet()
+    return content.actions.mapNotNullTo(LinkedHashSet()) { action -> action.id.takeIf { snapshot.isPending(sourceId, it) } }
+}
+
 internal fun resolveStage(snapshot: IslandSnapshot, target: IslandLayout, locked: Boolean): Stage? {
     if (!target.visible || target.pill.isEmpty) return null
     return when (snapshot.presentation) {
@@ -85,6 +93,8 @@ internal fun resolveStage(snapshot: IslandSnapshot, target: IslandLayout, locked
                 redacted = redacted,
                 layout = target,
                 plan = planFor(content, redacted, snapshot.presentation, target, snapshot.alertOpened),
+                // A pop up for a running activity, such as a ringing call, shows that activity's buttons.
+                pending = alert.sourceId?.let { pendingOn(snapshot, it, content) } ?: emptySet(),
             )
         }
 
@@ -102,6 +112,7 @@ internal fun resolveStage(snapshot: IslandSnapshot, target: IslandLayout, locked
                 plan = if (compact) null else planFor(content, redacted, snapshot.presentation, target),
                 // With at least one bubble placed, the last bubble wears the count instead.
                 uncounted = if (compact && target.bubbles.isEmpty()) undrawnActivities(snapshot, 0) else 0,
+                pending = if (compact) emptySet() else pendingOn(snapshot, source.id, content),
             )
         }
     }

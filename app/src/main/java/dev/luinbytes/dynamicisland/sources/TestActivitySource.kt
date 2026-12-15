@@ -22,6 +22,9 @@ import dev.luinbytes.dynamicisland.ui.scene.IslandSamples
  */
 object TestActivitySource : IslandAdapter {
     override val idPrefix = "test"
+
+    /** The test activity ends itself. */
+    override val actionsSettleInstantly = true
     const val SOURCE_ID = "test:activity"
     const val ACTION_END = "end"
     private const val PUBLISHER = "dev.luinbytes.dynamicisland"

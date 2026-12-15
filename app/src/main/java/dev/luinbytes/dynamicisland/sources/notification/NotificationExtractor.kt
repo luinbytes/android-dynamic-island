@@ -177,13 +177,30 @@ object NotificationExtractor {
         return ExtractedNotification(facts, parts)
     }
 
-    /** Buttons that work with one tap. Anything that wants typed input belongs in the app. */
+    /**
+     * Buttons that work with one tap. Anything that wants typed input belongs in the app.
+     *
+     * Only the notification's own visible actions are read. The actions an app adds for a watch
+     * or a car, its invisible actions and the replies and actions the phone itself suggests in
+     * the ranking are never read: the app did not offer those as buttons on this notification.
+     *
+     * The app's order is kept, with the buttons it marked as contextual after the others, the
+     * way the shade shows them. Each button keeps its place in Notification.actions as its index.
+     */
     private fun buttons(actions: List<Notification.Action?>): List<NotificationButton> =
         actions.mapIndexedNotNull { index, action ->
             if (action?.actionIntent == null || !action.remoteInputs.isNullOrEmpty()) return@mapIndexedNotNull null
             val label = action.title.clean() ?: return@mapIndexedNotNull null
-            NotificationButton(index, label, NotificationCards.guessCallRole(label))
-        }
+            NotificationButton(
+                index = index,
+                label = label,
+                callRole = NotificationCards.guessCallRole(label),
+                semantic = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) action.semanticAction else NotificationButton.SEMANTIC_NONE,
+                contextual = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && action.isContextual,
+                hasIcon = action.getIcon() != null,
+            )
+            // A stable sort: each half keeps the order the app gave it.
+        }.sortedBy { it.contextual }
 
     private fun largeIcon(n: Notification): Icon? {
         n.getLargeIcon()?.let { return it }

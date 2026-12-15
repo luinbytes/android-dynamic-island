@@ -10,6 +10,7 @@ import android.media.session.MediaController
 import android.media.session.MediaSession
 import android.media.session.MediaSessionManager
 import android.media.session.PlaybackState
+import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -21,8 +22,8 @@ import java.util.Collections
  * Observes the media sessions visible to the app's enabled notification listener.
  *
  * This adapter reports the session token and facts actually published by each session. It does
- * not infer a task identity from a package or title or persist publisher content. Calls to [send]
- * and [seekTo] recheck the exact active token and advertised action before dispatch. Call [start],
+ * not infer a task identity from a package or title or persist publisher content. Calls to [send],
+ * [sendCustom] and [seekTo] recheck the exact active token and what it offers before dispatch. Call [start],
  * [stop], and [reconcile] from any thread; listener callbacks are delivered on the main thread.
  */
 internal class MediaSourceAdapter(
@@ -139,6 +140,14 @@ internal class MediaSourceAdapter(
                     controls.skipToPrevious()
                     true
                 }
+                MediaTransportAction.REWIND -> {
+                    controls.rewind()
+                    true
+                }
+                MediaTransportAction.FAST_FORWARD -> {
+                    controls.fastForward()
+                    true
+                }
                 else -> false
             }
         }
@@ -152,6 +161,21 @@ internal class MediaSourceAdapter(
         if (positionMs < 0L) return false
         return dispatch(token, PlaybackState.ACTION_SEEK_TO) { controller ->
             controller.transportControls.seekTo(positionMs)
+            true
+        }
+    }
+
+    /**
+     * Presses one of the session's own buttons, under the same checks as [send]: the session
+     * must still be active and must still publish a custom action with this exact [action] at
+     * the moment of the call. False when it no longer does. Main thread only.
+     */
+    fun sendCustom(token: MediaSession.Token, action: String): Boolean = dispatch(token, actionBit = null) { controller ->
+        val custom = controller.playbackState?.customActions?.firstOrNull { it.action == action }
+        if (custom == null) {
+            false
+        } else {
+            controller.transportControls.sendCustomAction(custom, custom.extras)
             true
         }
     }
@@ -175,11 +199,12 @@ internal class MediaSourceAdapter(
 
     /**
      * Re-queries active sessions, reads the matching controller's current PlaybackState and runs
-     * [command] only when [actionBit] is advertised right now.
+     * [command] only when [actionBit] is advertised right now. A null [actionBit] is for commands
+     * no standard bit stands for; [command] then makes its own check against the live session.
      */
     private inline fun dispatch(
         token: MediaSession.Token,
-        actionBit: Long,
+        actionBit: Long?,
         command: (MediaController) -> Boolean,
     ): Boolean {
         check(Looper.myLooper() == mainHandler.looper) {
@@ -200,12 +225,18 @@ internal class MediaSourceAdapter(
             if (sessions[token] !== record) return false
 
             val currentState = controller.playbackState
-            if (currentState == null || currentState.actions and actionBit == 0L) {
+            if (currentState == null || (actionBit != null && currentState.actions and actionBit == 0L)) {
                 refresh(record, controller)
                 publishSnapshot()
                 return false
             }
-            command(controller)
+            val sent = command(controller)
+            if (!sent && actionBit == null) {
+                // What the card offered is no longer published, so the card is out of date.
+                refresh(record, controller)
+                publishSnapshot()
+            }
+            sent
         } catch (_: SecurityException) {
             loseAccess()
             false
@@ -339,6 +370,8 @@ internal class MediaSourceAdapter(
             playbackType = playbackInfo?.playbackType,
             playbackActions = immutableActions(actions),
             customActions = Collections.unmodifiableList(customActions),
+            reservePrevious = controller.reserves(RESERVE_PREVIOUS),
+            reserveNext = controller.reserves(RESERVE_NEXT),
             revision = 0L,
         )
     }
@@ -374,6 +407,8 @@ internal class MediaSourceAdapter(
         MediaTransportAction.PLAY_PAUSE -> PlaybackState.ACTION_PLAY_PAUSE
         MediaTransportAction.NEXT -> PlaybackState.ACTION_SKIP_TO_NEXT
         MediaTransportAction.PREVIOUS -> PlaybackState.ACTION_SKIP_TO_PREVIOUS
+        MediaTransportAction.REWIND -> PlaybackState.ACTION_REWIND
+        MediaTransportAction.FAST_FORWARD -> PlaybackState.ACTION_FAST_FORWARD
         else -> null
     }
 
@@ -434,6 +469,9 @@ internal class MediaSourceAdapter(
             override fun onAudioInfoChanged(playbackInfo: MediaController.PlaybackInfo) =
                 refreshIfCurrent()
 
+            // The session says here whether the previous and next places are to be kept free.
+            override fun onExtrasChanged(extras: Bundle?) = refreshIfCurrent()
+
             override fun onSessionDestroyed() {
                 if (sessions[token] !== this@SessionRecord) return
                 removeSession(token)
@@ -457,6 +495,23 @@ internal class MediaSourceAdapter(
     }
 
     private companion object {
+        // The keys a session sets to keep the previous or next place free while it has no such
+        // command, as androidx.media MediaConstants names them.
+        const val RESERVE_PREVIOUS = "android.media.playback.ALWAYS_RESERVE_SPACE_FOR.ACTION_SKIP_TO_PREVIOUS"
+        const val RESERVE_NEXT = "android.media.playback.ALWAYS_RESERVE_SPACE_FOR.ACTION_SKIP_TO_NEXT"
+
+        /**
+         * One boolean out of the session's extras. The bundle comes from another app and can
+         * fail to unpack, so it is read inside a catch and never kept.
+         */
+        fun MediaController.reserves(key: String): Boolean = try {
+            extras?.getBoolean(key, false) == true
+        } catch (revoked: SecurityException) {
+            throw revoked
+        } catch (_: RuntimeException) {
+            false
+        }
+
         fun MediaMetadata?.text(key: String): String? = try {
             this?.getText(key)?.toString()
         } catch (_: RuntimeException) {
@@ -538,13 +593,19 @@ internal data class MediaSessionFacts(
     /** Actions currently advertised in PlaybackState; [MediaSourceAdapter.send] rechecks them. */
     val playbackActions: Set<MediaTransportAction>,
     val customActions: List<MediaCustomAction>,
+    /** The session asks for the previous place to stay free while it has no previous command. */
+    val reservePrevious: Boolean = false,
+    val reserveNext: Boolean = false,
     /** Monotonic revision for changed facts during this active token's lifetime. */
     val revision: Long,
 )
 
+/** A button the session publishes itself, beyond the standard ones: like, shuffle, skip 30 seconds. */
 internal data class MediaCustomAction(
+    /** The session's own name for the command. Sent back to it as is and never logged. */
     val action: String,
     val name: String?,
+    /** A drawable in the session's own package, or 0 when it gave none. */
     val iconResource: Int,
 )
 

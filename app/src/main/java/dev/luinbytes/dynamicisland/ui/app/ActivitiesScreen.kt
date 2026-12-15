@@ -132,6 +132,13 @@ private fun MusicSection(settings: IslandSettings, accessNote: (@Composable () -
         description = "What is playing, with playback controls.",
         footer = accessNote.takeIf { settings.mediaEnabled },
     )
+    SwitchRow(
+        "Extra player buttons",
+        settings.mediaExtraButtons,
+        { on -> update { it.copy(mediaExtraButtons = on) } },
+        description = "Like, shuffle and other buttons your player offers.",
+        enabled = settings.mediaEnabled,
+    )
 }
 
 /** Live activities, pop ups and calls from other apps. */

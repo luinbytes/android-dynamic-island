@@ -32,6 +32,8 @@ import dev.luinbytes.dynamicisland.core.IslandStateEngine
 import dev.luinbytes.dynamicisland.core.IslandTemplate
 import dev.luinbytes.dynamicisland.sources.media.MediaArtwork
 import dev.luinbytes.dynamicisland.sources.media.MediaArtworkLoader
+import dev.luinbytes.dynamicisland.sources.media.MediaCustomButtons
+import dev.luinbytes.dynamicisland.sources.media.MediaButtons
 import dev.luinbytes.dynamicisland.sources.media.MediaPhase
 import dev.luinbytes.dynamicisland.sources.media.MediaPlayback
 import java.util.UUID
@@ -42,9 +44,14 @@ import java.util.UUID
  */
 object MediaSource : IslandAdapter {
     override val idPrefix = "media"
-    const val ACTION_PREVIOUS = "previous"
-    const val ACTION_TOGGLE = "toggle"
-    const val ACTION_NEXT = "next"
+
+    /** A press shows at once: the player reports its new state itself. */
+    override val actionsSettleInstantly = true
+    const val ACTION_PREVIOUS = MediaButtons.ID_PREVIOUS
+    const val ACTION_TOGGLE = MediaButtons.ID_TOGGLE
+    const val ACTION_NEXT = MediaButtons.ID_NEXT
+    const val ACTION_REWIND = MediaButtons.ID_REWIND
+    const val ACTION_FORWARD = MediaButtons.ID_FORWARD
 
     private lateinit var appContext: Context
     private var adapter: MediaSourceAdapter? = null
@@ -71,6 +78,9 @@ object MediaSource : IslandAdapter {
         /** What the debug log last said about this session, so it only speaks when that changes. */
         var loggedPhase: MediaPhase? = null
         var loggedOutcome: String? = null
+
+        /** The ids and pictures of the player's own buttons. See [MediaCustomButtons] for why they are kept. */
+        var customButtons: MediaCustomButtons? = null
     }
 
     /** One appearance in the Island. A session that returns after a long pause gets a new one. */
@@ -80,7 +90,8 @@ object MediaSource : IslandAdapter {
         var priority = 0
     }
 
-    private data class AppInfo(val label: String?, val launchable: Boolean)
+    /** [visible] is false when Android will not show this app to Island, so nothing of it can be loaded. */
+    private data class AppInfo(val label: String?, val launchable: Boolean, val visible: Boolean)
 
     override fun start(context: Context) {
         appContext = context.applicationContext
@@ -110,7 +121,9 @@ object MediaSource : IslandAdapter {
     override fun onSettingsChanged(previous: IslandSettings, current: IslandSettings) {
         if (previous.mediaEnabled != current.mediaEnabled) {
             sync()
-        } else if (previous.blockedPackages != current.blockedPackages) {
+        } else if (previous.blockedPackages != current.blockedPackages ||
+            previous.mediaExtraButtons != current.mediaExtraButtons
+        ) {
             evaluate()
         }
     }
@@ -128,10 +141,21 @@ object MediaSource : IslandAdapter {
 
     override fun performAction(sourceId: String, actionId: String): Boolean {
         val (token, facts) = sessionFor(sourceId) ?: return false
+        if (MediaButtons.isCustom(actionId)) {
+            if (!IslandSettingsStore.settings.mediaExtraButtons) return false
+            val custom = tracks[token]?.customButtons?.actionFor(actionId)
+            val sent = custom != null && adapter?.sendCustom(token, custom) == true
+            // Which button it was is the player's business: the app and the outcome are enough.
+            IslandLog.log("media", "custom action to ${facts.packageName} sent=$sent")
+            return sent
+        }
+        val extras = IslandSettingsStore.settings.mediaExtraButtons
         val transport = when (actionId) {
             ACTION_PREVIOUS -> MediaTransportAction.PREVIOUS
             ACTION_NEXT -> MediaTransportAction.NEXT
             ACTION_TOGGLE -> toggleFor(facts)
+            ACTION_REWIND -> MediaTransportAction.REWIND.takeIf { extras }
+            ACTION_FORWARD -> MediaTransportAction.FAST_FORWARD.takeIf { extras }
             else -> null
         } ?: return false
         val sent = adapter?.send(token, transport) == true
@@ -325,30 +349,30 @@ object MediaSource : IslandAdapter {
                 ?: facts.displaySubtitle.orNullIfBlank()
                 ?: facts.album.orNullIfBlank(),
             appLabel = app.label,
-            accessory = IslandAccessory.Waveform(animating = phase == MediaPhase.PLAYING),
+            accessory = mediaWaveform(phase, facts.playbackSpeed, facts.title ?: facts.displayTitle),
             progress = MediaPlayback.settle(previous?.progress as? IslandProgress.Playback, progress),
             artwork = artwork,
-            actions = actionsFor(facts, phase),
+            actions = actionsFor(track, facts, phase, app),
             canOpen = facts.hasSessionActivity || app.launchable,
         )
     }
 
-    private fun actionsFor(facts: MediaSessionFacts, phase: MediaPhase): List<IslandAction> = buildList {
-        if (MediaTransportAction.PREVIOUS in facts.playbackActions) {
-            add(IslandAction(ACTION_PREVIOUS, "Previous", IslandGlyph.PREVIOUS))
-        }
-        if (toggleFor(facts) != null) {
-            add(
-                if (phase.active) {
-                    IslandAction(ACTION_TOGGLE, "Pause", IslandGlyph.PAUSE, IslandActionRole.PRIMARY)
-                } else {
-                    IslandAction(ACTION_TOGGLE, "Play", IslandGlyph.PLAY, IslandActionRole.PRIMARY)
-                },
-            )
-        }
-        if (MediaTransportAction.NEXT in facts.playbackActions) {
-            add(IslandAction(ACTION_NEXT, "Next", IslandGlyph.NEXT))
-        }
+    private fun actionsFor(track: Track, facts: MediaSessionFacts, phase: MediaPhase, app: AppInfo): List<IslandAction> {
+        val extras = IslandSettingsStore.settings.mediaExtraButtons
+        val buttons = MediaButtons.layout(
+            hasPrevious = MediaTransportAction.PREVIOUS in facts.playbackActions,
+            hasNext = MediaTransportAction.NEXT in facts.playbackActions,
+            hasRewind = MediaTransportAction.REWIND in facts.playbackActions,
+            hasFastForward = MediaTransportAction.FAST_FORWARD in facts.playbackActions,
+            // A picture in a package Android hides from Island would never load.
+            custom = if (app.visible) facts.customActions else emptyList(),
+            reservePrevious = facts.reservePrevious,
+            reserveNext = facts.reserveNext,
+            toggle = toggleFor(facts) != null,
+            extras = extras,
+        )
+        val own = track.customButtons ?: MediaCustomButtons(facts.packageName).also { track.customButtons = it }
+        return MediaButtons.actions(buttons, playing = phase.active, own = own::button)
     }
 
     /** The command behind the play or pause button, or null when the session offers neither. */
@@ -369,8 +393,11 @@ object MediaSource : IslandAdapter {
 
     private fun appInfo(packageName: String): AppInfo = apps.getOrPut(packageName) {
         val packages = appContext.packageManager
+        var visible = false
         val label = try {
-            packages.getApplicationLabel(packages.getApplicationInfo(packageName, 0)).toString().orNullIfBlank()
+            val info = packages.getApplicationInfo(packageName, 0)
+            visible = true
+            packages.getApplicationLabel(info).toString().orNullIfBlank()
         } catch (_: Exception) {
             // Not visible to this app, or removed while it was still playing.
             null
@@ -380,8 +407,31 @@ object MediaSource : IslandAdapter {
         } catch (_: RuntimeException) {
             false
         }
-        AppInfo(label, launchable)
+        AppInfo(label, launchable, visible)
     }
 
     private fun String?.orNullIfBlank(): String? = this?.trim()?.takeIf { it.isNotEmpty() }
+}
+
+/**
+ * The bars beside the camera, saying only what Island knows about the session: whether it plays,
+ * whether it is waiting for data, how fast it runs, and a number that gives each track its own
+ * pattern. Nothing here listens to the sound.
+ *
+ * The speed is rounded to quarter steps so a player that reports 1.0001 does not publish a new
+ * card. [title] only feeds a hash; the number stays in memory and is never logged.
+ */
+internal fun mediaWaveform(phase: MediaPhase, speed: Float?, title: String?): IslandAccessory.Waveform {
+    val playing = phase == MediaPhase.PLAYING
+    val tempo = if (!playing || speed == null || speed.isNaN() || speed == 0f) {
+        1f
+    } else {
+        Math.round(kotlin.math.abs(speed).coerceIn(0.5f, 2f) * 4f) / 4f
+    }
+    return IslandAccessory.Waveform(
+        animating = playing,
+        busy = phase == MediaPhase.BUSY,
+        tempo = tempo,
+        seed = title?.hashCode() ?: 0,
+    )
 }

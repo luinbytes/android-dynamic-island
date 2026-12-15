@@ -188,6 +188,13 @@ class IslandSceneGalleryTest {
             Shot("l4-charging-card-large-text", Cases.snapshot(IslandPresentation.EXPANDED, listOf(IslandSamples.chargingCard())), fontScale = 1.5f),
             card("l5-holding-card", IslandSamples.holdingCard()),
             pill("l6-charging-pill", IslandSamples.chargingCard()),
+            // The buttons a player publishes itself, and the bars while it waits for data.
+            card("n0-media-five-buttons", IslandSamples.mediaFiveButtons()),
+            card("n1-media-four-buttons", IslandSamples.mediaFourButtons()),
+            card("n2-media-rewind", IslandSamples.mediaRewind()),
+            Shot("n3-media-five-large-text", Cases.snapshot(IslandPresentation.EXPANDED, listOf(IslandSamples.mediaFiveButtons())), fontScale = 1.5f),
+            pill("n4-pill-buffering", IslandSamples.mediaBuffering()),
+            pill("n5-pill-paused-music", IslandSamples.media().copy(accessory = IslandAccessory.Waveform(animating = false))),
         )
     }
 

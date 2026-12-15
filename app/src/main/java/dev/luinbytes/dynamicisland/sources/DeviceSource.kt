@@ -40,6 +40,9 @@ import dev.luinbytes.dynamicisland.sources.device.toAlert
  */
 object DeviceSource : IslandAdapter {
     override val idPrefix = "system"
+
+    /** A press changes the phone here and now; there is no other app to wait for. */
+    override val actionsSettleInstantly = true
     const val ACTION_TORCH_OFF = "off"
     private const val TORCH_ID = "system:torch"
     private const val CHARGING_ID = "system:charging"

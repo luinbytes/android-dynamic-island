@@ -27,6 +27,7 @@ import dev.luinbytes.dynamicisland.core.IslandLog
 import dev.luinbytes.dynamicisland.core.IslandSettingsStore
 import dev.luinbytes.dynamicisland.core.IslandSnapshot
 import dev.luinbytes.dynamicisland.core.IslandStateEngine
+import dev.luinbytes.dynamicisland.core.pendingKey
 import dev.luinbytes.dynamicisland.overlay.IslandKeepAliveService
 import dev.luinbytes.dynamicisland.overlay.IslandOverlay
 import dev.luinbytes.dynamicisland.sources.DeviceSource
@@ -61,6 +62,9 @@ object IslandRuntime {
 
     /** The card that is open and on screen. Null while a pop up covers it. */
     private var expandedId: String? = null
+
+    /** The two timers of each pressed button that waits for its app, by [pendingKey]. See [awaitAnswer]. */
+    private val pendingTimers = HashMap<String, List<Runnable>>()
 
     /** Whether [shownAlert] has been pulled open, which is when it stays as long as a card does. */
     private var shownAlertOpened = false
@@ -131,9 +135,13 @@ object IslandRuntime {
 
     // region Routing
 
+    /** Stands in for [adapters] in unit tests, which have no other apps to press buttons on. */
+    @Volatile
+    internal var adaptersForTest: List<IslandAdapter>? = null
+
     private fun ownerOf(sourceId: String): IslandAdapter? {
         val prefix = sourceId.substringBefore(':')
-        return adapters.firstOrNull { it.idPrefix == prefix }
+        return (adaptersForTest ?: adapters).firstOrNull { it.idPrefix == prefix }
     }
 
     fun performAction(sourceId: String, actionId: String): Boolean {
@@ -144,6 +152,43 @@ object IslandRuntime {
             return false
         }
         return guarded { ownerOf(sourceId)?.performAction(sourceId, actionId) } == true
+    }
+
+    /**
+     * The press of [actionId] on [sourceId] was sent. When it went to another app, the button
+     * waits for that app's answer and this keeps the two times the engine leaves to its caller:
+     * [PENDING_MIN_MS], before which an answer does not free the button yet, and
+     * [PENDING_MAX_MS], after which the wait is given up, because a press that was sent is not
+     * a press that was handled. Returns false when there is nothing to wait for: the owner
+     * changes its sources itself, or the button is not on a running activity (a pop up's button
+     * takes the pop up away).
+     */
+    fun awaitAnswer(sourceId: String, actionId: String): Boolean {
+        val owner = ownerOf(sourceId) ?: return false
+        if (owner.actionsSettleInstantly) return false
+        if (!IslandStateEngine.markPending(sourceId, actionId)) return false
+        val key = pendingKey(sourceId, actionId)
+        val release = Runnable { IslandStateEngine.releasePending(sourceId, actionId) }
+        val giveUp = Runnable {
+            IslandLog.log("timing", "no answer to button $actionId on ${IslandLog.ref(sourceId)} in ${PENDING_MAX_MS}ms")
+            IslandStateEngine.clearPending(sourceId, actionId)
+        }
+        pendingTimers.put(key, listOf(release, giveUp))?.forEach(handler::removeCallbacks)
+        handler.postDelayed(release, PENDING_MIN_MS)
+        handler.postDelayed(giveUp, PENDING_MAX_MS)
+        return true
+    }
+
+    /** Cancels the timers of every pressed button the engine has let go of in the meantime. */
+    private fun prunePendingTimers(snapshot: IslandSnapshot) {
+        if (pendingTimers.isEmpty()) return
+        val iterator = pendingTimers.entries.iterator()
+        while (iterator.hasNext()) {
+            val entry = iterator.next()
+            if (entry.key in snapshot.pendingActions) continue
+            entry.value.forEach(handler::removeCallbacks)
+            iterator.remove()
+        }
     }
 
     /**
@@ -262,6 +307,7 @@ object IslandRuntime {
     }
 
     private fun onSnapshot(snapshot: IslandSnapshot) {
+        prunePendingTimers(snapshot)
         val alert = snapshot.alert
         val pending = IslandStateEngine.alerts
         val now = SystemClock.elapsedRealtime()
@@ -379,6 +425,12 @@ object IslandRuntime {
 
     /** Longer than a full queue of pop ups takes to play; one that has waited this long slept through its turn. */
     private const val STALE_ALERT_MS = 30_000L
+
+    /** A pressed button stays dimmed at least this long, so a double tap cannot land on what replaces it. */
+    internal const val PENDING_MIN_MS = 400L
+
+    /** How long a pressed button waits for its app before it can be pressed again. */
+    internal const val PENDING_MAX_MS = 2_500L
 
     /** One misbehaving adapter must not take the others, or the process, down with it. */
     private inline fun <T> guarded(block: () -> T): T? = try {
