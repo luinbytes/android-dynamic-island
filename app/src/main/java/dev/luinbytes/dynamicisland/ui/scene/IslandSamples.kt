@@ -10,6 +10,7 @@ import dev.luinbytes.dynamicisland.core.IslandActionRole
 import dev.luinbytes.dynamicisland.core.IslandAlert
 import dev.luinbytes.dynamicisland.core.IslandContent
 import dev.luinbytes.dynamicisland.core.IslandDetails
+import dev.luinbytes.dynamicisland.core.IslandLevel
 import dev.luinbytes.dynamicisland.core.IslandGlyph
 import dev.luinbytes.dynamicisland.core.IslandHaptic
 import dev.luinbytes.dynamicisland.core.IslandIcon
@@ -24,6 +25,8 @@ import dev.luinbytes.dynamicisland.core.IslandSource
 import dev.luinbytes.dynamicisland.core.IslandSourceKind
 import dev.luinbytes.dynamicisland.core.IslandStateEngine
 import dev.luinbytes.dynamicisland.core.IslandTemplate
+import dev.luinbytes.dynamicisland.sources.DeviceSource
+import dev.luinbytes.dynamicisland.sources.mediaOutputParts
 import dev.luinbytes.dynamicisland.sources.device.DeviceAlertPolicy
 import dev.luinbytes.dynamicisland.sources.device.DeviceAlertToggles
 import dev.luinbytes.dynamicisland.sources.device.DeviceReading
@@ -31,6 +34,9 @@ import dev.luinbytes.dynamicisland.sources.device.FocusLevel
 import dev.luinbytes.dynamicisland.sources.device.RingerMode
 import dev.luinbytes.dynamicisland.sources.device.chargingContent
 import dev.luinbytes.dynamicisland.sources.device.toAlert
+import dev.luinbytes.dynamicisland.sources.media.MediaOutputSwitcher
+import dev.luinbytes.dynamicisland.sources.media.OutputKind
+import dev.luinbytes.dynamicisland.sources.media.OutputRoute
 import dev.luinbytes.dynamicisland.sources.notification.NotificationAdmission
 import dev.luinbytes.dynamicisland.sources.notification.NotificationFacts
 import dev.luinbytes.dynamicisland.sources.notification.NotificationImages
@@ -141,36 +147,30 @@ object IslandSamples {
     )
 
     /** The music card with the sound output button, playing on the phone's own speaker. */
-    fun mediaOutput(now: Long = SystemClock.elapsedRealtime()) = media(now).copy(
-        output = IslandAction("output", "Sound output", IslandGlyph.PHONE_SPEAKER),
-    )
+    internal fun mediaOutput(now: Long = SystemClock.elapsedRealtime()) =
+        mediaOutputParts(media(now), OutputRoute.Phone, MediaOutputSwitcher.Route.DIALOG, volume = null)
 
     /** The music card while the sound goes to a pair of headphones: their name rides in the camera row. */
-    fun mediaOnHeadphones(now: Long = SystemClock.elapsedRealtime()) = media(now).copy(
-        details = IslandDetails(headerText = "Pixel Buds Pro"),
-        output = IslandAction("output", "Sound output, Pixel Buds Pro", IslandGlyph.HEADPHONES),
+    internal fun mediaOnHeadphones(now: Long = SystemClock.elapsedRealtime()) = mediaOutputParts(
+        media(now),
+        OutputRoute(OutputKind.HEADPHONES, "Pixel Buds Pro"),
+        MediaOutputSwitcher.Route.DIALOG,
+        volume = null,
     )
 
     /**
      * The music card while a television or a speaker plays and the phone only steers it. The bars
      * give way to the cast drawing, and that device's volume can be set from the card.
      */
-    fun mediaCasting(now: Long = SystemClock.elapsedRealtime(), volume: Boolean = true) = media(now).copy(
-        accessory = IslandAccessory.Glyph(IslandGlyph.CAST),
-        details = IslandDetails(headerText = "Casting"),
-        output = IslandAction("output", "Sound output, Casting", IslandGlyph.CAST),
-        level = IslandLevel(12, 20).takeIf { volume },
+    internal fun mediaCasting(now: Long = SystemClock.elapsedRealtime(), volume: Boolean = true) = mediaOutputParts(
+        media(now),
+        OutputRoute.Casting,
+        MediaOutputSwitcher.Route.DIALOG,
+        volume = IslandLevel(12, 20).takeIf { volume },
     )
 
     /** The flashlight on a phone that lets its brightness be set. */
-    fun flashlight(level: Int = 27, max: Int = 45) = IslandContent(
-        template = IslandTemplate.STATUS,
-        icon = IslandIcon.Glyph(IslandGlyph.FLASHLIGHT),
-        accent = IslandPalette.WARNING,
-        title = "Flashlight",
-        actions = listOf(IslandAction("torch_off", "Turn off", IslandGlyph.FLASHLIGHT, IslandActionRole.PRIMARY)),
-        level = IslandLevel(level, max),
-    )
+    internal fun flashlight(level: Int = 27, max: Int = 45) = DeviceSource.torchContent(level, max)
 
     /**
      * The music card of a player that publishes two buttons of its own, which fills all five
