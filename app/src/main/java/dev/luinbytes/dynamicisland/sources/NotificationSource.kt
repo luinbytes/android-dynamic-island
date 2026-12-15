@@ -830,7 +830,8 @@ object NotificationSource : IslandAdapter {
         val alertId = ALERT_PREFIX + key
         val lock = lockScreen
         val settings = IslandSettingsStore.settings
-        val replies = NotificationCards.ReplyOptions(settings.quickReply, settings.suggestedReplies, smartReplies)
+        // A message that arrives on a locked phone carries no answers, and gains none by being unlocked.
+        val replies = NotificationCards.ReplyOptions(settings.quickReply, settings.suggestedReplies, smartReplies, arrivedLocked = lock.locked)
         parts.reply?.let { reply ->
             // Numbers only: what the app's reply button accepts and how many answers were on offer.
             IslandLog.log(
@@ -841,13 +842,17 @@ object NotificationSource : IslandAdapter {
                     "suggestedReplies=${settings.suggestedReplies}",
             )
         }
+        // The pop up is built whole, as for an unlocked phone, and marked private where it is.
+        // What a locked phone may show of it is decided each time it is drawn, so a message that
+        // arrives while the phone is locked can be read and pulled open once it is unlocked.
+        val whole = lock.copy(locked = false)
         val post = { image: Bitmap? ->
-            val glance = NotificationCards.popUp(facts, parts, label, image, lock)
+            val glance = NotificationCards.popUp(facts, parts, label, image, whole)
             IslandStateEngine.postAlert(
                 IslandAlert(
                     id = alertId,
                     content = glance,
-                    detail = NotificationCards.popUpDetail(glance, parts, lock, replies),
+                    detail = NotificationCards.popUpDetail(glance, parts, whole, replies),
                     durationMillis = MESSAGE_POP_UP_MS,
                     // The system has already buzzed for this notification.
                     haptic = IslandHaptic.NONE,

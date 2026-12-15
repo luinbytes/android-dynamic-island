@@ -4,6 +4,8 @@ What's new. The first part of each section is for everyone; "Technical notes" is
 
 ## Unreleased
 
+- A message that arrives while the phone is locked can be read and pulled open on the Island once you unlock. It used to stay a small pill that would not open.
+- The debug report shows its log lines again.
 - Pulling the pill down opens its card after the same short pull however tall the card is. Tall cards had come to need a much longer pull.
 - A call on a locked phone no longer names the caller when the notification is private or you hide sensitive content on the lock screen. It shows the app's name and keeps Decline, Answer and Hang up.
 - New app icon: a black island pill with a live dot on a sky blue tile. It adapts to your launcher's icon shape and supports Android's themed icons.

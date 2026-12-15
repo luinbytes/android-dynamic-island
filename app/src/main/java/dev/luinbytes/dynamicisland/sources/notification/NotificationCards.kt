@@ -146,6 +146,8 @@ object NotificationCards {
         val enabled: Boolean = true,
         val phoneSuggestions: Boolean = true,
         val smartReplies: List<String> = emptyList(),
+        /** The phone was locked when the message arrived: it carries no answers, whatever the card is built for. */
+        val arrivedLocked: Boolean = false,
     )
 
     /**
@@ -164,7 +166,7 @@ object NotificationCards {
      */
     internal fun replyOf(parts: NotificationParts, lockScreen: LockScreenFacts, replies: ReplyOptions): IslandReply? {
         val facts = parts.reply ?: return null
-        if (lockScreen.locked || !replies.enabled) return null
+        if (lockScreen.locked || replies.arrivedLocked || !replies.enabled) return null
         val suggestions = if (facts.editBeforeSend && !facts.freeForm) {
             emptyList()
         } else {

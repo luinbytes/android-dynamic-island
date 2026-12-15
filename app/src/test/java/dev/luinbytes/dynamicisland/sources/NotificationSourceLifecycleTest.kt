@@ -16,6 +16,7 @@ import dev.luinbytes.dynamicisland.core.IslandSettingsStore
 import dev.luinbytes.dynamicisland.core.IslandSource
 import dev.luinbytes.dynamicisland.core.IslandSourceKind
 import dev.luinbytes.dynamicisland.core.IslandStateEngine
+import dev.luinbytes.dynamicisland.core.forDisplay
 import dev.luinbytes.dynamicisland.sources.notification.NotificationAdmission
 import dev.luinbytes.dynamicisland.sources.notification.RankingFacts
 import org.junit.After
@@ -305,6 +306,28 @@ class NotificationSourceLifecycleTest {
         // Alerts only once, so this repost announces nothing and raises no new pop up.
         post(rides, message(Notification.VISIBILITY_PRIVATE))
         assertNull(engine.snapshot.alert)
+    }
+
+    @Test
+    fun aPrivateMessageThatArrivesOnALockedPhoneCanBePulledOpenOnceItIsUnlocked() {
+        val keyguard = org.robolectric.Shadows.shadowOf(
+            RuntimeEnvironment.getApplication().getSystemService(android.app.KeyguardManager::class.java),
+        )
+        keyguard.setKeyguardLocked(true)
+        try {
+            // A changed lock state starts a fresh look at what is posted, so it is read ahead of the test.
+            post(clock, runningTimer(), id = 99)
+            post(rides, message(Notification.VISIBILITY_PRIVATE))
+            val alert = engine.snapshot.alert
+            assertNotNull(alert)
+            assertTrue(alert!!.content.sensitive)
+            assertNull("locked, it shows who it is from and does not open", engine.snapshot.pulledOpen(locked = true))
+            assertNull(alert.content.forDisplay(locked = true).subtitle)
+            assertEquals("See you at eight", alert.content.forDisplay(locked = false).subtitle)
+            assertNotNull("unlocked, the same pop up opens", engine.snapshot.pulledOpen(locked = false))
+        } finally {
+            keyguard.setKeyguardLocked(false)
+        }
     }
 
     @Test
