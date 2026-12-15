@@ -4,12 +4,15 @@ import dev.luinbytes.dynamicisland.core.IslandLog
 import android.content.ComponentName
 import android.content.Context
 import android.graphics.Bitmap
+import android.media.VolumeProvider
+import android.media.session.MediaController
 import android.media.session.MediaSession
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.service.notification.NotificationListenerService
 import dev.luinbytes.dynamicisland.IslandNotificationListener
+import dev.luinbytes.dynamicisland.IslandRuntime
 import dev.luinbytes.dynamicisland.core.DiagnosticLine
 import dev.luinbytes.dynamicisland.core.IslandAccessory
 import dev.luinbytes.dynamicisland.core.IslandAction
@@ -17,9 +20,11 @@ import dev.luinbytes.dynamicisland.core.IslandActionRole
 import dev.luinbytes.dynamicisland.core.IslandAdapter
 import dev.luinbytes.dynamicisland.core.IslandAppRegistry
 import dev.luinbytes.dynamicisland.core.IslandContent
+import dev.luinbytes.dynamicisland.core.IslandDetails
 import dev.luinbytes.dynamicisland.core.IslandGlyph
 import dev.luinbytes.dynamicisland.core.IslandIcon
 import dev.luinbytes.dynamicisland.core.IslandIntents
+import dev.luinbytes.dynamicisland.core.IslandLevel
 import dev.luinbytes.dynamicisland.core.IslandLifecycle
 import dev.luinbytes.dynamicisland.core.IslandPalette
 import dev.luinbytes.dynamicisland.core.IslandPriority
@@ -34,6 +39,11 @@ import dev.luinbytes.dynamicisland.sources.media.MediaArtwork
 import dev.luinbytes.dynamicisland.sources.media.MediaArtworkLoader
 import dev.luinbytes.dynamicisland.sources.media.MediaCustomButtons
 import dev.luinbytes.dynamicisland.sources.media.MediaButtons
+import dev.luinbytes.dynamicisland.sources.media.MediaOutputSwitcher
+import dev.luinbytes.dynamicisland.sources.media.MediaOutputs
+import dev.luinbytes.dynamicisland.sources.media.MediaRoute
+import dev.luinbytes.dynamicisland.sources.media.OutputKind
+import dev.luinbytes.dynamicisland.sources.media.OutputRoute
 import dev.luinbytes.dynamicisland.sources.media.MediaPhase
 import dev.luinbytes.dynamicisland.sources.media.MediaPlayback
 import java.util.UUID
@@ -53,6 +63,9 @@ object MediaSource : IslandAdapter {
     const val ACTION_REWIND = MediaButtons.ID_REWIND
     const val ACTION_FORWARD = MediaButtons.ID_FORWARD
 
+    /** The sound output button. Island draws it; it opens the phone's own output switcher. */
+    const val ACTION_OUTPUT = "output"
+
     private lateinit var appContext: Context
     private var adapter: MediaSourceAdapter? = null
     private var artworkLoader: MediaArtworkLoader? = null
@@ -63,6 +76,21 @@ object MediaSource : IslandAdapter {
     private val apps = HashMap<String, AppInfo>()
     private val handler = Handler(Looper.getMainLooper())
     private val recheck = Runnable { evaluate() }
+    private var outputs: MediaOutputs? = null
+
+    /**
+     * Nothing tells an app that the sound moved from one connected device to another. So after
+     * the output switcher was opened the output is asked again a few times, while the user
+     * chooses there.
+     */
+    private val routeRecheck = Runnable {
+        outputs?.invalidate()
+        evaluate()
+    }
+    private val ROUTE_RECHECKS_MS = longArrayOf(1_000L, 3_000L, 6_000L, 12_000L, 20_000L)
+    private var levelLoggedAt = -LEVEL_LOG_GAP_MS
+    private var levelLoggedSent = true
+    private const val LEVEL_LOG_GAP_MS = 1_000L
 
     /** What is known about one session token for as long as the system reports it. */
     private class Track {
@@ -81,6 +109,10 @@ object MediaSource : IslandAdapter {
 
         /** The ids and pictures of the player's own buttons. See [MediaCustomButtons] for why they are kept. */
         var customButtons: MediaCustomButtons? = null
+
+        /** What the debug log last said about where this session plays: the kind, never the name. */
+        var loggedRoute: OutputKind? = null
+        var loggedRouteNamed = false
     }
 
     /** One appearance in the Island. A session that returns after a long pause gets a new one. */
@@ -96,6 +128,7 @@ object MediaSource : IslandAdapter {
     override fun start(context: Context) {
         appContext = context.applicationContext
         artworkLoader = MediaArtworkLoader(appContext) { evaluate() }
+        outputs = MediaOutputs(appContext) { evaluate() }
         adapter = MediaSourceAdapter(
             appContext,
             ComponentName(appContext, IslandNotificationListener::class.java),
@@ -122,7 +155,9 @@ object MediaSource : IslandAdapter {
         if (previous.mediaEnabled != current.mediaEnabled) {
             sync()
         } else if (previous.blockedPackages != current.blockedPackages ||
-            previous.mediaExtraButtons != current.mediaExtraButtons
+            previous.mediaExtraButtons != current.mediaExtraButtons ||
+            previous.mediaOutputButton != current.mediaOutputButton ||
+            previous.mediaCastVolume != current.mediaCastVolume
         ) {
             evaluate()
         }
@@ -131,6 +166,9 @@ object MediaSource : IslandAdapter {
     override fun onForeground() {
         // Labels and launchers change when apps are installed, updated or removed.
         apps.clear()
+        // So does the way into the phone's output switcher, and headphones may have been swapped.
+        MediaOutputSwitcher.clear()
+        outputs?.invalidate()
         if (shouldObserve()) adapter?.reconcile()
     }
 
@@ -141,6 +179,7 @@ object MediaSource : IslandAdapter {
 
     override fun performAction(sourceId: String, actionId: String): Boolean {
         val (token, facts) = sessionFor(sourceId) ?: return false
+        if (actionId == ACTION_OUTPUT) return showOutputs(token, facts)
         if (MediaButtons.isCustom(actionId)) {
             if (!IslandSettingsStore.settings.mediaExtraButtons) return false
             val custom = tracks[token]?.customButtons?.actionFor(actionId)
@@ -167,6 +206,46 @@ object MediaSource : IslandAdapter {
         val (token, facts) = sessionFor(sourceId) ?: return false
         val duration = facts.durationMs?.takeIf { it > 0L } ?: return false
         return adapter?.seekTo(token, positionMs.coerceIn(0L, duration)) == true
+    }
+
+    /**
+     * Opens the phone's own output switcher for the player. The card closes first, because the
+     * Island can be drawn above the phone's sheets and would sit on the list.
+     *
+     * "sent" in the log is all that can be known on most phones: the request has no answer, and
+     * a phone that ignores it shows nothing.
+     */
+    private fun showOutputs(token: MediaSession.Token, facts: MediaSessionFacts): Boolean {
+        if (!IslandSettingsStore.settings.mediaOutputButton) return false
+        val route = MediaOutputSwitcher.route(appContext)
+        // The settings panels open behind a locked screen, where nobody would see them.
+        val hidden = IslandRuntime.deviceLocked && route != MediaOutputSwitcher.Route.DIALOG
+        val sent = !hidden && MediaOutputSwitcher.show(appContext, facts.packageName, token)
+        IslandLog.log("media", "output switcher route=$route by=${facts.packageName} locked=${IslandRuntime.deviceLocked} sent=$sent")
+        if (sent) {
+            IslandStateEngine.collapse()
+            handler.removeCallbacks(routeRecheck)
+            ROUTE_RECHECKS_MS.forEach { handler.postDelayed(routeRecheck, it) }
+        }
+        return sent
+    }
+
+    /**
+     * The volume of the speaker or screen a player casts to, from a finger on the card's volume
+     * bar. Never the phone's own volume: the adapter refuses a session that plays on the phone.
+     */
+    override fun setLevel(sourceId: String, value: Int): Boolean {
+        val (token, facts) = sessionFor(sourceId) ?: return false
+        if (!IslandSettingsStore.settings.mediaCastVolume) return false
+        val sent = adapter?.setVolume(token, value) == true
+        // Once for a drag, not once for each step of it. Which level is nobody's business.
+        val now = SystemClock.elapsedRealtime()
+        if (now - levelLoggedAt >= LEVEL_LOG_GAP_MS || sent != levelLoggedSent) {
+            IslandLog.log("media", "cast volume set by=${facts.packageName} sent=$sent")
+        }
+        levelLoggedAt = now
+        levelLoggedSent = sent
+        return sent
     }
 
     override fun open(sourceId: String): Boolean {
@@ -205,7 +284,14 @@ object MediaSource : IslandAdapter {
 
     private fun sync() {
         val adapter = adapter ?: return
-        if (shouldObserve()) adapter.start() else adapter.stop()
+        if (shouldObserve()) {
+            outputs?.start()
+            adapter.start()
+        } else {
+            adapter.stop()
+            outputs?.stop()
+            handler.removeCallbacks(routeRecheck)
+        }
     }
 
     private fun onSessions(sessions: List<MediaSessionFacts>, state: MediaAccessState) {
@@ -337,6 +423,34 @@ object MediaSource : IslandAdapter {
             seekable = MediaTransportAction.SEEK_TO in facts.playbackActions,
             now = now,
         )
+        val settings = IslandSettingsStore.settings
+        // Another device plays and the phone only steers it. Which device, Android does not say.
+        val remote = facts.playbackType == MediaController.PlaybackInfo.PLAYBACK_TYPE_REMOTE
+        val route = if (remote) OutputRoute.Casting else outputs?.current() ?: OutputRoute.Phone
+        if (track.loggedRoute != route.kind || track.loggedRouteNamed != (route.name != null)) {
+            track.loggedRoute = route.kind
+            track.loggedRouteNamed = route.name != null
+            IslandLog.log("media", "route kind=${route.kind} named=${route.name != null} remote=$remote by=${facts.packageName}")
+        }
+        val switcher = if (settings.mediaOutputButton) MediaOutputSwitcher.route(appContext) else MediaOutputSwitcher.Route.NONE
+        return mediaOutputParts(
+            base = baseContent(track, facts, phase, previous, now, app, artwork, progress),
+            route = route,
+            switcher = switcher,
+            volume = if (settings.mediaCastVolume) castVolume(facts) else null,
+        )
+    }
+
+    private fun baseContent(
+        track: Track,
+        facts: MediaSessionFacts,
+        phase: MediaPhase,
+        previous: IslandContent?,
+        now: Long,
+        app: AppInfo,
+        artwork: Bitmap?,
+        progress: IslandProgress.Playback?,
+    ): IslandContent {
         return IslandContent(
             template = IslandTemplate.MEDIA,
             icon = if (artwork != null) IslandIcon.Image(artwork) else IslandIcon.App(facts.packageName),
@@ -433,5 +547,55 @@ internal fun mediaWaveform(phase: MediaPhase, speed: Float?, title: String?): Is
         busy = phase == MediaPhase.BUSY,
         tempo = tempo,
         seed = title?.hashCode() ?: 0,
+    )
+}
+
+/**
+ * The volume of the device a session casts to, or null when there is nothing to drag: the
+ * session plays on the phone, or the other device only takes "louder" and "quieter", or it takes
+ * nothing at all.
+ */
+internal fun castVolume(facts: MediaSessionFacts): IslandLevel? {
+    if (facts.playbackType != MediaController.PlaybackInfo.PLAYBACK_TYPE_REMOTE) return null
+    if (facts.volumeControl != VolumeProvider.VOLUME_CONTROL_ABSOLUTE) return null
+    val max = facts.volumeMax?.takeIf { it > 0 } ?: return null
+    val volume = facts.volume ?: return null
+    return IslandLevel(volume.coerceIn(0, max), max)
+}
+
+/**
+ * Adds to a music card what it says about where the sound goes.
+ *
+ * - The name of the headphones or speaker rides in the camera row after the app's name. The
+ *   phone's own speaker is not worth a word.
+ * - The sound output button shows the output in use. It is Island's button for a control of the
+ *   phone, not a button of the player. Where the way in is a settings panel, which opens behind
+ *   a locked screen, the button is marked as needing the phone unlocked.
+ * - While another device plays, the bars beside the camera give way to the cast drawing: Island
+ *   knows nothing about sound that plays somewhere else.
+ * - [volume] is that device's volume, when it can be set.
+ */
+internal fun mediaOutputParts(
+    base: IslandContent,
+    route: OutputRoute,
+    switcher: MediaOutputSwitcher.Route,
+    volume: IslandLevel?,
+): IslandContent {
+    val name = route.name?.takeIf { route.kind != OutputKind.PHONE }
+    val casting = route.kind == OutputKind.CAST
+    return base.copy(
+        accessory = if (casting) IslandAccessory.Glyph(IslandGlyph.CAST) else base.accessory,
+        details = name?.let { IslandDetails(headerText = it) },
+        output = if (switcher == MediaOutputSwitcher.Route.NONE) {
+            null
+        } else {
+            IslandAction(
+                id = MediaSource.ACTION_OUTPUT,
+                label = if (name != null) "Sound output, $name" else "Sound output",
+                glyph = MediaRoute.glyph(route.kind),
+                needsUnlock = switcher != MediaOutputSwitcher.Route.DIALOG,
+            )
+        },
+        level = volume.takeIf { casting },
     )
 }

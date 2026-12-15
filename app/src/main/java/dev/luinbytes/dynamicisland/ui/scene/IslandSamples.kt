@@ -31,6 +31,9 @@ import dev.luinbytes.dynamicisland.sources.device.FocusLevel
 import dev.luinbytes.dynamicisland.sources.device.RingerMode
 import dev.luinbytes.dynamicisland.sources.device.chargingContent
 import dev.luinbytes.dynamicisland.sources.device.toAlert
+import dev.luinbytes.dynamicisland.sources.notification.NotificationAdmission
+import dev.luinbytes.dynamicisland.sources.notification.NotificationFacts
+import dev.luinbytes.dynamicisland.sources.notification.NotificationImages
 import dev.luinbytes.dynamicisland.sources.notification.NotificationButton
 import dev.luinbytes.dynamicisland.sources.notification.NotificationCards
 import dev.luinbytes.dynamicisland.sources.notification.NotificationParts
@@ -372,6 +375,100 @@ object IslandSamples {
         val buttons = appButtons("Pause" to NotificationButton.SEMANTIC_PAUSE, "Cancel" to NotificationButton.SEMANTIC_NONE, "Open" to NotificationButton.SEMANTIC_NONE)
         return download().copy(actions = buttons.mapIndexed { index, action -> if (index == 2) action.copy(enabled = false) else action })
     }
+
+    /**
+     * What a clock app's notification becomes while it is going off, built by the same code the
+     * app runs. Each button is the clock's label and what it says the button does.
+     */
+    private fun goingOff(title: String, text: String, chronometerBase: Long?, vararg buttons: Pair<String, Int>): IslandContent {
+        val decision = NotificationAdmission.decide(
+            NotificationFacts(
+                key = "sample",
+                packageName = "com.example.clock",
+                isOngoing = true,
+                category = "alarm",
+                title = title,
+                text = text,
+                importance = NotificationFacts.IMPORTANCE_HIGH,
+                hasFullScreenIntent = true,
+                showChronometer = chronometerBase != null,
+                chronometerCountDown = chronometerBase != null,
+                whenMillis = if (chronometerBase != null) 1L else 0L,
+                visibility = android.app.Notification.VISIBILITY_PUBLIC,
+            ),
+            dev.luinbytes.dynamicisland.core.IslandSettings(),
+            isNewPost = true,
+            ownPackage = "",
+        ) as NotificationAdmission.Decision.Activity
+        val parts = NotificationParts(
+            buttons = buttons.mapIndexed { index, (label, semantic) -> NotificationButton(index, label, semantic = semantic) },
+        )
+        val facts = NotificationFacts(
+            key = "sample",
+            packageName = "com.example.clock",
+            title = title,
+            text = text,
+            showChronometer = chronometerBase != null,
+            chronometerCountDown = chronometerBase != null,
+            whenMillis = if (chronometerBase != null) 1L else 0L,
+            visibility = android.app.Notification.VISIBILITY_PUBLIC,
+        )
+        return NotificationCards.activity(decision, facts, parts, "Clock", NotificationImages(), chronometerBase)
+            // The clock app's own small icon stands here on a phone.
+            .copy(icon = IslandIcon.Glyph(IslandGlyph.TIMER))
+    }
+
+    /** An alarm that is going off. This clock says which of its buttons stops it, so that one is filled. */
+    fun alarmRinging(): IslandContent = goingOff(
+        "Wake up",
+        "07:00",
+        null,
+        "Snooze" to NotificationButton.SEMANTIC_NONE,
+        "Stop" to NotificationButton.SEMANTIC_STOP,
+    )
+
+    /** A clock app's timer that ran out a moment ago. This clock says nothing about its buttons, so both look alike. */
+    fun clockTimerFinished(now: Long = SystemClock.elapsedRealtime()): IslandContent = goingOff(
+        "Pasta",
+        "Timer finished",
+        now - 12_000L,
+        "Add 1 min" to NotificationButton.SEMANTIC_NONE,
+        "Stop" to NotificationButton.SEMANTIC_NONE,
+    )
+
+    /** The pop up for something that is going off: it stays until it is dealt with. */
+    fun goingOffAlert(content: IslandContent): IslandAlert = IslandAlert(
+        id = "sample:going-off",
+        content = content,
+        haptic = IslandHaptic.NONE,
+        sourceId = GOING_OFF_SOURCE,
+        urgent = true,
+        untilDismissed = true,
+    )
+
+    /** The activity behind [goingOffAlert] in a sample snapshot. */
+    const val GOING_OFF_SOURCE = "case:0"
+
+    /** The glance the Island opens to when a running activity reaches a new stage: the activity without its buttons. */
+    fun updateAlert(content: IslandContent): IslandAlert = IslandAlert(
+        id = "sample:update",
+        content = content.copy(actions = emptyList()),
+        durationMillis = 4_500L,
+        haptic = IslandHaptic.NONE,
+        sourceId = GOING_OFF_SOURCE,
+    )
+
+    /** A ride that has just arrived: one line and what the app calls critical. */
+    fun rideArrived() = IslandContent(
+        template = IslandTemplate.STATUS,
+        icon = IslandIcon.Glyph(IslandGlyph.NAVIGATION),
+        accent = IslandPalette.INFO,
+        title = "Your ride is here",
+        appLabel = "Rides",
+        accessory = IslandAccessory.Label("Gate 4"),
+        sensitive = true,
+        canOpen = true,
+    )
 
     /** The ID of the button that is waiting in [downloadWithButtonStates]. */
     const val BUTTON_STATES_PENDING = "action:0"

@@ -152,6 +152,13 @@ private fun PopUpsAndActivitiesSection(settings: IslandSettings, accessNote: (@C
         footer = accessNote.takeIf { settings.liveNotificationsEnabled },
     )
     SwitchRow(
+        "Open on important updates",
+        settings.alertingUpdates,
+        { on -> update { it.copy(alertingUpdates = on) } },
+        description = "When a running activity reaches a new stage, the Island opens for a moment.",
+        enabled = settings.liveNotificationsEnabled,
+    )
+    SwitchRow(
         "Pop ups",
         settings.notificationAlertsEnabled,
         { on -> update { it.copy(notificationAlertsEnabled = on) } },
@@ -164,6 +171,13 @@ private fun PopUpsAndActivitiesSection(settings: IslandSettings, accessNote: (@C
         { on -> update { it.copy(callsEnabled = on) } },
         description = "Incoming and ongoing calls, with a way to hang up.",
         footer = accessNote.takeIf { settings.callsEnabled },
+    )
+    SwitchRow(
+        "Alarms and timers going off",
+        settings.alarmsEnabled,
+        { on -> update { it.copy(alarmsEnabled = on) } },
+        description = "Opens with your clock app's own buttons, such as Stop and Snooze.",
+        footer = accessNote.takeIf { settings.alarmsEnabled },
     )
 }
 
