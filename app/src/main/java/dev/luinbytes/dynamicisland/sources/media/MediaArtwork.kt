@@ -9,9 +9,10 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import java.io.IOException
-import java.util.concurrent.ExecutorService
-import java.util.concurrent.Executors
 import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.SynchronousQueue
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
 import kotlin.math.max
 
 /** Bitmap handling for album art: bounded size, cheap change detection and accent sampling. */
@@ -97,13 +98,30 @@ internal object MediaArtwork {
  * Decodes artwork that a player publishes as a content:// link instead of a bitmap. Decoding runs
  * off the main thread; results are delivered on it. Web links are never fetched: the app has no
  * internet permission and must not start one.
+ *
+ * The picture is read from the player's own process, which can take seconds or never answer.
+ * Loads run on a few threads of their own and are given up on after a deadline, so one stuck
+ * player cannot hold up the artwork of every other one.
+ *
+ * @param decoder reads one link; replaced in tests
  */
-internal class MediaArtworkLoader(context: Context, private val onLoaded: (uri: String) -> Unit) {
+internal class MediaArtworkLoader(
+    context: Context,
+    decoder: ((uri: String) -> Bitmap?)? = null,
+    private val onLoaded: (uri: String) -> Unit,
+) {
     private val resolver: ContentResolver = context.applicationContext.contentResolver
+    private val decoder: (String) -> Bitmap? = decoder ?: ::decode
     private val mainHandler = Handler(Looper.getMainLooper())
-    private val executor: ExecutorService = Executors.newSingleThreadExecutor { task ->
-        Thread(task, "island-artwork").apply { isDaemon = true }
-    }
+
+    /** No queue: when every thread is stuck in a player that does not answer, a load fails at once. */
+    private val executor = ThreadPoolExecutor(
+        0,
+        MAX_LOADS,
+        IDLE_SECONDS,
+        TimeUnit.SECONDS,
+        SynchronousQueue(),
+    ) { task -> Thread(task, "island-artwork").apply { isDaemon = true } }
 
     /** Null value: the link was tried and gave nothing, so it is not tried again. */
     private val results = object : LinkedHashMap<String, Bitmap?>(8, 0.75f, true) {
@@ -131,21 +149,37 @@ internal class MediaArtworkLoader(context: Context, private val onLoaded: (uri: 
         if (lostAt != null && SystemClock.elapsedRealtime() - lostAt < RELOAD_AFTER_MS) return null
         if (!pending.add(uri)) return null
         val requestedIn = generation
+        // The player did not answer in time. The link may be tried again later, like one that
+        // lost its place, and an answer that still comes is taken.
+        val deadline = Runnable {
+            if (requestedIn == generation && pending.remove(uri)) waitBeforeRetry(uri)
+        }
         try {
             executor.execute {
-                val bitmap = decode(uri)
+                val bitmap = decoder(uri)
                 mainHandler.post {
+                    mainHandler.removeCallbacks(deadline)
                     // A result that arrives after access was lost must not bring artwork back.
                     if (requestedIn != generation) return@post
                     pending.remove(uri)
+                    pushedOut.remove(uri)
                     results[uri] = bitmap
                     if (bitmap != null) onLoaded(uri)
                 }
             }
         } catch (_: RejectedExecutionException) {
+            // Every thread is waiting for a player that does not answer.
             pending.remove(uri)
+            waitBeforeRetry(uri)
+            return null
         }
+        mainHandler.postDelayed(deadline, LOAD_TIMEOUT_MS)
         return null
+    }
+
+    private fun waitBeforeRetry(uri: String) {
+        if (pushedOut.size >= MAX_PUSHED_OUT) pushedOut.clear()
+        pushedOut[uri] = SystemClock.elapsedRealtime()
     }
 
     /** Forgets everything, including loads still in flight. */
@@ -180,10 +214,13 @@ internal class MediaArtworkLoader(context: Context, private val onLoaded: (uri: 
         null
     }
 
-    private companion object {
+    companion object {
         const val MAX_ENTRIES = 6
         const val MAX_PUSHED_OUT = 32
         const val RELOAD_AFTER_MS = 60_000L
         const val MAX_SOURCE_SIDE = 8_192
+        const val MAX_LOADS = 3
+        const val IDLE_SECONDS = 30L
+        const val LOAD_TIMEOUT_MS = 3_000L
     }
 }
