@@ -109,6 +109,9 @@ object NotificationSource : IslandAdapter {
 
         /** The parts the buttons on screen were drawn from. A quiet update never swaps these. */
         var shownParts: NotificationParts = parts
+
+        /** Whether the pop up on screen was built as one to redact on the lock screen. */
+        var shownSensitive = false
     }
 
     private val handler = Handler(Looper.getMainLooper())
@@ -230,6 +233,11 @@ object NotificationSource : IslandAdapter {
                 logDecision(popUp.packageName, key, "pop up ended", "hidden on the lock screen")
                 endPopUp(key)
                 noteIgnored(popUp.packageName, "hidden on the lock screen")
+            } else if (!popUp.shownSensitive && NotificationCards.isSensitive(popUp.facts, lock)) {
+                // The pop up was drawn as public and is now private: it carries text that
+                // must not reach the lock screen, and the notification stays in the shade.
+                logDecision(popUp.packageName, key, "pop up ended", "became private")
+                endPopUp(key)
             }
         }
     }
@@ -276,6 +284,9 @@ object NotificationSource : IslandAdapter {
                 !NotificationAdmission.hiddenWhileLocked(popUp.facts, lock)
             if (!allowed) {
                 logDecision(popUp.packageName, key, "pop up ended", "no longer allowed")
+                endPopUp(key)
+            } else if (!popUp.shownSensitive && NotificationCards.isSensitive(popUp.facts, lock)) {
+                logDecision(popUp.packageName, key, "pop up ended", "became private")
                 endPopUp(key)
             }
         }
@@ -467,7 +478,11 @@ object NotificationSource : IslandAdapter {
      * when it fires, so however fast a download ticks, its final state is what ends up shown.
      */
     private fun requestPublish(record: Record) {
-        if (record.content == record.published && record.decision.kind == record.publishedKind) return
+        if (record.content == record.published && record.decision.kind == record.publishedKind) {
+            // Same card on screen, but the intents behind its buttons may be new.
+            record.publishedParts = record.parts
+            return
+        }
         val wait = record.pacer.delayBefore(SystemClock.uptimeMillis())
         if (wait <= 0L) {
             publish(record)
@@ -518,6 +533,7 @@ object NotificationSource : IslandAdapter {
         // The buttons on the pop up are pressed through these, so they are the ones just shown.
         entry.parts = extracted.parts
         entry.shownParts = extracted.parts
+        entry.shownSensitive = NotificationCards.isSensitive(facts, lockScreen)
         IslandAppRegistry.record(facts.packageName)
         shownCount++
 

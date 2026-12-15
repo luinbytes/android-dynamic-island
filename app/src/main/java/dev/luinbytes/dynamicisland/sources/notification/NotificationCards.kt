@@ -200,7 +200,7 @@ object NotificationCards {
     }
 
     /** Sensitive unless the app and the user both allow the content on the lock screen. */
-    private fun isSensitive(facts: NotificationFacts, lockScreen: LockScreenFacts): Boolean =
+    fun isSensitive(facts: NotificationFacts, lockScreen: LockScreenFacts): Boolean =
         lockScreen.hidesPrivateContent || facts.effectiveVisibility != Notification.VISIBILITY_PUBLIC
 
     fun progressOf(facts: NotificationFacts): IslandProgress? = when {
