@@ -77,4 +77,46 @@ class AlertStayTest {
             assertFalse(IslandRuntime.isStaleWhileQueued(alarm, waited))
         }
     }
+
+    // What Android's "Time to take action" setting answers: the longer of the two, as the platform does.
+    private fun userAsksFor(ms: Int) = { original: Int, _: Int -> maxOf(original, ms) }
+
+    @Test
+    fun aPopUpStaysAsLongAsThePhonesTimeToTakeActionAsks() {
+        val untouched = { original: Int, _: Int -> original }
+        // Nobody set anything: the time is exactly what it was.
+        assertEquals(4_000L, IslandRuntime.accessibleStayMs(4_000L, controls = false, untouched))
+        assertEquals(30_000L, IslandRuntime.accessibleStayMs(4_000L, controls = false, userAsksFor(30_000)))
+        // Never shorter than Island's own time, whatever comes back.
+        assertEquals(60_000L, IslandRuntime.accessibleStayMs(60_000L, controls = true, userAsksFor(10_000)))
+        assertEquals(4_000L, IslandRuntime.accessibleStayMs(4_000L, controls = false) { _, _ -> 0 })
+    }
+
+    @Test
+    fun untilClosedStaysUntilClosed() {
+        var asked = 0
+        val counting = { original: Int, _: Int -> asked++; original + 60_000 }
+        assertEquals(0L, IslandRuntime.accessibleStayMs(0L, controls = true, counting))
+        assertEquals("zero is not a time to stretch", 0, asked)
+    }
+
+    @Test
+    fun buttonsAreNamedOnlyWhereThereAreButtons() {
+        val seen = ArrayList<Int>()
+        val recording = { original: Int, flags: Int -> seen += flags; original }
+        IslandRuntime.accessibleStayMs(4_000L, controls = false, recording)
+        IslandRuntime.accessibleStayMs(4_000L, controls = true, recording)
+        val text = android.view.accessibility.AccessibilityManager.FLAG_CONTENT_TEXT
+        val icons = android.view.accessibility.AccessibilityManager.FLAG_CONTENT_ICONS
+        val controls = android.view.accessibility.AccessibilityManager.FLAG_CONTENT_CONTROLS
+        assertEquals(listOf(text or icons, text or icons or controls), seen)
+    }
+
+    @Test
+    fun aPhoneThatCannotAnswerChangesNothing() {
+        assertEquals(4_000L, IslandRuntime.accessibleStayMs(4_000L, controls = true) { _, _ -> throw IllegalStateException("no service") })
+        // A stay too long for the platform's int is asked for as the longest it can express.
+        val long = Int.MAX_VALUE.toLong() + 5_000L
+        assertEquals(long, IslandRuntime.accessibleStayMs(long, controls = false) { original, _ -> original })
+    }
 }

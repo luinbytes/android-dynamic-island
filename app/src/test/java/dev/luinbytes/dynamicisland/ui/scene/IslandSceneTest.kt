@@ -767,7 +767,8 @@ class IslandSceneTest {
     fun lockedDeviceShowsOnlyWhoASensitiveActivityIsFrom() {
         locked = true
         start(Cases.snapshot(IslandPresentation.EXPANDED, listOf(Cases.messageWithActions)))
-        compose.onNode(state("Expanded") and hasContentDescription("Messages")).assertExists()
+        // Read as it is drawn: the app's name and the "1 new" beside the camera.
+        compose.onNode(state("Expanded") and hasContentDescription("Messages, 1 new")).assertExists()
         compose.onAllNodes(hasContentDescription("Reply")).assertCountEquals(0)
     }
 

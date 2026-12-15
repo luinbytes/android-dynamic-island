@@ -444,4 +444,19 @@ class NotificationExtractorTest {
     }
 
     // endregion
+
+    @Test
+    fun readsTheChannelTheAppPostedOn() {
+        assertEquals("channel", extract(builder().build()).facts.channelId)
+        val recorder = Notification.Builder(RuntimeEnvironment.getApplication(), NotificationAdmission.RECORDER_CHANNEL)
+            .setSmallIcon(android.R.drawable.ic_dialog_info)
+            .setOngoing(true)
+            .setUsesChronometer(true)
+            .setWhen(123_456L)
+            .build()
+        val sbn = StatusBarNotification(
+            NotificationAdmission.SYSTEM_UI, NotificationAdmission.SYSTEM_UI, 1, null, 10_001, 0, 0, recorder, Process.myUserHandle(), 1_000L,
+        )
+        assertTrue(NotificationAdmission.isScreenRecorder(NotificationExtractor.extract(sbn, RankingFacts())!!.facts))
+    }
 }

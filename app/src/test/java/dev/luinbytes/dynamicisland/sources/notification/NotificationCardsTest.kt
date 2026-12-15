@@ -677,4 +677,62 @@ class NotificationCardsTest {
     }
 
     // endregion
+
+    // region The phone's screen recorder
+
+    private val recorder = Decision.Activity(IslandSourceKind.SYSTEM, IslandTemplate.STATUS, recorder = true)
+    private val recording = NotificationFacts(
+        key = "k",
+        packageName = NotificationAdmission.SYSTEM_UI,
+        channelId = NotificationAdmission.RECORDER_CHANNEL,
+        isOngoing = true,
+        title = "Recording screen",
+        text = "Tap to stop",
+        hasContentIntent = true,
+    )
+
+    @Test
+    fun theRecorderIsARedDotTheTimeAndItsOwnStopButton() {
+        val parts = NotificationParts(buttons = listOf(NotificationButton(0, "Stop")))
+        val content = card(recorder, recording, parts, chronometerBase = 42L)
+        assertEquals(IslandTemplate.STATUS, content.template)
+        assertEquals(IslandIcon.Glyph(IslandGlyph.RECORD), content.icon)
+        assertEquals(IslandPalette.DANGER, content.accent)
+        assertEquals(NotificationCards.RECORDING_TITLE, content.title)
+        assertEquals(IslandAccessory.Stopwatch(42L), content.accessory)
+        // The recorder's own button with its own word, and nothing else.
+        assertEquals(listOf("action:0" to "Stop"), content.actions.map { it.id to it.label })
+        assertEquals(IslandActionRole.NORMAL, content.actions.single().role)
+    }
+
+    @Test
+    fun theRecorderCardShowsNoneOfTheNotificationsWords() {
+        val content = card(recorder, recording, chronometerBase = 42L)
+        assertNull(content.subtitle)
+        assertNull(content.appLabel)
+        assertNull(content.details)
+        // Nothing of another app is in it, so there is nothing to hold back on the lock screen.
+        assertFalse(content.sensitive)
+        assertEquals(content, content.forDisplay(locked = true))
+        // Tapping the notification may stop the recording. The card's only control is the button.
+        assertFalse(content.canOpen)
+    }
+
+    @Test
+    fun aRecorderWithoutAButtonGetsNoButton() {
+        assertTrue(card(recorder, recording, chronometerBase = 42L).actions.isEmpty())
+    }
+
+    @Test
+    fun aRecorderWithSeveralButtonsGetsNoneBecauseNoneCanBeToldApart() {
+        val parts = NotificationParts(buttons = listOf(NotificationButton(0, "Pause"), NotificationButton(1, "Stop")))
+        assertTrue(card(recorder, recording, parts, chronometerBase = 42L).actions.isEmpty())
+    }
+
+    @Test
+    fun aRecorderWithoutAClockShowsTheDot() {
+        assertEquals(IslandAccessory.Glyph(IslandGlyph.RECORD), card(recorder, recording).accessory)
+    }
+
+    // endregion
 }

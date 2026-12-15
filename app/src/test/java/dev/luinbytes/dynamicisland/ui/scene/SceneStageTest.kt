@@ -189,4 +189,86 @@ class SceneStageTest {
         assertEquals(false, stageOf(snapshot).stale)
         assertEquals("Pop up", stageDescription(stageOf(snapshot)))
     }
+
+    private fun stageOf(snapshot: IslandSnapshot, locked: Boolean) =
+        resolveStage(snapshot, IslandLayouts.target(snapshot, DevicePresets.centerHole, IslandSettings(), locked), locked)!!
+
+    private fun popUp(alert: dev.luinbytes.dynamicisland.core.IslandAlert) =
+        Cases.snapshot(IslandPresentation.ALERT, emptyList(), alert = alert)
+
+    @Test
+    fun aWingIsReadWithTheValueBesideTheCamera() {
+        val charging = dev.luinbytes.dynamicisland.core.IslandAlert("device:charging", IslandSamples.chargingAlert())
+        val stage = stageOf(popUp(charging))
+        assertEquals(true, stage.isWing)
+        assertEquals("Charging, 54%", stageLabel(stage))
+    }
+
+    @Test
+    fun aCardIsReadAsItIsDrawnAndNothingIsSaidTwice() {
+        val torch = stageOf(Cases.snapshot(IslandPresentation.EXPANDED, listOf(Cases.torch)))
+        // "Torch / On" with "On" in the corner is one "On" to the eye and to the ear.
+        assertEquals("Torch, On", stageLabel(torch))
+        val message = stageLabel(stageOf(Cases.snapshot(IslandPresentation.EXPANDED, listOf(Cases.message))))
+        assertEquals(true, message.startsWith("Messages, Priya Raman, Running ten minutes late"))
+        val media = stageLabel(stageOf(Cases.snapshot(IslandPresentation.EXPANDED, listOf(IslandSamples.media()))))
+        assertEquals(true, media.contains("Night Drive") && media.contains("The Lighthouse Keepers"))
+        assertEquals("each said once", 1, Regex("Night Drive").findAll(media).count())
+    }
+
+    @Test
+    fun aPillIsReadAsItsActivityWithTheValueItShows() {
+        assertEquals("Charging, 54%", stageLabel(stageOf(Cases.snapshot(IslandPresentation.COMPACT, listOf(IslandSamples.chargingAlert())))))
+        val media = stageLabel(stageOf(Cases.snapshot(IslandPresentation.COMPACT, listOf(IslandSamples.media()))))
+        assertEquals("Night Drive, The Lighthouse Keepers", media)
+        assertEquals("Pasta, Running, 1:08:42", stageLabel(stageOf(Cases.snapshot(IslandPresentation.COMPACT, listOf(Cases.pausedTimer)))))
+    }
+
+    @Test
+    fun aRunningClockIsNeverPartOfWhatIsRead() {
+        for (presentation in listOf(IslandPresentation.COMPACT, IslandPresentation.EXPANDED)) {
+            val label = stageLabel(stageOf(Cases.snapshot(presentation, listOf(IslandSamples.timer()))))
+            assertEquals(label, false, label.any { it.isDigit() })
+            assertEquals(label, true, label.contains("Pasta"))
+        }
+    }
+
+    @Test
+    fun aLockedPrivatePopUpIsReadAsWhoItIsFromAndNothingElse() {
+        val private = Cases.messageAlert.copy(content = Cases.message)
+        for (snapshot in listOf(popUp(private), Cases.snapshot(IslandPresentation.EXPANDED, listOf(Cases.message)))) {
+            val stage = stageOf(snapshot, locked = true)
+            assertEquals(true, stage.redacted)
+            val label = stageLabel(stage)
+            assertEquals("Messages, 1 new", label)
+            for (word in listOf("Priya", "Raman", "late", "seat", "window")) assertEquals(label, false, label.contains(word, ignoreCase = true))
+        }
+        // Unlocked, the same pop up is read in full.
+        assertEquals(true, stageLabel(stageOf(popUp(private), locked = false)).contains("Priya Raman"))
+    }
+
+    @Test
+    fun onlyThePhonesOwnPopUpsAreReadOutAndOnlyAsTheyArrive() {
+        val device = dev.luinbytes.dynamicisland.sources.DeviceSource.spokenAlert(
+            dev.luinbytes.dynamicisland.sources.device.DeviceAlertSpec(
+                id = "device:charging",
+                title = "Charging",
+                label = "62%",
+                glyph = IslandGlyph.BOLT,
+                accent = IslandPalette.CHARGE,
+            ),
+        )
+        assertEquals(true, device.announce)
+        assertEquals(true, stageOf(popUp(device)).announce)
+        assertEquals("Charging, 62%", stageLabel(stageOf(popUp(device))))
+        // An app's notification was announced by Android itself.
+        assertEquals(false, Cases.messageAlert.announce)
+        assertEquals(false, stageOf(popUp(Cases.messageAlert)).announce)
+        // Pulled open, it is being read already.
+        assertEquals(false, stageOf(popUp(device).copy(alertOpened = true)).announce)
+        // A pill or a card never is, even over the same content.
+        for (presentation in listOf(IslandPresentation.COMPACT, IslandPresentation.EXPANDED)) {
+            assertEquals(false, stageOf(Cases.snapshot(presentation, listOf(device.content))).announce)
+        }
+    }
 }

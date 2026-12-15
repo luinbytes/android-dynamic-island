@@ -921,4 +921,77 @@ class NotificationAdmissionTest {
     }
 
     // endregion
+
+    // region The phone's screen recorder
+
+    private fun recorder(transform: NotificationFacts.() -> NotificationFacts = { this }) =
+        facts(packageName = NotificationAdmission.SYSTEM_UI) {
+            copy(
+                isOngoing = true,
+                isClearable = false,
+                flags = Notification.FLAG_ONGOING_EVENT or Notification.FLAG_FOREGROUND_SERVICE,
+                channelId = NotificationAdmission.RECORDER_CHANNEL,
+                showChronometer = true,
+                whenMillis = 1_000L,
+            ).transform()
+        }
+
+    @Test
+    fun theScreenRecorderBecomesItsOwnActivity() {
+        val decision = decide(recorder())
+        assertActivity(IslandSourceKind.SYSTEM, IslandTemplate.STATUS, decision)
+        decision as Decision.Activity
+        assertTrue(decision.recorder)
+        assertFalse(decision.popUp)
+        assertFalse(decision.sticky)
+        // Behind a call, a route and a clock; ahead of a download.
+        assertEquals(dev.luinbytes.dynamicisland.core.IslandPriority.LIVE_UPDATE, decision.priority)
+    }
+
+    @Test
+    fun theRecorderShowsEvenWhenLiveActivitiesAreOffAndOnAQuietChannel() {
+        val decision = decide(recorder { copy(importance = 1) }, settings.copy(liveNotificationsEnabled = false))
+        assertTrue((decision as Decision.Activity).recorder)
+    }
+
+    @Test
+    fun aLookAlikeFromAnotherAppIsNotTheRecorder() {
+        val other = recorder().copy(packageName = "com.example.recorder")
+        assertFalse(NotificationAdmission.isScreenRecorder(other))
+        // It is an ordinary ongoing notification with a clock.
+        val decision = decide(other)
+        assertActivity(IslandSourceKind.LIVE_UPDATE, IslandTemplate.STATUS, decision)
+        assertFalse((decision as Decision.Activity).recorder)
+    }
+
+    @Test
+    fun onlyTheRecordingItselfIsRecognised() {
+        assertTrue(NotificationAdmission.isScreenRecorder(recorder()))
+        // Another channel of the system's interface.
+        assertFalse(NotificationAdmission.isScreenRecorder(recorder { copy(channelId = "ALR") }))
+        assertFalse(NotificationAdmission.isScreenRecorder(recorder { copy(channelId = null) }))
+        // "Saving" and "saved" on the same channel: no running clock, or no longer ongoing.
+        assertFalse(NotificationAdmission.isScreenRecorder(recorder { copy(showChronometer = false) }))
+        assertFalse(NotificationAdmission.isScreenRecorder(recorder { copy(isOngoing = false) }))
+        assertFalse(NotificationAdmission.isScreenRecorder(recorder { copy(chronometerCountDown = true) }))
+    }
+
+    @Test
+    fun withTheSwitchOffTheRecorderIsANotificationLikeAnyOther() {
+        val off = settings.copy(recordingActivity = false)
+        val decision = decide(recorder(), off)
+        assertActivity(IslandSourceKind.LIVE_UPDATE, IslandTemplate.STATUS, decision)
+        assertFalse((decision as Decision.Activity).recorder)
+        assertIgnored(decide(recorder(), off.copy(liveNotificationsEnabled = false)))
+    }
+
+    @Test
+    fun theRecorderStillFollowsTheRulesNothingMayBreak() {
+        assertIgnored(decide(recorder(), settings.copy(blockedPackages = setOf(NotificationAdmission.SYSTEM_UI))))
+        assertIgnored(decide(recorder(), lockScreen = LockScreenFacts(locked = true, showNotifications = false)))
+        // A call that is going on is still a call, whatever channel it is on.
+        assertActivity(IslandSourceKind.CALL, IslandTemplate.CALL, decide(recorder { copy(category = Notification.CATEGORY_CALL) }))
+    }
+
+    // endregion
 }

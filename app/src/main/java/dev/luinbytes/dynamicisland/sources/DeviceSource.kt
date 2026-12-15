@@ -1,5 +1,6 @@
 package dev.luinbytes.dynamicisland.sources
 
+import dev.luinbytes.dynamicisland.core.IslandAlert
 import dev.luinbytes.dynamicisland.core.IslandLog
 import android.content.Context
 import android.media.AudioManager
@@ -250,9 +251,14 @@ object DeviceSource : IslandAdapter {
 
     private fun post(spec: DeviceAlertSpec) {
         IslandLog.log("device", "alert raised ${spec.id} ms=${spec.durationMillis} haptic=${spec.haptic}")
-        // The phone's own news: nothing else tells a screen reader about it, so the Island does.
-        IslandStateEngine.postAlert(spec.toAlert().copy(announce = true))
+        IslandStateEngine.postAlert(spokenAlert(spec))
     }
+
+    /**
+     * The pop up for [spec], marked to be read out by a screen reader as it appears. This is
+     * the phone's own news: no notification stands behind it, so nothing else would say it.
+     */
+    internal fun spokenAlert(spec: DeviceAlertSpec): IslandAlert = spec.toAlert().copy(announce = true)
 
     private fun syncActivities() {
         val settings = IslandSettingsStore.settings
