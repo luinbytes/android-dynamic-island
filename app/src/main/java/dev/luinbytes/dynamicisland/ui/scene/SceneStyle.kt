@@ -7,6 +7,7 @@ import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.graphics.drawscope.clipRect
@@ -347,6 +348,9 @@ private class RollState(var text: String) {
     var startNanos = -1L
     val frame = mutableLongStateOf(0L)
 
+    /** Moved by every measurement, so a new colour or size is drawn even when no time passes. */
+    val measured = mutableIntStateOf(0)
+
     fun settle() {
         fromText = null
         fromLayout = null
@@ -397,6 +401,7 @@ internal fun RollingText(text: String, style: TextStyle, modifier: Modifier = Mo
             .clearAndSetSemantics { }
             .drawBehind {
                 val now = state.frame.longValue
+                state.measured.intValue
                 val to = state.layout ?: return@drawBehind
                 val from = state.fromLayout
                 val fromText = state.fromText
@@ -439,7 +444,10 @@ internal fun RollingText(text: String, style: TextStyle, modifier: Modifier = Mo
             maxLines = 1,
             constraints = Constraints(maxWidth = constraints.maxWidth),
         )
-        state.layout = result
+        if (state.layout != result) {
+            state.layout = result
+            state.measured.intValue++
+        }
         layout(
             constraints.constrainWidth(result.size.width),
             constraints.constrainHeight(result.size.height),

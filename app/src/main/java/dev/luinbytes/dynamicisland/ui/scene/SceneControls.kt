@@ -225,7 +225,11 @@ internal fun TransportButton(action: IslandAction, onClick: () -> Unit, modifier
     }
 }
 
-/** A round 40 dp button in a 48 dp target: solid for answer and hang up, tonal for the rest. */
+/**
+ * A round 40 dp button in a 48 dp target: solid for answer and hang up, tonal for the rest.
+ * A button of another app that comes with the app's own picture and no drawing of the Island's
+ * is drawn with that picture, in the same ink.
+ */
 @Composable
 internal fun RoundActionButton(
     action: IslandAction,
@@ -256,7 +260,12 @@ internal fun RoundActionButton(
         contentAlignment = Alignment.Center,
     ) {
         Box(Modifier.size(RoundButton).background(fill, CircleShape), contentAlignment = Alignment.Center) {
-            GlyphImage(action.glyphOrDefault(), ink, 22.dp)
+            val own = action.icon
+            if (action.glyph == null && own != null) {
+                IslandIconView(own, ink, 20.dp)
+            } else {
+                GlyphImage(action.glyphOrDefault(), ink, 22.dp)
+            }
         }
     }
 }

@@ -230,6 +230,12 @@ private fun ThisPhoneSection(settings: IslandSettings) {
         description = "Shows while the flashlight is on, so you do not leave it running.",
     )
     SwitchRow(
+        "Screen recording",
+        settings.recordingActivity,
+        { on -> update { it.copy(recordingActivity = on) } },
+        description = "Shows while your phone's screen recorder is running, with its Stop button.",
+    )
+    SwitchRow(
         "Ring and silent changes",
         settings.ringerAlerts,
         { on -> update { it.copy(ringerAlerts = on) } },

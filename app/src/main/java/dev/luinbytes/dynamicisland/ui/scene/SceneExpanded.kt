@@ -305,7 +305,7 @@ private fun CardRowContent(
         CardRowKind.SEEK -> (content.progress as? IslandProgress.Playback)?.let { SeekRow(it, onSeek) }
         CardRowKind.TRANSPORT -> TransportRow(content.actions, bodyWidthDp, onAction)
         CardRowKind.TIMER -> TimerRow(content, accent, pending, onAction)
-        CardRowKind.CALL -> CallRow(plan, content, accent, pending, onAction)
+        CardRowKind.CALL -> CallRow(plan, content, accent, bodyWidthDp, pending, onAction)
         CardRowKind.TEXT -> TextRow(plan, accent)
         CardRowKind.PROGRESS -> ProgressRow(content, accent, row.heightDp)
         CardRowKind.ACTIONS -> PillButtonRow(content.actions, accent, onAction, pending = pending, widthDp = bodyWidthDp)
@@ -405,6 +405,9 @@ private fun TransportRow(all: List<IslandAction>, bodyWidthDp: Float, onAction: 
     }
 }
 
+/** The most round buttons the row of a call has. */
+private const val MaxCallButtons = 3
+
 @Composable
 private fun ActionCluster(actions: List<IslandAction>, accent: Color, pending: Set<String>, onAction: (String) -> Unit) {
     // The 48 dp targets touch, which leaves 8 dp between the 40 dp circles.
@@ -441,19 +444,32 @@ private fun TimerRow(content: IslandContent, accent: Color, pending: Set<String>
     }
 }
 
-/** The caller, with hang up and answer at the trailing edge. */
+/**
+ * The caller, with hang up and answer at the trailing edge. The phone app's own extra buttons,
+ * such as Speaker and Mute, stand before Hang up where the row has room beside the name.
+ */
 @Composable
-private fun CallRow(plan: CardPlan, content: IslandContent, accent: Color, pending: Set<String>, onAction: (String) -> Unit) {
+private fun CallRow(
+    plan: CardPlan,
+    content: IslandContent,
+    accent: Color,
+    bodyWidthDp: Float,
+    pending: Set<String>,
+    onAction: (String) -> Unit,
+) {
+    val wanted = content.actions.takeLast(MaxCallButtons)
+    val required = wanted.count { it.role == IslandActionRole.DESTRUCTIVE || it.role == IslandActionRole.POSITIVE }
+    val shown = wanted.takeLast(IslandCards.callButtonCount(bodyWidthDp, plan.avatar != null, wanted.size, required))
     Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
         plan.avatar?.let {
             BitmapImage(it.bitmap, IslandCards.AVATAR_DP.dp, CircleShape, accent)
             Spacer(Modifier.width(IslandCards.AVATAR_GAP_DP.dp))
         }
         TitleLines(plan, Modifier.weight(1f))
-        if (content.actions.isNotEmpty()) {
-            Spacer(Modifier.width(8.dp))
+        if (shown.isNotEmpty()) {
+            Spacer(Modifier.width(IslandCards.CALL_BUTTONS_GAP_DP.dp))
             Box(Modifier.offset(x = TouchSlack)) {
-                ActionCluster(content.actions, accent, pending, onAction)
+                ActionCluster(shown, accent, pending, onAction)
             }
         }
     }

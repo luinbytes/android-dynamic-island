@@ -434,6 +434,30 @@ object IslandCards {
 
     const val HEADER_ICON_GAP_DP = 6f
 
+    /** The least width the caller's name keeps on the card of a call, whatever buttons want the room. */
+    const val CALL_NAME_MIN_DP = 96f
+
+    /** Between the caller's name and the first round button. */
+    const val CALL_BUTTONS_GAP_DP = 8f
+
+    /**
+     * How many round buttons the row of a call card shows, of the [wanted] it has. Each takes
+     * [TOUCH_ROW_DP] of the row and the name keeps at least [CALL_NAME_MIN_DP]. The buttons are
+     * given up from the front, where the phone app's extras are: the last [required], which
+     * hang up or answer, are never given up, however narrow the card is.
+     *
+     * @param bodyWidthDp the width of the row
+     * @param hasAvatar whether the caller's photo stands before the name
+     */
+    fun callButtonCount(bodyWidthDp: Float, hasAvatar: Boolean, wanted: Int, required: Int = 1): Int {
+        if (wanted <= 0) return 0
+        val taken = (if (hasAvatar) AVATAR_DP + AVATAR_GAP_DP else 0f) + CALL_NAME_MIN_DP + CALL_BUTTONS_GAP_DP
+        // The last circle reaches the card's right edge, so its target hangs over by the slack.
+        val slack = (TOUCH_ROW_DP - ROUND_BUTTON_DP) / 2f
+        val room = ((bodyWidthDp - taken + slack) / TOUCH_ROW_DP).toInt()
+        return room.coerceIn(required.coerceIn(0, wanted), wanted)
+    }
+
     /** A bar on its own still needs this much width to read as a bar. */
     private const val MIN_BAR_DP = 120f
 
