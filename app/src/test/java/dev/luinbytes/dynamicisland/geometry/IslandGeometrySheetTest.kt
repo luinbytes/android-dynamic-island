@@ -111,7 +111,7 @@ class IslandGeometrySheetTest {
 
         var written = 0
         for (display in displays) {
-            val tunings = modes.map { if (display.isLandscape) it.tuning.copy(hideInLandscape = false) else it.tuning }
+            val tunings = modes.map { if (display.isLandscape) it.tuning.copy(landscapeMode = dev.luinbytes.dynamicisland.core.LandscapeMode.FULL) else it.tuning }
             val layouts = modes.mapIndexed { index, mode -> IslandGeometry.layout(display, tunings[index], mode.request) }
             val info = layouts.first().cutout
             html.append("<tr><th>${display.name}<br><small>${display.widthPx} x ${display.heightPx} @ ${display.density}<br>")

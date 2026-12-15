@@ -229,6 +229,93 @@ fun PhonePreview(
     }
 }
 
+/**
+ * The camera edge of a phone turned sideways, with the slim capsule on it. [display] is the
+ * phone as it is on its side. Drawn at the phone's real size and scaled down, like [PhonePreview],
+ * and never interactive: it only shows where the capsule sits and what it holds.
+ */
+@Composable
+fun SidewaysPreview(
+    display: DisplaySpec,
+    snapshot: IslandSnapshot,
+    settings: IslandSettings,
+    modifier: Modifier = Modifier,
+) {
+    val hole = remember(display) { IslandGeometry.sideCutout(display) }
+    val target = remember(snapshot, display, settings) { IslandLayouts.target(snapshot, display, settings) }
+    val home = remember(display, settings) { IslandLayouts.home(display, settings) }
+    val hostDensity = LocalDensity.current
+    // The whole short edge, and about as much again of the long one.
+    val regionPx = min(display.widthPx, (display.heightPx * 1.1f).roundToInt())
+    val onRight = hole?.side == CutoutSide.RIGHT
+    val leftPx = if (onRight) display.widthPx - regionPx else 0
+
+    BoxWithConstraints(modifier.fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
+        val width = min(maxWidth, 240.dp)
+        val scale = with(hostDensity) { width.toPx() } / regionPx
+        val height = with(hostDensity) { (display.heightPx * scale).toDp() }
+        val shape = if (onRight) {
+            RoundedCornerShape(topEnd = 24.dp, bottomEnd = 24.dp)
+        } else {
+            RoundedCornerShape(topStart = 24.dp, bottomStart = 24.dp)
+        }
+        Box(
+            Modifier
+                .size(width, height)
+                .clip(shape)
+                // The phone carries on past the frame, so it dissolves into the page instead of ending.
+                .drawWithContent {
+                    drawContent()
+                    val fade = if (onRight) listOf(Ink.Black, Color.Transparent, Color.Transparent) else listOf(Color.Transparent, Color.Transparent, Ink.Black)
+                    drawRect(Brush.horizontalGradient(0f to fade[0], (if (onRight) 0.28f else 0.72f) to fade[1], 1f to fade[2]))
+                }
+                .background(Ink.Surface)
+                .border(1.dp, Ink.Line, shape)
+                .clearAndSetSemantics { contentDescription = "Preview of the slim Island beside the camera, with this phone turned sideways." },
+        ) {
+            CompositionLocalProvider(LocalDensity provides Density(display.density, hostDensity.fontScale)) {
+                Box(
+                    Modifier
+                        .layout { measurable, _ ->
+                            val placeable = measurable.measure(Constraints.fixed(regionPx, display.heightPx))
+                            layout((regionPx * scale).roundToInt(), (display.heightPx * scale).roundToInt()) {
+                                placeable.place(0, 0)
+                            }
+                        }
+                        .graphicsLayer {
+                            scaleX = scale
+                            scaleY = scale
+                            transformOrigin = TransformOrigin(0f, 0f)
+                        },
+                ) {
+                    Canvas(Modifier.fillMaxSize()) {
+                        drawRect(Brush.linearGradient(Ink.Dusk, Offset.Zero, Offset(size.width * 1.15f, size.height * 0.55f)))
+                    }
+                    IslandScene(
+                        snapshot = snapshot,
+                        target = target,
+                        home = home,
+                        settings = frameSettings(settings, SystemMotion.reduced),
+                        origin = Offset(leftPx.toFloat(), 0f),
+                        locked = false,
+                        actions = InertActions,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                    // Over the capsule, as the real camera is: the hole is glass, not paint.
+                    Canvas(Modifier.fillMaxSize()) {
+                        val sensor = hole?.sensor?.offset(-leftPx.toFloat(), 0f) ?: return@Canvas
+                        val round = min(sensor.width, sensor.height) / 2f
+                        val centre = Offset(sensor.centerX, sensor.centerY)
+                        drawCircle(Color.Black, radius = round, center = centre)
+                        drawCircle(Color(0xFF14171F), radius = round * 0.46f, center = centre)
+                        drawCircle(Color(0xFF2B3350), radius = round * 0.16f, center = Offset(centre.x - round * 0.12f, centre.y - round * 0.12f))
+                    }
+                }
+            }
+        }
+    }
+}
+
 private val StatusTint = Color.White.copy(alpha = 0.55f)
 
 private fun statusBarCenterY(display: DisplaySpec): Float =

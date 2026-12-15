@@ -17,7 +17,7 @@ class LookScreenTextTest {
 
     @Test
     fun aPhoneThatHidesInLandscapeIsToldThatComesFirst() {
-        val note = "Hide in landscape still hides everything"
+        val note = "In landscape is set to Hide and still hides everything"
         assertTrue(fullscreenDescription(FullscreenMode.IMPORTANT, sideways = true).contains(note))
         assertTrue(fullscreenDescription(FullscreenMode.SHOW, sideways = true).contains(note))
         // Hide already hides everything, and a tablet or a phone with the switch off has no such rule.

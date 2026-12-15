@@ -38,6 +38,7 @@ import dev.luinbytes.dynamicisland.core.FullscreenMode
 import dev.luinbytes.dynamicisland.core.IslandLayer
 import dev.luinbytes.dynamicisland.core.IslandPlacement
 import dev.luinbytes.dynamicisland.core.IslandSettings
+import dev.luinbytes.dynamicisland.core.LandscapeMode
 import dev.luinbytes.dynamicisland.core.IslandSettingsStore
 import dev.luinbytes.dynamicisland.core.IslandTapAction
 import dev.luinbytes.dynamicisland.core.IslandPresentation
@@ -62,9 +63,40 @@ private val FullscreenOptions = listOf(
     FullscreenMode.SHOW to "Show",
 )
 
+private val LandscapeOptions = listOf(
+    LandscapeMode.HIDE to "Hide",
+    LandscapeMode.SLIM to "Slim",
+    LandscapeMode.FULL to "Full",
+)
+
+/**
+ * The line under "In landscape": what the chosen mode does on this screen.
+ *
+ * @param phone false on a tablet or an unfolded foldable, where the setting does nothing
+ * @param slimFits whether this phone, turned sideways, has a punch hole the slim capsule can
+ * stand around
+ */
+internal fun landscapeDescription(mode: LandscapeMode, phone: Boolean, slimFits: Boolean): String = when {
+    !phone -> "Only for phones turned sideways. On a screen this large the Island stays."
+    mode == LandscapeMode.HIDE ->
+        "Nothing shows while this phone is turned sideways. Tablets and unfolded foldables keep the Island."
+    mode == LandscapeMode.FULL ->
+        "The pill floats at the top of the screen while this phone is turned sideways, away from the camera."
+    slimFits ->
+        "A slim capsule stays around the camera while this phone is turned sideways: the icon on one side, " +
+            "a ring or a dot on the other. Tap it to open the app. No text, cards or bubbles, and a pop up is one short pulse."
+    else ->
+        "Slim needs a punch hole camera in the middle of the short edge. This phone has none there, " +
+            "so nothing shows while it is turned sideways."
+}
+
+/** [display] as it is when the phone is turned sideways, whichever way it is held now. */
+internal fun sideways(display: DisplaySpec): DisplaySpec =
+    if (display.widthPx > display.heightPx) display else DevicePresets.landscape(display)
+
 /**
  * The line under "In fullscreen apps": what the chosen mode does while an app hides the status
- * bar, and, where [sideways] says "Hide in landscape" is on for this phone, that it comes first.
+ * bar, and, where [sideways] says "In landscape" is set to Hide for this phone, that it comes first.
  */
 internal fun fullscreenDescription(mode: FullscreenMode, sideways: Boolean): String {
     val what = when (mode) {
@@ -76,7 +108,7 @@ internal fun fullscreenDescription(mode: FullscreenMode, sideways: Boolean): Str
     }
     val landscape = when {
         !sideways || mode == FullscreenMode.HIDE -> ""
-        else -> " With the phone turned sideways, Hide in landscape still hides everything."
+        else -> " With the phone turned sideways, In landscape is set to Hide and still hides everything."
     }
     return what + landscape
 }
@@ -364,17 +396,29 @@ private fun LazyListScope.controls(
         // Follows DisplaySpec.isLandscape: a screen 600 dp or more on its short side never counts.
         val phone = minOf(thisDisplay.widthPx, thisDisplay.heightPx) / thisDisplay.density < 600f
         SectionTitle("When it shows")
-        SwitchRow(
-            "Hide in landscape",
-            settings.hideInLandscape && phone,
-            { on -> update { it.copy(hideInLandscape = on) } },
-            description = if (phone) {
-                "Hide while this phone is turned sideways. Tablets and unfolded foldables keep the Island."
-            } else {
-                "Only for phones turned sideways. On a screen this large the Island stays."
-            },
+        val turned = remember(thisDisplay) { sideways(thisDisplay) }
+        val slimFits = remember(turned, settings) {
+            IslandGeometry.isSlim(turned, GeometryTuning.from(settings.copy(landscapeMode = LandscapeMode.SLIM)))
+        }
+        Text("In landscape", style = Type.Row, color = if (phone) Ink.Text else Ink.Muted, modifier = Modifier.gutter().padding(top = 12.dp, bottom = 10.dp))
+        Segmented(
+            LandscapeOptions,
+            settings.landscapeMode,
+            { choice -> update { it.copy(landscapeMode = choice) } },
+            Modifier.gutter(),
             enabled = phone,
         )
+        Text(
+            landscapeDescription(settings.landscapeMode, phone, slimFits),
+            style = Type.Small,
+            color = Ink.Muted,
+            modifier = Modifier.gutter().padding(top = 8.dp, bottom = 12.dp),
+        )
+        if (phone && slimFits && settings.landscapeMode == LandscapeMode.SLIM) {
+            // The one place the capsule can be looked at without turning the phone.
+            val sample = remember { IslandSamples.snapshot(SampleState.COMPACT_TIMER) }
+            SidewaysPreview(turned, sample, settings, Modifier.gutter().padding(bottom = 12.dp))
+        }
         Text("In fullscreen apps", style = Type.Row, color = Ink.Text, modifier = Modifier.gutter().padding(top = 12.dp, bottom = 10.dp))
         Segmented(
             FullscreenOptions,
