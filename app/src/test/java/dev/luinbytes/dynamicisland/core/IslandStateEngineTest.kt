@@ -1808,4 +1808,202 @@ class IslandStateEngineTest {
     }
 
     // endregion
+
+    // region Pressed buttons that wait for their app
+
+    private fun withButtons(id: String, revision: Long, vararg buttons: Pair<String, String>, progress: Float = 0.5f, enabled: Boolean = true) =
+        source(id, revision = revision).let { base ->
+            base.copy(
+                content = base.content.copy(
+                    progress = IslandProgress.Fraction(progress),
+                    actions = buttons.map { (actionId, label) -> IslandAction(actionId, label, enabled = enabled) },
+                ),
+            )
+        }
+
+    @Test
+    fun aPressedButtonIsNamedInTheSnapshotAndTheSourceIsLeftAsItWas() {
+        val posted = withButtons("a", 1L, "action:0" to "Pause", "action:1" to "Cancel")
+        engine.upsert(posted)
+        assertTrue(snapshot.pendingActions.isEmpty())
+
+        assertTrue(engine.markPending("a", "action:0"))
+
+        assertEquals(setOf(pendingKey("a", "action:0")), snapshot.pendingActions)
+        assertTrue(snapshot.isPending("a", "action:0"))
+        assertFalse(snapshot.isPending("a", "action:1"))
+        assertFalse(snapshot.isPending("b", "action:0"))
+        // Owners compare content to tell a change by the app; a pressed button must not be one.
+        assertEquals(posted, snapshot.sourcesById["a"])
+        assertEquals(posted.content.actions, snapshot.sourcesById.getValue("a").content.actions)
+        assertConsistent()
+    }
+
+    @Test
+    fun onlyAButtonThatIsThereAndSwitchedOnCanWaitAndOnlyOnce() {
+        assertFalse("no such activity", engine.markPending("a", "action:0"))
+        engine.upsert(withButtons("a", 1L, "action:0" to "Pause"))
+        assertFalse("no such button", engine.markPending("a", "action:7"))
+        val version = snapshot.version
+        assertTrue(engine.markPending("a", "action:0"))
+        assertFalse("already waiting", engine.markPending("a", "action:0"))
+        assertEquals("one press, one snapshot", version + 1, snapshot.version)
+
+        engine.upsert(withButtons("off", 1L, "action:0" to "Pause", enabled = false))
+        assertFalse("switched off", engine.markPending("off", "action:0"))
+    }
+
+    @Test
+    fun anUpdateThatOnlyMovesTheProgressIsNotAnAnswer() {
+        engine.upsert(withButtons("a", 1L, "action:0" to "Pause", "action:1" to "Cancel", progress = 0.1f))
+        engine.markPending("a", "action:0")
+        engine.releasePending("a", "action:0")
+        // A download reposts several times a second.
+        for (step in 2L..20L) {
+            engine.upsert(withButtons("a", step, "action:0" to "Pause", "action:1" to "Cancel", progress = step / 20f))
+            assertTrue("after revision $step", snapshot.isPending("a", "action:0"))
+        }
+        // Nor is the title, the lifecycle or another activity.
+        engine.upsert(withButtons("a", 21L, "action:0" to "Pause", "action:1" to "Cancel").let { it.copy(content = it.content.copy(title = "Nearly there")) })
+        engine.transition("a", 22L, IslandLifecycle.STALE)
+        engine.upsert(withButtons("b", 1L, "action:0" to "Resume"))
+        assertTrue(snapshot.isPending("a", "action:0"))
+    }
+
+    @Test
+    fun aChangedLabelIsTheAppsAnswer() {
+        engine.upsert(withButtons("a", 1L, "action:0" to "Pause", "action:1" to "Cancel"))
+        engine.markPending("a", "action:0")
+        engine.markPending("a", "action:1")
+        engine.releasePending("a", "action:0")
+        engine.releasePending("a", "action:1")
+
+        engine.upsert(withButtons("a", 2L, "action:0" to "Resume", "action:1" to "Cancel"))
+
+        assertTrue("every button of the activity is free again", snapshot.pendingActions.isEmpty())
+        assertFalse(engine.buttonsJustChanged("a"))
+    }
+
+    @Test
+    fun aChangedSetOfButtonsIsAnAnswerToo() {
+        for (answer in listOf(
+            arrayOf("action:0" to "Pause"),
+            arrayOf("action:0" to "Pause", "action:1" to "Cancel", "action:2" to "Share"),
+            arrayOf("action:1" to "Pause", "action:0" to "Cancel"),
+            arrayOf(),
+        )) {
+            engine.reset()
+            engine.upsert(withButtons("a", 1L, "action:0" to "Pause", "action:1" to "Cancel"))
+            engine.markPending("a", "action:0")
+            engine.releasePending("a", "action:0")
+            engine.upsert(withButtons("a", 2L, *answer))
+            assertTrue("answer ${answer.map { it.first }}", snapshot.pendingActions.isEmpty())
+        }
+    }
+
+    @Test
+    fun anAnswerInsideTheShortestDimmedTimeIsKeptUntilThatTimeIsOver() {
+        engine.upsert(withButtons("a", 1L, "action:0" to "Answer"))
+        engine.markPending("a", "action:0")
+
+        // The app answers at once: what sits under the finger is now another button.
+        engine.upsert(withButtons("a", 2L, "action:0" to "Hang up"))
+        assertTrue("still dimmed", snapshot.isPending("a", "action:0"))
+        assertTrue(engine.buttonsJustChanged("a"))
+        assertFalse(engine.buttonsJustChanged("b"))
+
+        assertTrue(engine.releasePending("a", "action:0"))
+        assertTrue(snapshot.pendingActions.isEmpty())
+        assertFalse(engine.buttonsJustChanged("a"))
+        assertFalse("nothing left to release", engine.releasePending("a", "action:0"))
+    }
+
+    @Test
+    fun withoutAnAnswerTheButtonWaitsUntilItIsLetGo() {
+        engine.upsert(withButtons("a", 1L, "action:0" to "Mark done"))
+        engine.markPending("a", "action:0")
+        assertFalse("the short time is over, the app has not answered", engine.releasePending("a", "action:0"))
+        assertTrue(snapshot.isPending("a", "action:0"))
+
+        assertTrue(engine.clearPending("a", "action:0"))
+        assertTrue(snapshot.pendingActions.isEmpty())
+        assertFalse(engine.clearPending("a", "action:0"))
+        // The same button can be pressed again afterwards.
+        assertTrue(engine.markPending("a", "action:0"))
+    }
+
+    @Test
+    fun aPressedButtonGoesWithItsActivity() {
+        val endings = listOf<(String) -> Unit>(
+            { engine.discard(it) },
+            { engine.remove(it, 9L) },
+            { engine.transition(it, 9L, IslandLifecycle.DISMISSED) },
+            // Unavailable takes the buttons away, which is a change of buttons.
+            { engine.transition(it, 9L, IslandLifecycle.UNAVAILABLE); engine.releasePending(it, "action:0") },
+        )
+        for ((index, end) in endings.withIndex()) {
+            engine.reset()
+            engine.upsert(withButtons("a", 1L, "action:0" to "Pause"))
+            engine.upsert(withButtons("b", 1L, "action:0" to "Pause"))
+            engine.markPending("a", "action:0")
+            engine.markPending("b", "action:0")
+            end("a")
+            assertEquals("ending $index", setOf(pendingKey("b", "action:0")), snapshot.pendingActions)
+            assertConsistent()
+        }
+    }
+
+    @Test
+    fun aDiscardedActivityThatComesBackStartsWithNoButtonWaiting() {
+        engine.upsert(withButtons("a", 1L, "action:0" to "Pause"))
+        engine.markPending("a", "action:0")
+        engine.discard("a")
+        engine.upsert(withButtons("a", 1L, "action:0" to "Pause"))
+        assertTrue(snapshot.pendingActions.isEmpty())
+        assertFalse(engine.buttonsJustChanged("a"))
+    }
+
+    @Test
+    fun everythingWaitingCanBeLetGoAtOnceAndAResetLeavesNothing() {
+        engine.upsert(withButtons("a", 1L, "action:0" to "Pause"))
+        engine.upsert(withButtons("b", 1L, "action:0" to "Pause"))
+        assertFalse(engine.clearPending())
+        engine.markPending("a", "action:0")
+        engine.markPending("b", "action:0")
+        assertTrue(engine.clearPending())
+        assertTrue(snapshot.pendingActions.isEmpty())
+
+        engine.markPending("a", "action:0")
+        engine.reset()
+        assertTrue(snapshot.pendingActions.isEmpty())
+    }
+
+    @Test
+    fun waitingButtonsNeverOutliveTheirActivitiesWhateverHappens() {
+        val random = java.util.Random(20261215L)
+        val ids = listOf("a", "b", "c")
+        val labels = listOf("Pause", "Resume", "Cancel")
+        var revision = 1L
+        repeat(3_000) {
+            val id = ids[random.nextInt(ids.size)]
+            revision++
+            when (random.nextInt(9)) {
+                0, 1 -> engine.upsert(withButtons(id, revision, "action:0" to labels[random.nextInt(3)], "action:1" to "Cancel"))
+                2 -> engine.markPending(id, "action:${random.nextInt(3)}")
+                3 -> engine.releasePending(id, "action:${random.nextInt(2)}")
+                4 -> engine.clearPending(id, "action:${random.nextInt(2)}")
+                5 -> engine.discard(id)
+                6 -> engine.transition(id, revision, IslandLifecycle.values()[random.nextInt(6)])
+                7 -> engine.setHidden(id, random.nextBoolean())
+                else -> engine.upsert(withButtons(id, revision, "action:0" to "Pause", progress = random.nextFloat()))
+            }
+            val s = snapshot
+            for (key in s.pendingActions) {
+                assertTrue("$key waits on an activity that is gone", key.substringBefore('|') in s.sourcesById)
+            }
+            assertConsistent()
+        }
+    }
+
+    // endregion
 }

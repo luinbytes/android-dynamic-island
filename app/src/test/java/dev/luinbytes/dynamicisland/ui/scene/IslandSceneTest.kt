@@ -23,6 +23,8 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeLeft
+import dev.luinbytes.dynamicisland.core.IslandAlert
+import dev.luinbytes.dynamicisland.core.IslandGlyph
 import dev.luinbytes.dynamicisland.core.IslandPresentation
 import dev.luinbytes.dynamicisland.core.IslandSwipe
 import dev.luinbytes.dynamicisland.core.IslandSettings
@@ -779,4 +781,111 @@ class IslandSceneTest {
         assertTrue(!settled.single().visible)
         compose.onAllNodes(state("Expanded")).assertCountEquals(0)
     }
+
+    // region Pressed buttons that wait for their app
+
+    private fun waiting(snapshot: IslandSnapshot, vararg actionIds: String) =
+        snapshot.copy(pendingActions = actionIds.map { dev.luinbytes.dynamicisland.core.pendingKey("case:0", it) }.toSet())
+
+    private val disabledButton = SemanticsMatcher.keyIsDefined(SemanticsProperties.Disabled)
+
+    @Test
+    fun aWaitingButtonSaysSoAndCannotBePressedAgain() {
+        val card = Cases.snapshot(IslandPresentation.EXPANDED, listOf(Cases.downloadWithActions))
+        start(card)
+        compose.onNodeWithContentDescription("Pause").performTouchInput { click() }
+        rest(100L)
+        assertEquals(listOf("action:case:0:pause"), actions.events)
+
+        snapshot = waiting(card, "pause")
+        rest(300L)
+        compose.onNode(hasContentDescription("Pause") and state(PENDING_STATE) and disabledButton).assertExists()
+        // The button beside it is as it was.
+        compose.onNode(hasContentDescription("Cancel") and disabledButton).assertDoesNotExist()
+        actions.events.clear()
+        compose.onNodeWithContentDescription("Pause").performTouchInput { click() }
+        compose.onNodeWithContentDescription("Pause").performTouchInput { click() }
+        rest(100L)
+        // Not passed on as a press, and not fallen through to the card as a tap either.
+        assertEquals(emptyList<String>(), actions.events)
+        compose.onNodeWithContentDescription("Cancel").performTouchInput { click() }
+        rest(100L)
+        assertEquals(listOf("action:case:0:cancel"), actions.events)
+
+        // The app has answered: the button is a button again.
+        snapshot = card
+        rest(300L)
+        compose.onNode(hasContentDescription("Pause") and disabledButton).assertDoesNotExist()
+        actions.events.clear()
+        compose.onNodeWithContentDescription("Pause").performTouchInput { click() }
+        rest(100L)
+        assertEquals(listOf("action:case:0:pause"), actions.events)
+    }
+
+    @Test
+    fun aButtonThatIsSwitchedOffIsNotCalledWorking() {
+        val off = Cases.downloadWithActions.let { it.copy(actions = it.actions.map { action -> action.copy(enabled = action.id != "pause") }) }
+        start(waiting(Cases.snapshot(IslandPresentation.EXPANDED, listOf(off)), "pause"))
+        compose.onNode(hasContentDescription("Pause") and disabledButton).assertExists()
+        compose.onAllNodes(state(PENDING_STATE)).assertCountEquals(0)
+    }
+
+    @Test
+    fun aLabelTheAppSwapsFadesInPlaceAndTheButtonKeepsWorking() {
+        val card = Cases.snapshot(IslandPresentation.EXPANDED, listOf(Cases.downloadWithActions))
+        start(waiting(card, "pause"))
+        val before = IslandLayouts.target(snapshot, display, settings)
+        val resumed = Cases.downloadWithActions.let {
+            it.copy(actions = it.actions.map { action -> if (action.id == "pause") action.copy(label = "Resume", glyph = IslandGlyph.PLAY) else action })
+        }
+        snapshot = Cases.snapshot(IslandPresentation.EXPANDED, listOf(resumed))
+        rest(600L)
+        assertEquals("the card does not change size for a new label", before.pill, IslandLayouts.target(snapshot, display, settings).pill)
+        compose.onAllNodes(hasContentDescription("Pause")).assertCountEquals(0)
+        compose.onNodeWithContentDescription("Resume").performTouchInput { click() }
+        rest(100L)
+        assertEquals(listOf("action:case:0:pause"), actions.events)
+    }
+
+    @Test
+    fun theButtonAtTheEndOfAWingAndTheRoundOnesWaitTheSameWay() {
+        val wing = Cases.snapshot(IslandPresentation.EXPANDED, listOf(Cases.torchWithActions))
+        start(waiting(wing, "off"))
+        compose.onNode(hasContentDescription("Turn off") and state(PENDING_STATE) and disabledButton).assertExists()
+        compose.onNodeWithContentDescription("Turn off").performTouchInput { click() }
+        rest(100L)
+        assertEquals(emptyList<String>(), actions.events)
+
+        snapshot = waiting(Cases.snapshot(IslandPresentation.EXPANDED, listOf(Cases.incomingCall())), "answer")
+        generation++
+        rest()
+        compose.onNode(hasContentDescription("Answer") and state(PENDING_STATE) and disabledButton).assertExists()
+        compose.onNodeWithContentDescription("Answer").performTouchInput { click() }
+        rest(100L)
+        assertEquals(emptyList<String>(), actions.events)
+        compose.onNodeWithContentDescription("Decline").performTouchInput { click() }
+        rest(100L)
+        assertEquals(listOf("action:case:0:decline"), actions.events)
+    }
+
+    @Test
+    fun aRingingCallsPopUpShowsItsWaitingButtonToo() {
+        val ringing = IslandAlert("case:ring", Cases.incomingCall(), sourceId = "case:0")
+        start(waiting(Cases.snapshot(IslandPresentation.ALERT, listOf(Cases.incomingCall()), alert = ringing), "answer"))
+        compose.onNode(hasContentDescription("Answer") and state(PENDING_STATE) and disabledButton).assertExists()
+    }
+
+    @Test
+    fun musicButtonsNeverWait() {
+        // The player answers a press itself, and its row has no waiting look.
+        val playing = IslandSamples.snapshot(SampleState.EXPANDED_MEDIA)
+        val id = playing.expandedSourceId!!
+        start(playing.copy(pendingActions = setOf(dev.luinbytes.dynamicisland.core.pendingKey(id, "toggle"))))
+        compose.onAllNodes(state(PENDING_STATE)).assertCountEquals(0)
+        compose.onNodeWithContentDescription("Pause").performTouchInput { click() }
+        rest(100L)
+        assertEquals(1, actions.events.size)
+    }
+
+    // endregion
 }

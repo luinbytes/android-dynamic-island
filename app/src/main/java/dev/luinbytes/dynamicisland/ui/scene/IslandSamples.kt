@@ -31,6 +31,9 @@ import dev.luinbytes.dynamicisland.sources.device.FocusLevel
 import dev.luinbytes.dynamicisland.sources.device.RingerMode
 import dev.luinbytes.dynamicisland.sources.device.chargingContent
 import dev.luinbytes.dynamicisland.sources.device.toAlert
+import dev.luinbytes.dynamicisland.sources.notification.NotificationButton
+import dev.luinbytes.dynamicisland.sources.notification.NotificationCards
+import dev.luinbytes.dynamicisland.sources.notification.NotificationParts
 
 /** The states the appearance preview can show. */
 enum class SampleState(val label: String, /** Shown as on a locked phone, with private content left out. */ val locked: Boolean = false) {
@@ -312,6 +315,66 @@ object IslandSamples {
         canOpen = true,
         details = IslandDetails(postedAtMillis = System.currentTimeMillis()),
     )
+
+    /**
+     * Buttons as another app puts them on its notification, turned into Island buttons by the
+     * same code the app runs. Each pair is the app's label and what it says the button does.
+     */
+    internal fun appButtons(vararg buttons: Pair<String, Int>): List<IslandAction> = buttons.mapIndexed { index, (label, semantic) ->
+        NotificationCards.actionOf(NotificationButton(index, label, semantic = semantic), NotificationParts(), null)
+    }
+
+    /** A message pop up that can be pulled open to its whole text and the one button its app offers. */
+    fun messageWithMarkAsRead(): IslandAlert {
+        val glance = message().copy(
+            subtitle = "Running ten minutes late, save me a seat near the window if you can and order me a flat white",
+            actions = emptyList(),
+            sensitive = false,
+        )
+        return IslandAlert(
+            id = "sample:message-read",
+            content = glance,
+            detail = glance.copy(actions = appButtons("Mark as read" to NotificationButton.SEMANTIC_MARK_AS_READ)),
+        )
+    }
+
+    /** A mail pop up whose app offers three buttons and says what each one does. */
+    fun mailWithThreeButtons(): IslandAlert {
+        val glance = IslandContent(
+            template = IslandTemplate.MESSAGE,
+            icon = IslandIcon.Glyph(IslandGlyph.MESSAGE),
+            accent = IslandPalette.DANGER,
+            title = "Lena Fischer",
+            subtitle = "Layout draft for tomorrow. I left three comments on the second page",
+            appLabel = "Mail",
+            canOpen = true,
+            details = IslandDetails(postedAtMillis = System.currentTimeMillis()),
+        )
+        return IslandAlert(
+            id = "sample:mail",
+            content = glance,
+            detail = glance.copy(
+                actions = appButtons(
+                    "Archive" to NotificationButton.SEMANTIC_ARCHIVE,
+                    "Delete" to NotificationButton.SEMANTIC_DELETE,
+                    "Mark as read" to NotificationButton.SEMANTIC_MARK_AS_READ,
+                ),
+            ),
+        )
+    }
+
+    /**
+     * A download whose three buttons show the three looks a button has: Pause was just pressed
+     * and waits for its app (see [BUTTON_STATES_PENDING]), Cancel is as usual, Open cannot be
+     * pressed yet.
+     */
+    fun downloadWithButtonStates(): IslandContent {
+        val buttons = appButtons("Pause" to NotificationButton.SEMANTIC_PAUSE, "Cancel" to NotificationButton.SEMANTIC_NONE, "Open" to NotificationButton.SEMANTIC_NONE)
+        return download().copy(actions = buttons.mapIndexed { index, action -> if (index == 2) action.copy(enabled = false) else action })
+    }
+
+    /** The ID of the button that is waiting in [downloadWithButtonStates]. */
+    const val BUTTON_STATES_PENDING = "action:0"
 
     private const val DELIVERY: Int = 0xFFFF8A3D.toInt()
 

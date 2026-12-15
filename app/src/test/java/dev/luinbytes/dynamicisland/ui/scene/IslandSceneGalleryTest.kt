@@ -83,6 +83,13 @@ class IslandSceneGalleryTest {
     /** A message pop up after it was pulled open. */
     private val opened = Cases.snapshot(IslandPresentation.ALERT, emptyList(), alert = Cases.messageAlertWithMore).copy(alertOpened = true)
 
+    /** A pop up pulled open to its detail. */
+    private fun appButtons(alert: IslandAlert) = Cases.snapshot(IslandPresentation.ALERT, emptyList(), alert = alert).copy(alertOpened = true)
+
+    /** The same snapshot with one button of its first activity pressed and waiting for its app. */
+    private fun waiting(snapshot: IslandSnapshot, actionId: String) =
+        snapshot.copy(pendingActions = setOf(dev.luinbytes.dynamicisland.core.pendingKey("case:0", actionId)))
+
     private fun extras(): List<Shot> {
         fun card(name: String, content: dev.luinbytes.dynamicisland.core.IslandContent, locked: Boolean = false) =
             Shot(name, Cases.snapshot(IslandPresentation.EXPANDED, listOf(content)), locked = locked)
@@ -188,6 +195,15 @@ class IslandSceneGalleryTest {
             Shot("l4-charging-card-large-text", Cases.snapshot(IslandPresentation.EXPANDED, listOf(IslandSamples.chargingCard())), fontScale = 1.5f),
             card("l5-holding-card", IslandSamples.holdingCard()),
             pill("l6-charging-pill", IslandSamples.chargingCard()),
+            // The other app's own buttons, and a pressed one that waits for its app.
+            Shot("p0-message-opened-mark-as-read", appButtons(IslandSamples.messageWithMarkAsRead())),
+            Shot("p1-message-opened-large-text", appButtons(IslandSamples.messageWithMarkAsRead()), fontScale = 1.15f),
+            Shot("p2-mail-opened-three-buttons", appButtons(IslandSamples.mailWithThreeButtons())),
+            Shot("p3-mail-opened-large-text", appButtons(IslandSamples.mailWithThreeButtons()), fontScale = 1.15f),
+            Shot("p4-button-states", waiting(Cases.snapshot(IslandPresentation.EXPANDED, listOf(IslandSamples.downloadWithButtonStates())), IslandSamples.BUTTON_STATES_PENDING)),
+            Shot("p5-waiting-wing-button", waiting(Cases.snapshot(IslandPresentation.EXPANDED, listOf(Cases.torchWithActions)), "off")),
+            Shot("p6-waiting-call-button", waiting(Cases.snapshot(IslandPresentation.EXPANDED, listOf(Cases.incomingCall())), "answer")),
+            Shot("p7-waiting-lone-button", waiting(card("", IslandSamples.testActivity()).snapshot, "end")),
             // The buttons a player publishes itself, and the bars while it waits for data.
             card("n0-media-five-buttons", IslandSamples.mediaFiveButtons()),
             card("n1-media-four-buttons", IslandSamples.mediaFourButtons()),

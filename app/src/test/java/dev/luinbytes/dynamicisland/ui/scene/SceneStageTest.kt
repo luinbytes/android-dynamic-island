@@ -106,4 +106,25 @@ class SceneStageTest {
         val target = IslandLayouts.target(snapshot, DevicePresets.centerHole, IslandSettings())
         assertEquals(0, resolveStage(snapshot, target, locked = false)!!.uncounted)
     }
+
+    @Test
+    fun aStageNamesOnlyItsOwnWaitingButtons() {
+        val display = DevicePresets.centerHole
+        val card = Cases.snapshot(IslandPresentation.EXPANDED, listOf(Cases.downloadWithActions, Cases.torchWithActions))
+        val pressed = card.copy(
+            pendingActions = setOf(
+                dev.luinbytes.dynamicisland.core.pendingKey("case:0", "pause"),
+                // Another activity's button, and one this card no longer has.
+                dev.luinbytes.dynamicisland.core.pendingKey("case:1", "off"),
+                dev.luinbytes.dynamicisland.core.pendingKey("case:0", "gone"),
+            ),
+        )
+        fun stage(snapshot: IslandSnapshot) = resolveStage(snapshot, IslandLayouts.target(snapshot, display, IslandSettings()), locked = false)!!
+        assertEquals(setOf("pause"), stage(pressed).pending)
+        assertEquals(emptySet<String>(), stage(card).pending)
+        // Nothing but the set differs, so the card neither moves nor changes size.
+        assertEquals(stage(card), stage(pressed).copy(pending = emptySet()))
+        // The pill has no buttons to dim.
+        assertEquals(emptySet<String>(), stage(pressed.copy(presentation = IslandPresentation.COMPACT, expandedSourceId = null)).pending)
+    }
 }

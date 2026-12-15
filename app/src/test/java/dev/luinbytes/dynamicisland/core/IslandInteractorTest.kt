@@ -450,4 +450,175 @@ class IslandInteractorTest {
         val log = IslandLog.lines().joinToString("\n")
         assertTrue(log, log.contains("[gesture] swipe UP dropped: the finger landed on ALERT call and COMPACT case:music is there now"))
     }
+
+    // region Buttons
+
+    /** An adapter that only counts presses and answers them as told. */
+    private class Presses(override val idPrefix: String, override val actionsSettleInstantly: Boolean) : IslandAdapter {
+        val seen = ArrayList<String>()
+        var answer = true
+        override fun start(context: android.content.Context) = Unit
+        override fun performAction(sourceId: String, actionId: String): Boolean {
+            seen += "$sourceId/$actionId"
+            return answer
+        }
+        override fun open(sourceId: String) = false
+    }
+
+    private fun withButton(id: String, label: String = "Pause", revision: Long = 1L, enabled: Boolean = true) = engine.upsert(
+        IslandSource(
+            id, IslandSourceKind.OTHER, IslandLifecycle.ACTIVE, revision, "test", 0L, 0L,
+            content(id).copy(actions = listOf(IslandAction("action:0", label, enabled = enabled), IslandAction("action:1", "Cancel"))),
+        ),
+    )
+
+    private fun pressing(other: Presses, own: Presses = Presses("own", actionsSettleInstantly = true), block: () -> Unit) {
+        IslandRuntime.adaptersForTest = listOf(other, own)
+        try {
+            block()
+        } finally {
+            IslandRuntime.adaptersForTest = null
+            // Nothing of this test's timers may fire into the next one.
+            org.robolectric.shadows.ShadowLooper.runUiThreadTasksIncludingDelayedTasks()
+        }
+    }
+
+    private fun pass(millis: Long) = org.robolectric.shadows.ShadowLooper.idleMainLooper(millis, java.util.concurrent.TimeUnit.MILLISECONDS)
+
+    @Test
+    fun aButtonPressedOnAnotherAppsActivityWaitsForThatApp() {
+        val app = Presses("app", actionsSettleInstantly = false)
+        pressing(app) {
+            withButton("app:a")
+            assertTrue(IslandInteractor.action("app:a", "action:0"))
+            assertEquals(listOf("app:a/action:0"), app.seen)
+            assertTrue(snapshot.isPending("app:a", "action:0"))
+            assertFalse(snapshot.isPending("app:a", "action:1"))
+        }
+    }
+
+    @Test
+    fun aSecondPressWhileWaitingNeverReachesTheApp() {
+        val app = Presses("app", actionsSettleInstantly = false)
+        pressing(app) {
+            withButton("app:a")
+            assertTrue(IslandInteractor.action("app:a", "action:0"))
+            assertFalse(IslandInteractor.action("app:a", "action:0"))
+            assertFalse(IslandInteractor.action("app:a", "action:0"))
+            assertEquals("pressed once", 1, app.seen.size)
+            // The button beside it is not held back.
+            assertTrue(IslandInteractor.action("app:a", "action:1"))
+            assertEquals(2, app.seen.size)
+        }
+    }
+
+    @Test
+    fun aPressTheAppRefusedLeavesTheButtonAsItWas() {
+        val app = Presses("app", actionsSettleInstantly = false).apply { answer = false }
+        pressing(app) {
+            withButton("app:a")
+            assertFalse(IslandInteractor.action("app:a", "action:0"))
+            assertTrue(snapshot.pendingActions.isEmpty())
+            // So it can be pressed again at once.
+            app.answer = true
+            assertTrue(IslandInteractor.action("app:a", "action:0"))
+            assertEquals(2, app.seen.size)
+        }
+    }
+
+    @Test
+    fun anAdapterThatChangesItsOwnSourcesNeverLeavesAButtonWaiting() {
+        val own = Presses("own", actionsSettleInstantly = true)
+        pressing(Presses("app", actionsSettleInstantly = false), own) {
+            withButton("own:a")
+            assertTrue(IslandInteractor.action("own:a", "action:0"))
+            assertTrue(IslandInteractor.action("own:a", "action:0"))
+            assertEquals(2, own.seen.size)
+            assertTrue(snapshot.pendingActions.isEmpty())
+        }
+        // The three that are: music, the phone's own state and the test activity.
+        assertTrue(dev.luinbytes.dynamicisland.sources.MediaSource.actionsSettleInstantly)
+        assertTrue(dev.luinbytes.dynamicisland.sources.DeviceSource.actionsSettleInstantly)
+        assertTrue(dev.luinbytes.dynamicisland.sources.TestActivitySource.actionsSettleInstantly)
+        assertFalse(dev.luinbytes.dynamicisland.sources.NotificationSource.actionsSettleInstantly)
+    }
+
+    @Test
+    fun aButtonThatIsSwitchedOffIsNotPassedOn() {
+        val app = Presses("app", actionsSettleInstantly = false)
+        pressing(app) {
+            withButton("app:a", enabled = false)
+            assertFalse(IslandInteractor.action("app:a", "action:0"))
+            assertTrue(app.seen.isEmpty())
+        }
+    }
+
+    @Test
+    fun aButtonOnAPopUpThatIsNoActivityIsPressedButNeverWaits() {
+        val app = Presses("app", actionsSettleInstantly = false)
+        pressing(app) {
+            popUp("app-alert:a", sourceId = "app:gone", more = true)
+            assertTrue(IslandInteractor.action("app:gone", "action:0"))
+            assertEquals(1, app.seen.size)
+            assertTrue(snapshot.pendingActions.isEmpty())
+        }
+    }
+
+    @Test
+    fun theWaitEndsByItselfWhenTheAppNeverAnswers() {
+        val app = Presses("app", actionsSettleInstantly = false)
+        pressing(app) {
+            withButton("app:a")
+            IslandInteractor.action("app:a", "action:0")
+            pass(IslandRuntime.PENDING_MAX_MS - 100L)
+            assertTrue("still inside the wait", snapshot.isPending("app:a", "action:0"))
+            pass(200L)
+            assertFalse(snapshot.isPending("app:a", "action:0"))
+            // And the button works again.
+            assertTrue(IslandInteractor.action("app:a", "action:0"))
+            assertEquals(2, app.seen.size)
+        }
+    }
+
+    @Test
+    fun aQuickAnswerStillHoldsTheButtonForAMomentSoADoubleTapCannotLandOnItsReplacement() {
+        val app = Presses("app", actionsSettleInstantly = false)
+        pressing(app) {
+            withButton("app:a", "Answer")
+            IslandInteractor.action("app:a", "action:0")
+            // The app answers within a few milliseconds: the same place now says something else.
+            withButton("app:a", "Hang up", revision = 2L)
+            assertFalse("the second half of a double tap", IslandInteractor.action("app:a", "action:0"))
+            assertFalse("nor the button beside it, which may have moved", IslandInteractor.action("app:a", "action:1"))
+            assertEquals(1, app.seen.size)
+
+            pass(IslandRuntime.PENDING_MIN_MS + 50L)
+            assertTrue(snapshot.pendingActions.isEmpty())
+            assertTrue(IslandInteractor.action("app:a", "action:0"))
+            assertEquals(2, app.seen.size)
+        }
+    }
+
+    @Test
+    fun aSlowAnswerFreesTheButtonAtOnceAndCancelsTheWait() {
+        val app = Presses("app", actionsSettleInstantly = false)
+        pressing(app) {
+            withButton("app:a")
+            IslandInteractor.action("app:a", "action:0")
+            pass(IslandRuntime.PENDING_MIN_MS + 100L)
+            assertTrue(snapshot.isPending("app:a", "action:0"))
+            withButton("app:a", "Resume", revision = 2L)
+            assertFalse(snapshot.isPending("app:a", "action:0"))
+
+            // Pressed again straight away: the first press's timer must not end the second wait early.
+            assertTrue(IslandInteractor.action("app:a", "action:0"))
+            // Past the moment the first press would have given up, and short of the second one's.
+            pass(IslandRuntime.PENDING_MAX_MS - 300L)
+            assertTrue("the old timer is gone", snapshot.isPending("app:a", "action:0"))
+            pass(400L)
+            assertFalse(snapshot.isPending("app:a", "action:0"))
+        }
+    }
+
+    // endregion
 }

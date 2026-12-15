@@ -406,4 +406,28 @@ class IslandLogTest {
         assertTrue(log, log.contains("[engine] withheld [notif:#"))
         assertTrue(log, log.contains("floor 70 to 0"))
     }
+
+    @Test
+    fun aPressedButtonIsLoggedByItsPlaceNeverByItsLabel() {
+        val id = "notif:0|com.example.chat|7|$TAG|10123"
+        engine.upsert(secretSource(id))
+        // No listener is bound in a test, so the press is refused; the lines are written all the same.
+        IslandInteractor.action(id, "action:0")
+        engine.markPending(id, "action:0")
+        engine.upsert(secretSource(id, revision = 2L).let { it.copy(content = it.content.copy(actions = listOf(IslandAction("action:0", SECOND_TITLE)))) })
+        engine.releasePending(id, "action:0")
+        engine.markPending(id, "action:0")
+        engine.clearPending(id, "action:0")
+        engine.markPending(id, "action:0")
+        engine.discard(id)
+
+        val log = IslandLog.lines().joinToString("\n")
+
+        assertSilent(log)
+        assertTrue(log, log.contains("button action:0 on notif:#"))
+        assertTrue(log, log.contains("waits for its app"))
+        assertTrue(log, log.contains("free again: its app had answered"))
+        assertTrue(log, log.contains("free again: stopped waiting"))
+        assertTrue(log, log.contains("free again: the activity is gone"))
+    }
 }
