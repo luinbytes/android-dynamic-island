@@ -1,5 +1,6 @@
 package dev.luinbytes.dynamicisland.sources.media
 
+import android.app.Application
 import android.graphics.Bitmap
 import android.os.Looper
 import androidx.test.core.app.ApplicationProvider
@@ -14,8 +15,10 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35], application = Application::class)
 class MediaArtworkLoaderTest {
     private val release = CountDownLatch(1)
     private val picture: Bitmap = Bitmap.createBitmap(4, 4, Bitmap.Config.ARGB_8888)
@@ -28,7 +31,7 @@ class MediaArtworkLoaderTest {
 
     /** A loader whose links starting with the stuck prefix never answer until the test ends. */
     private fun loader(answered: CountDownLatch? = null) = MediaArtworkLoader(
-        ApplicationProvider.getApplicationContext(),
+        ApplicationProvider.getApplicationContext<Application>(),
         decoder = { uri ->
             if (uri.startsWith(STUCK)) release.await(30, TimeUnit.SECONDS)
             answered?.countDown()
