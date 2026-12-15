@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -24,6 +25,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.requiredHeight
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
@@ -70,9 +72,11 @@ import androidx.compose.ui.unit.dp
 import dev.luinbytes.dynamicisland.core.IslandAction
 import dev.luinbytes.dynamicisland.core.IslandActionRole
 import dev.luinbytes.dynamicisland.core.IslandGlyph
+import dev.luinbytes.dynamicisland.core.IslandLevel
 import dev.luinbytes.dynamicisland.core.IslandProgress
 import dev.luinbytes.dynamicisland.core.IslandSegmentedProgress
 import dev.luinbytes.dynamicisland.geometry.IslandCards
+import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -495,11 +499,6 @@ internal fun SeekRow(playback: IslandProgress.Playback, onSeek: (Long) -> Unit, 
     val seekable = playback.seekable && duration > 0L
     val currentOnSeek by rememberUpdatedState(onSeek)
     val currentDuration by rememberUpdatedState(duration)
-    val grow by animateFloatAsState(
-        targetValue = if (dragFraction != null) 1f else 0f,
-        animationSpec = if (LocalReduceMotion.current) tween(120) else spring(dampingRatio = 0.7f, stiffness = 600f),
-        label = "thumb",
-    )
 
     fun commit(target: Float) {
         val ms = (target.coerceIn(0f, 1f) * currentDuration).toLong()
@@ -507,71 +506,367 @@ internal fun SeekRow(playback: IslandProgress.Playback, onSeek: (Long) -> Unit, 
         currentOnSeek(ms)
     }
 
-    val trackColor = LocalSceneTones.current.track
     Row(modifier = modifier.fillMaxWidth().height(IslandCards.SEEK_ROW_DP.dp), verticalAlignment = Alignment.CenterVertically) {
-        SceneText(elapsed, SceneType.Caption, Modifier.widthIn(min = 30.dp))
-        val bar = Modifier
-            .weight(1f)
-            .fillMaxHeight()
-            .padding(horizontal = 8.dp)
-            .semantics {
-                contentDescription = "Playback position"
-                stateDescription = "$elapsed of $total"
-                progressBarRangeInfo = ProgressBarRangeInfo(fraction, 0f..1f)
-                if (seekable) {
-                    setProgress { value ->
-                        commit(value)
-                        true
-                    }
-                }
-            }
-            .then(
-                if (seekable) {
-                    // Not keyed on the duration: a track that changes length under the finger
-                    // must not abort the drag. The position is worked out at the lift instead.
-                    Modifier.pointerInput(Unit) {
-                        awaitEachGesture {
-                            val down = awaitFirstDown()
-                            down.consume()
-                            fun at(x: Float) = if (size.width > 0) (x / size.width).coerceIn(0f, 1f) else 0f
-                            try {
-                                dragFraction = at(down.position.x)
-                                val lifted = drag(down.id) { change ->
-                                    change.consume()
-                                    dragFraction = at(change.position.x)
-                                }
-                                val target = dragFraction
-                                if (lifted && target != null) commit(target)
-                            } finally {
-                                // Also when the gesture is cut short, or the thumb would stay
-                                // pinned where the finger last was.
-                                dragFraction = null
-                            }
+        SceneText(elapsed, SceneType.Caption, Modifier.widthIn(min = SlimBarEnd))
+        SlimSlider(
+            fraction = fraction,
+            enabled = seekable,
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxHeight()
+                .padding(horizontal = SlimBarPad)
+                .semantics {
+                    contentDescription = "Playback position"
+                    stateDescription = "$elapsed of $total"
+                    progressBarRangeInfo = ProgressBarRangeInfo(fraction, 0f..1f)
+                    if (seekable) {
+                        setProgress { value ->
+                            commit(value)
+                            true
                         }
                     }
-                } else {
-                    Modifier
                 },
-            )
-        Canvas(bar) {
-            val track = 4.dp.toPx() + 2.dp.toPx() * grow
-            val y = (size.height - track) / 2f
-            val radius = CornerRadius(track / 2f)
-            drawRoundRect(trackColor, Offset(0f, y), Size(size.width, track), radius)
-            val filled = size.width * fraction
-            if (filled > 0.5f) {
-                drawRoundRect(SceneColors.Ink, Offset(0f, y), Size(filled.coerceAtLeast(track), track), radius)
-            }
-            if (seekable) {
-                val thumb = 4.dp.toPx() + 4.dp.toPx() * grow
-                drawCircle(SceneColors.Ink, thumb, Offset(filled.coerceIn(thumb, size.width - thumb), size.height / 2f))
-            }
-        }
+            // The new position is reported once, when the finger lifts.
+            onDrag = { at, _ -> dragFraction = at },
+            onLift = { at ->
+                if (at != null) commit(at)
+                dragFraction = null
+            },
+        )
         SceneText(
             "-" + formatClock(((duration - positionMs).coerceAtLeast(0L) + 999L) / 1000L),
             SceneType.Caption.copy(textAlign = TextAlign.End),
             Modifier.widthIn(min = 30.dp),
         )
+    }
+}
+
+/** The room at each end of a slim bar: a clock beside the seek bar, a small drawing beside the volume. */
+private val SlimBarEnd = 30.dp
+
+/** Between a slim bar and what stands at its ends. */
+private val SlimBarPad = 8.dp
+
+/**
+ * The slim bar under a finger: a 4 dp track that grows to 6 dp while it is held, the part up to
+ * [fraction] filled in [color], and a thumb when it is [enabled]. It only draws and follows the
+ * finger; what the position means is the caller's.
+ *
+ * [onDrag] hears where the finger is, from 0 to 1, with the time of that touch in milliseconds.
+ * [onLift] hears where it lifted, or null when the touch was cut short. It is always called
+ * once after [onDrag] was, so a caller can let go of what it held for the drag.
+ *
+ * A bar that takes the whole touch ([sideways] false) follows the finger from the moment it
+ * lands. A [sideways] one waits to see where the finger goes: along the bar it is a drag, up or
+ * down it is left to the card, which closes or stretches as it would from anywhere else, and a
+ * finger that lifts where it landed is a tap that jumps there. Either way the landing is taken,
+ * so a tap on the bar is never a tap on the card.
+ */
+@Composable
+private fun SlimSlider(
+    fraction: Float,
+    enabled: Boolean,
+    modifier: Modifier = Modifier,
+    color: Color = SceneColors.Ink,
+    sideways: Boolean = false,
+    onDrag: (Float, Long) -> Unit,
+    onLift: (Float?) -> Unit,
+) {
+    var held by remember { mutableStateOf(false) }
+    val grow by animateFloatAsState(
+        targetValue = if (held) 1f else 0f,
+        animationSpec = if (LocalReduceMotion.current) tween(120) else spring(dampingRatio = 0.7f, stiffness = 600f),
+        label = "thumb",
+    )
+    val currentDrag by rememberUpdatedState(onDrag)
+    val currentLift by rememberUpdatedState(onLift)
+    val trackColor = LocalSceneTones.current.track
+    val touch = if (enabled) {
+        // Keyed on nothing that changes under the finger: a new value must not abort the drag.
+        Modifier.pointerInput(sideways) {
+            awaitEachGesture {
+                val down = awaitFirstDown()
+                down.consume()
+                fun at(x: Float) = if (size.width > 0) (x / size.width).coerceIn(0f, 1f) else 0f
+                var last: Float? = null
+                var lifted = false
+                var started = false
+                try {
+                    if (sideways) {
+                        val slop = viewConfiguration.touchSlop
+                        while (true) {
+                            val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: return@awaitEachGesture
+                            if (!change.pressed) {
+                                // Lifted where it landed: a tap, unless the system took the touch away.
+                                if (change.isConsumed) return@awaitEachGesture
+                                started = true
+                                last = at(change.position.x)
+                                currentDrag(last, change.uptimeMillis)
+                                lifted = true
+                                return@awaitEachGesture
+                            }
+                            val dx = change.position.x - down.position.x
+                            val dy = change.position.y - down.position.y
+                            if (abs(dx) >= slop && abs(dx) > abs(dy)) {
+                                change.consume()
+                                started = true
+                                held = true
+                                last = at(change.position.x)
+                                currentDrag(last, change.uptimeMillis)
+                                break
+                            }
+                            // Up or down: the card's own gesture, which sees these moves too.
+                            if (abs(dy) >= slop) return@awaitEachGesture
+                        }
+                    } else {
+                        started = true
+                        held = true
+                        last = at(down.position.x)
+                        currentDrag(last, down.uptimeMillis)
+                    }
+                    lifted = drag(down.id) { change ->
+                        change.consume()
+                        last = at(change.position.x)
+                        currentDrag(last, change.uptimeMillis)
+                    }
+                } finally {
+                    // Also when the gesture is cut short, or the thumb would stay pinned where
+                    // the finger last was.
+                    held = false
+                    if (started) currentLift(last.takeIf { lifted })
+                }
+            }
+        }
+    } else {
+        Modifier
+    }
+    Canvas(modifier.then(touch)) {
+        val track = 4.dp.toPx() + 2.dp.toPx() * grow
+        val y = (size.height - track) / 2f
+        val radius = CornerRadius(track / 2f)
+        drawRoundRect(trackColor, Offset(0f, y), Size(size.width, track), radius)
+        val filled = size.width * fraction.coerceIn(0f, 1f)
+        if (filled > 0.5f) {
+            drawRoundRect(color, Offset(0f, y), Size(filled.coerceAtLeast(track), track), radius)
+        }
+        if (enabled) {
+            val thumb = 4.dp.toPx() + 4.dp.toPx() * grow
+            drawCircle(color, thumb, Offset(filled.coerceIn(thumb, size.width - thumb), size.height / 2f))
+        }
+    }
+}
+
+/** How long a level the finger chose is held on the bar while its owner has not reported it yet. */
+private const val LEVEL_HOLD_MS = 1500L
+
+/**
+ * A level on a slim bar, dragged or tapped. The owner hears every whole step while the finger
+ * moves, but never more often than every [gapMs], and once more when the finger lifts, so what
+ * is set in the end is where the finger was. A step is never reported twice in one touch.
+ *
+ * The bar runs from nothing to the level's highest value. [min] is the lowest value that can be
+ * chosen: the left end of the bar gives that.
+ */
+@Composable
+private fun LevelBar(
+    level: IslandLevel,
+    name: String,
+    onLevel: (Int) -> Unit,
+    modifier: Modifier = Modifier,
+    min: Int = 0,
+    color: Color = SceneColors.Ink,
+    gapMs: Long = 0L,
+) {
+    val max = level.max.coerceAtLeast(1)
+    var dragFraction by remember { mutableStateOf<Float?>(null) }
+    // After the lift the owner takes a moment to report the new level. Hold the chosen one until
+    // it does, so the thumb does not snap back and forth. An owner that refuses reports nothing,
+    // and the thumb then goes back to where things really stand.
+    var pending by remember { mutableStateOf<Int?>(null) }
+    LaunchedEffect(level) { pending = null }
+    LaunchedEffect(pending) {
+        if (pending != null) {
+            delay(LEVEL_HOLD_MS)
+            pending = null
+        }
+    }
+    val sent = remember { LevelSent() }
+    val currentOnLevel by rememberUpdatedState(onLevel)
+    val currentMax by rememberUpdatedState(max)
+    val lowest = min.coerceIn(0, max)
+    val value = dragFraction?.let { IslandCards.levelAt(it, lowest, max) } ?: pending ?: level.value.coerceIn(0, max)
+    // Under the finger the bar follows the finger, but never below the lowest level there is.
+    val fraction = (dragFraction ?: (value.toFloat() / max)).coerceIn(lowest.toFloat() / max, 1f)
+    val percent = IslandCards.levelPercentLabel(IslandLevel(value, max)).removeSuffix("%")
+
+    SlimSlider(
+        fraction = fraction,
+        enabled = true,
+        color = color,
+        sideways = true,
+        modifier = modifier.semantics {
+            contentDescription = name
+            stateDescription = "$percent percent"
+            progressBarRangeInfo = ProgressBarRangeInfo(fraction, 0f..1f)
+            setProgress { wanted ->
+                val target = IslandCards.levelAt(wanted, lowest, currentMax)
+                if (target != value) {
+                    pending = target
+                    currentOnLevel(target)
+                }
+                true
+            }
+        },
+        onDrag = { at, uptime ->
+            if (dragFraction == null) sent.value = null
+            dragFraction = at
+            val target = IslandCards.levelAt(at, lowest, currentMax)
+            if (target != sent.value && (sent.value == null || uptime - sent.at >= gapMs)) {
+                sent.value = target
+                sent.at = uptime
+                currentOnLevel(target)
+            }
+        },
+        onLift = { at ->
+            if (at != null) {
+                val target = IslandCards.levelAt(at, lowest, currentMax)
+                pending = target
+                if (target != sent.value) currentOnLevel(target)
+            }
+            sent.value = null
+            dragFraction = null
+        },
+    )
+}
+
+/** What a [LevelBar] last told its owner during the touch in progress. */
+private class LevelSent {
+    var value: Int? = null
+    var at = 0L
+}
+
+/** A speaker that plays somewhere else answers slowly: this often at most while the finger moves. */
+private const val VOLUME_GAP_MS = 100L
+
+/**
+ * The volume of the speaker or screen a player casts to: a quiet speaker, the bar, a loud
+ * speaker. It stands under the seek bar and shares its left and right edges with it.
+ */
+@Composable
+internal fun VolumeRow(level: IslandLevel, onLevel: (Int) -> Unit, modifier: Modifier = Modifier) {
+    Row(modifier = modifier.fillMaxWidth().height(IslandCards.SEEK_ROW_DP.dp), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.width(SlimBarEnd), contentAlignment = Alignment.CenterStart) {
+            GlyphImage(IslandGlyph.VOLUME_LOW, SceneColors.InkTertiary, 14.dp)
+        }
+        LevelBar(
+            level = level,
+            name = "Volume",
+            onLevel = onLevel,
+            modifier = Modifier.weight(1f).fillMaxHeight().padding(horizontal = SlimBarPad),
+            gapMs = VOLUME_GAP_MS,
+        )
+        Box(Modifier.width(SlimBarEnd), contentAlignment = Alignment.CenterEnd) {
+            GlyphImage(IslandGlyph.VOLUME_HIGH, SceneColors.InkTertiary, 14.dp)
+        }
+    }
+}
+
+/**
+ * The brightness of the flashlight, with its one button at the end of the same row: the bar
+ * starts at the card's left edge and the button ends at its right edge. The faintest level is
+ * still on, so the bar cannot be dragged to nothing; the button is how it goes off.
+ */
+@Composable
+internal fun BrightnessRow(
+    level: IslandLevel,
+    action: IslandAction?,
+    accent: Color,
+    onLevel: (Int) -> Unit,
+    onAction: (String) -> Unit,
+    modifier: Modifier = Modifier,
+    pending: Boolean = false,
+) {
+    Row(modifier = modifier.fillMaxWidth().height(TouchTarget), verticalAlignment = Alignment.CenterVertically) {
+        LevelBar(
+            level = level,
+            name = "Brightness",
+            onLevel = onLevel,
+            modifier = Modifier.weight(1f).fillMaxHeight(),
+            min = 1,
+            color = accent,
+        )
+        if (action != null) {
+            Spacer(Modifier.width(12.dp))
+            EndPill(action, pending) { onAction(action.id) }
+        }
+    }
+}
+
+/** A tonal text button at the end of a row that something else fills: 36 dp to the eye, the row to the finger. */
+@Composable
+private fun EndPill(action: IslandAction, pending: Boolean, onClick: () -> Unit) {
+    val interaction = remember { MutableInteractionSource() }
+    val scale = pressScale(interaction, pressed = 0.96f)
+    val pressed by interaction.collectIsPressedAsState()
+    val solid = buttonAlpha(action, pending)
+    // Tonal, like a button on its own under a text: it is the only button there is.
+    val role = if (action.role == IslandActionRole.PRIMARY) IslandActionRole.NORMAL else action.role
+    val (fill, ink) = buttonColors(role, Color.Unspecified, pressed)
+    Box(
+        modifier = Modifier
+            .fillMaxHeight()
+            .sceneButton(action, interaction, onClick, pending)
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+                alpha = solid
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(
+            modifier = Modifier
+                .requiredHeight(PillButtonHeight)
+                .background(fill, CircleShape)
+                .padding(horizontal = 16.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            SceneText(action.label, SceneType.Button.copy(color = ink))
+        }
+    }
+}
+
+/**
+ * Where the sound is going, at the end of the music card's title row: a small tonal circle with
+ * the drawing of the output in use. It is quieter than the play button, because it leaves the
+ * card for the phone's own output switcher. To the finger it is 48 dp wide and as tall as its
+ * row; the circle ends on the card's right edge.
+ */
+@Composable
+internal fun OutputButton(action: IslandAction, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    val interaction = remember { MutableInteractionSource() }
+    val scale = pressScale(interaction, pressed = 0.9f)
+    val pressed by interaction.collectIsPressedAsState()
+    val tones = LocalSceneTones.current
+    Box(
+        modifier = modifier
+            .width(TouchTarget)
+            .fillMaxHeight()
+            .sceneButton(action, interaction, onClick),
+        contentAlignment = Alignment.CenterEnd,
+    ) {
+        Box(
+            Modifier
+                .size(IslandCards.OUTPUT_BUTTON_DP.dp)
+                .graphicsLayer {
+                    scaleX = scale
+                    scaleY = scale
+                    alpha = if (action.enabled) 1f else DISABLED_ALPHA
+                }
+                .background(if (pressed) tones.containerPressed else tones.container, CircleShape),
+            contentAlignment = Alignment.Center,
+        ) {
+            GlyphImage(action.glyphOrDefault(), tones.onContainer, 18.dp)
+        }
     }
 }
 

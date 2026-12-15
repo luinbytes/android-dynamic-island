@@ -74,7 +74,11 @@ object IslandRuntime {
         private set
     private val expireAlert = Runnable {
         shownAlert?.let {
-            IslandLog.log("alert", "expired ${IslandLog.ref(it.id)} opened=$shownAlertOpened")
+            IslandLog.log(
+                "alert",
+                "expired ${IslandLog.ref(it.id)} opened=$shownAlertOpened" +
+                    (if (it.untilDismissed) ", nobody dealt with it in ${UNTIL_DISMISSED_CAP_MS / 60_000L} minutes" else ""),
+            )
             IslandStateEngine.dismissAlert(it.id)
         }
     }
@@ -207,6 +211,14 @@ object IslandRuntime {
         return guarded { ownerOf(sourceId)?.seek(sourceId, positionMs) } == true
     }
 
+    /** Sets the level of a running activity: see [IslandSourceOwner.setLevel]. Never while the level is not shown. */
+    fun setLevel(sourceId: String, value: Int): Boolean {
+        val content = IslandStateEngine.snapshot.sourcesById[sourceId]?.content ?: return false
+        // What is drawn decides: a level the lock screen hides cannot be set from it.
+        if (content.forDisplay(deviceLocked).level == null) return false
+        return guarded { ownerOf(sourceId)?.setLevel(sourceId, value) } == true
+    }
+
     // endregion
 
     // region Listener and lifecycle
@@ -271,7 +283,7 @@ object IslandRuntime {
         if (now < alertDeadline) return
         IslandLog.log("alert", "dropping stale pop ups: ${IslandLog.ref(overdue.id)} is ${now - alertDeadline}ms past its time")
         IslandStateEngine.dismissAlerts { alert ->
-            alert === overdue || now - (alertPostedAt[alert] ?: now) >= STALE_ALERT_MS
+            alert === overdue || isStaleWhileQueued(alert, now - (alertPostedAt[alert] ?: now))
         }
     }
 
@@ -320,15 +332,8 @@ object IslandRuntime {
             shownAlertOpened = opened
             handler.removeCallbacks(expireAlert)
             if (alert != null) {
-                // Pulled open, a pop up is something being read: it stays as long as a card would.
                 val settings = IslandSettingsStore.settings
-                val stay = if (opened) {
-                    settings.autoCollapseSeconds * 1_000L
-                } else {
-                    // Sources time their pop ups against a 4.5 second message; the setting moves
-                    // that baseline, so quick status blips stay shorter and calls stay longer.
-                    (alert.durationMillis * settings.popUpSeconds * 1_000L / POP_UP_BASELINE_MS).coerceAtLeast(1_500L)
-                }
+                val stay = alertStayMs(alert, opened, settings.autoCollapseSeconds, settings.popUpSeconds)
                 alertDeadline = if (stay > 0L) now + stay else Long.MAX_VALUE
                 IslandLog.log(
                     "alert",
@@ -356,6 +361,29 @@ object IslandRuntime {
             if (expanded != null) scheduleAutoCollapse() else handler.removeCallbacks(autoCollapse)
         }
     }
+
+    /**
+     * How long a pop up that has just taken the Island stays, or 0 for until it is closed.
+     *
+     * - One that stays until it is dealt with, such as a ringing alarm, ignores every setting
+     *   and its own duration. It still leaves after [UNTIL_DISMISSED_CAP_MS], so a phone left
+     *   alone is not covered for good; its activity stays in the pill.
+     * - Pulled open, a pop up is something being read: it stays as long as a card would.
+     * - Sources time their pop ups against a 4.5 second message; the setting moves that
+     *   baseline, so quick status blips stay shorter and calls stay longer.
+     */
+    internal fun alertStayMs(alert: IslandAlert, opened: Boolean, autoCollapseSeconds: Int, popUpSeconds: Int): Long = when {
+        alert.untilDismissed -> UNTIL_DISMISSED_CAP_MS
+        opened -> autoCollapseSeconds * 1_000L
+        else -> (alert.durationMillis * popUpSeconds * 1_000L / POP_UP_BASELINE_MS).coerceAtLeast(1_500L)
+    }
+
+    /**
+     * Whether a pop up that waited [waitedMs] behind an overdue one has slept through its turn.
+     * One that stays until it is dealt with never has: an alarm that is still ringing is still news.
+     */
+    internal fun isStaleWhileQueued(alert: IslandAlert, waitedMs: Long): Boolean =
+        !alert.untilDismissed && waitedMs >= STALE_ALERT_MS
 
     /** The haptic that goes with a pop up, only when the pop up can actually be seen. */
     private fun announce(alert: IslandAlert) {
@@ -424,7 +452,10 @@ object IslandRuntime {
     private const val ALERT_GRACE_MS = 1_500L
 
     /** Longer than a full queue of pop ups takes to play; one that has waited this long slept through its turn. */
-    private const val STALE_ALERT_MS = 30_000L
+    internal const val STALE_ALERT_MS = 30_000L
+
+    /** The longest a pop up that waits to be dealt with covers the camera row when nobody deals with it. */
+    internal const val UNTIL_DISMISSED_CAP_MS = 30 * 60_000L
 
     /** A pressed button stays dimmed at least this long, so a double tap cannot land on what replaces it. */
     internal const val PENDING_MIN_MS = 400L

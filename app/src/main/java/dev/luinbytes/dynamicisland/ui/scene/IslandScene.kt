@@ -93,6 +93,12 @@ interface IslandSceneActions {
     fun onAction(sourceId: String, actionId: String)
     fun onSeek(sourceId: String, positionMs: Long)
 
+    /**
+     * A finger set the level of an activity to [value]: the volume of a speaker being cast to,
+     * the brightness of the flashlight. It arrives while the finger moves, once for each step.
+     */
+    fun onLevel(sourceId: String, value: Int) {}
+
     /** Open the app behind what is showing. Only a screen reader's "Open" action asks for this directly. */
     fun onOpen() {}
 
@@ -554,6 +560,7 @@ private fun StageHost(
                     origin = origin,
                     onAction = { actionId -> sourceId()?.let { actions.value.onAction(it, actionId) } },
                     onSeek = { positionMs -> sourceId()?.let { actions.value.onSeek(it, positionMs) } },
+                    onLevel = { value -> sourceId()?.let { actions.value.onLevel(it, value) } },
                 )
             }
         }
@@ -835,7 +842,7 @@ private fun Modifier.islandSemantics(
     val switch = action("Switch activity") { onSwipe(IslandSwipe.LEFT) }.takeIf { snapshot.eligibleCount > 1 }
     when (stage.family) {
         StageFamily.COMPACT -> {
-            stateDescription = "Compact"
+            stateDescription = stageDescription(stage)
             onClick(if (settings.tapAction == IslandTapAction.EXPAND) "Expand" else "Open") {
                 actions.value.onTap()
                 true
@@ -848,7 +855,7 @@ private fun Modifier.islandSemantics(
         }
 
         StageFamily.EXPANDED -> {
-            stateDescription = "Expanded"
+            stateDescription = stageDescription(stage)
             onClick(if (content.canOpen) "Open" else null) {
                 actions.value.onTap()
                 true
@@ -861,7 +868,7 @@ private fun Modifier.islandSemantics(
         }
 
         StageFamily.ALERT -> {
-            stateDescription = "Pop up"
+            stateDescription = stageDescription(stage)
             onClick(if (stage.sourceId != null) "Open" else "Dismiss") {
                 actions.value.onTap()
                 true

@@ -31,6 +31,7 @@ import dev.luinbytes.dynamicisland.core.IslandAction
 import dev.luinbytes.dynamicisland.core.IslandActionRole
 import dev.luinbytes.dynamicisland.core.IslandContent
 import dev.luinbytes.dynamicisland.core.IslandProgress
+import dev.luinbytes.dynamicisland.core.IslandTemplate
 import dev.luinbytes.dynamicisland.geometry.CardPlan
 import dev.luinbytes.dynamicisland.geometry.CardRow
 import dev.luinbytes.dynamicisland.geometry.CardRowKind
@@ -56,6 +57,7 @@ internal fun CardContent(
     origin: Offset,
     onAction: (String) -> Unit,
     onSeek: (Long) -> Unit,
+    onLevel: (Int) -> Unit = {},
 ) {
     val plan = stage.plan ?: return
     val content = stage.content
@@ -68,7 +70,7 @@ internal fun CardContent(
             for (row in plan.rows) {
                 if (row.gapBeforeDp > 0f) Spacer(Modifier.height(row.gapBeforeDp.dp))
                 Box(Modifier.fillMaxWidth().height(row.heightDp.dp), contentAlignment = Alignment.CenterStart) {
-                    CardRowContent(row, plan, content, accent, bodyWidthDp, stage.pending, onAction, onSeek)
+                    CardRowContent(row, plan, content, accent, bodyWidthDp, stage.pending, onAction, onSeek, onLevel)
                 }
             }
         }
@@ -273,10 +275,11 @@ private fun CardRowContent(
     pending: Set<String>,
     onAction: (String) -> Unit,
     onSeek: (Long) -> Unit,
+    onLevel: (Int) -> Unit,
 ) {
     when (row.kind) {
         CardRowKind.LABEL -> LabelRow(plan, accent)
-        CardRowKind.MEDIA -> MediaRow(plan, content, accent)
+        CardRowKind.MEDIA -> MediaRow(plan, content, accent, onAction)
         CardRowKind.SEEK -> (content.progress as? IslandProgress.Playback)?.let { SeekRow(it, onSeek) }
         CardRowKind.TRANSPORT -> TransportRow(content.actions, bodyWidthDp, onAction)
         CardRowKind.TIMER -> TimerRow(content, accent, pending, onAction)
@@ -284,6 +287,14 @@ private fun CardRowContent(
         CardRowKind.TEXT -> TextRow(plan, accent)
         CardRowKind.PROGRESS -> ProgressRow(content, accent, row.heightDp)
         CardRowKind.ACTIONS -> PillButtonRow(content.actions, accent, onAction, pending = pending, widthDp = bodyWidthDp)
+        CardRowKind.LEVEL -> content.level?.let { level ->
+            if (content.template == IslandTemplate.MEDIA) {
+                VolumeRow(level, onLevel)
+            } else {
+                val button = content.actions.firstOrNull()
+                BrightnessRow(level, button, accent, onLevel, onAction, pending = button != null && button.id in pending)
+            }
+        }
     }
 }
 
@@ -298,7 +309,7 @@ private fun TitleLines(plan: CardPlan, modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun MediaRow(plan: CardPlan, content: IslandContent, accent: Color) {
+private fun MediaRow(plan: CardPlan, content: IslandContent, accent: Color, onAction: (String) -> Unit) {
     Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
         if (content.artwork != null) {
             val shape = RoundedCornerShape(10.dp)
@@ -312,6 +323,10 @@ private fun MediaRow(plan: CardPlan, content: IslandContent, accent: Color) {
             Spacer(Modifier.width(IslandCards.AVATAR_GAP_DP.dp))
         }
         TitleLines(plan, Modifier.weight(1f))
+        content.output?.let { output ->
+            Spacer(Modifier.width(8.dp))
+            OutputButton(output, { onAction(output.id) })
+        }
     }
 }
 

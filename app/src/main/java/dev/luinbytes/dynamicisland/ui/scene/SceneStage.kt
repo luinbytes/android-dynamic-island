@@ -1,6 +1,7 @@
 package dev.luinbytes.dynamicisland.ui.scene
 
 import dev.luinbytes.dynamicisland.core.IslandContent
+import dev.luinbytes.dynamicisland.core.IslandLifecycle
 import dev.luinbytes.dynamicisland.core.IslandPresentation
 import dev.luinbytes.dynamicisland.core.IslandSnapshot
 import dev.luinbytes.dynamicisland.core.forDisplay
@@ -34,6 +35,11 @@ internal data class Stage(
     val uncounted: Int = 0,
     /** The IDs of the buttons that were pressed and wait for their app. See [IslandSnapshot.pendingActions]. */
     val pending: Set<String> = emptySet(),
+    /**
+     * True for an activity whose app stopped updating it a while ago. It is drawn dimmed and
+     * nothing is written about it: only a screen reader is told, see [stageDescription].
+     */
+    val stale: Boolean = false,
 ) {
     val key: String get() = "${family.name}:$id"
 
@@ -113,7 +119,27 @@ internal fun resolveStage(snapshot: IslandSnapshot, target: IslandLayout, locked
                 // With at least one bubble placed, the last bubble wears the count instead.
                 uncounted = if (compact && target.bubbles.isEmpty()) undrawnActivities(snapshot, 0) else 0,
                 pending = if (compact) emptySet() else pendingOn(snapshot, source.id, content),
+                stale = source.lifecycle == IslandLifecycle.STALE,
             )
         }
     }
+}
+
+/** How much of its ink an activity keeps once its app has stopped updating it. */
+internal const val STALE_ALPHA = 0.5f
+
+/** What a screen reader says about an activity whose app stopped updating it. Never drawn. */
+internal const val STALE_DESCRIPTION = "No update for a while"
+
+/**
+ * The state a screen reader announces for [stage]: which size it is in and, for an activity
+ * that stopped updating, that it did. The dimming says the same to the eye.
+ */
+internal fun stageDescription(stage: Stage): String {
+    val size = when (stage.family) {
+        StageFamily.COMPACT -> "Compact"
+        StageFamily.EXPANDED -> "Expanded"
+        StageFamily.ALERT -> "Pop up"
+    }
+    return if (stage.stale) "$size, $STALE_DESCRIPTION" else size
 }

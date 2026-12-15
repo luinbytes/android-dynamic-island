@@ -252,6 +252,30 @@ object IslandInteractor {
         return sought
     }
 
+    /**
+     * A finger on a level bar chose [value]. It arrives for every step of a drag, so the card
+     * stays open under the finger, and the debug log hears of a drag once, not of each step.
+     */
+    fun level(sourceId: String, value: Int): Boolean {
+        IslandRuntime.noteInteraction()
+        val set = IslandRuntime.setLevel(sourceId, value)
+        val now = SystemClock.elapsedRealtime()
+        if (sourceId != levelLoggedFor || set != levelLoggedSet || now - levelLoggedAt >= LEVEL_LOG_GAP_MS) {
+            IslandLog.log("gesture", "level ${IslandLog.ref(sourceId)} to $value set=$set")
+        }
+        levelLoggedFor = sourceId
+        levelLoggedSet = set
+        levelLoggedAt = now
+        return set
+    }
+
+    private var levelLoggedFor: String? = null
+    private var levelLoggedSet = false
+    private var levelLoggedAt = 0L
+
+    /** A drag is one line in the debug log: steps closer together than this belong to the same one. */
+    private const val LEVEL_LOG_GAP_MS = 1_000L
+
     /** Opens the pill or the pop up that is showing to its fuller form. */
     private fun pullOpen() {
         val snapshot = IslandStateEngine.snapshot
