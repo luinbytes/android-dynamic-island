@@ -7,6 +7,7 @@ import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import java.io.IOException
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
@@ -106,8 +107,19 @@ internal class MediaArtworkLoader(context: Context, private val onLoaded: (uri: 
 
     /** Null value: the link was tried and gave nothing, so it is not tried again. */
     private val results = object : LinkedHashMap<String, Bitmap?>(8, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Bitmap?>): Boolean = size > MAX_ENTRIES
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Bitmap?>): Boolean {
+            if (size <= MAX_ENTRIES) return false
+            // With more players showing than there are places, a load pushes another player's
+            // artwork out. That one must not be decoded again straight away, or the loads would
+            // keep restarting one another for as long as the players stay.
+            if (pushedOut.size >= MAX_PUSHED_OUT) pushedOut.clear()
+            pushedOut[eldest.key] = SystemClock.elapsedRealtime()
+            return true
+        }
     }
+
+    /** When a link last lost its place, by link. Links only, never pixels. */
+    private val pushedOut = HashMap<String, Long>()
     private val pending = HashSet<String>()
     private var generation = 0
 
@@ -115,6 +127,8 @@ internal class MediaArtworkLoader(context: Context, private val onLoaded: (uri: 
     fun get(uri: String?): Bitmap? {
         if (uri == null || !uri.startsWith(ContentResolver.SCHEME_CONTENT + "://", ignoreCase = true)) return null
         if (results.containsKey(uri)) return results[uri]
+        val lostAt = pushedOut[uri]
+        if (lostAt != null && SystemClock.elapsedRealtime() - lostAt < RELOAD_AFTER_MS) return null
         if (!pending.add(uri)) return null
         val requestedIn = generation
         try {
@@ -139,6 +153,7 @@ internal class MediaArtworkLoader(context: Context, private val onLoaded: (uri: 
         generation++
         pending.clear()
         results.clear()
+        pushedOut.clear()
     }
 
     private fun decode(uri: String): Bitmap? = try {
@@ -167,6 +182,8 @@ internal class MediaArtworkLoader(context: Context, private val onLoaded: (uri: 
 
     private companion object {
         const val MAX_ENTRIES = 6
+        const val MAX_PUSHED_OUT = 32
+        const val RELOAD_AFTER_MS = 60_000L
         const val MAX_SOURCE_SIDE = 8_192
     }
 }
