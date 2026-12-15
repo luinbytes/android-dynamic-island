@@ -140,6 +140,10 @@ object NotificationSource : IslandAdapter {
     }
 
     private val handler = Handler(Looper.getMainLooper())
+
+    /** Stands in for the system's ranking in unit tests, where one cannot be built. */
+    @Volatile
+    internal var rankingForTest: RankingFacts? = null
     private var appContext: Context? = null
     private var service: NotificationListenerService? = null
     private var icons: LargeIconLoader? = null
@@ -207,7 +211,7 @@ object NotificationSource : IslandAdapter {
         val lock = readLockScreen()
         val lockChanged = lock != lockScreen
         lockScreen = lock
-        process(sbn, NotificationExtractor.ranking(rankingMap, sbn.key), fromSnapshot = false)
+        process(sbn, rankingForTest ?: NotificationExtractor.ranking(rankingMap, sbn.key), fromSnapshot = false)
         // The device locked, or a lock screen choice changed, without a broadcast reaching us
         // first. Done after the post, so the snapshot does not make this notification old news.
         if (lockChanged) reconcile()
@@ -322,7 +326,7 @@ object NotificationSource : IslandAdapter {
                 endPopUp(key)
             }
         }
-        for (sbn in active) process(sbn, NotificationExtractor.ranking(ranking, sbn.key), fromSnapshot = true)
+        for (sbn in active) process(sbn, rankingForTest ?: NotificationExtractor.ranking(ranking, sbn.key), fromSnapshot = true)
         // A post that says nothing new changes nobody's age, so the ages are looked at here too.
         records.values.toList().forEach(::reviewStaleness)
     }
@@ -427,6 +431,7 @@ object NotificationSource : IslandAdapter {
         }
         assessStaleness(record, now)
         rebuild(record)
+        hidePrivateTextInItsPopUps(record)
         requestImages(record)
         requestPublish(record)
 
@@ -528,6 +533,24 @@ object NotificationSource : IslandAdapter {
             ),
         )
         return if (shown) null else "held back by the fullscreen rule"
+    }
+
+    /**
+     * A pop up an activity raised keeps the content it was raised with, and an alarm's stays up
+     * for a long time. When the activity turns private under it (the device locked, or the
+     * channel's lock screen choice changed) a pop up that still shows the old text is given the
+     * new content in place. One that was swiped away is not brought back.
+     */
+    private fun hidePrivateTextInItsPopUps(record: Record) {
+        if (!record.content.sensitive) return
+        val sourceId = SOURCE_PREFIX + record.key
+        for (alert in IslandStateEngine.alerts) {
+            if (alert.sourceId != sourceId || alert.content.sensitive) continue
+            val content = if (alert.id.startsWith(UPDATE_ALERT_PREFIX)) record.content.copy(actions = emptyList()) else record.content
+            // Refused by the fullscreen rule: gone is the safe side.
+            if (!IslandStateEngine.postAlert(alert.copy(content = content))) IslandStateEngine.dismissAlert(alert.id)
+            logDecision(record.packageName, record.key, "pop up redrawn", "became private")
+        }
     }
 
     /** Publishes what the record holds at once, ahead of the pacing gap. */
