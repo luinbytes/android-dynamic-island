@@ -246,7 +246,7 @@ class ReplyFieldSceneTest {
                 val body = after.body
                 val fieldBounds = field().fetchSemanticsNode().boundsInRoot
                 val round = bounds(REPLY_CLOSE_SPOKEN)!!
-                val slack = (IslandCards.TOUCH_ROW_DP - IslandCards.ROUND_BUTTON_DP) / 2f * density
+                val slack = (IslandCards.TOUCH_ROW_DP - IslandCards.PILL_BUTTON_DP) / 2f * density
                 assertEquals("$name: the stadium starts on the shared left edge", body.left + IslandCards.REPLY_FIELD_PAD_DP * density, fieldBounds.left, 1.5f)
                 assertEquals("$name: the circle ends on the shared right edge", body.right, round.right - slack, 1.5f)
                 assertTrue("$name: a finger's size", round.width >= 48f * density - 1f && round.height >= 48f * density - 1f)

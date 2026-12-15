@@ -415,7 +415,7 @@ internal const val REPLY_CHIP_EDIT_SPOKEN = "Edit reply"
 /**
  * The field an answer is typed into, where the buttons of a pulled open message stood: a tonal
  * stadium as tall as a text button, starting on the left edge everything in the card starts
- * at, and a round button after it whose circle ends on the card's right edge. The round button
+ * at, and a round button of the same height after it whose circle ends on the card's right edge. The round button
  * closes the field while it is empty and sends once there is something to send. The keyboard's
  * own send key does the same.
  *
@@ -504,7 +504,7 @@ internal fun ReplyRow(
     }
 }
 
-/** Close while the field is empty, send once it is not: a 40 dp circle in a 48 dp target. */
+/** Close while the field is empty, send once it is not: a circle as tall as the field beside it, in a 48 dp target. */
 @Composable
 private fun ReplyRoundButton(send: Boolean, accent: Color, modifier: Modifier = Modifier, onClick: () -> Unit) {
     val interaction = remember { MutableInteractionSource() }
@@ -522,14 +522,14 @@ private fun ReplyRoundButton(send: Boolean, accent: Color, modifier: Modifier = 
             },
         contentAlignment = Alignment.Center,
     ) {
-        Box(Modifier.size(RoundButton).background(fill, CircleShape), contentAlignment = Alignment.Center) {
+        Box(Modifier.size(PillButtonHeight).background(fill, CircleShape), contentAlignment = Alignment.Center) {
             GlyphImage(if (send) IslandGlyph.SEND else IslandGlyph.CLOSE, ink, 20.dp)
         }
     }
 }
 
 /** The part of the round button's target, on each side, that only exists for the finger. */
-private const val ReplyButtonSlackDp = (IslandCards.TOUCH_ROW_DP - IslandCards.ROUND_BUTTON_DP) / 2f
+private const val ReplyButtonSlackDp = (IslandCards.TOUCH_ROW_DP - IslandCards.PILL_BUTTON_DP) / 2f
 
 /** What is typed, and the hint before it: the size of a title in the face of running text. */
 private val ReplyFieldType = SceneType.style(IslandSizing.TITLE_SP.sp, lineHeight = IslandSizing.TITLE_LINE_SP.sp)
