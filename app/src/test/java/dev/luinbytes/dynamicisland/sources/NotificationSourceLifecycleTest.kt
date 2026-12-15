@@ -308,6 +308,27 @@ class NotificationSourceLifecycleTest {
     }
 
     @Test
+    fun aPopUpGoesWhenDoNotDisturbComesOnUnderIt() {
+        post(rides, message(Notification.VISIBILITY_PUBLIC))
+        assertNotNull(engine.snapshot.alert)
+        NotificationSource.rankingForTest = RankingFacts(importance = 4, matchesInterruptionFilter = false)
+        NotificationSource.onNotificationRankingUpdate(
+            org.robolectric.shadow.api.Shadow.newInstanceOf(android.service.notification.NotificationListenerService.RankingMap::class.java),
+        )
+        assertNull(engine.snapshot.alert)
+        assertTrue("nothing is left waiting either", engine.alerts.isEmpty())
+    }
+
+    @Test
+    fun aPopUpGoesWhenAQuietRepostArrivesUnderDoNotDisturb() {
+        post(rides, message(Notification.VISIBILITY_PUBLIC))
+        assertNotNull(engine.snapshot.alert)
+        NotificationSource.rankingForTest = RankingFacts(importance = 4, matchesInterruptionFilter = false)
+        post(rides, message(Notification.VISIBILITY_PUBLIC))
+        assertNull(engine.snapshot.alert)
+    }
+
+    @Test
     fun aRunningTimerNeverOpensACard() {
         val id = post(clock, runningTimer())
         assertNull(engine.snapshot.alert)

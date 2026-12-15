@@ -71,6 +71,21 @@ class AlertStayTest {
     }
 
     @Test
+    fun whatWaitedTooLongBehindAnAlarmIsPickedOutWhenItsTurnComes() {
+        val old = message.copy(id = "old")
+        val fresh = message.copy(id = "fresh")
+        val now = 20 * 60_000L
+        val postedAt = java.util.IdentityHashMap<IslandAlert, Long>().apply {
+            put(alarm, 0L)
+            put(old, now - 10 * 60_000L)
+            put(fresh, now - 2_000L)
+        }
+        assertEquals(listOf(old), IslandRuntime.staleQueued(listOf(alarm, old, fresh), postedAt, now))
+        // One the runtime has not seen yet has not waited at all.
+        assertEquals(emptyList<IslandAlert>(), IslandRuntime.staleQueued(listOf(message.copy(id = "new")), postedAt, now))
+    }
+
+    @Test
     fun aWaitingAlarmIsNeverDroppedAsOldNews() {
         // An alarm that waited behind a message pop up is still ringing, however long it waited.
         for (waited in listOf(0L, IslandRuntime.STALE_ALERT_MS, 10 * 60_000L, Long.MAX_VALUE)) {

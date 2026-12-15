@@ -256,9 +256,13 @@ object NotificationSource : IslandAdapter {
             }
         }
         for ((key, popUp) in popUps.entries.toList()) {
-            val ranking = NotificationExtractor.ranking(rankingMap, key)
+            val ranking = rankingForTest ?: NotificationExtractor.ranking(rankingMap, key)
             popUp.facts = popUp.facts.withRanking(ranking)
-            if (ranking.isSuspended) {
+            if (!popUp.facts.matchesInterruptionFilter) {
+                // Do Not Disturb came on over a pop up that is showing or still waiting its turn.
+                logDecision(popUp.packageName, key, "pop up ended", "silenced by Do Not Disturb")
+                endPopUp(key)
+            } else if (ranking.isSuspended) {
                 logDecision(popUp.packageName, key, "pop up ended", "app is paused")
                 endPopUp(key)
                 noteIgnored(popUp.packageName, "app is paused")
@@ -361,6 +365,9 @@ object NotificationSource : IslandAdapter {
             // A quiet repost can turn the notification private under a pop up that is still up.
             if (!known.shownSensitive && NotificationCards.isSensitive(facts, lockScreen)) {
                 logDecision(packageName, key, "pop up ended", "became private")
+                endPopUp(key)
+            } else if (!facts.matchesInterruptionFilter) {
+                logDecision(packageName, key, "pop up ended", "silenced by Do Not Disturb")
                 endPopUp(key)
             }
         }

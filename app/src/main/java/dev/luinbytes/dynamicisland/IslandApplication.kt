@@ -335,6 +335,15 @@ object IslandRuntime {
         val opened = snapshot.alertOpened
         if (alert !== shownAlert || opened != shownAlertOpened) {
             val arrived = alert !== shownAlert
+            if (arrived && alert != null && isStaleWhileQueued(alert, now - (alertPostedAt[alert] ?: now))) {
+                // It waited behind an alarm or a pop up that was held open, and is no longer news.
+                // It goes on the next turn of the loop, before it has been drawn or announced,
+                // together with everything behind it that waited as long.
+                IslandLog.log("alert", "not showing ${IslandLog.ref(alert.id)}: it waited ${now - (alertPostedAt[alert] ?: now)}ms for its turn")
+                val stale = staleQueued(pending, alertPostedAt, now)
+                handler.post { IslandStateEngine.dismissAlerts { queued -> stale.any { it === queued } } }
+                return
+            }
             shownAlert = alert
             shownAlertOpened = opened
             handler.removeCallbacks(expireAlert)
@@ -404,6 +413,10 @@ object IslandRuntime {
      */
     internal fun isStaleWhileQueued(alert: IslandAlert, waitedMs: Long): Boolean =
         !alert.untilDismissed && waitedMs >= STALE_ALERT_MS
+
+    /** The pop ups in [pending] that have waited too long, by when each was [postedAt], to still be news at [now]. */
+    internal fun staleQueued(pending: List<IslandAlert>, postedAt: Map<IslandAlert, Long>, now: Long): List<IslandAlert> =
+        pending.filter { alert -> isStaleWhileQueued(alert, now - (postedAt[alert] ?: now)) }
 
     /** The haptic that goes with a pop up, only when the pop up can actually be seen. */
     private fun announce(alert: IslandAlert) {
