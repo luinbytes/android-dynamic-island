@@ -4,6 +4,8 @@ What's new. The first part of each section is for everyone; "Technical notes" is
 
 ## Unreleased
 
+- On the Standard layer, Android's own notification banners show over Island's pop ups. Home now says so and switches you to the System layer in one tap, and the layer choice in Setup names the difference. Only the System layer covers Android's banners.
+- Test builds from CI are now signed with the same key as builds from the Mac mini, so a new one installs over the old one and keeps your settings.
 - When Do Not Disturb comes on, the short pop up that announces a new stage of an activity goes away. The activity itself stays.
 - A call or a ringing alarm no longer waits behind an ordinary pop up. It goes in front of it, also when that pop up was pulled open, and the pop up it pushed aside comes back afterwards. A waiting call banner is never dropped as old news, and never dropped to make room for a message.
 - Opening a card no longer throws away the banner of a call or the card of a ringing alarm that belongs to something else. It covers the opened card and gives it back when it goes.

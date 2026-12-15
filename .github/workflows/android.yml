@@ -43,6 +43,18 @@ jobs:
             grep -E "Resource missing|Could not|HTTP|status code|Failed to" plugin-fetch.log | head -40 || true
           done
           exit 1
+      - name: Use the shared debug key
+        # The same key as the Mac mini's, so every test build installs over the last one and keeps
+        # its settings. Without the secret (a fork) Gradle makes a throwaway key as before.
+        env:
+          DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "$DEBUG_KEYSTORE_BASE64" ]; then
+            mkdir -p ~/.android
+            echo "$DEBUG_KEYSTORE_BASE64" | base64 --decode > ~/.android/debug.keystore
+          else
+            echo "No DEBUG_KEYSTORE_BASE64 secret: this APK gets a throwaway key"
+          fi
       - name: Build, test and lint
         run: ./gradlew --no-daemon --max-workers=2 :app:assembleDebug :app:testDebugUnitTest :app:lintDebug
       - name: Upload debug APK
