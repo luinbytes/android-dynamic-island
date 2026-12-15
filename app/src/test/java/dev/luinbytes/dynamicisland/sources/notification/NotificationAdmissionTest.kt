@@ -634,6 +634,21 @@ class NotificationAdmissionTest {
     }
 
     @Test
+    fun doNotDisturbComingOnWhileACallRingsTakesItsBannerAway() {
+        val silenced = ongoing {
+            copy(category = Notification.CATEGORY_CALL, callType = 1, importance = 4, matchesInterruptionFilter = false)
+        }
+        assertTrue(silenced.isRinging)
+        // A ranking update is not a post, and a quiet repost is not news either.
+        val update = decide(silenced, isNewPost = false) as Decision.Activity
+        assertEquals(NotificationAdmission.AlertStep.DISMISS, NotificationAdmission.alertStep(update, silenced, wasAlerting = true))
+        // The call is still there as an activity, and a silenced call raises nothing on a new post.
+        val post = decide(silenced) as Decision.Activity
+        assertEquals(NotificationAdmission.AlertStep.DISMISS, NotificationAdmission.alertStep(post, silenced, wasAlerting = true))
+        assertEquals(NotificationAdmission.AlertStep.NONE, NotificationAdmission.alertStep(post, silenced, wasAlerting = false))
+    }
+
+    @Test
     fun aCallKeepsItsOwnPopUpRule() {
         val ringing = ongoing { copy(category = Notification.CATEGORY_CALL, callType = 1, importance = 4) }
         val news = decide(ringing) as Decision.Activity

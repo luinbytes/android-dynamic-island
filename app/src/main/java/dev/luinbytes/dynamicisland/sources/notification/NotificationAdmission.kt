@@ -168,6 +168,8 @@ object NotificationAdmission {
             else -> AlertStep.NONE
         }
         decision.popUp -> AlertStep.RAISE_CALL
+        // Do Not Disturb came on while the call rings: the banner goes, the call's pill stays.
+        wasAlerting && facts.isRinging && !facts.matchesInterruptionFilter -> AlertStep.DISMISS
         wasAlerting && !isAlerting(decision, facts) -> AlertStep.DISMISS
         else -> AlertStep.NONE
     }
