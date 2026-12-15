@@ -308,6 +308,16 @@ internal object LiquidMerge {
     /** How much of the joint is drawn at [scale]: all of it until the bubble is nearly there. */
     fun strength(scale: Float): Float = ((1f - scale) / (1f - FADE_FROM)).coerceIn(0f, 1f)
 
+    /**
+     * How much of the joint a body of [bodyHeight] gets beside bubbles of [bubbleHeight]: all of
+     * it for a pill, none for a card. A card that is closing has no side for a drop to come out
+     * of yet, and joined to one the bubble would smear along its whole edge.
+     */
+    fun pillLike(bodyHeight: Float, bubbleHeight: Float): Float {
+        if (bubbleHeight <= 0f) return 0f
+        return (1f - (bodyHeight / bubbleHeight - 1.3f) / 0.5f).coerceIn(0f, 1f)
+    }
+
     /** A bubble's shape at [scale], grown out of the middle of the side that faces the body. */
     fun scaled(bubble: RectPx, scale: Float, pillCenterX: Float): RectPx {
         val s = scale.coerceIn(0f, 1f)

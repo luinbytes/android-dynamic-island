@@ -331,6 +331,37 @@ class IslandSceneGalleryTest {
         if (only.isEmpty() || "motion" in only) renderMotion(out)
         if (only.isEmpty() || "drag" in only) renderDrags(out)
         renderRolls(out, only)
+        if (only.isEmpty() || "merge" in only) renderMerge(out)
+    }
+
+    /**
+     * A bubble on its way out of the pill and back into it, which no settled state shows. The
+     * same frames with the joint switched off sit beside them, to compare.
+     */
+    private fun renderMerge(out: File) {
+        val alone = Cases.snapshot(IslandPresentation.COMPACT, listOf(IslandSamples.media()))
+        val joinedBy = several(IslandSamples.media(), IslandSamples.timer(), IslandSamples.download())
+        for ((key, preset) in listOf("pixel9ProXl" to DevicePresets.pixel9ProXl, "leftHole" to DevicePresets.leftHole, "compactPhone" to DevicePresets.compactPhone)) {
+            for (liquid in listOf(true, false)) {
+                val settings = IslandSettings(liquidMerge = liquid)
+                display = preset
+                shot = Shot("merge", alone, settings)
+                generation++
+                compose.waitForIdle()
+                compose.mainClock.advanceTimeBy(2_400L)
+                for ((step, next) in listOf("enter" to joinedBy, "leave" to alone)) {
+                    shot = Shot("merge", next, settings)
+                    compose.waitForIdle()
+                    var elapsed = 0L
+                    for (at in listOf(32L, 64L, 96L, 128L, 160L, 208L, 272L, 400L)) {
+                        compose.mainClock.advanceTimeBy(at - elapsed)
+                        elapsed = at
+                        capture(preset, File(out, "merge--$key-${if (liquid) "liquid" else "plain"}-$step-${at.toString().padStart(3, '0')}.png"))
+                    }
+                    compose.mainClock.advanceTimeBy(1_500L)
+                }
+            }
+        }
     }
 
     /**

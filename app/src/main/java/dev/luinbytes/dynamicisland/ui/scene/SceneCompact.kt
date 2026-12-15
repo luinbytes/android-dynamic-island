@@ -345,6 +345,7 @@ private fun Bubble(data: BubbleData?, origin: Offset, pillCenterX: Float, liquid
                 val whole = RectPx(at.x, at.y, at.x + max(breadth.value, shown.rect.height), at.y + shown.rect.height)
                 LiquidMerge.scaled(whole, scale.value, pillCenterX)
             },
+            rowHeight = { shown.rect.height },
             scale = { scale.value },
             origin = origin,
         )
@@ -359,7 +360,7 @@ internal const val LIQUID_JOINT_TAG = "liquid-joint"
  * takes no touches and is gone the moment the bubble is free. See [LiquidMerge].
  */
 @Composable
-private fun LiquidJoint(liquid: LiquidBody, bubble: () -> RectPx, scale: () -> Float, origin: Offset) {
+private fun LiquidJoint(liquid: LiquidBody, bubble: () -> RectPx, rowHeight: () -> Float, scale: () -> Float, origin: Offset) {
     val density = LocalDensity.current.density
     val paint = remember { arrayOfNulls<Any>(1) }
     Box(
@@ -376,6 +377,9 @@ private fun LiquidJoint(liquid: LiquidBody, bubble: () -> RectPx, scale: () -> F
                 val drop = bubble()
                 if (drop.isEmpty) return@drawBehind
                 val gap = max(0f, max(drop.left - body.rect.right, body.rect.left - drop.right))
+                // Only a body that is a pill, or nearly one again, has a side for a drop to come out of.
+                val pillLike = LiquidMerge.pillLike(body.rect.height, rowHeight())
+                if (pillLike <= 0.01f) return@drawBehind
                 try {
                     val shader = paint[0] as? LiquidMergePaint ?: LiquidMergePaint().also { paint[0] = it }
                     shader.draw(
@@ -385,7 +389,7 @@ private fun LiquidJoint(liquid: LiquidBody, bubble: () -> RectPx, scale: () -> F
                         bubble = drop,
                         reach = LiquidMerge.reachPx(s, gap, density),
                         hairline = 1.dp.toPx(),
-                        strength = LiquidMerge.strength(s) * presence,
+                        strength = LiquidMerge.strength(s) * presence * pillLike,
                         line = SceneColors.Keyline,
                     )
                 } catch (e: RuntimeException) {
