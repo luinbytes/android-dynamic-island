@@ -1038,7 +1038,8 @@ object IslandGeometry {
 
         val capsule = firstWidthDp * d
         // Only at the full height, and only where every activity still gets its own bubble.
-        if (capsule <= full || firstWidthDp > IslandSizing.MAX_BUBBLE_CAPSULE_DP || placed.size < wanted) return circles
+        // A reading that fits a circle anyway is left to the circle.
+        if (capsule <= full + d || firstWidthDp > IslandSizing.MAX_BUBBLE_CAPSULE_DP || placed.size < wanted) return circles
         val widened = placeBubbles(display, cutout, pill, wanted, full, firstWidth = capsule)
         if (widened.size < wanted) return circles
         if (cutout.side == CutoutSide.CENTER) {

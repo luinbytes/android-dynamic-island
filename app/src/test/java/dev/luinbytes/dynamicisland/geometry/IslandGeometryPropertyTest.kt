@@ -484,7 +484,9 @@ class IslandGeometryPropertyTest {
         assertTrue(width(IslandAccessory.Stopwatch(-83_000L)) > 0f)
         assertTrue(width(IslandAccessory.Frozen("4:10")) > 0f)
         assertTrue(width(IslandAccessory.Label("54%")) > 0f)
-        assertTrue(width(IslandAccessory.Label("Gate 4")) > 0f)
+        assertTrue(width(IslandAccessory.Label("Now")) > 0f)
+        // Six characters are allowed, but wide ones still need more than 72 dp.
+        assertEquals(0f, width(IslandAccessory.Label("12 min")), 0f)
         // Seven characters or more, or a clock with hours: too much for a bubble.
         assertEquals(0f, width(IslandAccessory.Label("Gate 12")), 0f)
         assertEquals(0f, width(IslandAccessory.Label("Arriving")), 0f)
