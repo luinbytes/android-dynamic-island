@@ -381,18 +381,30 @@ class NotificationExtractorTest {
     }
 
     /**
-     * The replies and actions the phone itself suggests live in the ranking, which cannot be
-     * built in a test. So the rule is pinned where it can be: the ranking's facts have no room
-     * for them, and the extractor never asks the ranking for them.
+     * The actions the phone itself suggests live in the ranking, which cannot be built in a
+     * test. So the rule is pinned where it can be: the ranking's facts have no room for them,
+     * and the extractor never asks the ranking for them.
+     *
+     * Re pinned on 15 Dec 2026, when the owner decided that the phone's suggested replies are
+     * shown (on by default, with a switch). Before that this test also forbade reading them.
+     * What holds now: they are read into the ranking's facts for the one post and nowhere
+     * else, and the notification's facts, which are kept, still have no room for them or for
+     * the app's own ready answers.
      */
     @Test
-    fun whatThePhoneSuggestsIsNeverRead() {
+    fun thePhonesSuggestedActionsAreNeverReadAndItsSuggestedRepliesAreNeverKept() {
         val fields = RankingFacts::class.java.declaredFields.map { it.name }
-        assertTrue(fields.toString(), fields.none { it.contains("action", ignoreCase = true) || it.contains("repl", ignoreCase = true) })
+        assertTrue(fields.toString(), fields.none { it.contains("action", ignoreCase = true) })
+        assertEquals("one place for the phone's replies", listOf("smartReplies"), fields.filter { it.contains("repl", ignoreCase = true) })
+        val kept = NotificationFacts::class.java.declaredFields.map { it.name }
+        assertTrue(
+            kept.toString(),
+            kept.none { it.contains("repl", ignoreCase = true) || it.contains("choice", ignoreCase = true) || it.contains("suggest", ignoreCase = true) },
+        )
         val source = java.io.File("src/main/java/dev/luinbytes/dynamicisland/sources/notification/NotificationExtractor.kt")
         org.junit.Assume.assumeTrue("run from the app module", source.isFile)
         val code = source.readText()
-        for (forbidden in listOf("smartActions", "getSmartActions", "smartReplies", "getSmartReplies", "WearableExtender(", "CarExtender(", "invisible_actions", "getInvisibleActions", "android.car.EXTENSIONS", "android.wearable.EXTENSIONS")) {
+        for (forbidden in listOf("smartActions", "getSmartActions", "WearableExtender(", "CarExtender(", "invisible_actions", "getInvisibleActions", "android.car.EXTENSIONS", "android.wearable.EXTENSIONS")) {
             assertFalse("the extractor reads $forbidden", code.contains(forbidden))
         }
     }
