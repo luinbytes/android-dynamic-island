@@ -398,4 +398,50 @@ class NotificationExtractorTest {
     }
 
     // endregion
+
+    // region Alarms
+
+    @Test
+    fun readsWhetherTheAppAskedForTheWholeScreen() {
+        val context = RuntimeEnvironment.getApplication()
+        val intent = android.app.PendingIntent.getActivity(
+            context,
+            0,
+            android.content.Intent("com.example.ALARM").setPackage(pkg),
+            android.app.PendingIntent.FLAG_IMMUTABLE,
+        )
+        val ringing = builder().setCategory(Notification.CATEGORY_ALARM).setOngoing(true).setFullScreenIntent(intent, true).build()
+        val facts = extract(ringing).facts
+        assertTrue(facts.hasFullScreenIntent)
+        assertFalse(facts.fullScreenDenied)
+        assertTrue(NotificationAdmission.isAlarmRinging(facts))
+
+        val running = extract(builder().setCategory(Notification.CATEGORY_ALARM).setOngoing(true).build()).facts
+        assertFalse(running.hasFullScreenIntent)
+        assertFalse(running.fullScreenDenied)
+        assertFalse(NotificationAdmission.isAlarmRinging(running))
+    }
+
+    @Test
+    fun readsThatAndroidTookTheWholeScreenRequestAway() {
+        // Android 14 and newer strip the request and leave a bit behind that has no public name.
+        val stripped = builder().setCategory(Notification.CATEGORY_ALARM).setOngoing(true).build()
+        stripped.flags = stripped.flags or 0x4000
+        val facts = extract(stripped).facts
+        assertFalse(facts.hasFullScreenIntent)
+        assertTrue(facts.fullScreenDenied)
+        assertTrue(NotificationAdmission.isAlarmRinging(facts))
+    }
+
+    @Test
+    @Config(sdk = [33])
+    fun theSameBitMeansNothingBeforeAndroid14() {
+        val old = builder().setCategory(Notification.CATEGORY_ALARM).setOngoing(true).build()
+        old.flags = old.flags or 0x4000
+        val facts = extract(old).facts
+        assertFalse(facts.fullScreenDenied)
+        assertFalse(NotificationAdmission.isAlarmRinging(facts))
+    }
+
+    // endregion
 }

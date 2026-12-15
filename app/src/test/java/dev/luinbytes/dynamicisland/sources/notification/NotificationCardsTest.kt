@@ -557,4 +557,124 @@ class NotificationCardsTest {
     }
 
     // endregion
+
+    // region Alarms and clock timers going off
+
+    private val goingOff = Decision.Activity(
+        IslandSourceKind.TIMER,
+        IslandTemplate.STATUS,
+        popUp = true,
+        sticky = true,
+        priority = dev.luinbytes.dynamicisland.core.IslandPriority.TIMER_FINISHED,
+    )
+
+    private fun clockButtons(vararg buttons: Pair<String, Int>) = NotificationParts(
+        buttons = buttons.mapIndexed { index, (label, semantic) -> NotificationButton(index, label, semantic = semantic) },
+    )
+
+    @Test
+    fun anAlarmCardSaysWhatIsRingingInTheClockAppsWords() {
+        val card = card(goingOff, base.copy(title = "Wake up", text = "07:00", color = 0xFF2196F3.toInt()))
+        assertEquals(IslandTemplate.STATUS, card.template)
+        assertEquals("Wake up", card.title)
+        assertEquals("07:00", card.subtitle)
+        assertEquals("Example", card.appLabel)
+        // The timer colour, whatever colour the clock app picked for its notification.
+        assertEquals(IslandPalette.TIMER, card.accent)
+        assertEquals(IslandAccessory.Glyph(IslandGlyph.BELL), card.accessory)
+        assertNull(card.details?.chronometer)
+    }
+
+    @Test
+    fun aTimerThatRanOutCountsTheTimeSinceItDid() {
+        // The clock app counts down to a moment that has passed. Counting up from it still moves.
+        val facts = base.copy(showChronometer = true, chronometerCountDown = true, whenMillis = 5L)
+        val card = card(goingOff, facts, chronometerBase = 9_000L)
+        assertEquals(IslandAccessory.Stopwatch(9_000L), card.accessory)
+        assertEquals(IslandChronometer(9_000L, countsDown = false), card.details?.chronometer)
+        // The same notification while it was only running keeps its countdown.
+        val running = card(Decision.Activity(IslandSourceKind.TIMER, IslandTemplate.STATUS), facts, chronometerBase = 9_000L)
+        assertEquals(IslandAccessory.Countdown(9_000L), running.accessory)
+        assertEquals(IslandChronometer(9_000L, countsDown = true), running.details?.chronometer)
+    }
+
+    @Test
+    fun anAlarmKeepsItsButtonsInTheAppsOrderWithTheAppsWords() {
+        val parts = clockButtons(
+            "Schlummern" to NotificationButton.SEMANTIC_NONE,
+            "Beenden" to NotificationButton.SEMANTIC_NONE,
+            "+1 Min." to NotificationButton.SEMANTIC_NONE,
+            "Fourth" to NotificationButton.SEMANTIC_NONE,
+        )
+        val card = card(goingOff, base, parts)
+        assertEquals(listOf("Schlummern", "Beenden", "+1 Min."), card.actions.map { it.label })
+        assertEquals(listOf("action:0", "action:1", "action:2"), card.actions.map { it.id })
+        // Nothing the app said, nothing guessed: every button looks the same.
+        assertTrue(card.actions.all { it.role == IslandActionRole.NORMAL && it.glyph == null })
+    }
+
+    @Test
+    fun onlyTheButtonTheAppSaysStopsTheAlarmIsFilled() {
+        val said = card(goingOff, base, clockButtons("Snooze" to NotificationButton.SEMANTIC_NONE, "Stop" to NotificationButton.SEMANTIC_STOP))
+        assertEquals(listOf(IslandActionRole.NORMAL, IslandActionRole.PRIMARY), said.actions.map { it.role })
+        // A label alone is never trusted with that, in English or otherwise.
+        val unsaid = card(goingOff, base, clockButtons("Snooze" to NotificationButton.SEMANTIC_NONE, "Stop" to NotificationButton.SEMANTIC_NONE))
+        assertEquals(listOf(IslandActionRole.NORMAL, IslandActionRole.NORMAL), unsaid.actions.map { it.role })
+        val dismiss = card(goingOff, base, clockButtons("Dismiss" to NotificationButton.SEMANTIC_NONE))
+        assertEquals(IslandActionRole.NORMAL, dismiss.actions.single().role)
+    }
+
+    @Test
+    fun aSnoozeLabelOnlyGetsASmallDrawing() {
+        val card = card(goingOff, base, clockButtons("Snooze 10 min" to NotificationButton.SEMANTIC_NONE, "Stop" to NotificationButton.SEMANTIC_NONE))
+        assertEquals(IslandGlyph.SNOOZE, card.actions[0].glyph)
+        assertEquals(IslandActionRole.NORMAL, card.actions[0].role)
+        assertEquals("Snooze 10 min", card.actions[0].label)
+        assertNull(card.actions[1].glyph)
+        // Only for something that is going off: any other notification's "Snooze" stays plain.
+        val other = card(live, base, clockButtons("Snooze" to NotificationButton.SEMANTIC_NONE))
+        assertNull(other.actions.single().glyph)
+    }
+
+    @Test
+    fun aStopButtonIsOnlyFilledOnSomethingThatIsGoingOff() {
+        val other = card(live, base, clockButtons("Stop" to NotificationButton.SEMANTIC_STOP))
+        assertEquals(IslandActionRole.NORMAL, other.actions.single().role)
+    }
+
+    @Test
+    fun aPrivateAlarmIsRedactedOnTheLockScreen() {
+        val parts = clockButtons("Snooze" to NotificationButton.SEMANTIC_NONE, "Stop" to NotificationButton.SEMANTIC_STOP)
+        val locked = LockScreenFacts(locked = true)
+        val card = card(goingOff, base.copy(title = "Take the pills", text = "08:00"), parts, lockScreen = locked)
+        assertTrue(card.sensitive)
+        assertNull(card.details)
+        val shown = card.forDisplay(locked = true)
+        assertTrue(shown.actions.isEmpty())
+        assertFalse(shown.title.contains("pills"))
+        // A clock that marks its alarm public keeps the card and its buttons.
+        val public = card(goingOff, base.copy(visibility = Notification.VISIBILITY_PUBLIC), parts, lockScreen = locked)
+        assertFalse(public.sensitive)
+        assertEquals(2, public.forDisplay(locked = true).actions.size)
+    }
+
+    // endregion
+
+    // region Activities that stopped updating
+
+    @Test
+    fun aCardBuiltWithoutItsClockFallsBackToTheNextThingToShow() {
+        // What the adapter does once a countdown has passed zero: it hands in no clock.
+        val facts = base.copy(showChronometer = true, chronometerCountDown = true, whenMillis = 5L, progress = 40, progressMax = 100)
+        val running = card(progress, facts, chronometerBase = 9_000L)
+        assertEquals(IslandAccessory.Countdown(9_000L), running.accessory)
+        val passed = card(progress, facts, chronometerBase = null)
+        assertEquals(IslandAccessory.Ring(IslandProgress.Fraction(0.4f)), passed.accessory)
+        assertNull(passed.details?.chronometer)
+        // With nothing else to show, the far side of the pill is simply empty. No frozen 0:00.
+        val bare = card(live, base.copy(showChronometer = true, chronometerCountDown = true, whenMillis = 5L), chronometerBase = null)
+        assertEquals(IslandAccessory.None, bare.accessory)
+    }
+
+    // endregion
 }

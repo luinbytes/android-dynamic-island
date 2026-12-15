@@ -211,6 +211,17 @@ class IslandSceneGalleryTest {
             Shot("n3-media-five-large-text", Cases.snapshot(IslandPresentation.EXPANDED, listOf(IslandSamples.mediaFiveButtons())), fontScale = 1.5f),
             pill("n4-pill-buffering", IslandSamples.mediaBuffering()),
             pill("n5-pill-paused-music", IslandSamples.media().copy(accessory = IslandAccessory.Waveform(animating = false))),
+            // Where the sound goes, the volume of what is cast to, and the flashlight's brightness.
+            card("q0-media-output", IslandSamples.mediaOutput()),
+            card("q1-media-headphones", IslandSamples.mediaOnHeadphones()),
+            card("q2-media-casting", IslandSamples.mediaCasting()),
+            card("q3-media-casting-no-volume", IslandSamples.mediaCasting(volume = false)),
+            pill("q4-pill-casting", IslandSamples.mediaCasting()),
+            card("q5-flashlight-card", IslandSamples.flashlight()),
+            Shot("q6-flashlight-large-text", Cases.snapshot(IslandPresentation.EXPANDED, listOf(IslandSamples.flashlight())), fontScale = 1.5f),
+            Shot("q7-casting-large-text", Cases.snapshot(IslandPresentation.EXPANDED, listOf(IslandSamples.mediaCasting())), fontScale = 1.5f),
+            pill("q8-flashlight-pill", IslandSamples.flashlight()),
+            card("q9-media-artwork-output", Cases.mediaArtworkNoProgress().copy(output = IslandSamples.mediaOnHeadphones().output, details = IslandSamples.mediaOnHeadphones().details)),
         )
     }
 

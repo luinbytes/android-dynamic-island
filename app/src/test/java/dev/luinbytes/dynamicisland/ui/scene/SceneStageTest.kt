@@ -127,4 +127,66 @@ class SceneStageTest {
         // The pill has no buttons to dim.
         assertEquals(emptySet<String>(), stage(pressed.copy(presentation = IslandPresentation.COMPACT, expandedSourceId = null)).pending)
     }
+
+    private fun stale(snapshot: IslandSnapshot, vararg ids: String) = snapshot.copy(
+        sourcesById = snapshot.sourcesById.mapValues { (id, source) ->
+            if (id in ids) source.copy(lifecycle = IslandLifecycle.STALE) else source
+        },
+    )
+
+    private fun stageOf(snapshot: IslandSnapshot) =
+        resolveStage(snapshot, IslandLayouts.target(snapshot, DevicePresets.centerHole, IslandSettings()), locked = false)!!
+
+    @Test
+    fun aStageIsStaleWhenItsActivityStoppedUpdating() {
+        val pill = snapshot(visible = 1)
+        assertEquals(false, stageOf(pill).stale)
+        assertEquals(true, stageOf(stale(pill, "case:0")).stale)
+        val card = snapshot(visible = 1, presentation = IslandPresentation.EXPANDED)
+        assertEquals(false, stageOf(card).stale)
+        assertEquals(true, stageOf(stale(card, "case:0")).stale)
+        // Only the activity in the body counts: a stale bubble dims itself.
+        assertEquals(false, stageOf(stale(snapshot(visible = 3), "case:1", "case:2")).stale)
+    }
+
+    @Test
+    fun staleChangesNothingButTheFlag() {
+        // Same place, same size, same rows: the dimming is all there is to it.
+        for (presentation in listOf(IslandPresentation.COMPACT, IslandPresentation.EXPANDED)) {
+            val fresh = snapshot(visible = 1, presentation = presentation)
+            assertEquals(stageOf(fresh), stageOf(stale(fresh, "case:0")).copy(stale = false))
+        }
+    }
+
+    @Test
+    fun onlyAScreenReaderIsToldThatAnActivityStoppedUpdating() {
+        val pill = snapshot(visible = 1)
+        assertEquals("Compact", stageDescription(stageOf(pill)))
+        assertEquals("Compact, No update for a while", stageDescription(stageOf(stale(pill, "case:0"))))
+        val card = snapshot(visible = 1, presentation = IslandPresentation.EXPANDED)
+        assertEquals("Expanded", stageDescription(stageOf(card)))
+        assertEquals("Expanded, No update for a while", stageDescription(stageOf(stale(card, "case:0"))))
+        // Nothing is written on the Island: the content is what the app last published.
+        val content = stageOf(stale(card, "case:0")).content
+        assertEquals(stageOf(card).content, content)
+        assertEquals(false, listOfNotNull(content.title, content.subtitle).any { it.contains("update", ignoreCase = true) })
+    }
+
+    @Test
+    fun aStaleBubbleShowsNoRing() {
+        val amount = dev.luinbytes.dynamicisland.core.IslandProgress.Fraction(0.4f)
+        assertEquals(true, bubbleHasRing(amount, BubbleBadge.NONE))
+        assertEquals(true, bubbleHasRing(amount, BubbleBadge.CORNER))
+        // A ring would state an amount nobody vouches for any more.
+        assertEquals(false, bubbleHasRing(amount, BubbleBadge.NONE, stale = true))
+        assertEquals(false, bubbleHasRing(amount, BubbleBadge.CORNER, stale = true))
+    }
+
+    @Test
+    fun aPopUpIsNeverStale() {
+        val alert = dev.luinbytes.dynamicisland.core.IslandAlert("case:alert", content("Arrived"), sourceId = "case:0")
+        val snapshot = stale(snapshot(visible = 1, presentation = IslandPresentation.ALERT).copy(alert = alert), "case:0")
+        assertEquals(false, stageOf(snapshot).stale)
+        assertEquals("Pop up", stageDescription(stageOf(snapshot)))
+    }
 }
