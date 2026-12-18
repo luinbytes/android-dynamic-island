@@ -303,6 +303,8 @@ object IslandLog {
         val kind: IslandSourceKind?,
         val publisher: String?,
         val opened: Boolean,
+        /** True while the reply field stands where the pop up's buttons were. */
+        val replyField: Boolean,
         val main: Shape?,
         val bubbles: List<String>,
     ) {
@@ -316,6 +318,7 @@ object IslandLog {
             if (kind != null) append(" kind=").append(kind)
             if (publisher != null) append(" from=").append(publisher)
             if (presentation == IslandPresentation.ALERT) append(" pulledOpen=").append(yes(opened))
+            if (replyField) append(" replyField=open")
             if (main != null) append(' ').append(main) else append(" content=missing")
             if (bubbles.isNotEmpty()) append(" bubbles=").append(bubbles)
         }
@@ -408,6 +411,10 @@ object IslandLog {
         val alert = snapshot.alert
         if (presentation == IslandPresentation.ALERT && alert != null) {
             val content = snapshot.alertContent ?: alert.content
+            val drawn = content.forDisplay(locked)
+            // The same test the card plan makes: the field replaces the buttons.
+            val replyField = snapshot.composing && !locked && snapshot.alertOpened && drawn.reply?.freeForm == true
+            val shape = shape(content, locked)
             val owner = alert.sourceId?.let(snapshot.sourcesById::get)
             val publisher = owner?.publisherId
                 ?: packageOf(content.icon)
@@ -418,7 +425,8 @@ object IslandLog {
                 kind = owner?.kind,
                 publisher = publisher,
                 opened = snapshot.alertOpened,
-                main = shape(content, locked),
+                replyField = replyField,
+                main = if (replyField) shape.copy(buttons = emptyList()) else shape,
                 bubbles = emptyList(),
             )
         }
@@ -428,7 +436,9 @@ object IslandLog {
             else -> snapshot.selectedId
         }
         val source = mainId?.let(snapshot.sourcesById::get)
-        val bubbles = if (presentation == IslandPresentation.IDLE) {
+        // Only the pill draws bubbles beside it. An open card covers them.
+        val drawsBubbles = presentation == IslandPresentation.COMPACT || presentation == IslandPresentation.MULTIPLE
+        val bubbles = if (!drawsBubbles) {
             emptyList()
         } else {
             snapshot.visibleIds.filter { it != mainId }.map { id ->
@@ -449,6 +459,7 @@ object IslandLog {
             kind = source?.kind,
             publisher = source?.publisherId,
             opened = false,
+            replyField = false,
             main = source?.let { shape(it.content, locked) },
             bubbles = bubbles,
         )

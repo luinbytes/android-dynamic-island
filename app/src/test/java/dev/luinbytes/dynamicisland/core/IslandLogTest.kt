@@ -526,6 +526,36 @@ class IslandLogTest {
     }
 
     @Test
+    fun anOpenCardListsNoBubblesBecauseItCoversThem() {
+        val id = "notif:0|com.example.chat|7|$TAG|10123"
+        engine.upsert(secretSource(id))
+        engine.upsert(secretSource("other:b"))
+        assertTrue(IslandLog.shown(engine.snapshot, locked = false).bubbles.isNotEmpty())
+
+        engine.setExpanded(engine.snapshot.selectedId!!, true)
+
+        val shown = IslandLog.shown(engine.snapshot, locked = false)
+        assertEquals(IslandPresentation.EXPANDED, shown.presentation)
+        assertTrue(shown.bubbles.toString(), shown.bubbles.isEmpty())
+    }
+
+    @Test
+    fun anOpenReplyFieldIsShownInPlaceOfTheButtons() {
+        val withReply = content(TITLE, SUBTITLE).copy(reply = IslandReply("action:0"))
+        engine.postAlert(IslandAlert("notif-alert:0|com.example.chat|7|$TAG|10123", withReply, detail = withReply))
+        val typing = engine.snapshot.copy(alertOpened = true, composing = true)
+
+        val open = IslandLog.shown(typing, locked = false)
+        assertTrue(open.replyField)
+        assertEquals(emptyList<String>(), open.main?.buttons)
+        assertTrue(open.toString(), open.toString().contains("replyField=open"))
+        assertSilent(open.toString())
+
+        assertFalse(IslandLog.shown(typing, locked = true).replyField)
+        assertFalse(IslandLog.shown(typing.copy(composing = false), locked = false).replyField)
+    }
+
+    @Test
     fun theReportEndsWithTheLinesThatWereLoggedAndNotWithItself() {
         IslandLog.log("gesture", "a line only the log holds")
         val report = IslandLog.report(RuntimeEnvironment.getApplication())
