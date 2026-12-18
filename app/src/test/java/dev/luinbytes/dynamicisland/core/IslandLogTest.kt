@@ -431,6 +431,87 @@ class IslandLogTest {
         assertTrue(log, log.contains("free again: the activity is gone"))
     }
 
+    private fun shownLines() = IslandLog.lines().filter { it.contains("[shows] ") }
+
+    @Test
+    fun aPopUpIsDescribedByItsShapeAndNeverByItsWords() {
+        val id = "notif:0|com.example.chat|7|$TAG|10123"
+        engine.upsert(secretSource(id))
+        engine.postAlert(
+            IslandAlert(
+                id = "notif-alert:0|com.example.chat|7|$TAG|10123",
+                content = content(TITLE, SUBTITLE),
+                detail = content(TITLE, DETAIL),
+                sourceId = id,
+            ),
+        )
+        IslandLog.onEngine(engine.snapshot)
+
+        val log = IslandLog.lines().joinToString("\n")
+
+        assertSilent(log)
+        val shown = shownLines().last()
+        assertTrue(shown, shown.contains("[shows] ALERT notif-alert:#"))
+        assertTrue(shown, shown.contains("kind=LIVE_UPDATE from=com.example.chat"))
+        assertTrue(shown, shown.contains("template=STATUS"))
+        assertTrue(shown, shown.contains("title=yes text=yes appName=yes accessory=label"))
+        assertTrue(shown, shown.contains("buttons=[CHECK]"))
+        assertTrue(shown, shown.contains("lockRedacted=no"))
+    }
+
+    @Test
+    fun anActivityAndItsBubblesAreDescribedOnceUntilTheirShapeChanges() {
+        val id = "notif:0|com.example.chat|7|$TAG|10123"
+        engine.upsert(secretSource(id))
+        IslandLog.onEngine(engine.snapshot)
+        val before = shownLines().size
+
+        // New words in the same layout are no news to this line.
+        engine.upsert(secretSource(id, revision = 2L, title = SECOND_TITLE))
+        IslandLog.onEngine(engine.snapshot)
+        assertEquals(before, shownLines().size)
+
+        // A button more is.
+        engine.upsert(
+            secretSource(id, revision = 3L, title = SECOND_TITLE).let {
+                it.copy(content = it.content.copy(actions = it.content.actions + IslandAction("action:1", BUTTON, IslandGlyph.REPLY)))
+            },
+        )
+        IslandLog.onEngine(engine.snapshot)
+
+        val lines = shownLines()
+        assertEquals(before + 1, lines.size)
+        assertTrue(lines.last(), lines.last().contains("buttons=[CHECK, REPLY]"))
+
+        // A second activity shows up as a bubble beside it.
+        engine.upsert(secretSource("other:b"))
+        IslandLog.onEngine(engine.snapshot)
+        assertTrue(shownLines().last(), shownLines().last().contains("bubbles=["))
+        assertSilent(shownLines().joinToString("\n"))
+    }
+
+    @Test
+    fun aPrivateCardOnALockedPhoneSaysTheLockScreenHidItsWords() {
+        val secret = content(TITLE, SUBTITLE).copy(sensitive = true)
+
+        val locked = IslandLog.shape(secret, locked = true)
+        val open = IslandLog.shape(secret, locked = false)
+
+        assertTrue(locked.redacted)
+        assertFalse(locked.text)
+        assertTrue(locked.buttons.isEmpty())
+        assertFalse(open.redacted)
+        assertTrue(open.text)
+        assertEquals(listOf("CHECK"), open.buttons)
+        assertSilent(locked.toString() + open.toString())
+    }
+
+    @Test
+    fun anIdleIslandSaysItShowsNothing() {
+        IslandLog.onEngine(engine.snapshot)
+        assertTrue(shownLines().joinToString(), shownLines().last().endsWith("[shows] IDLE nothing"))
+    }
+
     @Test
     fun theReportEndsWithTheLinesThatWereLoggedAndNotWithItself() {
         IslandLog.log("gesture", "a line only the log holds")

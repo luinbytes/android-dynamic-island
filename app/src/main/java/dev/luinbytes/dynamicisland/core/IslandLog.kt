@@ -28,6 +28,11 @@ import kotlin.math.roundToInt
  * short hash of its key ([keyHash], [ref]). Nothing is written to disk and nothing leaves the
  * phone unless the user pastes the report somewhere.
  *
+ * A "shows" line says what the Island is drawing each time that changes: which activity or pop
+ * up, from which app, in which layout, which parts are filled in, which buttons by their
+ * drawing, and whether the lock screen hid the words ([shown]). Read it next to the "status"
+ * line, which says whether the window is up to draw it at all.
+ *
  * Adding a line is cheap: two clock reads and four array stores under a lock. Nothing is
  * formatted until a report is asked for, and a line that repeats the one before it only bumps a
  * counter. Callers still build the message string, so nothing on a per frame path may call this:
@@ -59,6 +64,9 @@ object IslandLog {
 
     /** The snapshot the last "engine" line was weighed against. Always the newest one published. */
     private var lastEngine: IslandSnapshot? = null
+
+    /** What the last "shows" line said, as values. */
+    private var lastShown: Shown? = null
     private var lastHost = ""
     private var lastHostState: HostState? = null
 
@@ -131,6 +139,7 @@ object IslandLog {
 
     /** Forgets every line. */
     fun clear() = synchronized(lock) {
+        lastShown = null
         areas.fill(null)
         messages.fill(null)
         next = 0
@@ -229,12 +238,227 @@ object IslandLog {
 
     internal fun onEngine(snapshot: IslandSnapshot) {
         // Versions and revisions move with every tick of a download or a track; only a change
-        // in what is showing is worth a line, and only then is the line put together.
+        // in what is showing is worth a line, and only then is the line put together. The
+        // "shows" line is weighed the same way, as values, before any of it is written out.
         val previous = lastEngine
         lastEngine = snapshot
-        if (previous != null && sameForLog(previous, snapshot)) return
-        log("engine", "v${snapshot.version} ${describe(snapshot, counters = false)}")
+        if (previous == null || !sameForLog(previous, snapshot)) {
+            log("engine", "v${snapshot.version} ${describe(snapshot, counters = false)}")
+        }
+        checkShown(snapshot, lastHostState?.locked ?: false)
     }
+
+    // region What is on the Island
+
+    /**
+     * What one piece of content looks like as drawn: which layout, which parts are filled in and
+     * which buttons it has, by their built-in drawing. Never a word of it. Values that move on
+     * their own, such as how far along a bar is or how long a timer has left, are left out, so
+     * a running download or a ticking timer does not write a line a second.
+     */
+    internal data class Shape(
+        val template: IslandTemplate,
+        val by: String?,
+        val icon: String,
+        val title: Boolean,
+        val text: Boolean,
+        val appName: Boolean,
+        val accessory: String,
+        val progress: String,
+        val picture: Boolean,
+        val buttons: List<String>,
+        val details: List<String>,
+        val output: Boolean,
+        val level: Boolean,
+        val reply: Boolean,
+        val canOpen: Boolean,
+        val sensitive: Boolean,
+        val redacted: Boolean,
+    ) {
+        override fun toString(): String = buildString {
+            append("template=").append(template)
+            if (by != null) append(" by=").append(by)
+            append(" icon=").append(icon)
+            append(" title=").append(yes(title))
+            append(" text=").append(yes(text))
+            append(" appName=").append(yes(appName))
+            append(" accessory=").append(accessory)
+            append(" progress=").append(progress)
+            append(" picture=").append(yes(picture))
+            append(" buttons=").append(buttons)
+            if (details.isNotEmpty()) append(" details=").append(details)
+            if (output) append(" output=yes")
+            if (level) append(" level=yes")
+            if (reply) append(" reply=yes")
+            append(" opens=").append(yes(canOpen))
+            append(" private=").append(yes(sensitive))
+            append(" lockRedacted=").append(yes(redacted))
+        }
+    }
+
+    /** Everything the "shows" line says, as values that are cheap to compare. */
+    internal data class Shown(
+        val presentation: IslandPresentation,
+        val id: String?,
+        val kind: IslandSourceKind?,
+        val publisher: String?,
+        val opened: Boolean,
+        val main: Shape?,
+        val bubbles: List<String>,
+    ) {
+        override fun toString(): String = buildString {
+            append(presentation)
+            if (presentation == IslandPresentation.IDLE) {
+                append(" nothing")
+                return@buildString
+            }
+            append(' ').append(ref(id))
+            if (kind != null) append(" kind=").append(kind)
+            if (publisher != null) append(" from=").append(publisher)
+            if (presentation == IslandPresentation.ALERT) append(" pulledOpen=").append(yes(opened))
+            if (main != null) append(' ').append(main) else append(" content=missing")
+            if (bubbles.isNotEmpty()) append(" bubbles=").append(bubbles)
+        }
+    }
+
+    private fun yes(value: Boolean) = if (value) "yes" else "no"
+
+    /** The package an icon names, which is all an alert says about who sent it. */
+    private fun packageOf(icon: IslandIcon?): String? = when (icon) {
+        is IslandIcon.Platform -> icon.packageName
+        is IslandIcon.App -> icon.packageName
+        else -> null
+    }
+
+    private fun iconShape(icon: IslandIcon?): String = when (icon) {
+        null -> "none"
+        is IslandIcon.Glyph -> "glyph:${icon.glyph}"
+        is IslandIcon.Image -> if (icon.circular) "photo" else "image"
+        is IslandIcon.Platform -> "app-small-icon"
+        is IslandIcon.App -> "app-launcher-icon"
+    }
+
+    private fun accessoryShape(accessory: IslandAccessory): String = when (accessory) {
+        IslandAccessory.None -> "none"
+        is IslandAccessory.Label -> "label"
+        is IslandAccessory.Countdown -> "countdown"
+        is IslandAccessory.Stopwatch -> "stopwatch"
+        is IslandAccessory.Frozen -> "frozen-time"
+        is IslandAccessory.Ring -> "ring"
+        is IslandAccessory.Waveform -> if (accessory.animating) "waveform-moving" else "waveform-still"
+        is IslandAccessory.Glyph -> "glyph:${accessory.glyph}"
+    }
+
+    private fun progressShape(progress: IslandProgress?): String = when (progress) {
+        null -> "none"
+        IslandProgress.Indeterminate -> "indeterminate"
+        is IslandProgress.Fraction -> "bar"
+        is IslandProgress.Playback -> if (progress.seekable) "playback-seekable" else "playback"
+        is IslandProgress.Timed -> "countdown"
+    }
+
+    /** A button as it may be logged: its drawing, never its label, and how it is set. */
+    private fun buttonShape(action: IslandAction): String = buildString {
+        append(action.glyph?.name ?: if (action.icon != null) "app-icon" else "text")
+        if (action.role != IslandActionRole.NORMAL) append('/').append(action.role.name.lowercase(Locale.US))
+        if (!action.enabled) append("/off")
+        if (action.needsUnlock) append("/unlock")
+    }
+
+    private fun detailParts(details: IslandDetails?): List<String> {
+        if (details == null) return emptyList()
+        val parts = ArrayList<String>(6)
+        if (details.appIcon != null) parts += "appIcon"
+        if (!details.headerText.isNullOrBlank()) parts += "header"
+        if (!details.longText.isNullOrBlank()) parts += "longText"
+        if (details.largeIcon != null) parts += "largeIcon"
+        if (details.chronometer != null) parts += if (details.chronometer.countsDown) "clock-down" else "clock-up"
+        if (details.segmentedProgress != null) parts += "segmentedBar"
+        if (details.postedAtMillis != null) parts += "postedAt"
+        return parts
+    }
+
+    /** The shape of [content] as it would be drawn now, after the lock screen took its share. */
+    internal fun shape(content: IslandContent, locked: Boolean, by: String? = null): Shape {
+        val drawn = content.forDisplay(locked)
+        return Shape(
+            template = drawn.template,
+            by = by,
+            icon = iconShape(drawn.icon),
+            title = drawn.title.isNotBlank(),
+            text = !drawn.subtitle.isNullOrBlank(),
+            appName = !drawn.appLabel.isNullOrBlank(),
+            accessory = accessoryShape(drawn.accessory),
+            progress = progressShape(drawn.progress),
+            picture = drawn.artwork != null,
+            buttons = drawn.actions.map(::buttonShape),
+            details = detailParts(drawn.details),
+            output = drawn.output != null,
+            level = drawn.level != null,
+            reply = drawn.reply != null,
+            canOpen = drawn.canOpen,
+            sensitive = content.sensitive,
+            redacted = locked && content.sensitive,
+        )
+    }
+
+    /** What [snapshot] puts on the Island on a phone that is [locked] or not. */
+    internal fun shown(snapshot: IslandSnapshot, locked: Boolean): Shown {
+        val presentation = snapshot.presentation
+        val alert = snapshot.alert
+        if (presentation == IslandPresentation.ALERT && alert != null) {
+            val content = snapshot.alertContent ?: alert.content
+            val owner = alert.sourceId?.let(snapshot.sourcesById::get)
+            val publisher = owner?.publisherId
+                ?: packageOf(content.icon)
+                ?: packageOf(content.details?.appIcon)
+            return Shown(
+                presentation = presentation,
+                id = alert.id,
+                kind = owner?.kind,
+                publisher = publisher,
+                opened = snapshot.alertOpened,
+                main = shape(content, locked),
+                bubbles = emptyList(),
+            )
+        }
+        val mainId = when (presentation) {
+            IslandPresentation.EXPANDED -> snapshot.expandedSourceId ?: snapshot.selectedId
+            IslandPresentation.IDLE -> null
+            else -> snapshot.selectedId
+        }
+        val source = mainId?.let(snapshot.sourcesById::get)
+        val bubbles = if (presentation == IslandPresentation.IDLE) {
+            emptyList()
+        } else {
+            snapshot.visibleIds.filter { it != mainId }.map { id ->
+                val other = snapshot.sourcesById[id]
+                if (other == null) "${ref(id)} missing" else "${ref(id)} ${other.kind} ${other.content.template}"
+            }
+        }
+        return Shown(
+            presentation = presentation,
+            id = mainId,
+            kind = source?.kind,
+            publisher = source?.publisherId,
+            opened = false,
+            main = source?.let { shape(it.content, locked) },
+            bubbles = bubbles,
+        )
+    }
+
+    /**
+     * Writes a "shows" line when what the Island draws changed: another activity, another layout,
+     * a part filled in or emptied, a button more or less, or the lock screen hiding the words.
+     */
+    internal fun checkShown(snapshot: IslandSnapshot, locked: Boolean) {
+        val now = shown(snapshot, locked)
+        if (now == lastShown) return
+        lastShown = now
+        log("shows", now.toString())
+    }
+
+    // endregion
 
     /**
      * True when [describe] without counters would say the same of both, found out by comparing
@@ -295,7 +519,10 @@ object IslandLog {
         // Most settings changes arrive here and change none of this: no line, and no string either.
         val state = readHost()
         if (state == lastHostState) return
+        val lockChanged = lastHostState?.locked != state.locked
         lastHostState = state
+        // Locking changes what a private card shows without the engine publishing anything.
+        if (lockChanged && started) checkShown(IslandStateEngine.snapshot, state.locked)
         val status = state.status
         val text = "showing=${status.showing} reason=\"${status.reason}\" geometry=\"${status.geometry}\" " +
             "screenOn=${state.screenOn} locked=${state.locked} " +
