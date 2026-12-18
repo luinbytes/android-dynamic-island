@@ -4,6 +4,7 @@ What's new. The first part of each section is for everyone; "Technical notes" is
 
 ## Unreleased
 
+- The debug report now says what the Island tried to show and when: each time something new appears, which app it is from, which layout it uses, which parts are filled in (title, text, picture, progress, timer), which buttons it has, and whether the lock screen hid its words. It still never records the words themselves.
 - On the Standard layer, Android's own notification banners show over Island's pop ups. Home now says so and switches you to the System layer in one tap, and the layer choice in Setup names the difference. Only the System layer covers Android's banners.
 - Test builds from CI are now signed with the same key as builds from the Mac mini, so a new one installs over the old one and keeps your settings.
 - When Do Not Disturb comes on, the short pop up that announces a new stage of an activity goes away. The activity itself stays.

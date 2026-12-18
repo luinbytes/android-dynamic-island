@@ -324,7 +324,9 @@ class IslandLogTest {
         IslandLog.onEngine(engine.snapshot)
         IslandLog.onEngine(engine.snapshot)
         assertEquals(1, engineLines())
-        assertTrue(IslandLog.lines().last().contains("presentation=EXPANDED"))
+        // The "shows" line for the open card follows it, so look for the engine line itself.
+        assertTrue(IslandLog.lines().last { it.contains("[engine] v") }.contains("presentation=EXPANDED"))
+        assertTrue(IslandLog.lines().last().contains("[shows] EXPANDED"))
         assertSilent(IslandLog.lines().joinToString("\n"))
     }
 
@@ -429,6 +431,128 @@ class IslandLogTest {
         assertTrue(log, log.contains("free again: its app had answered"))
         assertTrue(log, log.contains("free again: stopped waiting"))
         assertTrue(log, log.contains("free again: the activity is gone"))
+    }
+
+    private fun shownLines() = IslandLog.lines().filter { it.contains("[shows] ") }
+
+    @Test
+    fun aPopUpIsDescribedByItsShapeAndNeverByItsWords() {
+        val id = "notif:0|com.example.chat|7|$TAG|10123"
+        engine.upsert(secretSource(id))
+        engine.postAlert(
+            IslandAlert(
+                id = "notif-alert:0|com.example.chat|7|$TAG|10123",
+                content = content(TITLE, SUBTITLE),
+                detail = content(TITLE, DETAIL),
+                sourceId = id,
+            ),
+        )
+        IslandLog.onEngine(engine.snapshot)
+
+        val log = IslandLog.lines().joinToString("\n")
+
+        assertSilent(log)
+        val shown = shownLines().last()
+        assertTrue(shown, shown.contains("[shows] ALERT notif-alert:#"))
+        assertTrue(shown, shown.contains("kind=LIVE_UPDATE from=com.example.chat"))
+        assertTrue(shown, shown.contains("template=STATUS"))
+        assertTrue(shown, shown.contains("title=yes text=yes appName=yes accessory=label"))
+        assertTrue(shown, shown.contains("buttons=[CHECK]"))
+        assertTrue(shown, shown.contains("lockRedacted=no"))
+    }
+
+    @Test
+    fun anActivityAndItsBubblesAreDescribedOnceUntilTheirShapeChanges() {
+        val id = "notif:0|com.example.chat|7|$TAG|10123"
+        engine.upsert(secretSource(id))
+        IslandLog.onEngine(engine.snapshot)
+        val before = shownLines().size
+
+        // New words in the same layout are no news to this line.
+        engine.upsert(secretSource(id, revision = 2L, title = SECOND_TITLE))
+        IslandLog.onEngine(engine.snapshot)
+        assertEquals(before, shownLines().size)
+
+        // A button more is.
+        engine.upsert(
+            secretSource(id, revision = 3L, title = SECOND_TITLE).let {
+                it.copy(content = it.content.copy(actions = it.content.actions + IslandAction("action:1", BUTTON, IslandGlyph.REPLY)))
+            },
+        )
+        IslandLog.onEngine(engine.snapshot)
+
+        val lines = shownLines()
+        assertEquals(before + 1, lines.size)
+        assertTrue(lines.last(), lines.last().contains("buttons=[CHECK, REPLY]"))
+
+        // A second activity shows up as a bubble beside it.
+        engine.upsert(secretSource("other:b"))
+        IslandLog.onEngine(engine.snapshot)
+        assertTrue(shownLines().last(), shownLines().last().contains("bubbles=["))
+
+        // A bubble whose drawing changes, with the same kind and layout, is news too.
+        val withBubble = shownLines().size
+        engine.upsert(
+            secretSource("other:b", revision = 2L).let {
+                it.copy(content = it.content.copy(accessory = IslandAccessory.Glyph(IslandGlyph.MUSIC)))
+            },
+        )
+        IslandLog.onEngine(engine.snapshot)
+        assertEquals(withBubble + 1, shownLines().size)
+        assertTrue(shownLines().last(), shownLines().last().contains("accessory=glyph:MUSIC"))
+        assertSilent(shownLines().joinToString("\n"))
+    }
+
+    @Test
+    fun aPrivateCardOnALockedPhoneSaysTheLockScreenHidItsWords() {
+        val secret = content(TITLE, SUBTITLE).copy(sensitive = true)
+
+        val locked = IslandLog.shape(secret, locked = true)
+        val open = IslandLog.shape(secret, locked = false)
+
+        assertTrue(locked.redacted)
+        assertFalse(locked.text)
+        assertTrue(locked.buttons.isEmpty())
+        assertFalse(open.redacted)
+        assertTrue(open.text)
+        assertEquals(listOf("CHECK"), open.buttons)
+        assertSilent(locked.toString() + open.toString())
+    }
+
+    @Test
+    fun anIdleIslandSaysItShowsNothing() {
+        IslandLog.onEngine(engine.snapshot)
+        assertTrue(shownLines().joinToString(), shownLines().last().endsWith("[shows] IDLE nothing"))
+    }
+
+    @Test
+    fun anOpenCardListsNoBubblesBecauseItCoversThem() {
+        val id = "notif:0|com.example.chat|7|$TAG|10123"
+        engine.upsert(secretSource(id))
+        engine.upsert(secretSource("other:b"))
+        assertTrue(IslandLog.shown(engine.snapshot, locked = false).bubbles.isNotEmpty())
+
+        engine.setExpanded(engine.snapshot.selectedId!!, true)
+
+        val shown = IslandLog.shown(engine.snapshot, locked = false)
+        assertEquals(IslandPresentation.EXPANDED, shown.presentation)
+        assertTrue(shown.bubbles.toString(), shown.bubbles.isEmpty())
+    }
+
+    @Test
+    fun anOpenReplyFieldIsShownInPlaceOfTheButtons() {
+        val withReply = content(TITLE, SUBTITLE).copy(reply = IslandReply("action:0"))
+        engine.postAlert(IslandAlert("notif-alert:0|com.example.chat|7|$TAG|10123", withReply, detail = withReply))
+        val typing = engine.snapshot.copy(alertOpened = true, composing = true)
+
+        val open = IslandLog.shown(typing, locked = false)
+        assertTrue(open.replyField)
+        assertEquals(emptyList<String>(), open.main?.buttons)
+        assertTrue(open.toString(), open.toString().contains("replyField=open"))
+        assertSilent(open.toString())
+
+        assertFalse(IslandLog.shown(typing, locked = true).replyField)
+        assertFalse(IslandLog.shown(typing.copy(composing = false), locked = false).replyField)
     }
 
     @Test
