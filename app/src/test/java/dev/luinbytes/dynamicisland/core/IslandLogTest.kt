@@ -324,7 +324,9 @@ class IslandLogTest {
         IslandLog.onEngine(engine.snapshot)
         IslandLog.onEngine(engine.snapshot)
         assertEquals(1, engineLines())
-        assertTrue(IslandLog.lines().last().contains("presentation=EXPANDED"))
+        // The "shows" line for the open card follows it, so look for the engine line itself.
+        assertTrue(IslandLog.lines().last { it.contains("[engine] v") }.contains("presentation=EXPANDED"))
+        assertTrue(IslandLog.lines().last().contains("[shows] EXPANDED"))
         assertSilent(IslandLog.lines().joinToString("\n"))
     }
 
