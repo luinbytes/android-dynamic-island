@@ -489,6 +489,17 @@ class IslandLogTest {
         engine.upsert(secretSource("other:b"))
         IslandLog.onEngine(engine.snapshot)
         assertTrue(shownLines().last(), shownLines().last().contains("bubbles=["))
+
+        // A bubble whose drawing changes, with the same kind and layout, is news too.
+        val withBubble = shownLines().size
+        engine.upsert(
+            secretSource("other:b", revision = 2L).let {
+                it.copy(content = it.content.copy(accessory = IslandAccessory.Glyph(IslandGlyph.MUSIC)))
+            },
+        )
+        IslandLog.onEngine(engine.snapshot)
+        assertEquals(withBubble + 1, shownLines().size)
+        assertTrue(shownLines().last(), shownLines().last().contains("accessory=glyph:MUSIC"))
         assertSilent(shownLines().joinToString("\n"))
     }
 

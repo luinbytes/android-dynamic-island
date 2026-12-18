@@ -433,7 +433,14 @@ object IslandLog {
         } else {
             snapshot.visibleIds.filter { it != mainId }.map { id ->
                 val other = snapshot.sourcesById[id]
-                if (other == null) "${ref(id)} missing" else "${ref(id)} ${other.kind} ${other.content.template}"
+                if (other == null) {
+                    "${ref(id)} missing"
+                } else {
+                    // As the bubble draws it: after the lock screen took its share.
+                    val drawn = other.content.forDisplay(locked)
+                    "${ref(id)} ${other.kind} ${other.content.template} icon=${iconShape(drawn.icon)} " +
+                        "accessory=${accessoryShape(drawn.accessory)} lockRedacted=${yes(locked && other.content.sensitive)}"
+                }
             }
         }
         return Shown(
