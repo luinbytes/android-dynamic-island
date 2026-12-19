@@ -77,11 +77,11 @@ Installed from a file rather than a store? Recent Android versions hide these pe
 
 - **Activities** tab: switch each kind of activity or pop up on or off, and choose per app whether it may appear, always appears, or never appears.
 - **Look** tab: position, size, a resting pill when nothing is happening, balanced sides (the camera sits in the exact middle of the pill), matching your phone's colours, accent glow, reduced motion, what a tap does, how long pop ups stay, how long a card stays open, haptics, what to show with the phone turned sideways (nothing, a slim capsule around the camera, or the floating pill), and whether to hide in fullscreen apps and from screenshots.
-- **Setup** tab: permissions at a glance, the drawing layer, a keep-running option for phones with aggressive battery managers, diagnostics, and a **Copy debug report** button for when something does not show. The report holds states, app package names and numbers, never what a notification says.
+- **Setup** tab: permissions at a glance, the drawing layer, a keep-running option for phones with aggressive battery managers, diagnostics, and a **Share debug report** button for when something does not show. It uploads the report to a temporary link that deletes itself after an hour and copies the link. **Copy full report instead** puts the whole report on the clipboard. The report holds states, app package names and numbers, never what a notification says.
 
 ## Privacy
 
-- No internet permission. Nothing leaves your phone.
+- Island goes online only when you tap **Share debug report**. It sends that report to Litterbox (litterbox.catbox.moe), which deletes it after an hour, and anyone you give the link to can read it until then. Nothing else leaves your phone.
 - Notification and media content is kept in memory only while it is on screen.
 - On a locked phone, private notification content is replaced with the app's name.
 - One permission is optional and never asked for at setup: **Nearby devices**. Android asks for it only when you switch on *Show headphone battery* on the Activities tab, and Island uses it for one thing: to hear the battery level your headphones report when they connect. You should know that this Android permission is broader than that. It also lets an app see your paired Bluetooth devices and act on their connections. Island does not list, scan for, connect or disconnect anything, stores nothing about your devices and keeps their names out of the debug report. A name is held in memory for a few seconds around the moment a headset connects, to match the level to it, and is then forgotten. Everything else works without it, and switching the setting off stops Island listening and forgets those names at once.

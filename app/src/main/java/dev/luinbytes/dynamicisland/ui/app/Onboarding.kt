@@ -253,8 +253,7 @@ private fun NotificationsPage(granted: Boolean) {
         "Let Island see your notifications",
         "This is what powers music controls, calls, live activities such as directions and deliveries, " +
             "and pop ups for new messages.",
-        "Island keeps what it shows in memory only while it is on screen. It has no internet access, " +
-            "so nothing can leave your phone.",
+        "Island keeps what it shows in memory only while it is on screen, and never sends it anywhere.",
         "This is optional. Phone status such as charging and the torch works without it.",
     )
     GrantStatus(granted, on = "Notification access is on", off = "Notification access is off")
