@@ -96,8 +96,8 @@ internal object MediaArtwork {
 
 /**
  * Decodes artwork that a player publishes as a content:// link instead of a bitmap. Decoding runs
- * off the main thread; results are delivered on it. Web links are never fetched: the app has no
- * internet permission and must not start one.
+ * off the main thread; results are delivered on it. Web links are never fetched: the only
+ * connection Island makes is the debug report upload the user asks for.
  *
  * The picture is read from the player's own process, which can take seconds or never answer.
  * Loads run on a few threads of their own and are given up on after a deadline, so one stuck
