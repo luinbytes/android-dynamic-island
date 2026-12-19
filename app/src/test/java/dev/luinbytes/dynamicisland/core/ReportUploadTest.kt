@@ -1,16 +1,26 @@
 package dev.luinbytes.dynamicisland.core
 
+import android.app.Application
+import android.content.ClipboardManager
+import android.os.Looper
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
 import java.io.BufferedInputStream
 import java.io.DataInputStream
 import java.net.InetAddress
 import java.net.ServerSocket
 import kotlin.concurrent.thread
 
-/** What Litterbox is sent for a debug report, and which of its answers count as a link. */
+/** What Litterbox is sent for a debug report, which of its answers count as a link, and where the link ends up. */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35], application = Application::class)
 class ReportUploadTest {
 
     @Test
@@ -50,6 +60,26 @@ class ReportUploadTest {
             val result = runBlocking { ReportUpload.upload(REPORT, server.endpoint) }
 
             assertTrue("$result", result is UploadResult.Failed)
+        }
+    }
+
+    @Test
+    fun aSharedReportEndsUpLinkedAndOnTheClipboardWithNoScreenWatching() {
+        val app = RuntimeEnvironment.getApplication()
+        OneShotServer(200, "$LINK\n").use { server ->
+            ReportUpload.share(app, server.endpoint)
+            ReportUpload.share(app, server.endpoint)
+            assertEquals(ReportShare.Uploading, ReportUpload.state)
+
+            val deadline = System.currentTimeMillis() + 10_000
+            while (ReportUpload.state == ReportShare.Uploading && System.currentTimeMillis() < deadline) {
+                shadowOf(Looper.getMainLooper()).idle()
+                Thread.sleep(10)
+            }
+
+            assertEquals(ReportShare.Linked(LINK), ReportUpload.state)
+            val clip = app.getSystemService(ClipboardManager::class.java).primaryClip!!
+            assertEquals(LINK, clip.getItemAt(0).text.toString())
         }
     }
 

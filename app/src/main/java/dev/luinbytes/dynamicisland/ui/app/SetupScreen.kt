@@ -9,11 +9,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -24,15 +20,13 @@ import androidx.compose.ui.unit.dp
 import dev.luinbytes.dynamicisland.IslandRuntime
 import dev.luinbytes.dynamicisland.core.DiagnosticLine
 import dev.luinbytes.dynamicisland.core.IslandLayer
-import dev.luinbytes.dynamicisland.core.IslandLog
 import dev.luinbytes.dynamicisland.core.IslandSettingsStore
 import dev.luinbytes.dynamicisland.core.IslandStateEngine
+import dev.luinbytes.dynamicisland.core.ReportShare
 import dev.luinbytes.dynamicisland.core.ReportUpload
-import dev.luinbytes.dynamicisland.core.UploadResult
 import dev.luinbytes.dynamicisland.geometry.IslandGeometry
 import dev.luinbytes.dynamicisland.overlay.IslandKeepAliveService
 import dev.luinbytes.dynamicisland.overlay.IslandOverlay
-import kotlinx.coroutines.launch
 
 private fun versionName(context: Context): String = try {
     context.packageManager.getPackageInfo(context.packageName, 0).versionName.orEmpty()
@@ -52,9 +46,7 @@ fun SetupScreen() {
     val listenerConnected = IslandRuntime.listenerConnected
     val keepAliveRunning = IslandKeepAliveService.running
     val version = remember { versionName(context) }
-    // Held here and not in its list item, so an upload still lands when the item scrolls away.
-    var report by remember { mutableStateOf<ReportShare>(ReportShare.Idle) }
-    val scope = rememberCoroutineScope()
+    val report = ReportUpload.state
 
     // Adapter diagnostics are plain values, so re-read them whenever something they report on moves.
     val snapshotVersion = IslandStateEngine.snapshot.version
@@ -195,15 +187,7 @@ fun SetupScreen() {
                         ReportShare.UploadFailed -> "Upload failed. Try again"
                         ReportShare.Idle, ReportShare.Copied, ReportShare.CopyFailed -> "Share debug report"
                     },
-                    onClick = {
-                        report = ReportShare.Uploading
-                        scope.launch {
-                            report = when (val result = ReportUpload.share(context)) {
-                                is UploadResult.Uploaded -> ReportShare.Linked(result.url)
-                                is UploadResult.Failed -> ReportShare.UploadFailed
-                            }
-                        }
-                    },
+                    onClick = { ReportUpload.share(context) },
                     kind = ButtonKind.OUTLINE,
                     enabled = !uploading,
                 )
@@ -217,7 +201,7 @@ fun SetupScreen() {
                         ReportShare.Idle, ReportShare.Uploading, is ReportShare.Linked, ReportShare.UploadFailed ->
                             "Copy full report instead"
                     },
-                    onClick = { report = if (IslandLog.copyReport(context)) ReportShare.Copied else ReportShare.CopyFailed },
+                    onClick = { ReportUpload.copy(context) },
                     modifier = Modifier.padding(top = 4.dp),
                     kind = ButtonKind.QUIET,
                     enabled = !uploading,
@@ -245,15 +229,6 @@ fun SetupScreen() {
             }
         }
     }
-}
-
-private sealed interface ReportShare {
-    data object Idle : ReportShare
-    data object Uploading : ReportShare
-    data class Linked(val url: String) : ReportShare
-    data object UploadFailed : ReportShare
-    data object Copied : ReportShare
-    data object CopyFailed : ReportShare
 }
 
 private val PrivacyFacts = listOf(

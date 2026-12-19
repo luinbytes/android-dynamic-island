@@ -3,7 +3,13 @@ package dev.luinbytes.dynamicisland.core
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.IOException
 import java.net.HttpURLConnection
@@ -13,6 +19,16 @@ import java.util.UUID
 sealed interface UploadResult {
     data class Uploaded(val url: String) : UploadResult
     data class Failed(val reason: String) : UploadResult
+}
+
+/** Where the Setup tab's debug report stands: shared as a link, or copied whole. */
+sealed interface ReportShare {
+    data object Idle : ReportShare
+    data object Uploading : ReportShare
+    data class Linked(val url: String) : ReportShare
+    data object UploadFailed : ReportShare
+    data object Copied : ReportShare
+    data object CopyFailed : ReportShare
 }
 
 /**
@@ -28,18 +44,36 @@ object ReportUpload {
 
     internal class Multipart(val contentType: String, val body: ByteArray)
 
-    /** Uploads the report and puts its link on the clipboard. Call on the main thread. */
-    suspend fun share(context: Context): UploadResult {
-        val result = upload(IslandLog.report(context))
-        when (result) {
-            is UploadResult.Uploaded -> {
-                val clipboard = context.getSystemService(ClipboardManager::class.java)
-                clipboard.setPrimaryClip(ClipData.newPlainText("Island debug report link", result.url))
-                IslandLog.log("app", "debug report uploaded, link copied")
+    /** Lives with the process, so an upload still lands after a tab switch or a rotation. */
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
+    var state by mutableStateOf<ReportShare>(ReportShare.Idle)
+        private set
+
+    /** Uploads the report and puts its link on the clipboard. Does nothing while an upload runs. */
+    fun share(context: Context, endpoint: String = ENDPOINT) {
+        if (state == ReportShare.Uploading) return
+        state = ReportShare.Uploading
+        val app = context.applicationContext
+        scope.launch {
+            state = when (val result = upload(IslandLog.report(app), endpoint)) {
+                is UploadResult.Uploaded -> {
+                    val clipboard = app.getSystemService(ClipboardManager::class.java)
+                    clipboard.setPrimaryClip(ClipData.newPlainText("Island debug report link", result.url))
+                    IslandLog.log("app", "debug report uploaded, link copied")
+                    ReportShare.Linked(result.url)
+                }
+                is UploadResult.Failed -> {
+                    IslandLog.log("app", "debug report upload failed: ${result.reason}")
+                    ReportShare.UploadFailed
+                }
             }
-            is UploadResult.Failed -> IslandLog.log("app", "debug report upload failed: ${result.reason}")
         }
-        return result
+    }
+
+    /** Puts the whole report on the clipboard instead of a link. */
+    fun copy(context: Context) {
+        state = if (IslandLog.copyReport(context)) ReportShare.Copied else ReportShare.CopyFailed
     }
 
     internal suspend fun upload(report: String, endpoint: String = ENDPOINT): UploadResult = withContext(Dispatchers.IO) {
