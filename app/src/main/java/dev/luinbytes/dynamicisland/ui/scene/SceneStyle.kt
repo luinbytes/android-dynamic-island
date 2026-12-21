@@ -155,6 +155,10 @@ internal object SceneType {
     val Caption = style(11.sp, FontWeight.Medium, SceneColors.InkSecondary, 14.sp)
     val Button = style(14.sp, FontWeight.Medium, lineHeight = 20.sp)
 
+    /** The song peek's title over its artist, beside the camera. */
+    val PeekTitle = style(IslandSizing.PEEK_TITLE_SP.sp, FontWeight.Medium, lineHeight = IslandSizing.PEEK_TITLE_LINE_SP.sp)
+    val PeekText = style(IslandSizing.PEEK_TEXT_SP.sp, color = SceneColors.InkSecondary, lineHeight = IslandSizing.PEEK_TEXT_LINE_SP.sp)
+
     /** The large clock of a timer card. */
     val Hero = style(36.sp, lineHeight = 40.sp, align = TextAlign.End, family = Display)
 }
