@@ -44,6 +44,7 @@ import dev.luinbytes.dynamicisland.sources.notification.NotificationImages
 import dev.luinbytes.dynamicisland.sources.notification.NotificationButton
 import dev.luinbytes.dynamicisland.sources.notification.NotificationCards
 import dev.luinbytes.dynamicisland.sources.notification.NotificationParts
+import dev.luinbytes.dynamicisland.sources.notification.OtpCode
 
 /** The states the appearance preview can show. */
 enum class SampleState(val label: String, /** Shown as on a locked phone, with private content left out. */ val locked: Boolean = false) {
@@ -371,6 +372,37 @@ object IslandSamples {
             id = "sample:message-read",
             content = glance,
             detail = glance.copy(actions = appButtons("Mark as read" to NotificationButton.SEMANTIC_MARK_AS_READ)),
+        )
+    }
+
+    /**
+     * A text message with a sign in code, as [NotificationCards] builds its pop up: the code
+     * beside the camera and Copy under the text, and once pulled open Copy ahead of the app's
+     * own button. [copied] is the moment after Copy was pressed.
+     */
+    fun messageWithCode(copied: Boolean = false): IslandAlert {
+        val facts = NotificationFacts(
+            key = "sample:code",
+            packageName = "com.example.sms",
+            title = "22000",
+            text = "G-482913 is your Google verification code.",
+            visibility = android.app.Notification.VISIBILITY_PUBLIC,
+        )
+        val parts = NotificationParts(
+            otpCode = OtpCode("482913"),
+            buttons = listOf(NotificationButton(0, "Mark as read", semantic = NotificationButton.SEMANTIC_MARK_AS_READ)),
+        )
+        val built = NotificationCards.popUp(facts, parts, "Messages", null)
+        val glance = built.copy(
+            icon = IslandIcon.Glyph(IslandGlyph.MESSAGE),
+            accent = IslandPalette.INFO,
+            details = built.details?.copy(appIcon = null, postedAtMillis = System.currentTimeMillis()),
+        )
+        val detail = NotificationCards.popUpDetail(glance, parts)
+        return IslandAlert(
+            id = "sample:message-code",
+            content = if (copied) NotificationCards.copied(glance) else glance,
+            detail = if (copied) detail?.let(NotificationCards::copied) else detail,
         )
     }
 
