@@ -6,6 +6,8 @@ import android.app.KeyguardManager
 import android.app.Notification
 import android.app.RemoteInput
 import android.content.BroadcastReceiver
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
@@ -16,6 +18,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.PersistableBundle
 import android.os.SystemClock
 import android.provider.Settings
 import android.service.notification.NotificationListenerService
@@ -46,6 +49,7 @@ import dev.luinbytes.dynamicisland.sources.notification.NotificationExtractor
 import dev.luinbytes.dynamicisland.sources.notification.NotificationFacts
 import dev.luinbytes.dynamicisland.sources.notification.NotificationImages
 import dev.luinbytes.dynamicisland.sources.notification.NotificationParts
+import dev.luinbytes.dynamicisland.sources.notification.OtpCode
 import dev.luinbytes.dynamicisland.sources.notification.PublishPacer
 import dev.luinbytes.dynamicisland.sources.notification.RankingFacts
 
@@ -67,6 +71,13 @@ object NotificationSource : IslandAdapter {
     private const val ALERT_PREFIX = "notif-alert:"
     private const val UPDATE_ALERT_PREFIX = "notif-update:"
     private const val MESSAGE_POP_UP_MS = 4_500L
+
+    /** Five times a message, 30 seconds at the default pop up length: time to go to where the code is typed. */
+    private const val CODE_POP_UP_MS = 5 * MESSAGE_POP_UP_MS
+
+    /** How long a pop up says Copied before it leaves. */
+    private const val COPIED_MS = 1_200L
+
     private const val CALL_POP_UP_MS = 8_000L
     private const val POP_UP_GAP_MS = 2_000L
     private const val MAX_POP_UPS = 32
@@ -79,6 +90,9 @@ object NotificationSource : IslandAdapter {
 
     /** How long a pop up waits for its contact photo before it is shown without one. */
     private const val POP_UP_PHOTO_WAIT_MS = 150L
+
+    /** ClipDescription.EXTRA_IS_SENSITIVE, which has a name only from API 33. Older versions read the same key. */
+    private const val EXTRA_IS_SENSITIVE = "android.content.extra.IS_SENSITIVE"
 
     // Android's own lock screen switches. They have no public names, so reading them may fail.
     private const val LOCK_SCREEN_SHOW_NOTIFICATIONS = "lock_screen_show_notifications"
@@ -387,7 +401,7 @@ object NotificationSource : IslandAdapter {
         val key = sbn.key ?: return
         val packageName = sbn.packageName ?: return
         if (!fromSnapshot) seenCount++
-        val extracted = NotificationExtractor.extract(sbn, ranking)
+        val extracted = NotificationExtractor.extract(sbn, ranking, findCode = IslandSettingsStore.settings.copyCodes)
         if (extracted == null) {
             logDecision(packageName, key, "ignored", "could not be read")
             endActivity(key)
@@ -942,7 +956,7 @@ object NotificationSource : IslandAdapter {
         // The buttons on the pop up are pressed through these, so they are the ones just shown.
         entry.parts = extracted.parts
         entry.shownParts = extracted.parts
-        entry.shownSensitive = NotificationCards.isSensitive(facts, lockScreen)
+        entry.shownSensitive = NotificationCards.isSensitive(facts, extracted.parts, lockScreen)
         entry.shownSignature = facts.alertSignature
 
         val parts = extracted.parts
@@ -954,6 +968,7 @@ object NotificationSource : IslandAdapter {
         val replies = NotificationCards.ReplyOptions(
             settings.quickReply, settings.suggestedReplies, smartReplies, arrivedLocked = lock.locked || entry.arrivedLocked,
         )
+        if (parts.otpCode != null) IslandLog.log("notif", "code pop up ${facts.packageName} ${IslandLog.keyHash(key)}")
         parts.reply?.let { reply ->
             // Numbers only: what the app's reply button accepts and how many answers were on offer.
             IslandLog.log(
@@ -975,7 +990,7 @@ object NotificationSource : IslandAdapter {
                     id = alertId,
                     content = glance,
                     detail = NotificationCards.popUpDetail(glance, parts, whole, replies),
-                    durationMillis = MESSAGE_POP_UP_MS,
+                    durationMillis = if (parts.otpCode != null) CODE_POP_UP_MS else MESSAGE_POP_UP_MS,
                     // The system has already buzzed for this notification.
                     haptic = IslandHaptic.NONE,
                     sourceId = SOURCE_PREFIX + key,
@@ -1076,7 +1091,7 @@ object NotificationSource : IslandAdapter {
         } catch (_: RuntimeException) {
             return null
         }
-        return NotificationExtractor.extract(sbn, ranking)?.parts
+        return NotificationExtractor.extract(sbn, ranking, findCode = IslandSettingsStore.settings.copyCodes)?.parts
     }
 
     // endregion
@@ -1152,12 +1167,22 @@ object NotificationSource : IslandAdapter {
         return pressed(record.packageName, key, actionId, parts, sent = IslandIntents.send(context, intent))
     }
 
-    /** A button on a pop up that was pulled open. The pop up has done its job once it is pressed. */
+    /**
+     * A button on a pop up that was pulled open, or the Copy button of one with a code, which
+     * is there at a glance too. The pop up has done its job once it is pressed.
+     */
     private fun performPopUpAction(key: String, actionId: String): Boolean {
         val popUp = popUps[key] ?: return false
         val alertId = ALERT_PREFIX + key
         // A pop up that has left the Island has no buttons to press.
         val parts = popUp.shownParts ?: return false
+        if (actionId == NotificationCards.ACTION_COPY_CODE) {
+            val showing = IslandStateEngine.snapshot.takeIf { it.alert?.id == alertId }?.alertContent
+            if (showing == null || showing.actions.none { it.id == actionId && it.enabled }) {
+                return codeCopied(popUp.packageName, key, copied = false, why = "not on the pop up")
+            }
+            return copyCode(popUp.packageName, key, parts.otpCode, afterUnlock = false)
+        }
         // Only a button that is on the pop up right now can be pressed.
         val shown = IslandStateEngine.snapshot.alert?.takeIf { it.id == alertId }?.detail
         if (shown == null || shown.actions.none { it.id == actionId && it.enabled }) {
@@ -1194,6 +1219,64 @@ object NotificationSource : IslandAdapter {
         val sent = IslandIntents.send(context, action.actionIntent)
         if (sent) IslandStateEngine.dismissAlert(alertId)
         return pressed(popUp.packageName, key, actionId, parts, sent, popUp = true)
+    }
+
+    /**
+     * Puts [code] on the clipboard, marked as private so the phone does not show it in its
+     * clipboard preview, then lets the pop up say Copied and leave. Never on a locked phone:
+     * there the phone asks for the unlock first, and the code is copied once it is unlocked.
+     */
+    private fun copyCode(packageName: String, key: String, code: OtpCode?, afterUnlock: Boolean): Boolean {
+        if (code == null) return codeCopied(packageName, key, copied = false, why = "no code")
+        val context = service ?: appContext ?: return codeCopied(packageName, key, copied = false, why = "no context")
+        if (isLocked(context)) {
+            if (afterUnlock) return codeCopied(packageName, key, copied = false, why = "after unlock: still locked")
+            val asked = unlock("copy code ${IslandLog.keyHash(key)}") { copyCodeAfterUnlock(key) }
+            return codeCopied(packageName, key, copied = false, why = if (asked) "waits for unlock" else "needs the phone unlocked")
+        }
+        if (!putOnClipboard(context, code)) return codeCopied(packageName, key, copied = false, why = "the clipboard refused it")
+        sayCopiedAndLeave(ALERT_PREFIX + key)
+        return codeCopied(packageName, key, copied = true, why = if (afterUnlock) "after unlock" else null)
+    }
+
+    /** The pop up may have left while the phone was unlocked. Its notification is what counts. */
+    private fun copyCodeAfterUnlock(key: String) {
+        val popUp = popUps[key]
+        if (popUp == null) {
+            IslandLog.log("notif", "code ${IslandLog.keyHash(key)} not copied after unlock: its notification is gone")
+            return
+        }
+        copyCode(popUp.packageName, key, (popUp.shownParts ?: postedParts(key))?.otpCode, afterUnlock = true)
+    }
+
+    private fun putOnClipboard(context: Context, code: OtpCode): Boolean {
+        val clipboard = context.getSystemService(ClipboardManager::class.java) ?: return false
+        val clip = ClipData.newPlainText("Code", code.value)
+        clip.description.extras = PersistableBundle().apply { putBoolean(EXTRA_IS_SENSITIVE, true) }
+        return try {
+            clipboard.setPrimaryClip(clip)
+            true
+        } catch (_: RuntimeException) {
+            false
+        }
+    }
+
+    /** The pop up [alertId], showing or waiting, says Copied for a moment and then goes. */
+    private fun sayCopiedAndLeave(alertId: String) {
+        val alert = IslandStateEngine.alerts.firstOrNull { it.id == alertId } ?: return
+        val copied = alert.copy(
+            content = NotificationCards.copied(alert.content),
+            detail = alert.detail?.let(NotificationCards::copied),
+            durationMillis = COPIED_MS,
+        )
+        if (!IslandStateEngine.postAlert(copied)) return
+        handler.postDelayed({ IslandStateEngine.dismissAlerts { it === copied } }, COPIED_MS)
+    }
+
+    /** One line for a press of Copy: whether the code went and why not. Never the code. */
+    private fun codeCopied(packageName: String, key: String, copied: Boolean, why: String?): Boolean {
+        IslandLog.log("notif", "code ${if (copied) "copied" else "not copied"} $packageName ${IslandLog.keyHash(key)}" + (why?.let { " ($it)" } ?: ""))
+        return copied
     }
 
     /**

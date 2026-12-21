@@ -1,5 +1,6 @@
 package dev.luinbytes.dynamicisland.sources.notification
 
+import android.annotation.SuppressLint
 import android.app.Notification
 import android.app.PendingIntent
 import android.app.Person
@@ -47,9 +48,12 @@ object NotificationExtractor {
      */
     private const val MAX_PROGRESS_ELEMENTS = 32
 
-    /** Returns null when the notification cannot be read, for example a bundle that fails to unparcel. */
-    fun extract(sbn: StatusBarNotification, ranking: RankingFacts): ExtractedNotification? = try {
-        read(sbn, ranking)
+    /**
+     * Returns null when the notification cannot be read, for example a bundle that fails to
+     * unparcel. [findCode] looks for a one time code in its words, see [otpCodeOf].
+     */
+    fun extract(sbn: StatusBarNotification, ranking: RankingFacts, findCode: Boolean = false): ExtractedNotification? = try {
+        read(sbn, ranking, findCode)
     } catch (_: RuntimeException) {
         null
     }
@@ -96,7 +100,7 @@ object NotificationExtractor {
         } ?: NotificationFacts.VISIBILITY_NO_OVERRIDE
     }
 
-    private fun read(sbn: StatusBarNotification, ranking: RankingFacts): ExtractedNotification {
+    private fun read(sbn: StatusBarNotification, ranking: RankingFacts, findCode: Boolean): ExtractedNotification {
         val n = sbn.notification
         val extras = n.extras ?: Bundle.EMPTY
         val template = extras.getString(Notification.EXTRA_TEMPLATE)
@@ -194,9 +198,35 @@ object NotificationExtractor {
             buttons = buttons,
             appInfo = extras.parcelable<ApplicationInfo>(EXTRA_APP_INFO),
             reply = replyOf(actions),
+            otpCode = if (findCode) otpCodeOf(facts) else null,
         )
         return ExtractedNotification(facts, parts)
     }
+
+    /**
+     * A one time code in the notification's words. Not read from one that is ongoing or that
+     * reports a state, such as a call, a route or playback, where a number is a time, a
+     * distance or a track.
+     */
+    private fun otpCodeOf(facts: NotificationFacts): OtpCode? {
+        if (facts.isOngoing || facts.category in noCodeCategories) return null
+        val words = listOfNotNull(facts.title, facts.text, facts.bigText, facts.latestMessage).distinct()
+        return OtpExtractor.extract(words.joinToString("\n"))
+    }
+
+    @SuppressLint("InlinedApi")
+    private val noCodeCategories = setOf(
+        Notification.CATEGORY_CALL,
+        Notification.CATEGORY_TRANSPORT,
+        Notification.CATEGORY_PROGRESS,
+        Notification.CATEGORY_NAVIGATION,
+        Notification.CATEGORY_ALARM,
+        Notification.CATEGORY_STOPWATCH,
+        Notification.CATEGORY_SERVICE,
+        Notification.CATEGORY_SYSTEM,
+        Notification.CATEGORY_STATUS,
+        Notification.CATEGORY_WORKOUT,
+    )
 
     /**
      * Buttons that work with one tap. One that wants an answer is read apart, see [replyOf].

@@ -81,7 +81,6 @@ object OtpExtractor {
 
     private val KEYWORD_RIGHT_BEFORE = Regex("(${KEYWORD.pattern})\\s*(is|es|é|:)?\\s*$", RegexOption.IGNORE_CASE)
 
-    /** "4,500", "14:30", "1/2": the number goes on past what was matched. */
     private val NUMBER_GOES_ON = Regex("^[.,:/]\\d.*", RegexOption.DOT_MATCHES_ALL)
     private val NUMBER_CAME_BEFORE = Regex(".*\\d[.,:/]$", RegexOption.DOT_MATCHES_ALL)
 

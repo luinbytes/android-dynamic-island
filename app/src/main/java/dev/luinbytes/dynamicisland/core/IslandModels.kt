@@ -230,7 +230,8 @@ data class IslandDetails(
 sealed interface IslandAccessory {
     data object None : IslandAccessory
 
-    data class Label(val text: String) : IslandAccessory
+    /** @param keep shown beside the camera even where the card's text says the same, as a code to copy is */
+    data class Label(val text: String, val keep: Boolean = false) : IslandAccessory
 
     /** Counts down to a monotonic deadline. */
     data class Countdown(val endElapsedRealtime: Long) : IslandAccessory

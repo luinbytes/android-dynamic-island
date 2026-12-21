@@ -207,6 +207,13 @@ private fun PopUpsAndActivitiesSection(settings: IslandSettings, accessNote: (@C
         enabled = settings.notificationAlertsEnabled && settings.quickReply,
     )
     SwitchRow(
+        "Copy codes from pop ups",
+        settings.copyCodes,
+        { on -> update { it.copy(copyCodes = on) } },
+        description = "A sign in or verification code in a message shows on its pop up with a Copy button. Never on a locked phone.",
+        enabled = settings.notificationAlertsEnabled,
+    )
+    SwitchRow(
         "Calls",
         settings.callsEnabled,
         { on -> update { it.copy(callsEnabled = on) } },
