@@ -402,7 +402,46 @@ class IslandSceneGalleryTest {
         if (only.isEmpty() || "merge" in only) renderMerge(out)
         renderReply(out, only)
         renderBuds(out, only)
+        renderShelf(out, only)
         if (only.isEmpty() || "slim" in only) renderSlim(out)
+    }
+
+    /**
+     * The screenshot shelf: the picture and "Saved" beside the camera, pulled open with its
+     * buttons, locked, beside music, without a picture, and in calm motion.
+     * `-Pisland.gallery.only=shelf` renders just these.
+     */
+    private fun renderShelf(out: File, only: List<String>) {
+        val saved = dev.luinbytes.dynamicisland.sources.screenshot.Screenshot(42L, "image/png", 1_234_567L, 0L)
+        fun shelf(canDelete: Boolean = true, picture: Bitmap? = Cases.screenshot()) =
+            dev.luinbytes.dynamicisland.sources.screenshot.ScreenshotShelf.alert(saved, picture, canDelete)
+        val glance = Cases.snapshot(IslandPresentation.ALERT, emptyList(), alert = shelf())
+        val opened = glance.copy(alertOpened = true)
+        val music = Cases.snapshot(IslandPresentation.ALERT, listOf(IslandSamples.media()), alert = shelf())
+        val shots = listOf(
+            Shot("shelf0-glance", glance),
+            Shot("shelf1-opened", opened),
+            Shot("shelf2-opened-large-text", opened, fontScale = 1.15f),
+            Shot("shelf3-locked", glance, locked = true),
+            Shot("shelf4-beside-music", music),
+            Shot("shelf5-opened-no-delete", Cases.snapshot(IslandPresentation.ALERT, emptyList(), alert = shelf(canDelete = false)).copy(alertOpened = true)),
+            Shot("shelf6-no-picture", Cases.snapshot(IslandPresentation.ALERT, emptyList(), alert = shelf(picture = null))),
+            Shot("shelf7-glance-still", glance, IslandSettings(motion = dev.luinbytes.dynamicisland.core.IslandMotion.STILL)),
+            Shot("shelf8-opened-reduced", opened, IslandSettings(motion = dev.luinbytes.dynamicisland.core.IslandMotion.REDUCED)),
+            Shot("shelf9-glance-hugging", glance, IslandSettings(balancedSides = false)),
+        )
+        for (key in listOf("pixel9ProXl", "centerHole", "leftHole", "rightPill", "compactPhone", "wideNotch", "noCutout")) {
+            if (only.isNotEmpty() && key !in only && "shelf" !in only) continue
+            val preset = presets.getValue(key)
+            for (next in shots) {
+                display = preset
+                shot = next
+                generation++
+                compose.waitForIdle()
+                compose.mainClock.advanceTimeBy(2_400L)
+                capture(preset, File(out, "$key--${next.name}.png"))
+            }
+        }
     }
 
     /**

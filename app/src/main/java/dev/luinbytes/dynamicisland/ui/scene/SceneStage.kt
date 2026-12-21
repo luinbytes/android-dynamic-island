@@ -211,7 +211,9 @@ internal fun stageLabel(stage: Stage): String {
     val plan = stage.plan
     val parts = if (plan != null) {
         val battery = spoken(content.accessory).takeIf { plan.rows.any { it.kind == CardRowKind.BATTERY } }
-        listOf(plan.label, plan.note, spoken(plan.value), plan.title, plan.text, battery)
+        // A picture says what it is to the eye only, so a plan that names nothing says the title first.
+        val name = plan.label.ifBlank { content.title.takeIf { plan.title == null }.orEmpty() }
+        listOf(name, plan.note, spoken(plan.value), plan.title, plan.text, battery)
     } else {
         listOf(content.title, content.subtitle, spoken(content.accessory))
     }
