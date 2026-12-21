@@ -131,12 +131,14 @@ object DeviceSource : IslandAdapter {
         // Before the first reading, which decides whether a stored session is still on. Kept
         // again at once: a restart of the phone took its alarm away.
         keeper?.let { stored -> focusSession = stored.load()?.also(stored::keep) }
-        signals = DeviceSignals(context, ::onAudioOutput, ::onSignals, ::onTorchLevel, ::onSensorsInUse, ::onAccessoryBattery).also {
-            it.watchConnectivity(settings.connectivityAlerts)
-            it.watchSensors(sensorsWanted(settings))
-            it.watchAccessoryBattery(accessoryBatteryWanted(settings))
-            it.start()
-        }
+        // Assigned before start(): its first reading can end an expired session, which needs
+        // signals to turn Do Not Disturb off.
+        val created = DeviceSignals(context, ::onAudioOutput, ::onSignals, ::onTorchLevel, ::onSensorsInUse, ::onAccessoryBattery)
+        signals = created
+        created.watchConnectivity(settings.connectivityAlerts)
+        created.watchSensors(sensorsWanted(settings))
+        created.watchAccessoryBattery(accessoryBatteryWanted(settings))
+        created.start()
     }
 
     /** The user may have allowed or taken back Nearby devices while the app was out of sight. */
