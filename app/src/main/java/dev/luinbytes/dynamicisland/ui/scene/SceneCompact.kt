@@ -54,6 +54,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.luinbytes.dynamicisland.core.IslandAccessory
 import dev.luinbytes.dynamicisland.core.IslandContent
+import dev.luinbytes.dynamicisland.core.IslandIcon
 import dev.luinbytes.dynamicisland.core.IslandProgress
 import dev.luinbytes.dynamicisland.core.IslandSnapshot
 import dev.luinbytes.dynamicisland.core.forDisplay
@@ -178,7 +179,8 @@ internal const val SLIM_MARK_TAG = "slim-mark"
 /**
  * A pop up or card with one thing to say: the pill widens at row height, with what happened on
  * one side of the camera and the detail on the other. Nothing drops below the camera. The song
- * peek has the cover on the near side and the title over the artist on the far side.
+ * peek has the cover on the near side and the title over the artist on the far side, and a
+ * glance at a picture the picture, upright, with what happened to it on the far side.
  */
 @Composable
 internal fun WingContent(stage: Stage, origin: Offset, onAction: (String) -> Unit = {}) {
@@ -189,7 +191,12 @@ internal fun WingContent(stage: Stage, origin: Offset, onAction: (String) -> Uni
         // Not a FitBox: a name that is too long is cut short, never shrunk.
         Box(Modifier.placeAt(layout.leading, origin), contentAlignment = hug(layout.leading, layout, leading = true)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                IslandIconView(plan.icon, accent, IslandSizing.ICON_DP.dp)
+                val picture = (plan.icon as? IslandIcon.Image)?.takeIf { IslandCards.pictured(stage.content) }
+                if (picture != null) {
+                    BitmapImage(picture.bitmap, IslandSizing.ICON_DP.dp, RoundedCornerShape(4.dp), accent, aspect = IslandCards.PICTURE_ASPECT)
+                } else {
+                    IslandIconView(plan.icon, accent, IslandSizing.ICON_DP.dp)
+                }
                 if (plan.label.isNotBlank()) {
                     Spacer(Modifier.width(IslandSizing.WING_ICON_GAP_DP.dp))
                     FadingText(plan.label, SceneType.Compact, Modifier.weight(1f, fill = false), words = true)
