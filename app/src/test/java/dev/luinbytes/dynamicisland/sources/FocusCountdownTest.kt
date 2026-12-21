@@ -25,6 +25,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import java.time.Duration
 
 /**
  * Do Not Disturb for a while, from the Home tab to the Island and back, against Android's own
@@ -147,8 +148,8 @@ class FocusCountdownTest {
         assertFalse(DeviceSource.startFocus(30L))
         assertEquals(NotificationManager.INTERRUPTION_FILTER_ALL, filter())
 
-        // Its time is up but Android refuses to turn it off: the session and a wake up stay,
-        // and the next try turns it off.
+        // Its time is up but Android refuses to turn it off: the session stays, with a wake up a
+        // minute later, and the next try turns it off.
         shadowOf(manager).setNotificationPolicyAccessGranted(true)
         assertTrue(DeviceSource.startFocus(30L))
         idle()
@@ -158,13 +159,32 @@ class FocusCountdownTest {
         idle()
         assertEquals(NotificationManager.INTERRUPTION_FILTER_PRIORITY, filter())
         assertNotNull(FocusKeeper(app).load())
-        assertTrue(alarm()!!.triggerAtMs > wall)
+        assertEquals(wall + minute, alarm()!!.triggerAtMs)
+        // Once a minute, not over and over: access comes back, and nothing tries before then.
         shadowOf(manager).setNotificationPolicyAccessGranted(true)
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(59))
+        assertEquals(NotificationManager.INTERRUPTION_FILTER_PRIORITY, filter())
+        assertNull("its time is up, so nothing is left to count down", pill())
         wall += minute
         FocusEndReceiver().onReceive(app, Intent())
         idle()
         assertEquals(NotificationManager.INTERRUPTION_FILTER_ALL, filter())
         assertNull(FocusKeeper(app).load())
+        assertNull(pill())
+
+        // End now, and Android refuses: it says so, and the countdown and its end stay as they were.
+        assertTrue(DeviceSource.startFocus(30L))
+        idle()
+        shadowOf(manager).setNotificationPolicyAccessGranted(false)
+        assertFalse(DeviceSource.performAction(DeviceSource.FOCUS_ID, FocusSession.ACTION_END))
+        idle()
+        assertEquals(NotificationManager.INTERRUPTION_FILTER_PRIORITY, filter())
+        assertTrue(pill()!!.subtitle!!.endsWith("30 min left"))
+        assertEquals(wall + 30 * minute, alarm()!!.triggerAtMs)
+        shadowOf(manager).setNotificationPolicyAccessGranted(true)
+        assertTrue(DeviceSource.performAction(DeviceSource.FOCUS_ID, FocusSession.ACTION_END))
+        idle()
+        assertEquals(NotificationManager.INTERRUPTION_FILTER_ALL, filter())
         assertNull(pill())
     }
 
