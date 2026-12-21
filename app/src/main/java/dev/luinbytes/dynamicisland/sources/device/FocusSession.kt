@@ -43,8 +43,12 @@ internal data class FocusSession(
         else -> this
     }
 
-    /** Whether the Island shows it now: only while Android says Do Not Disturb is on. */
-    fun showsWith(focus: FocusLevel?): Boolean = seenOn && focus != null && focus != FocusLevel.OFF
+    /**
+     * Whether the Island shows it now: only while Android says Do Not Disturb is on and some of
+     * its time is left. One whose time is up but would not turn off has nothing to count down.
+     */
+    fun showsWith(focus: FocusLevel?, nowMillis: Long): Boolean =
+        seenOn && nowMillis < endsAtMillis && focus != null && focus != FocusLevel.OFF
 
     companion object {
         /** What "+30 min" adds. */

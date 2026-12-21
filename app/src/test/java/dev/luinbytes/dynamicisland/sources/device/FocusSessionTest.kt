@@ -26,6 +26,7 @@ class FocusSessionTest {
         assertSame("nothing changes while it runs", on, on.after(FocusLevel.PRIORITY, start + 59 * minute))
         assertNull(on.after(FocusLevel.PRIORITY, start + 60 * minute))
         assertNull("also when Android has not said anything", on.after(null, start + 61 * minute))
+        assertEquals("nothing left to count down while it waits to turn off", false, on.showsWith(FocusLevel.PRIORITY, start + 60 * minute))
     }
 
     @Test
@@ -33,9 +34,9 @@ class FocusSessionTest {
         // The reading Android had before it carried the request out.
         val waiting = hour.after(FocusLevel.OFF, start + 10L)
         assertSame(hour, waiting)
-        assertEquals(false, hour.showsWith(FocusLevel.OFF))
-        assertEquals("not shown before Android says it is on", false, hour.showsWith(FocusLevel.PRIORITY))
-        assertTrue(hour.after(FocusLevel.PRIORITY, start + 20L)!!.showsWith(FocusLevel.PRIORITY))
+        assertEquals(false, hour.showsWith(FocusLevel.OFF, start + 10L))
+        assertEquals("not shown before Android says it is on", false, hour.showsWith(FocusLevel.PRIORITY, start + 10L))
+        assertTrue(hour.after(FocusLevel.PRIORITY, start + 20L)!!.showsWith(FocusLevel.PRIORITY, start + 20L))
     }
 
     @Test

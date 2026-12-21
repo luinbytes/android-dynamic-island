@@ -107,7 +107,7 @@ object DeviceSource : IslandAdapter {
     /** The wall clock a session is timed on. Tests stand a clock of their own in for it. */
     internal var wallClock: () -> Long = System::currentTimeMillis
 
-    /** The session the Island shows, for the Home tab. Null while there is none or it is not on yet. */
+    /** The session the Island shows, for the Home tab. Null while there is none, it is not on yet or its time is up. */
     internal var focusShown by mutableStateOf<FocusSession?>(null)
         private set
 
@@ -295,18 +295,15 @@ object DeviceSource : IslandAdapter {
 
     /** "+30 min". */
     fun extendFocus(): Boolean {
-        val session = focusSession?.takeIf { it.showsWith(state.focus) } ?: return false
+        val now = wallClock()
+        val session = focusSession?.takeIf { it.showsWith(state.focus, now) } ?: return false
         IslandLog.log("device", "do not disturb for a while: ${FocusSession.EXTEND_MS / MinuteClock.MINUTE_MS} min more")
-        keepFocus(session.extended(wallClock()))
+        keepFocus(session.extended(now))
         return true
     }
 
-    /** "End now". */
-    fun endFocusNow(): Boolean {
-        if (focusSession == null) return false
-        endFocus("End now was pressed")
-        return true
-    }
+    /** "End now". False when Android would not turn it off: the countdown goes on as it was. */
+    fun endFocusNow(): Boolean = focusSession != null && endFocus("End now was pressed")
 
     /** The alarm at the end of a session went off, maybe in a process that has only just started. */
     internal fun onFocusDue() {
@@ -323,7 +320,11 @@ object DeviceSource : IslandAdapter {
         val now = wallClock()
         when (val after = before.after(state.focus, now)) {
             before -> Unit
-            null -> endFocus(if (now >= before.endsAtMillis) "its time is up" else "Do Not Disturb went off")
+            null -> if (!endFocus(if (now >= before.endsAtMillis) "its time is up" else "Do Not Disturb went off")) {
+                // Its time is up and Do Not Disturb would not turn off. Kept, so the screen coming
+                // on, a restart or this wake up tries again.
+                keeper?.keep(before, wakeAtMillis = now + FOCUS_RETRY_MS)
+            }
             else -> keepFocus(after)
         }
     }
@@ -331,19 +332,19 @@ object DeviceSource : IslandAdapter {
     /**
      * Ends the session and turns off what Island turned on, while it is still on: from Android 15
      * that is Island's own mode only, and before it nothing else could have been on with it.
+     * False, with the session left as it was, when Android would not turn it off.
      */
-    private fun endFocus(why: String) {
+    private fun endFocus(why: String): Boolean {
         if (state.focus != FocusLevel.OFF) {
             if (signals?.setDoNotDisturb(false) != true) {
-                // Kept, so the screen coming on, a restart or the retry alarm tries again.
-                IslandLog.log("device", "do not disturb for a while: Android did not let Island turn it off, trying again")
-                focusSession?.let { keeper?.keep(it, wakeAtMillis = wallClock() + FOCUS_RETRY_MS) }
-                return
+                IslandLog.log("device", "do not disturb for a while: Android did not let Island turn it off ($why)")
+                return false
             }
             policy.islandSwitchesFocus(SystemClock.elapsedRealtime())
         }
         IslandLog.log("device", "do not disturb for a while ended: $why")
         keepFocus(null)
+        return true
     }
 
     private fun keepFocus(session: FocusSession?) {
@@ -362,10 +363,11 @@ object DeviceSource : IslandAdapter {
     }
 
     /** Publishes the card again when its minutes change, and checks the end when it comes. */
-    private fun scheduleFocusTick(shown: FocusSession?) {
+    private fun scheduleFocusTick(shown: FocusSession?, nowMillis: Long) {
         handler.removeCallbacks(focusTick)
         if (shown == null) return
-        handler.postDelayed(focusTick, MinuteClock.leftHoldsMs(shown.remainingMs(wallClock())).coerceAtLeast(1L))
+        // Shown only while some of its time is left, so this is never sooner than a millisecond.
+        handler.postDelayed(focusTick, MinuteClock.leftHoldsMs(shown.remainingMs(nowMillis)))
     }
 
     /**
@@ -574,9 +576,10 @@ object DeviceSource : IslandAdapter {
                 remainingMs = s.chargeTimeRemainingMs,
             ).takeIf { settings.chargingActivity && powered(s) == true },
         )
-        val focus = focusSession?.takeIf { it.showsWith(s.focus) }
+        val now = wallClock()
+        val focus = focusSession?.takeIf { it.showsWith(s.focus, now) }
         show(FOCUS_ID, focus?.let(::focusCard))
-        scheduleFocusTick(focus)
+        scheduleFocusTick(focus, now)
         focusShown = focus
         focusLevel = s.focus
     }
