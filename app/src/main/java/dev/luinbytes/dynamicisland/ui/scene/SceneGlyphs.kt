@@ -558,6 +558,18 @@ internal object SceneGlyphs {
                 arcTo(2.4f, 2.4f, 0f, false, false, 6.9f, 15f)
                 lineTo(9f, 15f)
             }
+
+            IslandGlyph.CALENDAR -> b.stroke {
+                roundRect(3f, 5f, 21f, 21f, 3f)
+                line(3f, 10f, 21f, 10f)
+                line(8f, 3f, 8f, 7f)
+                line(16f, 3f, 16f, 7f)
+            }
+
+            IslandGlyph.SMARTPHONE -> b.stroke {
+                roundRect(7f, 2f, 17f, 22f, 2f)
+                line(11f, 18f, 13f, 18f)
+            }
         }
         return b.build()
     }

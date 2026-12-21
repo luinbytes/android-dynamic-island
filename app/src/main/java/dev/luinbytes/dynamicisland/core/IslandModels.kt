@@ -98,6 +98,8 @@ enum class IslandGlyph {
     BLUETOOTH,
     RECORD,
     COPY,
+    CALENDAR,
+    SMARTPHONE,
 }
 
 /** What identifies an activity at a glance. */
@@ -382,7 +384,65 @@ data class IslandContent(
     val level: IslandLevel? = null,
     /** Set when the open pop up can be answered from the Island. Never set on a locked phone. */
     val reply: IslandReply? = null,
+    /** Set on the pull down glance alone: its card is drawn from this. See [IslandSnapshot.glance]. */
+    val glance: IslandGlance? = null,
 )
+
+/**
+ * What the pull down glance shows when nothing is live: things the phone already knows. Every
+ * word is written as the phone writes it before it gets here.
+ *
+ * @param date the day, such as "Mon 21 Dec"
+ * @param event the next event in the calendar, or null when there is none to tell
+ * @param batteries the phone's first, then a headset's. Empty when none is known
+ */
+data class IslandGlance(
+    val date: String,
+    val event: Event? = null,
+    val batteries: List<Battery> = emptyList(),
+) {
+    /**
+     * @param time when it starts, as a time of day
+     * @param private true when a locked phone must not show [title], see [forDisplay]
+     */
+    data class Event(val title: String, val time: String, val private: Boolean = false)
+
+    /** [percent] is within 0..100; the owner checks it. */
+    data class Battery(val device: Device, val percent: Int, val charging: Boolean = false) {
+        /** At [IslandAccessory.Battery.LOW_PERCENT] and under, and not charging: drawn in [IslandPalette.LOW_CHARGE]. */
+        val low: Boolean get() = !charging && percent <= IslandAccessory.Battery.LOW_PERCENT
+    }
+
+    enum class Device { PHONE, HEADPHONES }
+
+    /**
+     * The glance as the source the engine keeps ready and the renderer draws as a card. It is
+     * public: what it says is on the lock screen already, all but a private event's title.
+     */
+    fun source(revision: Long): IslandSource = IslandSource(
+        id = ID,
+        kind = IslandSourceKind.SYSTEM,
+        lifecycle = IslandLifecycle.ACTIVE,
+        revision = revision,
+        publisherId = PUBLISHER,
+        startedAtMillis = 0L,
+        updatedAtMillis = 0L,
+        content = IslandContent(
+            template = IslandTemplate.STATUS,
+            icon = IslandIcon.Glyph(IslandGlyph.CALENDAR),
+            accent = IslandPalette.INFO,
+            title = date,
+            canOpen = true,
+            glance = this,
+        ),
+    )
+
+    companion object {
+        /** The ID of the one glance there is. Its prefix names the adapter that owns it. */
+        const val ID = "glance:now"
+        const val PUBLISHER = "glance"
+    }
+}
 
 /**
  * One activity or session. `id` is the stable identity of that activity, not of its publisher.
@@ -496,8 +556,29 @@ data class IslandSnapshot(
      * state and goes when the pop up goes. See [IslandStateEngine.beginReply].
      */
     val composing: Boolean = false,
+    /**
+     * The pull down glance, kept ready by its owner, or null when there is none to open. It
+     * takes no place of its own: it shows only once pulled open from the resting Island, and
+     * then it is the one source in [sourcesById] that is not an activity. See [glanceOpen].
+     */
+    val glance: IslandSource? = null,
 ) {
     val selected: IslandSource? get() = selectedId?.let(sourcesById::get)
+
+    /** True while the glance is the card that is open. */
+    val glanceOpen: Boolean get() = glance != null && expandedSourceId == glance.id
+
+    /** This snapshot with [glance] open as its card, as [IslandStateEngine] publishes it. */
+    internal fun withGlanceOpen(glance: IslandSource): IslandSnapshot = copy(
+        sourcesById = sourcesById + (glance.id to glance),
+        visibleIds = listOf(glance.id),
+        selectedId = glance.id,
+        selectionOrigin = IslandSelectionOrigin.USER,
+        presentation = IslandPresentation.EXPANDED,
+        expandedSourceId = glance.id,
+        queuedCount = 0,
+        glance = glance,
+    )
 
     /** True while the press of [actionId] on [sourceId] is waiting for the other app. */
     fun isPending(sourceId: String, actionId: String): Boolean =
@@ -527,7 +608,8 @@ data class IslandSnapshot(
      *
      * A pill opens its card. A pop up opens the card of the activity behind it; a pop up with
      * no activity opens in place to its [IslandAlert.detail], unless the device is [locked] and
-     * the text is private.
+     * the text is private. The resting Island opens the [glance], unless it stands in for what
+     * the user hid: that comes back instead.
      */
     fun pulledOpen(locked: Boolean): IslandSnapshot? = when (presentation) {
         IslandPresentation.COMPACT, IslandPresentation.MULTIPLE ->
@@ -552,12 +634,17 @@ data class IslandSnapshot(
             }
         }
 
-        IslandPresentation.EXPANDED, IslandPresentation.IDLE -> null
+        IslandPresentation.IDLE -> glance?.takeUnless { idleBecauseHidden }?.let(::withGlanceOpen)
+
+        IslandPresentation.EXPANDED -> null
     }
 
-    /** The snapshot a swipe up on an open card leads to, or null when a swipe up takes the Island away. */
+    /**
+     * The snapshot a swipe up on an open card leads to, or null when a swipe up takes the Island
+     * away. The glance has no pill to close to: it goes back into the camera.
+     */
     fun pushedClosed(): IslandSnapshot? = when (presentation) {
-        IslandPresentation.EXPANDED -> copy(
+        IslandPresentation.EXPANDED -> if (glanceOpen) null else copy(
             presentation = if (visibleIds.size > 1) IslandPresentation.MULTIPLE else IslandPresentation.COMPACT,
             expandedSourceId = null,
         )
