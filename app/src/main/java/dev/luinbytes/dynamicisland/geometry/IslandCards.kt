@@ -72,10 +72,11 @@ data class CardRow(val kind: CardRowKind, val heightDp: Float, val gapBeforeDp: 
  * [value] on its trailing side, and [rows] stack under it at exactly the height they need.
  *
  * A plan without rows is a wing: the pill simply widens to carry the header and nothing drops
- * below the camera.
+ * below the camera. A wing with a [title] is the song peek: [icon] is the cover, and the title
+ * stands over [text] on the trailing side.
  */
 data class CardPlan(
-    /** Small and monochrome where the app has such an icon; never a photo. */
+    /** Small and monochrome where the app has such an icon; never a photo, but for the cover of a song peek. */
     val icon: IslandIcon,
     /** The app's name, or the title where the Island itself is the app. Blank for none. */
     val label: String,
@@ -382,6 +383,10 @@ object IslandCards {
             return CardPlan(icon, content.title, null, value, null, null, 0, null, null, emptyList(), 0f)
         }
 
+        // A pop up about what is playing is the song peek: the music pill widens to name the new
+        // track, and nothing drops below the camera.
+        if (content.template == IslandTemplate.MEDIA && mode == IslandPresentation.ALERT) return peek(content, icon)
+
         val scale = IslandSizing.fontScale(fontScale)
         val template = content.template
         val details = content.details
@@ -547,6 +552,26 @@ object IslandCards {
             chip = chip, labelInBody = labelInBody, postedAtMillis = known.takeIf { ago }, ago = ago, hasMore = hasMore,
             chips = chips,
             noteNames = noteNames,
+        )
+    }
+
+    /** The song peek: the cover, then the title over the artist on the far side of the camera. */
+    private fun peek(content: IslandContent, icon: IslandIcon): CardPlan {
+        val title = content.title.trim()
+        val artist = content.subtitle?.trim()?.takeIf { it.isNotEmpty() && !it.equals(title, ignoreCase = true) }
+        return CardPlan(
+            // The one photo a header may lead with: the peek stands in for the pill, which shows the cover.
+            icon = content.artwork?.let { IslandIcon.Image(it) } ?: icon,
+            label = "",
+            note = null,
+            value = IslandAccessory.None,
+            title = title,
+            text = artist,
+            textLines = if (artist != null) 1 else 0,
+            avatar = null,
+            picture = null,
+            rows = emptyList(),
+            bottomPadDp = 0f,
         )
     }
 
