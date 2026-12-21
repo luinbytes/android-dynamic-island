@@ -24,6 +24,8 @@ import dev.luinbytes.dynamicisland.sources.calendar.NextUp
 import java.time.Duration
 import java.util.Date
 import java.util.TimeZone
+import java.util.concurrent.Executor
+import kotlin.concurrent.thread
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -68,12 +70,13 @@ class CalendarSourceTest {
         Instances.STATUS to CalendarContract.Events.STATUS_CONFIRMED,
     )
 
-    /** A calendar provider with the rows of [FakeCalendar.rows]. It counts what it is asked. */
+    /** A calendar provider with the rows of [FakeCalendar.rows]. It counts what it is asked, and where. */
     class FakeCalendar : ContentProvider() {
         override fun onCreate() = true
 
         override fun query(uri: Uri, projection: Array<out String>?, selection: String?, args: Array<out String>?, sort: String?): Cursor {
             queries++
+            if (Looper.myLooper() == Looper.getMainLooper()) mainThreadQueries++
             val columns = projection ?: emptyArray()
             val cursor = MatrixCursor(columns)
             val path = uri.pathSegments
@@ -94,18 +97,22 @@ class CalendarSourceTest {
         companion object {
             val rows = mutableListOf<Map<String, Any?>>()
             var queries = 0
+            var mainThreadQueries = 0
         }
     }
 
     @Before
     fun setUp() {
-        engine.threadGuard = {}
+        engine.threadGuard = { check(Looper.myLooper() == Looper.getMainLooper()) { "published off the main thread" } }
         engine.reset()
         IslandLog.clear()
         FakeCalendar.rows.clear()
         FakeCalendar.queries = 0
+        FakeCalendar.mainThreadQueries = 0
         Robolectric.setupContentProvider(FakeCalendar::class.java, CalendarContract.AUTHORITY)
         CalendarSource.resetForTest()
+        // A thread of its own, waited for, so every read has finished before the test goes on.
+        CalendarSource.ioForTest = Executor { read -> thread(name = "calendar-read") { read.run() }.join() }
         looperAtStart = SystemClock.uptimeMillis()
         CalendarSource.clockForTest = { start + clockSet + SystemClock.uptimeMillis() - looperAtStart }
         IslandSettingsStore.setForTest(IslandSettings(nextUp = true))
@@ -139,13 +146,26 @@ class CalendarSourceTest {
         IslandSettingsStore.setForTest(IslandSettings(nextUp = false))
         allow()
         CalendarSource.start(app)
+        idle()
         assertNull(shown())
 
         IslandSettingsStore.setForTest(IslandSettings(nextUp = true))
         shadowOf(app).denyPermissions(Manifest.permission.READ_CALENDAR)
         CalendarSource.onForeground()
+        idle()
         assertNull(shown())
         assertEquals(0, FakeCalendar.queries)
+    }
+
+    @Test
+    fun theCalendarIsReadAwayFromTheMainThread() {
+        FakeCalendar.rows += standup
+        allow()
+        CalendarSource.start(app)
+        idle()
+        assertEquals("8 min", label())
+        assertEquals(1, FakeCalendar.queries)
+        assertEquals("reads on the main thread", 0, FakeCalendar.mainThreadQueries)
     }
 
     @Test
@@ -153,6 +173,7 @@ class CalendarSourceTest {
         FakeCalendar.rows += standup
         allow()
         CalendarSource.start(app)
+        idle()
 
         val content = shown()!!.content
         assertEquals("Design standup", content.pillLabel)
@@ -171,6 +192,7 @@ class CalendarSourceTest {
         FakeCalendar.rows += standup
         allow()
         CalendarSource.start(app)
+        idle()
         assertEquals("8 min", label())
         pass(minute)
         assertEquals("7 min", label())
@@ -188,6 +210,7 @@ class CalendarSourceTest {
         FakeCalendar.rows += standup + mapOf(Instances.BEGIN to later, Instances.END to later + 15 * minute)
         allow()
         CalendarSource.start(app)
+        idle()
         assertNull(shown())
 
         pass(30 * 60 * minute)
@@ -229,6 +252,7 @@ class CalendarSourceTest {
         FakeCalendar.rows += standup
         allow()
         CalendarSource.start(app)
+        idle()
         val id = shown()!!.id
 
         assertTrue(CalendarSource.performAction(id, NextUp.ACTION_SNOOZE))
@@ -244,6 +268,7 @@ class CalendarSourceTest {
     fun aChangeInTheCalendarIsReadOnceItSettles() {
         allow()
         CalendarSource.start(app)
+        idle()
         assertNull(shown())
 
         FakeCalendar.rows += standup
@@ -266,16 +291,19 @@ class CalendarSourceTest {
         FakeCalendar.rows += standup + (Instances.SELF_ATTENDEE_STATUS to CalendarContract.Attendees.ATTENDEE_STATUS_DECLINED)
         FakeCalendar.rows += standup + mapOf(Instances.EVENT_ID to 8L, Instances.ALL_DAY to 1)
         CalendarSource.start(app)
+        idle()
         assertNull(shown())
 
         FakeCalendar.rows.clear()
         FakeCalendar.rows += standup
         CalendarSource.onScreenOn()
+        idle()
         assertEquals("8 min", label())
 
         val before = IslandSettingsStore.settings
         IslandSettingsStore.setForTest(before.copy(nextUpSkippedCalendars = setOf(1L)))
         CalendarSource.onSettingsChanged(before, IslandSettingsStore.settings)
+        idle()
         assertNull(shown())
     }
 
@@ -284,11 +312,13 @@ class CalendarSourceTest {
         FakeCalendar.rows += standup
         allow()
         CalendarSource.start(app)
+        idle()
         assertEquals("8 min", label())
 
         val before = IslandSettingsStore.settings
         IslandSettingsStore.setForTest(before.copy(nextUp = false))
         CalendarSource.onSettingsChanged(before, IslandSettingsStore.settings)
+        idle()
         assertNull(shown())
         // And nothing comes back on its own.
         pass(minute)
@@ -300,6 +330,7 @@ class CalendarSourceTest {
         FakeCalendar.rows += standup
         allow()
         CalendarSource.start(app)
+        idle()
         val id = shown()!!.id
 
         assertTrue(CalendarSource.performAction(id, NextUp.ACTION_JOIN))
@@ -320,10 +351,12 @@ class CalendarSourceTest {
         allow()
         Settings.Secure.putInt(app.contentResolver, "lock_screen_allow_private_notifications", 0)
         CalendarSource.start(app)
+        idle()
         assertTrue(shown()!!.content.sensitive)
 
         Settings.Secure.putInt(app.contentResolver, "lock_screen_allow_private_notifications", 1)
         CalendarSource.onScreenOn()
+        idle()
         assertFalse(shown()!!.content.sensitive)
     }
 }

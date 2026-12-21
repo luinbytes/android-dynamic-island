@@ -29,6 +29,7 @@ import dev.luinbytes.dynamicisland.sources.calendar.CalendarProvider
 import dev.luinbytes.dynamicisland.sources.calendar.NextUp
 import dev.luinbytes.dynamicisland.sources.notification.LockScreenFacts
 import java.util.Date
+import java.util.concurrent.Executor
 
 /**
  * Next up: the next event in the phone's calendar, for the minutes around its start. [NextUp]
@@ -73,6 +74,10 @@ object CalendarSource : IslandAdapter {
     internal var clockForTest: (() -> Long)? = null
 
     private fun now(): Long = clockForTest?.invoke() ?: System.currentTimeMillis()
+
+    /** Stands in for the thread that reads the calendar, in unit tests. */
+    @Volatile
+    internal var ioForTest: Executor? = null
 
     private val tick = Runnable {
         if (now() >= readUntil - NextUp.LEAD_MS) refresh("day ahead") else show("time")
@@ -273,5 +278,6 @@ object CalendarSource : IslandAdapter {
         snoozedUntil.clear()
         published = null
         clockForTest = null
+        ioForTest = null
     }
 }
