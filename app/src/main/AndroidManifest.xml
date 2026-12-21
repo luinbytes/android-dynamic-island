@@ -12,6 +12,21 @@
         disconnects a device. Android 12 and newer; the older Bluetooth permission is not taken.
     -->
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
+    <!--
+        Optional. Asked for only when the screenshot shelf is switched on, and used only to see a
+        screenshot appear in the photo library and show it. Island never changes or uploads a
+        picture; deleting one goes through Android's own prompt.
+    -->
+    <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
+    <uses-permission
+        android:name="android.permission.READ_EXTERNAL_STORAGE"
+        android:maxSdkVersion="32" />
+    <!--
+        Never asked for. Declared so that choosing "Select photos" on Android 14 and newer leaves
+        Island without photo access, plainly, instead of a full grant Android takes back later: a
+        few picked photos never include a new screenshot.
+    -->
+    <uses-permission android:name="android.permission.READ_MEDIA_VISUAL_USER_SELECTED" />
 
     <queries>
         <intent>
@@ -60,6 +75,18 @@
             android:excludeFromRecents="true"
             android:exported="false"
             android:noHistory="true"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+
+        <!--
+            An empty, see through screen that shows Android's own prompt to delete a screenshot
+            from the screenshot shelf. Android shows that prompt only for a screen. Not exported,
+            no label, kept out of recents, gone as soon as the prompt is answered.
+        -->
+        <activity
+            android:name=".sources.screenshot.DeleteScreenshotActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
             android:taskAffinity=""
             android:theme="@android:style/Theme.Translucent.NoTitleBar" />
 

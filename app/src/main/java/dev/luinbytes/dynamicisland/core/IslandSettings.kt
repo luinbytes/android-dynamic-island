@@ -170,6 +170,11 @@ data class IslandSettings(
      * permission, asked for only when this is switched on. Off unless the user asks for it.
      */
     val accessoryBattery: Boolean = false,
+    /**
+     * The screenshot shelf: a screenshot just taken, with Share, Edit and Delete. Needs the
+     * photos permission, asked for only when this is switched on. Off until the user allows it.
+     */
+    val screenshotShelf: Boolean = false,
     val focusAlerts: Boolean = true,
     /** A running activity opens briefly when something important about it changes. */
     val alertingUpdates: Boolean = true,
@@ -334,6 +339,7 @@ object IslandSettingsStore {
             ringerAlerts = p.getBoolean(Keys.RINGER, d.ringerAlerts),
             audioDeviceAlerts = p.getBoolean(Keys.AUDIO_DEVICES, d.audioDeviceAlerts),
             accessoryBattery = p.getBoolean(Keys.ACCESSORY_BATTERY, d.accessoryBattery),
+            screenshotShelf = p.getBoolean(Keys.SCREENSHOT_SHELF, d.screenshotShelf),
             focusAlerts = p.getBoolean(Keys.FOCUS, d.focusAlerts),
             alertingUpdates = p.getBoolean(Keys.ALERTING_UPDATES, d.alertingUpdates),
             alarmsEnabled = p.getBoolean(Keys.ALARMS, d.alarmsEnabled),
@@ -433,6 +439,7 @@ object IslandSettingsStore {
             .putBoolean(Keys.RINGER, s.ringerAlerts)
             .putBoolean(Keys.AUDIO_DEVICES, s.audioDeviceAlerts)
             .putBoolean(Keys.ACCESSORY_BATTERY, s.accessoryBattery)
+            .putBoolean(Keys.SCREENSHOT_SHELF, s.screenshotShelf)
             .putBoolean(Keys.FOCUS, s.focusAlerts)
             .putBoolean(Keys.ALERTING_UPDATES, s.alertingUpdates)
             .putBoolean(Keys.ALARMS, s.alarmsEnabled)
@@ -499,6 +506,7 @@ object IslandSettingsStore {
         const val RINGER = "ringer_alerts"
         const val AUDIO_DEVICES = "audio_device_alerts"
         const val ACCESSORY_BATTERY = "accessory_battery"
+        const val SCREENSHOT_SHELF = "screenshot_shelf"
         const val FOCUS = "focus_alerts"
         const val ALERTING_UPDATES = "alerting_updates"
         const val ALARMS = "clock_alarms"

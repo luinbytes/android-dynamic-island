@@ -22,6 +22,7 @@ import dev.luinbytes.dynamicisland.core.IslandLayer
 import dev.luinbytes.dynamicisland.core.IslandSettingsStore
 import dev.luinbytes.dynamicisland.overlay.IslandAccessibilityService
 import dev.luinbytes.dynamicisland.overlay.OverlayPermission
+import dev.luinbytes.dynamicisland.sources.ScreenshotSource
 
 /** What Android currently lets Island do. Re-read every time the app comes forward. */
 data class Access(
@@ -30,6 +31,8 @@ data class Access(
     val listener: Boolean = false,
     val notifications: Boolean = false,
     val batteryUnrestricted: Boolean = false,
+    /** Seeing the phone's photos, which only the screenshot shelf uses. */
+    val photos: Boolean = false,
 ) {
     fun layerGranted(layer: IslandLayer): Boolean = when (layer) {
         IslandLayer.OVERLAY -> overlay
@@ -91,6 +94,7 @@ object AppAccess {
                 context.getSystemService(PowerManager::class.java)
                     ?.isIgnoringBatteryOptimizations(context.packageName) == true
             },
+            photos = guarded(false) { ScreenshotSource.permitted(context) },
         )
     }
 
