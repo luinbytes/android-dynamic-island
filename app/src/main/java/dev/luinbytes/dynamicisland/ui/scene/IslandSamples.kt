@@ -666,7 +666,11 @@ object IslandSamples {
                 visibility = if (private) Notification.VISIBILITY_PRIVATE else Notification.VISIBILITY_PUBLIC,
             )
             val face = if (photo && index == names.size - 1) unreadPhoto else null
-            stack.add(facts.key, facts.packageName, facts, NotificationCards.popUp(facts, NotificationParts(), "Chat", face))
+            val built = NotificationCards.popUp(facts, NotificationParts(), "Chat", face)
+            // No such app is installed, so its logo is one of the Island's own drawings.
+            val logo = IslandIcon.Glyph(if (index % 2 == 0) IslandGlyph.SEND else IslandGlyph.MESSAGE)
+            val said = built.copy(icon = if (face == null) logo else built.icon, details = built.details?.copy(appIcon = logo))
+            stack.add(facts.key, facts.packageName, facts, said)
         }
         return stack.content()!!
     }

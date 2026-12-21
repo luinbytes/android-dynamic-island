@@ -11,6 +11,7 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performTouchInput
 import dev.luinbytes.dynamicisland.core.IslandSettings
@@ -109,6 +110,29 @@ class UnreadSceneTest {
         assertTrue("room for +2 after the same three faces: $three then $five", five.width > three.width + 8f)
         assertTrue("$five in ${layout().pill}", five.right <= layout().pill.right + 0.5f)
         assertTrue(label("Compact"), label("Compact").endsWith("5 unread"))
+    }
+
+    private fun logos(count: Int) =
+        compose.onAllNodesWithTag(FACE_LOGO_TAG, useUnmergedTree = true).assertCountEquals(count)
+
+    @Test
+    fun everyFaceSaysItsAppUnlessThePillAlreadyLeadsWithTheOnlyOne() {
+        // The samples take turns between two apps.
+        val two = IslandSamples.unreadStack(photo = true)
+        val one = IslandSamples.unreadStack("Dana")
+        start(IslandSamples.withUnread(two, beside = IslandSamples.media()))
+        logos(3)
+        show(IslandSamples.withUnread(two))
+        logos(3)
+        show(IslandSamples.withUnread(two, expanded = true))
+        logos(3)
+
+        show(IslandSamples.withUnread(one, beside = IslandSamples.media()))
+        logos(1)
+        show(IslandSamples.withUnread(one))
+        logos(0)
+        show(IslandSamples.withUnread(one, expanded = true))
+        logos(1)
     }
 
     @Test

@@ -20,6 +20,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -30,6 +31,7 @@ import androidx.compose.ui.unit.sp
 import dev.luinbytes.dynamicisland.core.IslandContent
 import dev.luinbytes.dynamicisland.core.IslandIcon
 import dev.luinbytes.dynamicisland.core.IslandUnread
+import dev.luinbytes.dynamicisland.core.iconWithoutPicture
 import dev.luinbytes.dynamicisland.geometry.IslandCards
 import dev.luinbytes.dynamicisland.geometry.IslandSizing
 
@@ -59,7 +61,7 @@ private val FaceInk = Color(0xFF06131C)
 /**
  * The face of a row, from what may be drawn of it: [content] has already been through
  * [dev.luinbytes.dynamicisland.core.forDisplay], so on a locked phone a private conversation has
- * lost its photo and its name, and its face is the first letter of its app's name.
+ * lost its photo and its name, and its letter is the first of its app's name.
  */
 internal fun unreadFace(content: IslandContent): UnreadFace {
     (content.icon as? IslandIcon.Image)?.let { return UnreadFace.Photo(it.bitmap) }
@@ -74,39 +76,73 @@ internal fun unreadSpoken(count: Int): String = "$count unread"
 /** Black around each face on a pill, so one that overlaps the next reads as its own circle. */
 private val FaceRing = 1.5.dp
 
+/** Finds the app logo of a face in a test. */
+internal const val FACE_LOGO_TAG = "face-logo"
+
+/**
+ * The face of [content]. With [logo] it says which app it is from: the app's logo stands in for
+ * the letter, or sits on the lower near edge of the photo. That is the edge a pill's overlapping
+ * faces leave free, as each lies partly under the next.
+ */
 @Composable
-private fun Face(face: UnreadFace, size: Dp, letterSp: Float) {
+private fun Face(content: IslandContent, size: Dp, letterSp: Float, logo: Boolean) {
+    val face = unreadFace(content)
+    val accent = Color(content.accent)
     Box(
         Modifier
             .size(size)
             .drawBehind { drawCircle(Color.Black, radius = this.size.minDimension / 2f + FaceRing.toPx()) },
         contentAlignment = Alignment.Center,
     ) {
-        when (face) {
-            is UnreadFace.Photo -> BitmapImage(face.bitmap, size, CircleShape, SceneColors.Ink)
-            is UnreadFace.Initial -> Box(
-                Modifier.size(size).background(Color(face.color), CircleShape),
-                contentAlignment = Alignment.Center,
-            ) {
+        when {
+            face is UnreadFace.Photo -> {
+                BitmapImage(face.bitmap, size, CircleShape, SceneColors.Ink)
+                if (logo) {
+                    val disc = size * IslandSizing.FACE_BADGE
+                    Disc(Color.Black, disc, Modifier.align(Alignment.BottomStart).offset(x = -FaceRing, y = FaceRing).testTag(FACE_LOGO_TAG)) {
+                        IslandIconView(content.iconWithoutPicture, accent, disc * IslandSizing.BADGE_LOGO)
+                    }
+                }
+            }
+            logo -> Disc(accent, size, Modifier.testTag(FACE_LOGO_TAG)) {
+                IslandIconView(content.iconWithoutPicture, FaceInk, size * IslandSizing.FACE_LOGO)
+            }
+            face is UnreadFace.Initial -> Disc(Color(face.color), size) {
                 SceneText(face.letter, SceneType.style(letterSp.sp, FontWeight.Bold, FaceInk, lineHeight = (letterSp * 1.2f).sp))
             }
         }
     }
 }
 
+@Composable
+private fun Disc(color: Color, size: Dp, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+    Box(modifier.size(size).background(color, CircleShape), contentAlignment = Alignment.Center) { content() }
+}
+
+/** True when every conversation is from one app, whose logo then says it for all of them. */
+internal fun fromOneApp(rows: List<IslandUnread>): Boolean = rows.distinctBy {
+    when (val icon = it.content.iconWithoutPicture) {
+        is IslandIcon.Platform -> icon.packageName
+        is IslandIcon.App -> icon.packageName
+        else -> icon
+    }
+}.size <= 1
+
 /**
  * The faces of the unread stack on the far side of a pill: the first [IslandSizing.UNREAD_SHOWN]
  * conversations in order, each partly under the next, then "+N" for the rest. Nothing in it
  * moves, so it is the same at every motion setting.
+ *
+ * @param logos whether the faces say which app they are from. See [Face].
  */
 @Composable
-internal fun UnreadFaces(rows: List<IslandUnread>, modifier: Modifier = Modifier) {
+internal fun UnreadFaces(rows: List<IslandUnread>, logos: Boolean, modifier: Modifier = Modifier) {
     val shown = rows.take(IslandSizing.UNREAD_SHOWN)
     val step = IslandSizing.FACE_STEP_DP.dp
     Row(modifier, verticalAlignment = Alignment.CenterVertically) {
         Box {
             shown.forEachIndexed { index, row ->
-                Box(Modifier.offset(x = step * index)) { Face(unreadFace(row.content), IslandSizing.ICON_DP.dp, 10f) }
+                Box(Modifier.offset(x = step * index)) { Face(row.content, IslandSizing.ICON_DP.dp, 10f, logos) }
             }
             // The stack's own width, so what follows starts after the last face.
             Spacer(Modifier.width(IslandSizing.ICON_DP.dp + step * (shown.size - 1).coerceAtLeast(0)))
@@ -146,7 +182,7 @@ internal fun UnreadRow(row: IslandUnread, onOpen: () -> Unit) {
             .semantics { contentDescription = listOfNotNull(content.title.trim(), line).joinToString(", ") },
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Face(unreadFace(content), IslandCards.UNREAD_FACE_DP.dp, 14f)
+        Face(content, IslandCards.UNREAD_FACE_DP.dp, 14f, logo = true)
         Spacer(Modifier.width(IslandCards.UNREAD_FACE_GAP_DP.dp))
         Column(Modifier.weight(1f).wrapContentHeight(unbounded = true)) {
             FadingText(content.title.trim(), UnreadName, words = true)
