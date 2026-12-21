@@ -153,6 +153,8 @@ data class IslandSettings(
     val mediaCastVolume: Boolean = true,
     /** Like, shuffle and whatever other buttons the player itself offers. */
     val mediaExtraButtons: Boolean = true,
+    /** When the track changes, the music pill widens for a moment to name the new one. */
+    val mediaSongPeek: Boolean = true,
     val airplaneAlerts: Boolean = true,
     val batterySaverAlerts: Boolean = true,
     /** Wi-Fi and Bluetooth turning on or off. Off unless the user asks for it. */
@@ -302,6 +304,7 @@ object IslandSettingsStore {
             mediaOutputButton = p.getBoolean(Keys.MEDIA_OUTPUT, d.mediaOutputButton),
             mediaCastVolume = p.getBoolean(Keys.MEDIA_CAST_VOLUME, d.mediaCastVolume),
             mediaExtraButtons = p.getBoolean(Keys.MEDIA_EXTRA_BUTTONS, d.mediaExtraButtons),
+            mediaSongPeek = p.getBoolean(Keys.MEDIA_SONG_PEEK, d.mediaSongPeek),
             airplaneAlerts = p.getBoolean(Keys.AIRPLANE, d.airplaneAlerts),
             batterySaverAlerts = p.getBoolean(Keys.BATTERY_SAVER, d.batterySaverAlerts),
             connectivityAlerts = p.getBoolean(Keys.CONNECTIVITY, d.connectivityAlerts),
@@ -384,6 +387,7 @@ object IslandSettingsStore {
             .putBoolean(Keys.MEDIA_OUTPUT, s.mediaOutputButton)
             .putBoolean(Keys.MEDIA_CAST_VOLUME, s.mediaCastVolume)
             .putBoolean(Keys.MEDIA_EXTRA_BUTTONS, s.mediaExtraButtons)
+            .putBoolean(Keys.MEDIA_SONG_PEEK, s.mediaSongPeek)
             .putBoolean(Keys.AIRPLANE, s.airplaneAlerts)
             .putBoolean(Keys.BATTERY_SAVER, s.batterySaverAlerts)
             .putBoolean(Keys.CONNECTIVITY, s.connectivityAlerts)
@@ -445,6 +449,7 @@ object IslandSettingsStore {
         const val MEDIA_OUTPUT = "media_output"
         const val MEDIA_CAST_VOLUME = "media_cast_volume"
         const val MEDIA_EXTRA_BUTTONS = "media_extra_buttons"
+        const val MEDIA_SONG_PEEK = "media_song_peek"
         const val AIRPLANE = "airplane_alerts"
         const val BATTERY_SAVER = "battery_saver_alerts"
         const val CONNECTIVITY = "connectivity_alerts"
