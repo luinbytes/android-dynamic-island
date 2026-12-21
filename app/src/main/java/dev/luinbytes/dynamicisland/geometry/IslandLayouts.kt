@@ -42,6 +42,8 @@ object IslandLayouts {
         val mode = snapshot.presentation
         val content = primaryContent(snapshot, locked)
         val card = mode == IslandPresentation.EXPANDED || mode == IslandPresentation.ALERT
+        // The pill of a still Island says "5 min" where it said "4:59", and needs the room for it.
+        val minutes = settings.motion.still
         val request = IslandSizing.request(
             mode = mode,
             content = content,
@@ -55,9 +57,11 @@ object IslandLayouts {
             headerValueWidthDp = if (card) IslandGeometry.cardHeaderValueWidthDp(display, tuning, mode) else Float.MAX_VALUE,
             // Measured, not estimated: a pop up is cut to the width of its longest line.
             measure = if (card) PlatformTextWidth.at(display.density) else TextWidth.Estimate,
-            firstBubbleWidthDp = if (card) 0f else firstBubbleWidthDp(snapshot, locked, display.fontScale, nowElapsedRealtime),
+            firstBubbleWidthDp = if (card) 0f else firstBubbleWidthDp(snapshot, locked, display.fontScale, nowElapsedRealtime, minutes),
             // Never on a locked phone, whatever the snapshot says: there is no field to lay out there.
             composing = snapshot.composing && !locked,
+            minutes = minutes,
+            unreadFaces = snapshot.unreadStack?.content?.unread?.size ?: 0,
         )
         return IslandGeometry.layout(display, tuning, request)
     }
@@ -73,11 +77,12 @@ object IslandLayouts {
         locked: Boolean,
         fontScale: Float,
         nowElapsedRealtime: Long,
+        minutes: Boolean = false,
     ): Float {
         val ids = snapshot.bubbleIds
         val first = ids.firstOrNull()?.let(snapshot.sourcesById::get) ?: return 0f
         if (ids.size == 1 && snapshot.queuedCount > 0) return 0f
-        return IslandSizing.bubbleCapsuleWidthDp(first.content.forDisplay(locked).accessory, fontScale, nowElapsedRealtime)
+        return IslandSizing.bubbleCapsuleWidthDp(first.content.forDisplay(locked).accessory, fontScale, nowElapsedRealtime, minutes)
     }
 
     /**
@@ -101,6 +106,15 @@ object IslandLayouts {
             closed = preview(snapshot.pushedClosed()),
         )
     }
+
+    /**
+     * True when the Island shows nothing and still answers a finger at the camera: the resting
+     * pill that stands in for what the user hid, or the camera with a glance to pull open
+     * ([IslandReach.opened] of an idle snapshot), whether a resting pill is drawn there or not.
+     */
+    fun restsAnswering(snapshot: IslandSnapshot, target: IslandLayout, reach: IslandReach): Boolean =
+        snapshot.presentation == IslandPresentation.IDLE && !target.pill.isEmpty &&
+            ((snapshot.idleBecauseHidden && target.visible) || reach.opened != null)
 
     /** Where the Island rests when nothing is shown; entrances grow out of this rectangle. */
     fun home(display: DisplaySpec, settings: IslandSettings): IslandLayout =

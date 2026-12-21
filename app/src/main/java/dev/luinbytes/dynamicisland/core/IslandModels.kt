@@ -13,6 +13,12 @@ enum class IslandSourceKind {
     LIVE_UPDATE,
     SYSTEM,
     OTHER,
+
+    /**
+     * The unread stack: messages whose pop ups went by unopened. Beside another activity it
+     * rides on the far side of that activity's pill instead of taking a place of its own.
+     */
+    UNREAD,
 }
 
 /** Source lifecycle is independent of whether the source currently has a visible Island slot. */
@@ -97,6 +103,10 @@ enum class IslandGlyph {
     WIFI,
     BLUETOOTH,
     RECORD,
+    COPY,
+    SCREENSHOT,
+    CALENDAR,
+    SMARTPHONE,
 }
 
 /** What identifies an activity at a glance. */
@@ -229,7 +239,8 @@ data class IslandDetails(
 sealed interface IslandAccessory {
     data object None : IslandAccessory
 
-    data class Label(val text: String) : IslandAccessory
+    /** @param keep shown beside the camera even where the card's text says the same, as a code to copy is */
+    data class Label(val text: String, val keep: Boolean = false) : IslandAccessory
 
     /** Counts down to a monotonic deadline. */
     data class Countdown(val endElapsedRealtime: Long) : IslandAccessory
@@ -240,7 +251,11 @@ sealed interface IslandAccessory {
     /** A time that is not moving, such as a paused timer. */
     data class Frozen(val text: String) : IslandAccessory
 
-    data class Ring(val progress: IslandProgress) : IslandAccessory
+    /**
+     * @param label a few words after the ring on the pill, such as "until 15:00". A card leaves
+     * them out and shows the ring alone: its text says the same thing in full.
+     */
+    data class Ring(val progress: IslandProgress, val label: String? = null) : IslandAccessory
 
     /**
      * The bars beside what is playing. They are drawn from these few facts and never from the
@@ -259,6 +274,23 @@ sealed interface IslandAccessory {
     ) : IslandAccessory
 
     data class Glyph(val glyph: IslandGlyph) : IslandAccessory
+
+    /**
+     * The battery of something that is not the phone, such as a pair of headphones: a ring with
+     * [percent] beside it. [percent] is within 0..100; the adapter checks it. At [LOW_PERCENT]
+     * and under the ring turns [IslandPalette.LOW_CHARGE], so a battery about to run out is
+     * noticed. A card, and a pop up pulled open, draw it large under the camera row.
+     */
+    data class Battery(val percent: Int) : IslandAccessory {
+        val low: Boolean get() = percent <= LOW_PERCENT
+
+        /** How full the ring is, from 0 to 1. */
+        val fraction: Float get() = percent.coerceIn(0, 100) / 100f
+
+        companion object {
+            const val LOW_PERCENT = 20
+        }
+    }
 }
 
 enum class IslandActionRole {
@@ -325,6 +357,9 @@ enum class IslandTemplate {
     PROGRESS,
     STATUS,
     MESSAGE,
+
+    /** The unread stack: one row per conversation, see [IslandContent.unread]. */
+    UNREAD,
 }
 
 enum class IslandHaptic {
@@ -346,6 +381,10 @@ data class IslandContent(
     val appLabel: String? = null,
     val accessory: IslandAccessory = IslandAccessory.None,
     val progress: IslandProgress? = null,
+    /**
+     * The picture this is about: a song's cover, or a screenshot just taken. On a [IslandTemplate.STATUS]
+     * pop up or card it leads, see [dev.luinbytes.dynamicisland.geometry.IslandCards.pictured].
+     */
     val artwork: Bitmap? = null,
     val actions: List<IslandAction> = emptyList(),
     /** True when the text must not be shown on a locked device or in a capture. */
@@ -363,7 +402,83 @@ data class IslandContent(
     val level: IslandLevel? = null,
     /** Set when the open pop up can be answered from the Island. Never set on a locked phone. */
     val reply: IslandReply? = null,
+    /**
+     * A short name the pill shows after its icon, for an activity whose icon and detail alone do
+     * not say which one it is, such as the next calendar event. Only on a pill on its own: beside
+     * bubbles the pill keeps to its icon. As private as [title].
+     */
+    val pillLabel: String? = null,
+    /** The conversations of the unread stack, most recent first. Empty for everything else. */
+    val unread: List<IslandUnread> = emptyList(),
+    /** Set on the pull down glance alone: its card is drawn from this. See [IslandSnapshot.glance]. */
+    val glance: IslandGlance? = null,
 )
+
+/**
+ * One conversation in the unread stack: a message whose pop up went by without being opened,
+ * answered or swiped away. [content] is what that pop up showed, so a row is exactly as private
+ * as the pop up was, and the lock screen takes from it what it takes from the pop up, see
+ * [forDisplay].
+ *
+ * @param id what a tap on the row sends to the stack's owner as an action: it opens the conversation
+ */
+data class IslandUnread(val id: String, val content: IslandContent)
+
+/**
+ * What the pull down glance shows when nothing is live: things the phone already knows. Every
+ * word is written as the phone writes it before it gets here.
+ *
+ * @param date the day, such as "Mon 21 Dec"
+ * @param event the next event in the calendar, or null when there is none to tell
+ * @param batteries the phone's first, then a headset's. Empty when none is known
+ */
+data class IslandGlance(
+    val date: String,
+    val event: Event? = null,
+    val batteries: List<Battery> = emptyList(),
+) {
+    /**
+     * @param time when it starts, as a time of day
+     * @param private true when a locked phone must not show [title], see [forDisplay]
+     */
+    data class Event(val title: String, val time: String, val private: Boolean = false)
+
+    /** [percent] is within 0..100; the owner checks it. */
+    data class Battery(val device: Device, val percent: Int, val charging: Boolean = false) {
+        /** At [IslandAccessory.Battery.LOW_PERCENT] and under, and not charging: drawn in [IslandPalette.LOW_CHARGE]. */
+        val low: Boolean get() = !charging && percent <= IslandAccessory.Battery.LOW_PERCENT
+    }
+
+    enum class Device { PHONE, HEADPHONES }
+
+    /**
+     * The glance as the source the engine keeps ready and the renderer draws as a card. It is
+     * public: what it says is on the lock screen already, all but a private event's title.
+     */
+    fun source(revision: Long): IslandSource = IslandSource(
+        id = ID,
+        kind = IslandSourceKind.SYSTEM,
+        lifecycle = IslandLifecycle.ACTIVE,
+        revision = revision,
+        publisherId = PUBLISHER,
+        startedAtMillis = 0L,
+        updatedAtMillis = 0L,
+        content = IslandContent(
+            template = IslandTemplate.STATUS,
+            icon = IslandIcon.Glyph(IslandGlyph.CALENDAR),
+            accent = IslandPalette.INFO,
+            title = date,
+            canOpen = true,
+            glance = this,
+        ),
+    )
+
+    companion object {
+        /** The ID of the one glance there is. Its prefix names the adapter that owns it. */
+        const val ID = "glance:now"
+        const val PUBLISHER = "glance"
+    }
+}
 
 /**
  * One activity or session. `id` is the stable identity of that activity, not of its publisher.
@@ -398,9 +513,18 @@ object IslandPriority {
     const val MEDIA_PAUSED = 30
     const val OTHER = 20
 
+    /**
+     * The next calendar event, for the minutes around its start. With Live Updates: under music
+     * that is playing, which keeps the pill while the event waits as a bubble.
+     */
+    const val NEXT_UP = LIVE_UPDATE
+
     /** An activity that stopped updating a while ago. It gives way to everything still alive. */
     const val STALE = 15
     const val SYSTEM = 10
+
+    /** Below everything: the unread stack is a reminder, and rides beside whatever is live. */
+    const val UNREAD = 5
 
     fun forKind(kind: IslandSourceKind): Int = when (kind) {
         IslandSourceKind.CALL -> CALL
@@ -411,6 +535,7 @@ object IslandPriority {
         IslandSourceKind.PROGRESS -> PROGRESS
         IslandSourceKind.OTHER -> OTHER
         IslandSourceKind.SYSTEM -> SYSTEM
+        IslandSourceKind.UNREAD -> UNREAD
     }
 }
 
@@ -477,8 +602,45 @@ data class IslandSnapshot(
      * state and goes when the pop up goes. See [IslandStateEngine.beginReply].
      */
     val composing: Boolean = false,
+    /**
+     * The unread stack while it rides on the far side of the pill, beside the activity there.
+     * Null when there is no stack, and when the stack has the pill to itself.
+     */
+    val unreadId: String? = null,
+    /**
+     * The pull down glance, kept ready by its owner, or null when there is none to open. It
+     * takes no place of its own: it shows only once pulled open from the resting Island, and
+     * then it is the one source in [sourcesById] that is not an activity. See [glanceOpen].
+     */
+    val glance: IslandSource? = null,
 ) {
     val selected: IslandSource? get() = selectedId?.let(sourcesById::get)
+
+    /** True while the glance is the card that is open. */
+    val glanceOpen: Boolean get() = glance != null && expandedSourceId == glance.id
+
+    /** This snapshot with [glance] open as its card, as [IslandStateEngine] publishes it. */
+    internal fun withGlanceOpen(glance: IslandSource): IslandSnapshot = copy(
+        sourcesById = sourcesById + (glance.id to glance),
+        visibleIds = listOf(glance.id),
+        selectedId = glance.id,
+        selectionOrigin = IslandSelectionOrigin.USER,
+        presentation = IslandPresentation.EXPANDED,
+        expandedSourceId = glance.id,
+        queuedCount = 0,
+        glance = glance,
+    )
+
+    /**
+     * The unread stack whose faces the pill draws on its far side: riding beside the activity
+     * in the pill, or in a pill of its own. Null for a card, a pop up and an empty Island.
+     */
+    val unreadStack: IslandSource?
+        get() = when (presentation) {
+            IslandPresentation.COMPACT, IslandPresentation.MULTIPLE ->
+                (unreadId?.let(sourcesById::get) ?: selected)?.takeIf { it.kind == IslandSourceKind.UNREAD }
+            else -> null
+        }
 
     /** True while the press of [actionId] on [sourceId] is waiting for the other app. */
     fun isPending(sourceId: String, actionId: String): Boolean =
@@ -508,7 +670,8 @@ data class IslandSnapshot(
      *
      * A pill opens its card. A pop up opens the card of the activity behind it; a pop up with
      * no activity opens in place to its [IslandAlert.detail], unless the device is [locked] and
-     * the text is private.
+     * the text is private. The resting Island opens the [glance], unless it stands in for what
+     * the user hid: that comes back instead.
      */
     fun pulledOpen(locked: Boolean): IslandSnapshot? = when (presentation) {
         IslandPresentation.COMPACT, IslandPresentation.MULTIPLE ->
@@ -533,12 +696,17 @@ data class IslandSnapshot(
             }
         }
 
-        IslandPresentation.EXPANDED, IslandPresentation.IDLE -> null
+        IslandPresentation.IDLE -> glance?.takeUnless { idleBecauseHidden }?.let(::withGlanceOpen)
+
+        IslandPresentation.EXPANDED -> null
     }
 
-    /** The snapshot a swipe up on an open card leads to, or null when a swipe up takes the Island away. */
+    /**
+     * The snapshot a swipe up on an open card leads to, or null when a swipe up takes the Island
+     * away. The glance has no pill to close to: it goes back into the camera.
+     */
     fun pushedClosed(): IslandSnapshot? = when (presentation) {
-        IslandPresentation.EXPANDED -> copy(
+        IslandPresentation.EXPANDED -> if (glanceOpen) null else copy(
             presentation = if (visibleIds.size > 1) IslandPresentation.MULTIPLE else IslandPresentation.COMPACT,
             expandedSourceId = null,
         )
@@ -569,6 +737,13 @@ interface IslandSourceOwner {
      * changed it. Returns false when the answer could not be handed over.
      */
     fun reply(sourceId: String, actionId: String, text: String, fromChoice: Boolean): Boolean = false
+
+    /**
+     * The user sent away the pop up [alertId], which names [sourceId] as its own: a swipe, a tap
+     * that opens it, a touch outside one that was pulled open. Called just before it goes, so
+     * the owner can tell it from a pop up that went by unread.
+     */
+    fun dismissedByUser(sourceId: String, alertId: String) {}
 }
 
 /** Colours shared by adapters so the same kind of activity always looks the same. */
@@ -586,4 +761,13 @@ object IslandPalette {
 
     /** Airplane mode while it is on. Named for what it marks, so nothing borrows the timer's colour. */
     const val AIRPLANE: Int = 0xFFFF9F0A.toInt()
+
+    /** Amber, for a battery that is not the phone's and is running low. See [IslandAccessory.Battery]. */
+    const val LOW_CHARGE: Int = 0xFFFFB340.toInt()
+
+    /** A calendar event that is about to start. */
+    const val CALENDAR: Int = 0xFF7CC8FF.toInt()
+
+    /** A calendar event that has started: the moment to join it. */
+    const val CALENDAR_NOW: Int = 0xFF62DACF.toInt()
 }

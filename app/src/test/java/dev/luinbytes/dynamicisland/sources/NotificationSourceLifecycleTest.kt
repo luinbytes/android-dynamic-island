@@ -656,6 +656,94 @@ class NotificationSourceLifecycleTest {
 
     // endregion
 
+    // region Opening before a turn
+
+    private val maps = "com.google.android.apps.maps"
+
+    /** What Google Maps posts while it navigates: no category, the distance as the title. */
+    private fun directions(distance: String, instruction: String = "Turn left onto Main St"): Notification =
+        Notification.Builder(RuntimeEnvironment.getApplication(), "navigation_notification_channel")
+            .setSmallIcon(android.R.drawable.ic_dialog_map)
+            .setContentTitle(distance)
+            .setContentText(instruction)
+            .setSubText("12 min · 10:42")
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .build()
+
+    @Test
+    fun anApproachingTurnOpensTheIslandOnceWithTheInstruction() {
+        val id = post(maps, directions("600 m"))
+        val pill = source(id)!!
+        assertEquals(IslandSourceKind.NAVIGATION, pill.kind)
+        assertEquals("Turn left onto Main St", pill.content.title)
+        assertEquals("12 min · 10:42", pill.content.subtitle)
+        assertEquals(IslandAccessory.Label("600 m"), pill.content.accessory)
+        pass(3_000L)
+        post(maps, directions("350 m"))
+        assertNull("still far from the turn", engine.snapshot.alert)
+        pass(3_000L)
+        post(maps, directions("200 m"))
+        val alert = engine.snapshot.alert!!
+        assertEquals(id, alert.sourceId)
+        assertEquals("Turn left onto Main St", alert.content.title)
+        assertEquals(IslandAccessory.Label("200 m"), alert.content.accessory)
+        assertFalse(alert.urgent)
+        engine.dismissAlert(alert.id)
+        for (distance in listOf("150 m", "100 m", "50 m")) {
+            pass(3_000L)
+            post(maps, directions(distance))
+            assertNull("once per turn, not at $distance", engine.snapshot.alert)
+        }
+        // The next turn opens it again, without the wait a new stage has.
+        pass(3_000L)
+        post(maps, directions("180 m", "Turn right onto Elm Rd"))
+        assertEquals("Turn right onto Elm Rd", engine.snapshot.alert?.content?.title)
+        assertTrue(log(), log().contains("approaching turn $maps"))
+        assertFalse("the log never holds the instruction", log().contains("Elm Rd"))
+    }
+
+    @Test
+    fun aSilentNavigationChannelStillOpensForATurn() {
+        // Maps speaks the turn itself, so its notification makes no sound.
+        NotificationSource.rankingForTest = RankingFacts(importance = 2)
+        post(maps, directions("400 m"))
+        post(maps, directions("190 m"))
+        assertNotNull(engine.snapshot.alert)
+    }
+
+    @Test
+    fun theSwitchAndDoNotDisturbKeepItClosed() {
+        IslandSettingsStore.setForTest(IslandSettings(haptics = false, alertingUpdates = false))
+        post(maps, directions("400 m"))
+        post(maps, directions("190 m"))
+        assertNull(engine.snapshot.alert)
+        IslandSettingsStore.setForTest(IslandSettings(haptics = false))
+        NotificationSource.rankingForTest = RankingFacts(importance = 4, matchesInterruptionFilter = false)
+        post(maps, directions("190 m", "Turn right onto Elm Rd"))
+        assertNull(engine.snapshot.alert)
+    }
+
+    @Test
+    fun aTurnThatCannotBeShownNowStaysDueUntilANewPost() {
+        post(maps, directions("400 m"))
+        engine.setHeld(true)
+        post(maps, directions("190 m"))
+        assertTrue("nothing opens under a finger", engine.alerts.isEmpty())
+        engine.setHeld(false)
+        // A change of ranking replays what is posted. That is not news, so it opens nothing.
+        NotificationSource.rankingForTest = RankingFacts(importance = 3)
+        NotificationSource.onNotificationRankingUpdate(
+            org.robolectric.shadow.api.Shadow.newInstanceOf(NotificationListenerService.RankingMap::class.java),
+        )
+        assertNull(engine.snapshot.alert)
+        // The next post is still before the turn.
+        post(maps, directions("150 m"))
+        assertEquals("Turn left onto Main St", engine.snapshot.alert?.content?.title)
+    }
+
+    // endregion
+
     // region Activities that stopped updating
 
     private fun upload(progress: Int, text: String = "Uploading"): Notification =

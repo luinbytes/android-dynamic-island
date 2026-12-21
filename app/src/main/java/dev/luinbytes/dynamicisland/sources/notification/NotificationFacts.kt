@@ -2,9 +2,11 @@ package dev.luinbytes.dynamicisland.sources.notification
 
 import android.app.Notification
 import android.app.PendingIntent
+import android.content.Context
 import android.content.pm.ApplicationInfo
 import android.graphics.Bitmap
 import android.graphics.drawable.Icon
+import android.provider.Settings
 
 /**
  * Everything the admission rules and the card builder need to know about one notification, as
@@ -273,6 +275,28 @@ data class LockScreenFacts(
 ) {
     /** The user chose to hide sensitive content, so every card is redacted on the lock screen. */
     val hidesPrivateContent: Boolean get() = !allowPrivateContent
+
+    companion object {
+        // Android's own lock screen switches. They have no public names, so reading them may fail.
+        private const val SHOW_NOTIFICATIONS = "lock_screen_show_notifications"
+        private const val ALLOW_PRIVATE = "lock_screen_allow_private_notifications"
+
+        /**
+         * The user's two lock screen choices, with [locked] as given. A choice that cannot be
+         * read hides private details, which is the safe side to be wrong on.
+         */
+        fun read(context: Context, locked: Boolean = false): LockScreenFacts = LockScreenFacts(
+            locked = locked,
+            showNotifications = secureSwitch(context, SHOW_NOTIFICATIONS, missing = true, unreadable = true),
+            allowPrivateContent = secureSwitch(context, ALLOW_PRIVATE, missing = false, unreadable = false),
+        )
+
+        private fun secureSwitch(context: Context, name: String, missing: Boolean, unreadable: Boolean): Boolean = try {
+            Settings.Secure.getInt(context.contentResolver, name, if (missing) 1 else 0) != 0
+        } catch (_: RuntimeException) {
+            unreadable
+        }
+    }
 }
 
 /**
@@ -300,6 +324,8 @@ class NotificationParts(
     val appInfo: ApplicationInfo? = null,
     /** The one action that takes a typed or chosen answer, when the notification has one that can be used. */
     val reply: ReplyFacts? = null,
+    /** A one time code in the notification's words, for its pop up to offer for copying. As private as the words. */
+    val otpCode: OtpCode? = null,
 )
 
 enum class CallActionRole { ANSWER, END, OTHER }

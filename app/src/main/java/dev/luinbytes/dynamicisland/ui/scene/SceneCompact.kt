@@ -12,6 +12,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
@@ -53,6 +54,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.luinbytes.dynamicisland.core.IslandAccessory
 import dev.luinbytes.dynamicisland.core.IslandContent
+import dev.luinbytes.dynamicisland.core.IslandIcon
 import dev.luinbytes.dynamicisland.core.IslandProgress
 import dev.luinbytes.dynamicisland.core.IslandSnapshot
 import dev.luinbytes.dynamicisland.core.forDisplay
@@ -90,28 +92,75 @@ private fun hug(region: RectPx, layout: IslandLayout, leading: Boolean): Alignme
     }
 }
 
-/** Icon on one side of the camera, live detail on the other. */
+/**
+ * Icon on one side of the camera, live detail on the other, and after it the faces of the
+ * unread stack where there is one. Riding beside another activity, a tap on the faces is
+ * [onUnreadTap]; in the stack's own pill they are part of the pill.
+ */
 @Composable
-internal fun CompactContent(stage: Stage, origin: Offset) {
+internal fun CompactContent(stage: Stage, origin: Offset, onUnreadTap: (String) -> Unit = {}) {
     val content = stage.content
     val layout = stage.layout
     val accent = Color(content.accent)
+    val still = LocalMotion.current.still
+    val label = IslandSizing.pillLabel(layout.mode, content)
+    val icon = @Composable {
+        Box {
+            CompactIcon(content, accent, IslandSizing.ICON_DP.dp)
+            // No bubble fits beside the pill on this display, so the pill says how many
+            // other activities are running.
+            if (stage.uncounted > 0) CountBadge(stage.uncounted, Modifier.align(Alignment.BottomEnd), small = true)
+        }
+    }
     // An activity that stopped updating is dimmed. Nothing is written about it: it may just be slow.
-    Box(if (stage.stale) Modifier.fillMaxSize().alpha(STALE_ALPHA) else Modifier.fillMaxSize()) {
-        FitBox(Modifier.placeAt(layout.leading, origin), hug(layout.leading, layout, leading = true)) {
-            Box {
-                CompactIcon(content, accent, IslandSizing.ICON_DP.dp)
-                // No bubble fits beside the pill on this display, so the pill says how many
-                // other activities are running.
-                if (stage.uncounted > 0) CountBadge(stage.uncounted, Modifier.align(Alignment.BottomEnd), small = true)
+    Box(Modifier.fillMaxSize().resting(stage.stale, still)) {
+        if (label == null) {
+            FitBox(Modifier.placeAt(layout.leading, origin), hug(layout.leading, layout, leading = true)) { icon() }
+        } else {
+            // As in a wing: a name that is too long is cut short, never shrunk.
+            Box(Modifier.placeAt(layout.leading, origin), contentAlignment = hug(layout.leading, layout, leading = true)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    icon()
+                    Spacer(Modifier.width(IslandSizing.WING_ICON_GAP_DP.dp))
+                    FadingText(label, SceneType.Compact, Modifier.weight(1f, fill = false), words = true)
+                }
             }
         }
-        if (content.accessory != IslandAccessory.None && !layout.trailing.isEmpty) {
+        val reading = content.accessory != IslandAccessory.None
+        if ((reading || stage.unread.isNotEmpty()) && !layout.trailing.isEmpty) {
             FitBox(Modifier.placeAt(layout.trailing, origin), hug(layout.trailing, layout, leading = false)) {
-                AccessoryView(content.accessory, accent)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (reading) AccessoryView(content.accessory, accent, still = still)
+                    if (stage.unread.isNotEmpty()) {
+                        if (reading) Spacer(Modifier.width(IslandSizing.FACES_GAP_DP.dp))
+                        val riding = stage.unreadId
+                        UnreadFaces(
+                            stage.unread,
+                            if (riding == null) {
+                                Modifier
+                            } else {
+                                Modifier.clickable(
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication = null,
+                                    role = Role.Button,
+                                    onClickLabel = "Show",
+                                ) { onUnreadTap(riding) }.semantics { contentDescription = unreadSpoken(stage.unread.size) }
+                            },
+                        )
+                    }
+                }
             }
         }
     }
+}
+
+/**
+ * Dims what a pill, a capsule or a bubble holds: by [STALE_ALPHA] once its app stopped updating
+ * it, and by [STILL_ALPHA] on a still Island. Adds no layer where nothing is dimmed.
+ */
+private fun Modifier.resting(stale: Boolean, still: Boolean): Modifier {
+    val ink = (if (stale) STALE_ALPHA else 1f) * (if (still) STILL_ALPHA else 1f)
+    return if (ink < 1f) alpha(ink) else this
 }
 
 /** The ring in the slim capsule, across. */
@@ -127,6 +176,7 @@ internal const val SLIM_DOT_DP = 6f
  */
 internal fun slimRing(content: IslandContent): IslandProgress? {
     (content.accessory as? IslandAccessory.Ring)?.let { return it.progress }
+    (content.accessory as? IslandAccessory.Battery)?.let { return IslandProgress.Fraction(it.fraction) }
     return when (val progress = content.progress) {
         is IslandProgress.Timed, is IslandProgress.Fraction -> progress
         else -> null
@@ -143,14 +193,16 @@ internal fun SlimContent(stage: Stage, origin: Offset) {
     val content = stage.content
     val layout = stage.layout
     val accent = Color(content.accent)
-    Box(if (stage.stale) Modifier.fillMaxSize().alpha(STALE_ALPHA) else Modifier.fillMaxSize()) {
+    val still = LocalMotion.current.still
+    Box(Modifier.fillMaxSize().resting(stage.stale, still)) {
         FitBox(Modifier.placeAt(layout.leading, origin), Alignment.Center) {
             CompactIcon(content, accent, IslandSizing.ICON_DP.dp)
         }
         Box(Modifier.placeAt(layout.trailing, origin).testTag(SLIM_MARK_TAG), contentAlignment = Alignment.Center) {
             val ring = slimRing(content)
             if (ring != null) {
-                ProgressRing(ring, accent, SLIM_RING_DP.dp, stroke = 2.dp)
+                val battery = content.accessory as? IslandAccessory.Battery
+                ProgressRing(ring, battery?.let { batteryTint(it, accent) } ?: accent, SLIM_RING_DP.dp, stroke = 2.dp, still = still)
             } else {
                 Box(Modifier.size(SLIM_DOT_DP.dp).background(accent, CircleShape))
             }
@@ -163,7 +215,9 @@ internal const val SLIM_MARK_TAG = "slim-mark"
 
 /**
  * A pop up or card with one thing to say: the pill widens at row height, with what happened on
- * one side of the camera and the detail on the other. Nothing drops below the camera.
+ * one side of the camera and the detail on the other. Nothing drops below the camera. The song
+ * peek has the cover on the near side and the title over the artist on the far side, and a
+ * glance at a picture the picture, upright, with what happened to it on the far side.
  */
 @Composable
 internal fun WingContent(stage: Stage, origin: Offset, onAction: (String) -> Unit = {}) {
@@ -174,7 +228,12 @@ internal fun WingContent(stage: Stage, origin: Offset, onAction: (String) -> Uni
         // Not a FitBox: a name that is too long is cut short, never shrunk.
         Box(Modifier.placeAt(layout.leading, origin), contentAlignment = hug(layout.leading, layout, leading = true)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                IslandIconView(plan.icon, accent, IslandSizing.ICON_DP.dp)
+                val picture = (plan.icon as? IslandIcon.Image)?.takeIf { IslandCards.pictured(stage.content) }
+                if (picture != null) {
+                    BitmapImage(picture.bitmap, IslandSizing.ICON_DP.dp, RoundedCornerShape(4.dp), accent, aspect = IslandCards.PICTURE_ASPECT)
+                } else {
+                    IslandIconView(plan.icon, accent, IslandSizing.ICON_DP.dp)
+                }
                 if (plan.label.isNotBlank()) {
                     Spacer(Modifier.width(IslandSizing.WING_ICON_GAP_DP.dp))
                     FadingText(plan.label, SceneType.Compact, Modifier.weight(1f, fill = false), words = true)
@@ -182,7 +241,16 @@ internal fun WingContent(stage: Stage, origin: Offset, onAction: (String) -> Uni
             }
         }
         val chip = plan.chip
-        if (chip != null && !layout.trailing.isEmpty) {
+        val title = plan.title
+        if (title != null && !layout.trailing.isEmpty) {
+            // Cut short, never shrunk, like the name of any other wing.
+            Box(Modifier.placeAt(layout.trailing, origin), contentAlignment = hug(layout.trailing, layout, leading = false)) {
+                Column {
+                    FadingText(title, SceneType.PeekTitle, words = true, minKept = MIN_TITLE_KEPT)
+                    plan.text?.let { FadingText(it, SceneType.PeekText, words = true) }
+                }
+            }
+        } else if (chip != null && !layout.trailing.isEmpty) {
             // The button takes the whole height of its row for the finger, not just the content
             // band, and a little more where the row is shorter than a finger needs.
             val row = IslandCards.chipRowPx(layout)
@@ -271,7 +339,8 @@ private fun Bubble(data: BubbleData?, origin: Offset, pillCenterX: Float, liquid
     val held = remember { arrayOfNulls<BubbleData>(1) }
     if (data != null) held[0] = data
     val shown = data ?: held[0]
-    val reduceMotion = LocalReduceMotion.current
+    val reduceMotion = LocalMotion.current.calm
+    val still = LocalMotion.current.still
     val scale = remember { Animatable(0f) }
     val position = remember { Animatable(Offset.Zero, Offset.VectorConverter) }
     // A circle that becomes a capsule, or the other way round, grows and shrinks sideways.
@@ -377,14 +446,17 @@ private fun Bubble(data: BubbleData?, origin: Offset, pillCenterX: Float, liquid
             ),
         contentAlignment = Alignment.Center,
     ) {
-        val reading = shown.reading
-        if (reading != null) {
-            BubbleReading(shown, reading, accent, reduceMotion)
-            // A capsule is only handed out where every activity has a bubble, so it carries no
-            // count. Should one arrive all the same, it sits in the bottom end like a circle's.
-            if (shown.badge > 0) CountBadge(shown.badge, Modifier.align(Alignment.BottomEnd))
-        } else {
-            BubbleGlyph(shown, accent, sizeDp)
+        // Only what is in the bubble dims on a still Island: its black stays as solid as the body's.
+        Box(Modifier.fillMaxSize().resting(stale = false, still = still), contentAlignment = Alignment.Center) {
+            val reading = shown.reading
+            if (reading != null) {
+                BubbleReading(shown, reading, accent, reduceMotion, still)
+                // A capsule is only handed out where every activity has a bubble, so it carries no
+                // count. Should one arrive all the same, it sits in the bottom end like a circle's.
+                if (shown.badge > 0) CountBadge(shown.badge, Modifier.align(Alignment.BottomEnd))
+            } else {
+                BubbleGlyph(shown, accent, sizeDp, still)
+            }
         }
     }
     if (joined && liquid != null) {
@@ -453,7 +525,7 @@ private fun LiquidJoint(liquid: LiquidBody, bubble: () -> RectPx, rowHeight: () 
 
 /** The inside of a round bubble: the icon, the ring around it where there is an amount, and the count. */
 @Composable
-private fun BoxScope.BubbleGlyph(shown: BubbleData, accent: Color, sizeDp: Dp) {
+private fun BoxScope.BubbleGlyph(shown: BubbleData, accent: Color, sizeDp: Dp, still: Boolean) {
     // A ring only where there is an amount to show. Music gets the glyph and the hairline.
     val progress = shown.content.progress
     val badge = bubbleBadge(shown.badge, sizeDp.value)
@@ -462,9 +534,9 @@ private fun BoxScope.BubbleGlyph(shown: BubbleData, accent: Color, sizeDp: Dp) {
         val track = SceneColors.Ink.copy(alpha = 0.12f)
         if (badge == BubbleBadge.CORNER) {
             // The ring opens where the badge sits, so the badge never hides how far it has got.
-            ProgressRing(progress, accent, sizeDp - 6.dp, stroke = 2.dp, track = track, startAngle = BadgeGapEnd, sweep = 360f - BadgeGap)
+            ProgressRing(progress, accent, sizeDp - 6.dp, stroke = 2.dp, track = track, startAngle = BadgeGapEnd, sweep = 360f - BadgeGap, still = still)
         } else {
-            ProgressRing(progress, accent, sizeDp - 6.dp, stroke = 2.dp, track = track)
+            ProgressRing(progress, accent, sizeDp - 6.dp, stroke = 2.dp, track = track, still = still)
         }
     }
     if (badge == BubbleBadge.CONTENT) {
@@ -483,10 +555,11 @@ private fun BoxScope.BubbleGlyph(shown: BubbleData, accent: Color, sizeDp: Dp) {
  * The inside of a capsule: the icon and, beside it, the clock or the few letters that say what
  * the activity is doing. The reading replaces the ring a circle would draw, because a countdown
  * already says how far along it is. Plain digits that simply change: a second pair of rolling
- * figures beside the pill's own would make the row restless.
+ * figures beside the pill's own would make the row restless. On a still Island the clock reads
+ * to the minute, as the pill's does.
  */
 @Composable
-private fun BubbleReading(data: BubbleData, reading: IslandAccessory, accent: Color, reduceMotion: Boolean) {
+private fun BubbleReading(data: BubbleData, reading: IslandAccessory, accent: Color, reduceMotion: Boolean, still: Boolean) {
     val fade = remember { Animatable(0f) }
     LaunchedEffect(Unit) { fade.animateTo(1f, tween(if (reduceMotion) 160 else 220)) }
     // Shrinks to fit while the capsule is still opening, and whenever a reading outgrows its room.
@@ -501,11 +574,15 @@ private fun BubbleReading(data: BubbleData, reading: IslandAccessory, accent: Co
             Spacer(Modifier.width(IslandSizing.BUBBLE_TEXT_GAP_DP.dp))
             val style = SceneType.Compact.copy(color = accent)
             when (reading) {
-                is IslandAccessory.Countdown -> {
+                is IslandAccessory.Countdown -> if (still) {
+                    SceneText(rememberMinutesLeft(reading.endElapsedRealtime).value, style)
+                } else {
                     val seconds by rememberCountdownSeconds(reading.endElapsedRealtime)
                     SceneText(formatClock(seconds), style)
                 }
-                is IslandAccessory.Stopwatch -> {
+                is IslandAccessory.Stopwatch -> if (still) {
+                    SceneText(rememberMinutesSince(reading.startElapsedRealtime).value, style)
+                } else {
                     val seconds by rememberStopwatchSeconds(reading.startElapsedRealtime)
                     SceneText(formatClock(seconds), style)
                 }

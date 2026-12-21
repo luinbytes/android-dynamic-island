@@ -11,15 +11,18 @@ enum class IslandSwipe { LEFT, RIGHT, UP, DOWN }
  * lift completed, so the gesture lands on what was under the finger and not on whatever waited
  * for it to leave.
  *
- * | Gesture | Pill | Open card | Pop up | Camera, with everything hidden |
- * |---|---|---|---|---|
- * | Tap | Expand, or open the app if the setting says so | Open the app | Open the app | Bring it back |
- * | Tap, phone locked | As above; opening asks for the unlock first | Unlock, then open | Unlock, then open | Bring it back |
- * | Touch and hold | Expand | | Expand | |
- * | Pull down | Expand | | Expand | Bring it back |
- * | Swipe up | Hide | Collapse | Dismiss | |
- * | Swipe sideways | Next or previous; hide when it is the only one | Next or previous, still open | Dismiss | |
- * | Touch outside | | Collapse | Dismiss, once pulled open to its full text | |
+ * | Gesture | Pill | Open card | Pop up | Camera, with everything hidden | Camera, with nothing live |
+ * |---|---|---|---|---|---|
+ * | Tap | Expand, or open the app if the setting says so | Open the app | Open the app | Bring it back | |
+ * | Tap, phone locked | As above; opening asks for the unlock first | Unlock, then open | Unlock, then open | Bring it back | |
+ * | Touch and hold | Expand | | Expand | | Open the glance |
+ * | Pull down | Expand | | Expand | Bring it back | Open the glance |
+ * | Swipe up | Hide | Collapse | Dismiss | | |
+ * | Swipe sideways | Next or previous; hide when it is the only one | Next or previous, still open | Dismiss | | |
+ * | Touch outside | | Collapse | Dismiss, once pulled open to its full text | | |
+ *
+ * The glance ([IslandSnapshot.glance]) is an open card like any other once it is open: a tap
+ * opens the Island app, a swipe up or a touch outside closes it.
  *
  * While the reply field of a pop up is open ([IslandSnapshot.composing]) the pop up answers
  * differently, because every key on the keyboard is a touch outside the Island: a tap and a
@@ -165,7 +168,7 @@ object IslandInteractor {
             val sourceId = target.sourceId
             // A card left open under the pop up must not come back over the app being opened.
             if (sourceId != null) IslandStateEngine.collapse()
-            target.alertId?.let(IslandStateEngine::dismissAlert)
+            target.alertId?.let { IslandRuntime.dismissByUser(it, sourceId) }
             sourceId != null && IslandRuntime.open(sourceId)
         }
         IslandPresentation.EXPANDED -> {
@@ -176,11 +179,17 @@ object IslandInteractor {
         else -> target.sourceId?.let(IslandRuntime::open) == true
     }
 
-    /** A tap on a detached bubble brings that activity into the pill. */
+    /**
+     * A tap on a detached bubble brings that activity into the pill. A tap on the faces of the
+     * unread stack riding beside the activity in the pill goes one step further and opens the
+     * stack's card, which is where those faces lead.
+     */
     fun tapBubble(sourceId: String) {
         IslandRuntime.noteInteraction()
+        val riding = IslandStateEngine.snapshot.unreadId == sourceId
         val selected = IslandStateEngine.select(sourceId)
-        IslandLog.log("gesture", "bubble tap ${IslandLog.ref(sourceId)} selected=$selected")
+        val opened = riding && selected && IslandStateEngine.setExpanded(sourceId, true)
+        IslandLog.log("gesture", "${if (riding) "unread faces" else "bubble"} tap ${IslandLog.ref(sourceId)} selected=$selected opened=$opened")
         if (selected) feedback()
     }
 
@@ -205,7 +214,7 @@ object IslandInteractor {
         when (snapshot.presentation) {
             IslandPresentation.ALERT -> when (direction) {
                 IslandSwipe.DOWN -> pullOpen()
-                else -> snapshot.alert?.let { IslandStateEngine.dismissAlert(it.id) }
+                else -> snapshot.alert?.let { IslandRuntime.dismissByUser(it.id, it.sourceId) }
             }
             IslandPresentation.EXPANDED -> when (direction) {
                 IslandSwipe.UP -> IslandStateEngine.collapse()
@@ -220,7 +229,9 @@ object IslandInteractor {
                 IslandSwipe.UP -> hideSelected(snapshot)
                 IslandSwipe.DOWN -> pullOpen()
             }
-            IslandPresentation.IDLE -> if (direction == IslandSwipe.DOWN) restoreHidden(snapshot)
+            IslandPresentation.IDLE -> if (direction == IslandSwipe.DOWN) {
+                if (snapshot.idleBecauseHidden) restoreHidden(snapshot) else pullOpen()
+            }
         }
         return true
     }
@@ -297,7 +308,7 @@ object IslandInteractor {
         // A touch anywhere else on the screen arrives here too, so only one that closes something is a line.
         if (snapshot.expandedSourceId != null || snapshot.alertOpened) note(why, snapshot, "closing")
         IslandStateEngine.collapse()
-        if (snapshot.alertOpened) snapshot.alert?.let { IslandStateEngine.dismissAlert(it.id) }
+        if (snapshot.alertOpened) snapshot.alert?.let { IslandRuntime.dismissByUser(it.id, it.sourceId) }
     }
 
     /**
@@ -335,7 +346,17 @@ object IslandInteractor {
         val waiting = performed && IslandRuntime.awaitAnswer(sourceId, actionId)
         IslandLog.log("gesture", "button $actionId on ${IslandLog.ref(sourceId)} performed=$performed waiting=$waiting")
         IslandRuntime.haptic(if (performed) IslandHaptic.CONFIRM else IslandHaptic.NONE)
+        // A press that brought up a message pulled open, such as Reply on the unread stack,
+        // goes on to its reply field, as that message's own Reply button would.
+        if (performed && opensReplyField(snapshot, IslandStateEngine.snapshot)) beginReply()
         return performed
+    }
+
+    /** True when [after] shows a pop up pulled open, to be answered by typing, that [before] did not. */
+    private fun opensReplyField(before: IslandSnapshot, after: IslandSnapshot): Boolean {
+        val shown = after.alert?.takeIf { after.alertOpened && !after.composing } ?: return false
+        if (before.alert?.id == shown.id && before.alertOpened) return false
+        return shown.detail?.reply?.freeForm == true
     }
 
     /**
@@ -454,7 +475,7 @@ object IslandInteractor {
     /** A drag is one line in the debug log: steps closer together than this belong to the same one. */
     private const val LEVEL_LOG_GAP_MS = 1_000L
 
-    /** Opens the pill or the pop up that is showing to its fuller form. */
+    /** Opens the pill or the pop up that is showing to its fuller form, or the resting Island to the glance. */
     private fun pullOpen() {
         val snapshot = IslandStateEngine.snapshot
         IslandRuntime.noteInteraction()

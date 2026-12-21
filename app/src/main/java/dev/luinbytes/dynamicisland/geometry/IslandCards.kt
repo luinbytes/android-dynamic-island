@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import dev.luinbytes.dynamicisland.core.IslandAccessory
 import dev.luinbytes.dynamicisland.core.IslandAction
 import dev.luinbytes.dynamicisland.core.IslandContent
+import dev.luinbytes.dynamicisland.core.IslandGlance
 import dev.luinbytes.dynamicisland.core.IslandGlyph
 import dev.luinbytes.dynamicisland.core.IslandIcon
 import dev.luinbytes.dynamicisland.core.IslandLevel
@@ -19,7 +20,7 @@ enum class CardRowKind {
     /** The app's icon and name and the live detail, where the camera leaves no room for the name beside it. */
     LABEL,
 
-    /** Artwork with the track and the artist beside it. */
+    /** A picture with the title and text beside it: a song's cover, or a screenshot. See [IslandCards.pictured]. */
     MEDIA,
 
     /** Elapsed time, the seek bar and the time left. */
@@ -58,10 +59,31 @@ enum class CardRowKind {
      * turn into the field and back.
      */
     REPLY,
+
+    /**
+     * One conversation of the unread stack: its face, its name and its last line, the whole
+     * row a target that opens it. [CardRow.item] says which of [IslandContent.unread] it is.
+     */
+    UNREAD,
+
+    /** A headset's battery, large: its ring with the percentage beside it. See [IslandAccessory.Battery]. */
+    BATTERY,
+
+    /** The glance's date, over the next event with a calendar before it. See [CardPlan.glance]. */
+    DAY,
+
+    /** A hairline across the card. */
+    RULE,
+
+    /** The glance's batteries side by side, each a small drawing of the device and its percentage. */
+    BATTERIES,
 }
 
-/** One row of a card. It starts [gapBeforeDp] under the row above, or under the top of the body. */
-data class CardRow(val kind: CardRowKind, val heightDp: Float, val gapBeforeDp: Float)
+/**
+ * One row of a card. It starts [gapBeforeDp] under the row above, or under the top of the body.
+ * [item] tells rows of the same kind apart, counted from 0 in the order they are drawn.
+ */
+data class CardRow(val kind: CardRowKind, val heightDp: Float, val gapBeforeDp: Float, val item: Int = 0)
 
 /**
  * Everything a card or a pop up shows, decided once so the geometry and the renderer cannot
@@ -69,10 +91,11 @@ data class CardRow(val kind: CardRowKind, val heightDp: Float, val gapBeforeDp: 
  * [value] on its trailing side, and [rows] stack under it at exactly the height they need.
  *
  * A plan without rows is a wing: the pill simply widens to carry the header and nothing drops
- * below the camera.
+ * below the camera. A wing with a [title] is the song peek: [icon] is the cover, and the title
+ * stands over [text] on the trailing side.
  */
 data class CardPlan(
-    /** Small and monochrome where the app has such an icon; never a photo. */
+    /** Small and monochrome where the app has such an icon; never a photo, but for the cover of a song peek. */
     val icon: IslandIcon,
     /** The app's name, or the title where the Island itself is the app. Blank for none. */
     val label: String,
@@ -119,6 +142,11 @@ data class CardPlan(
      * timer. Where the header has no room for it, it is shown in place of the app's name.
      */
     val noteNames: Boolean = false,
+    /**
+     * Set for the pull down glance. Its camera row stays empty, [title] is the date and [text]
+     * the next event, and its batteries are drawn from here.
+     */
+    val glance: IslandGlance? = null,
 ) {
     val isWing: Boolean get() = rows.isEmpty()
 
@@ -154,6 +182,22 @@ object IslandCards {
     const val AVATAR_DP = 40f
     const val ARTWORK_DP = 48f
     const val AVATAR_GAP_DP = 12f
+
+    /** How tall a [pictured] card draws its picture, which stands upright at [PICTURE_ASPECT]. */
+    const val PICTURE_DP = 64f
+
+    /** Width over height of the picture of a [pictured] pop up or card: upright, the way a phone screen is held. */
+    const val PICTURE_ASPECT = 5f / 7f
+
+    /**
+     * True when [content] is about a picture, such as a screenshot just taken. Its pop up shows
+     * the picture beside the camera, and opened, the picture leads the title as a cover does.
+     */
+    fun pictured(content: IslandContent): Boolean = content.template == IslandTemplate.STATUS && content.artwork != null
+
+    /** The ring of a [CardRowKind.BATTERY] row, across: the place a photo has in other cards. */
+    const val BATTERY_RING_DP = AVATAR_DP
+
     const val SEEK_ROW_DP = 28f
     const val SEEK_VISIBLE_DP = 14f
     const val BAR_DP = 6f
@@ -260,6 +304,21 @@ object IslandCards {
      */
     const val MAX_BODY_DP = 204f
 
+    /** The face before each conversation of the unread stack's card. */
+    const val UNREAD_FACE_DP = 28f
+
+    /**
+     * The least height of a conversation's row on the unread stack's card: the target a finger
+     * gets, a little less than a button's so three rows and the buttons fit [MAX_BODY_DP].
+     */
+    const val UNREAD_ROW_DP = 40f
+
+    /** Between the faces of two conversations on that card, to the eye. */
+    const val UNREAD_ROW_GAP_DP = 4f
+
+    /** Between a face on that card and the name beside it. */
+    const val UNREAD_FACE_GAP_DP = 10f
+
     /** How wide one ready answer is drawn, in dp. */
     fun replyChipWidthDp(text: String, fontScale: Float = 1f, measure: TextWidth = TextWidth.Estimate): Float =
         2f * REPLY_CHIP_PAD_DP + measure.widthDp(text, REPLY_CHIP_SP, IslandSizing.fontScale(fontScale), true, false) + MEASURE_SLACK_DP
@@ -294,10 +353,10 @@ object IslandCards {
          * [slackDp] is the part of the height, top and bottom, that only exists for the finger.
          * [gapDp] is the black the eye sees above the row.
          */
-        fun add(kind: CardRowKind, heightDp: Float, slackDp: Float = 0f, gapDp: Float = IslandSizing.ROW_GAP_DP) {
+        fun add(kind: CardRowKind, heightDp: Float, slackDp: Float = 0f, gapDp: Float = IslandSizing.ROW_GAP_DP, item: Int = 0) {
             if (list.isEmpty()) firstSlack = slackDp
             val gap = if (list.isEmpty()) 0f else max(0f, gapDp - lastSlack - slackDp)
-            list += CardRow(kind, heightDp, gap)
+            list += CardRow(kind, heightDp, gap, item)
             lastSlack = slackDp
         }
 
@@ -366,6 +425,8 @@ object IslandCards {
         composing: Boolean = false,
     ): CardPlan {
         val icon = headerIcon(content)
+        // Nothing of the glance is private but a private event's title, and forDisplay took that.
+        content.glance?.let { return glanceCard(it, icon, IslandSizing.fontScale(fontScale)) }
         if (redacted) {
             // Who it is from, and that there is something to unlock for. Never an empty card.
             // A message is counted; anything else only shows that it is locked.
@@ -375,13 +436,22 @@ object IslandCards {
             return CardPlan(icon, content.title, null, value, null, null, 0, null, null, emptyList(), 0f)
         }
 
+        // A pop up about what is playing is the song peek: the music pill widens to name the new
+        // track, and nothing drops below the camera.
+        if (content.template == IslandTemplate.MEDIA && mode == IslandPresentation.ALERT) return peek(content, icon)
+        // A pop up about a picture is a glance at it: the picture, and on the far side what happened.
+        val pictured = pictured(content)
+        if (pictured && mode == IslandPresentation.ALERT && !opened) return glance(content)
+
         val scale = IslandSizing.fontScale(fontScale)
         val template = content.template
         val details = content.details
         val appLabel = content.appLabel?.trim().orEmpty()
-        // A song and a caller are the point of their card, so they never move up into the header.
-        val titleStays = template == IslandTemplate.MEDIA || template == IslandTemplate.CALL
+        // A song, a caller and a picture are the point of their card, so they never move up into the header.
+        val titleStays = template == IslandTemplate.MEDIA || template == IslandTemplate.CALL || pictured
         val label = when {
+            // The picture and its title say what this is; the camera row keeps the icon and the time.
+            pictured -> ""
             appLabel.isNotEmpty() -> appLabel
             titleStays -> ""
             else -> content.title.trim()
@@ -392,7 +462,10 @@ object IslandCards {
         var note = details?.headerText?.trim()?.takeIf { it.isNotEmpty() }
         val hasBar = content.progress != null && template != IslandTemplate.MEDIA &&
             template != IslandTemplate.TIMER && template != IslandTemplate.CALL
-        var value = headerValue(content, hasBar)
+        // Opened, a battery grows into a row of its own and the camera row says the state.
+        val battery = (content.accessory as? IslandAccessory.Battery)
+            ?.takeIf { (mode == IslandPresentation.EXPANDED || opened) && template == IslandTemplate.STATUS }
+        var value = if (battery != null) IslandAccessory.None else headerValue(content, hasBar)
 
         var noteNames = false
         if (template == IslandTemplate.TIMER) {
@@ -404,7 +477,7 @@ object IslandCards {
         }
 
         // Nothing is said twice.
-        val said = (value as? IslandAccessory.Label)?.text?.trim()
+        val said = (value as? IslandAccessory.Label)?.takeUnless { it.keep }?.text?.trim()
         // The percentage of the bar belongs beside the camera, so a text that opens with it gives it up.
         val percent = hasBar && content.accessory is IslandAccessory.Ring
         if (said != null) {
@@ -469,13 +542,30 @@ object IslandCards {
 
             IslandTemplate.CALL -> rows.add(CardRowKind.CALL, TOUCH_ROW_DP, (TOUCH_ROW_DP - ROUND_BUTTON_DP) / 2f)
 
+            IslandTemplate.UNREAD -> {
+                // A name over its last line, as many as the pill shows faces of. The header
+                // says how many there are in all.
+                val lines = (IslandSizing.TEXT_LINE_SP + IslandSizing.HEADER_LINE_SP) * scale
+                val height = max(UNREAD_ROW_DP, lines)
+                val slack = (height - max(UNREAD_FACE_DP, lines)) / 2f
+                repeat(content.unread.size.coerceAtMost(IslandSizing.UNREAD_SHOWN)) { item ->
+                    rows.add(CardRowKind.UNREAD, height, slack, UNREAD_ROW_GAP_DP, item)
+                }
+                if (content.actions.isNotEmpty()) {
+                    rows.add(CardRowKind.ACTIONS, TOUCH_ROW_DP, (TOUCH_ROW_DP - PILL_BUTTON_DP) / 2f)
+                }
+            }
+
             IslandTemplate.PROGRESS, IslandTemplate.STATUS, IslandTemplate.MESSAGE -> {
                 // Ready answers only under a message the user pulled open, and only the ones that fit.
                 val offered = content.reply?.suggestions.orEmpty()
                 if (opened && mode == IslandPresentation.ALERT && offered.isNotEmpty()) {
                     chips = replyChipsThatFit(offered, bodyWidthDp, scale, measure)
                 }
-                if (title != null || text != null) {
+                if (pictured) {
+                    val lines = (if (title != null) titleLine else 0f) + (if (text != null) textLine else 0f)
+                    rows.add(CardRowKind.MEDIA, max(PICTURE_DP, lines))
+                } else if (title != null || text != null) {
                     val beside = (if (avatar != null) AVATAR_DP + AVATAR_GAP_DP else 0f) +
                         (if (picture != null) AVATAR_DP + AVATAR_GAP_DP else 0f)
                     // A pop up is a glance; the card has room for a message to run on.
@@ -492,6 +582,7 @@ object IslandCards {
                     val lines = (if (title != null) titleLine else 0f) + textLines * textLine
                     rows.add(CardRowKind.TEXT, if (avatar != null || picture != null) max(AVATAR_DP, lines) else lines)
                 }
+                if (battery != null) rows.add(CardRowKind.BATTERY, BATTERY_RING_DP)
                 if (hasBar) rows.add(CardRowKind.PROGRESS, barHeightDp(content))
                 if (chips.isNotEmpty()) {
                     rows.add(
@@ -536,6 +627,93 @@ object IslandCards {
             chip = chip, labelInBody = labelInBody, postedAtMillis = known.takeIf { ago }, ago = ago, hasMore = hasMore,
             chips = chips,
             noteNames = noteNames,
+        )
+    }
+
+    /** The glance at a [pictured] pop up: the picture beside the camera, and what happened to it, such as "Saved", on the far side. */
+    private fun glance(content: IslandContent): CardPlan = CardPlan(
+        icon = IslandIcon.Image(content.artwork!!),
+        label = "",
+        note = null,
+        value = content.accessory,
+        title = null,
+        text = null,
+        textLines = 0,
+        avatar = null,
+        picture = null,
+        rows = emptyList(),
+        bottomPadDp = 0f,
+    )
+
+    /** The song peek: the cover, then the title over the artist on the far side of the camera. */
+    private fun peek(content: IslandContent, icon: IslandIcon): CardPlan {
+        val title = content.title.trim()
+        val artist = content.subtitle?.trim()?.takeIf { it.isNotEmpty() && !it.equals(title, ignoreCase = true) }
+        return CardPlan(
+            // The one photo a header may lead with: the peek stands in for the pill, which shows the cover.
+            icon = content.artwork?.let { IslandIcon.Image(it) } ?: icon,
+            label = "",
+            note = null,
+            value = IslandAccessory.None,
+            title = title,
+            text = artist,
+            textLines = if (artist != null) 1 else 0,
+            avatar = null,
+            picture = null,
+            rows = emptyList(),
+            bottomPadDp = 0f,
+        )
+    }
+
+    /** The glance's small drawings: the calendar before the event, the device before its percentage. */
+    const val GLANCE_GLYPH_DP = 14f
+
+    /** Between the calendar and the event. */
+    const val GLANCE_EVENT_GAP_DP = 8f
+
+    /** Between a device and its percentage. */
+    const val GLANCE_BATTERY_GAP_DP = 4f
+
+    /** The least between two batteries, which otherwise spread across the card. */
+    const val GLANCE_BATTERIES_GAP_DP = 16f
+
+    /** Between the date and the event under it. */
+    const val GLANCE_LINE_GAP_DP = 4f
+
+    /** Above and below the hairline over the batteries. */
+    const val GLANCE_RULE_GAP_DP = 10f
+    const val HAIRLINE_DP = 1f
+
+    /** The glance is never narrower than this, so a short date and one battery still make a card. */
+    const val GLANCE_MIN_BODY_DP = 188f
+
+    /** What the glance says of its next event, such as "Standup at 10:30". */
+    fun eventLine(event: IslandGlance.Event): String = "${event.title.trim()} at ${event.time.trim()}"
+
+    /** The pull down glance: the date and the next event, then the batteries under a hairline. */
+    private fun glanceCard(glance: IslandGlance, icon: IslandIcon, scale: Float): CardPlan {
+        val event = glance.event?.let(::eventLine)
+        val rows = Rows(IslandSizing.CARD_BOTTOM_PAD_DP)
+        val day = IslandSizing.TITLE_LINE_SP * scale +
+            if (event != null) GLANCE_LINE_GAP_DP + IslandSizing.TEXT_LINE_SP * scale else 0f
+        rows.add(CardRowKind.DAY, day)
+        if (glance.batteries.isNotEmpty()) {
+            rows.add(CardRowKind.RULE, HAIRLINE_DP, gapDp = GLANCE_RULE_GAP_DP)
+            rows.add(CardRowKind.BATTERIES, max(GLANCE_GLYPH_DP, IslandSizing.TEXT_LINE_SP * scale), gapDp = GLANCE_RULE_GAP_DP)
+        }
+        return CardPlan(
+            icon = icon,
+            label = "",
+            note = null,
+            value = IslandAccessory.None,
+            title = glance.date,
+            text = event,
+            textLines = if (event != null) 1 else 0,
+            avatar = null,
+            picture = null,
+            rows = rows.list,
+            bottomPadDp = rows.bottomPadDp,
+            glance = glance,
         )
     }
 
@@ -594,6 +772,16 @@ object IslandCards {
         val scale = IslandSizing.fontScale(fontScale)
         fun measured(text: String, sizeSp: Float, medium: Boolean, display: Boolean = false): Float =
             measure.widthDp(text, sizeSp, scale, medium, display) + MEASURE_SLACK_DP
+
+        plan.glance?.let { glance ->
+            // The camera row holds nothing: the card is as wide as its longest line, or its least.
+            val date = plan.title?.let { measured(it, IslandSizing.TITLE_SP, medium = true, display = true) } ?: 0f
+            val event = plan.text?.let { GLANCE_GLYPH_DP + GLANCE_EVENT_GAP_DP + measured(it, IslandSizing.TEXT_SP, medium = false) } ?: 0f
+            val batteries = glance.batteries.sumOf { battery ->
+                (GLANCE_GLYPH_DP + GLANCE_BATTERY_GAP_DP + measured("${battery.percent}%", IslandSizing.COMPACT_SP, medium = true)).toDouble()
+            }.toFloat() + (glance.batteries.size - 1).coerceAtLeast(0) * GLANCE_BATTERIES_GAP_DP
+            return CardHug(maxOf(GLANCE_MIN_BODY_DP, date, event, batteries), 0f, 0f)
+        }
 
         val name = if (plan.label.isBlank()) {
             IslandSizing.HEADER_ICON_DP
@@ -693,7 +881,7 @@ object IslandCards {
                     IslandTemplate.MEDIA -> IslandGlyph.MUSIC
                     IslandTemplate.TIMER -> IslandGlyph.TIMER
                     IslandTemplate.CALL -> IslandGlyph.PHONE
-                    IslandTemplate.MESSAGE -> IslandGlyph.MESSAGE
+                    IslandTemplate.MESSAGE, IslandTemplate.UNREAD -> IslandGlyph.MESSAGE
                     IslandTemplate.PROGRESS, IslandTemplate.STATUS -> IslandGlyph.APP
                 },
             )
@@ -709,6 +897,8 @@ object IslandCards {
                 IslandProgress.Indeterminate -> accessory
                 else -> IslandAccessory.None
             }
+            // The words after a ring are the pill's short form of what the card's text says in full.
+            accessory is IslandAccessory.Ring && accessory.label != null -> accessory.copy(label = null)
             accessory is IslandAccessory.Glyph && (content.icon as? IslandIcon.Glyph)?.glyph == accessory.glyph ->
                 IslandAccessory.None
             // The sound output button of the card already shows this drawing, right under the camera row.

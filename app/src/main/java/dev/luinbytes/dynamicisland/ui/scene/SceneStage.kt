@@ -2,11 +2,14 @@ package dev.luinbytes.dynamicisland.ui.scene
 
 import dev.luinbytes.dynamicisland.core.IslandAccessory
 import dev.luinbytes.dynamicisland.core.IslandContent
+import dev.luinbytes.dynamicisland.core.IslandGlance
 import dev.luinbytes.dynamicisland.core.IslandLifecycle
 import dev.luinbytes.dynamicisland.core.IslandPresentation
 import dev.luinbytes.dynamicisland.core.IslandSnapshot
+import dev.luinbytes.dynamicisland.core.IslandUnread
 import dev.luinbytes.dynamicisland.core.forDisplay
 import dev.luinbytes.dynamicisland.geometry.CardPlan
+import dev.luinbytes.dynamicisland.geometry.CardRowKind
 import dev.luinbytes.dynamicisland.geometry.IslandCards
 import dev.luinbytes.dynamicisland.geometry.IslandLayout
 import dev.luinbytes.dynamicisland.geometry.PlatformTextWidth
@@ -51,6 +54,13 @@ internal data class Stage(
      * to the field. Never on a locked phone. See [IslandSnapshot.composing].
      */
     val composing: Boolean = false,
+    /**
+     * The conversations of the unread stack whose faces the pill draws on its far side, as the
+     * lock screen leaves them. Empty for cards and pop ups. See [IslandSnapshot.unreadStack].
+     */
+    val unread: List<IslandUnread> = emptyList(),
+    /** The unread stack when it rides beside another activity: a tap on its faces opens it. */
+    val unreadId: String? = null,
 ) {
     val key: String get() = "${family.name}:$id"
 
@@ -138,6 +148,8 @@ internal fun resolveStage(snapshot: IslandSnapshot, target: IslandLayout, locked
                 uncounted = if (compact && target.bubbles.isEmpty()) undrawnActivities(snapshot, 0) else 0,
                 pending = if (compact) emptySet() else pendingOn(snapshot, source.id, content),
                 stale = source.lifecycle == IslandLifecycle.STALE,
+                unread = if (compact) snapshot.unreadStack?.content?.forDisplay(locked)?.unread.orEmpty() else emptyList(),
+                unreadId = snapshot.unreadId.takeIf { compact },
             )
         }
     }
@@ -162,7 +174,8 @@ private fun slimStage(snapshot: IslandSnapshot, target: IslandLayout, locked: Bo
             layout = target,
         )
     }
-    if (snapshot.presentation == IslandPresentation.IDLE) return null
+    // The glance is a card, and the capsule has no card to show.
+    if (snapshot.presentation == IslandPresentation.IDLE || snapshot.glanceOpen) return null
     val source = snapshot.selected ?: return null
     return Stage(
         family = StageFamily.COMPACT,
@@ -177,6 +190,9 @@ private fun slimStage(snapshot: IslandSnapshot, target: IslandLayout, locked: Bo
 
 /** How much of its ink an activity keeps once its app has stopped updating it. */
 internal const val STALE_ALPHA = 0.5f
+
+/** How much of its ink the pill keeps on a still Island, so it reads as quiet. */
+internal const val STILL_ALPHA = 0.8f
 
 /** What a screen reader says about an activity whose app stopped updating it. Never drawn. */
 internal const val STALE_DESCRIPTION = "No update for a while"
@@ -206,9 +222,13 @@ internal fun stageLabel(stage: Stage): String {
     val content = stage.content
     val plan = stage.plan
     val parts = if (plan != null) {
-        listOf(plan.label, plan.note, spoken(plan.value), plan.title, plan.text)
+        val battery = spoken(content.accessory).takeIf { plan.rows.any { it.kind == CardRowKind.BATTERY } }
+        // A picture says what it is to the eye only, so a plan that names nothing says the title first.
+        val name = plan.label.ifBlank { content.title.takeIf { plan.title == null }.orEmpty() }
+        listOf(name, plan.note, spoken(plan.value), plan.title, plan.text, battery) +
+            plan.glance?.batteries.orEmpty().map(::spoken)
     } else {
-        listOf(content.title, content.subtitle, spoken(content.accessory))
+        listOf(content.title, content.subtitle, spoken(content.accessory), stage.unread.takeIf { it.isNotEmpty() }?.let { unreadSpoken(it.size) })
     }
     val said = ArrayList<String>(parts.size)
     for (part in parts) {
@@ -218,9 +238,19 @@ internal fun stageLabel(stage: Stage): String {
     return if (said.isEmpty()) content.title.trim() else said.joinToString(", ")
 }
 
-/** The words of a value that stands still. Clocks, rings and glyphs have none worth saying. */
+/** One of the glance's batteries, as in "Phone 82%" or "Headphones 18%, low". */
+private fun spoken(battery: IslandGlance.Battery): String {
+    val device = when (battery.device) {
+        IslandGlance.Device.PHONE -> "Phone"
+        IslandGlance.Device.HEADPHONES -> "Headphones"
+    }
+    return "$device ${battery.percent}%" + if (battery.low) ", low" else ""
+}
+
+/** The words of a value that stands still, a battery's level among them. Clocks, rings and glyphs have none worth saying. */
 private fun spoken(value: IslandAccessory): String? = when (value) {
     is IslandAccessory.Label -> value.text
     is IslandAccessory.Frozen -> value.text
+    is IslandAccessory.Battery -> IslandCards.percentLabel(value.fraction)
     else -> null
 }

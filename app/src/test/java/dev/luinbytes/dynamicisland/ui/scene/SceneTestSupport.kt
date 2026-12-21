@@ -220,6 +220,24 @@ internal object Cases {
         return bitmap
     }
 
+    /**
+     * A screenshot as the photo library's thumbnail gives it: upright at a phone's shape, a light
+     * screen with a header, two lines of text and a picture, so its crop can be seen.
+     */
+    fun screenshot(): Bitmap {
+        val bitmap = Bitmap.createBitmap(162, 360, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bitmap)
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+        canvas.drawColor(0xFFE9EEF0.toInt())
+        paint.color = 0xFF9FB0B8.toInt()
+        canvas.drawRect(14f, 40f, 148f, 56f, paint)
+        paint.color = 0xFFC4D0D5.toInt()
+        canvas.drawRect(14f, 66f, 108f, 80f, paint)
+        paint.color = 0xFF7CC8FF.toInt()
+        canvas.drawRoundRect(14f, 96f, 148f, 330f, 14f, 14f, paint)
+        return bitmap
+    }
+
     /** A start or end badge as a maps app sends it: a square picture with a dot or a flag on it. */
     fun marker(colour: Int, flag: Boolean): Bitmap {
         val bitmap = Bitmap.createBitmap(96, 96, Bitmap.Config.ARGB_8888)

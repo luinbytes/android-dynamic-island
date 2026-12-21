@@ -59,26 +59,38 @@ internal data class DeviceAlertSpec(
     val title: String,
     val subtitle: String? = null,
     val label: String? = null,
+    /** A headset's battery, from 0 to 100, drawn as a ring with its number where [label] would be. */
+    val battery: Int? = null,
     val glyph: IslandGlyph,
     val accent: Int,
     val haptic: IslandHaptic = IslandHaptic.LIGHT,
     val durationMillis: Long = 3_000L,
 )
 
-/** The pop up for this banner, exactly as the Island shows it. */
-internal fun DeviceAlertSpec.toAlert() = IslandAlert(
-    id = id,
-    content = IslandContent(
+/**
+ * The pop up for this banner, exactly as the Island shows it. One with a [DeviceAlertSpec.battery]
+ * can be pulled open: the ring then takes the row under the camera, and the camera row says the
+ * headset is connected.
+ */
+internal fun DeviceAlertSpec.toAlert(): IslandAlert {
+    val content = IslandContent(
         template = IslandTemplate.STATUS,
         icon = IslandIcon.Glyph(glyph),
         accent = accent,
         title = title,
         subtitle = subtitle,
-        accessory = label?.let { IslandAccessory.Label(it) } ?: IslandAccessory.None,
-    ),
-    durationMillis = durationMillis,
-    haptic = haptic,
-)
+        accessory = battery?.let { IslandAccessory.Battery(it) }
+            ?: label?.let { IslandAccessory.Label(it) }
+            ?: IslandAccessory.None,
+    )
+    return IslandAlert(
+        id = id,
+        content = content,
+        durationMillis = durationMillis,
+        haptic = haptic,
+        detail = if (battery != null) content.copy(subtitle = DeviceAlertPolicy.CONNECTED) else null,
+    )
+}
 
 /**
  * "Full in 43 min" or "Full in 1 hr 12 min" from Android's own estimate, minutes rounded up.
@@ -148,6 +160,9 @@ internal class DeviceAlertPolicy(private val modesEra: Boolean = false) {
     private var ringer: RingerMode? = null
     private var focus: FocusLevel? = null
     private var focusChangedAt: Long? = null
+
+    /** When Island itself last asked Android to switch Do Not Disturb. See [islandSwitchesFocus]. */
+    private var ownFocusAt: Long? = null
     private var airplane: Boolean? = null
     private var airplaneChangedAt: Long? = null
     private var saver: Boolean? = null
@@ -234,6 +249,16 @@ internal class DeviceAlertPolicy(private val modesEra: Boolean = false) {
     }
 
     /**
+     * Island is about to turn on or off a Do Not Disturb of its own (see [FocusSession]). The
+     * change Android reports next is that request coming true, not news: turning on says
+     * nothing, because the countdown in the pill says it, and turning off is named "Do Not
+     * Disturb", also on Android 15 and newer, where Island cannot tell a mode from it otherwise.
+     */
+    fun islandSwitchesFocus(nowMs: Long) {
+        ownFocusAt = nowMs
+    }
+
+    /**
      * The Wi-Fi and Bluetooth switches are no longer watched. What they last said is dropped, so
      * the state found when the watch comes back is a starting point and not a change.
      */
@@ -252,10 +277,14 @@ internal class DeviceAlertPolicy(private val modesEra: Boolean = false) {
     /**
      * Drops every device name that is older than the window it was kept for. Safe to call at
      * any time and as often as wanted.
+     *
+     * @param popUpShowing true while the headphone pop up ([ID_AUDIO]) is on the Island or
+     * waiting its turn. The headset it names is then kept past the window, so a new level can
+     * still update it, and goes as soon as the pop up does. The name is on screen anyway.
      */
-    fun expireAccessory(nowMs: Long) {
+    fun expireAccessory(nowMs: Long, popUpShowing: Boolean = false) {
         if (earlyBattery?.atMs.within(nowMs, BATTERY_WINDOW_MS) == false) earlyBattery = null
-        if (lastConnect?.atMs.within(nowMs, BATTERY_WINDOW_MS) == false) lastConnect = null
+        if (!popUpShowing && lastConnect?.atMs.within(nowMs, BATTERY_WINDOW_MS) == false) lastConnect = null
         if (lastAudio?.atMs.within(nowMs, BATTERY_WINDOW_MS) == false) lastAudio = null
     }
 
@@ -307,7 +336,7 @@ internal class DeviceAlertPolicy(private val modesEra: Boolean = false) {
         return DeviceAlertSpec(
             id = ID_AUDIO,
             title = name,
-            subtitle = if (connected) "Connected" else "Disconnected",
+            subtitle = if (connected) CONNECTED else "Disconnected",
             glyph = glyph,
             accent = IslandPalette.INFO,
         )
@@ -315,9 +344,10 @@ internal class DeviceAlertPolicy(private val modesEra: Boolean = false) {
 
     /**
      * A paired headset reported its battery. Answers with a pop up only for the headset that has
-     * just connected: the same name, no more than [BATTERY_WINDOW_MS] after its "Connected". It
-     * takes the place of that pop up, with the level where "Connected" was, and does not buzz
-     * again.
+     * just connected: the same name, no more than [BATTERY_WINDOW_MS] after its "Connected", or
+     * later while its pop up is still up ([popUpShowing]). It takes the place of that pop up,
+     * with the level where "Connected" was, and does not buzz again. A newer level replaces it
+     * the same way, also once it has been pulled open.
      *
      * Anything else gets nothing. A watch, a stylus or a second headset reporting at that moment
      * would otherwise put its number beside the wrong name, and a missing level is better than a
@@ -326,8 +356,18 @@ internal class DeviceAlertPolicy(private val modesEra: Boolean = false) {
      * [BATTERY_WINDOW_MS] and joins the "Connected" pop up if the same name follows.
      *
      * [name] is used to compare and is never logged.
+     *
+     * @param popUpShowing true while the headphone pop up ([ID_AUDIO]) is on the Island or
+     * waiting its turn. Every later headphone event replaces that pop up and this policy's
+     * headset alike, so it is the pop up of the headset this policy holds.
      */
-    fun onAccessoryBattery(name: String, percent: Int, toggles: DeviceAlertToggles, nowMs: Long): DeviceAlertSpec? {
+    fun onAccessoryBattery(
+        name: String,
+        percent: Int,
+        toggles: DeviceAlertToggles,
+        nowMs: Long,
+        popUpShowing: Boolean = false,
+    ): DeviceAlertSpec? {
         if (percent !in 0..100) return suppressed(ID_AUDIO, "accessory battery level out of range")
         if (!toggles.audio) return suppressed(ID_AUDIO, "accessory battery: audio alerts are off")
         val connect = lastConnect
@@ -335,20 +375,25 @@ internal class DeviceAlertPolicy(private val modesEra: Boolean = false) {
             earlyBattery = BatteryReport(name, percent, nowMs)
             return suppressed(ID_AUDIO, "accessory battery: not from a headset that has just connected, held for a moment")
         }
-        if (!connect.atMs.within(nowMs, BATTERY_WINDOW_MS)) {
+        val late = !connect.atMs.within(nowMs, BATTERY_WINDOW_MS)
+        if (late && !popUpShowing) {
             return suppressed(ID_AUDIO, "accessory battery: ${nowMs - connect.atMs} ms after the connect, too late")
         }
-        IslandLog.log("device", "accessory battery $percent% replaces the connect pop up after ${nowMs - connect.atMs} ms")
+        IslandLog.log(
+            "device",
+            "accessory battery $percent% replaces the connect pop up after ${nowMs - connect.atMs} ms" +
+                if (late) ", still up" else "",
+        )
         return batterySpec(connect.name, percent, connect.glyph, IslandHaptic.NONE)
     }
 
     private fun sameDevice(a: String, b: String): Boolean = a.trim().equals(b.trim(), ignoreCase = true)
 
-    /** "Pixel Buds" and "82%": the name where it was, the level where "Connected" was. */
+    /** "Pixel Buds" and a ring at 82%: the name where it was, the level where "Connected" was. */
     private fun batterySpec(name: String, percent: Int, glyph: IslandGlyph, haptic: IslandHaptic) = DeviceAlertSpec(
         id = ID_AUDIO,
         title = name,
-        label = "$percent%",
+        battery = percent,
         glyph = glyph,
         accent = IslandPalette.INFO,
         haptic = haptic,
@@ -475,10 +520,13 @@ internal class DeviceAlertPolicy(private val modesEra: Boolean = false) {
         focus = now
         if (before == null || before == now) return null
         focusChangedAt = nowMs
+        val island = ownFocusAt.within(nowMs, OWN_FOCUS_MS)
+        ownFocusAt = null
         if (!toggles.focus) return suppressed(ID_FOCUS, "focus alerts are off")
+        if (island && now != FocusLevel.OFF) return suppressed(ID_FOCUS, "Island turned it on, its countdown says so")
         // Android 15 put other modes on this switch and does not say which one it was. Alarms
         // only and Total silence are Do Not Disturb's own, and so is the Off that ends them.
-        val ownLevel = now == FocusLevel.ALARMS || now == FocusLevel.NONE ||
+        val ownLevel = island || now == FocusLevel.ALARMS || now == FocusLevel.NONE ||
             (now == FocusLevel.OFF && (before == FocusLevel.ALARMS || before == FocusLevel.NONE))
         return DeviceAlertSpec(
             id = ID_FOCUS,
@@ -615,6 +663,9 @@ internal class DeviceAlertPolicy(private val modesEra: Boolean = false) {
         /** What the ringer pop up names, with "Silent", "Vibrate" or "On" as its value. */
         const val RINGER_TITLE = "Ringer"
 
+        /** What a headset that connected says beside its name, and the open battery pop up in its camera row. */
+        const val CONNECTED = "Connected"
+
         /**
          * How long before or after a headset's "Connected" its battery level still belongs to
          * that pop up. A first value: no phone has yet shown how late the level really comes.
@@ -631,6 +682,9 @@ internal class DeviceAlertPolicy(private val modesEra: Boolean = false) {
         const val AIRPLANE_ECHO_MS = 3_000L
 
         private const val FOCUS_ECHO_MS = 1_000L
+
+        /** How soon after Island asked for it a change of Do Not Disturb is Island's own. */
+        private const val OWN_FOCUS_MS = 2_000L
         private const val CRITICAL_THRESHOLD = 10
 
         /** Highest first, so the last one matched in a single drop is the most severe. */

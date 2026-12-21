@@ -1,5 +1,6 @@
 package dev.luinbytes.dynamicisland.ui.app
 
+import android.text.format.DateFormat
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -21,6 +22,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
@@ -37,9 +39,14 @@ import dev.luinbytes.dynamicisland.core.IslandSettings
 import dev.luinbytes.dynamicisland.core.IslandSettingsStore
 import dev.luinbytes.dynamicisland.core.IslandSource
 import dev.luinbytes.dynamicisland.core.IslandStateEngine
+import dev.luinbytes.dynamicisland.geometry.MinuteClock
 import dev.luinbytes.dynamicisland.overlay.IslandOverlay
+import dev.luinbytes.dynamicisland.sources.DeviceSource
 import dev.luinbytes.dynamicisland.sources.TestActivitySource
+import dev.luinbytes.dynamicisland.sources.device.FocusLevel
+import dev.luinbytes.dynamicisland.sources.device.FocusSession
 import dev.luinbytes.dynamicisland.ui.scene.IslandSamples
+import java.util.Date
 
 private val LiveLifecycles = setOf(IslandLifecycle.PENDING, IslandLifecycle.ACTIVE, IslandLifecycle.STALE)
 
@@ -70,7 +77,8 @@ fun HomeScreen() {
     val hiddenIds = snapshot.hiddenIds
     val activities = remember(snapshot) {
         snapshot.sourcesById.values
-            .filter { it.lifecycle in LiveLifecycles && it.content.title.isNotBlank() }
+            // The glance is not an activity, open or not.
+            .filter { it.lifecycle in LiveLifecycles && it.content.title.isNotBlank() && it.content.glance == null }
             .sortedByDescending { it.priority }
     }
 
@@ -80,6 +88,7 @@ fun HomeScreen() {
             PhonePreview(display, snapshot, settings, Modifier.gutter().padding(top = 8.dp), interactive = true)
         }
         item(key = "attention") { Attention(settings, access) }
+        item(key = "focus") { FocusSection(access, notify) }
         item(key = "try") {
             SectionTitle("Try it")
             TryIt(notify)
@@ -225,6 +234,49 @@ private fun TryIt(notify: (String) -> Unit) {
     ) {
         Chip("Show a test activity", onClick = { showTestActivity(notify) })
         Chip("Send a test pop up", onClick = { sendTestPopUp(notify) })
+    }
+}
+
+/**
+ * Do Not Disturb for a set time, counted down in the Island. Android tells no app when the
+ * user's own Do Not Disturb ends, so the one Island can count down is the one it turned on.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun FocusSection(access: Access, notify: (String) -> Unit) {
+    val actions = LocalAccessActions.current
+    val context = LocalContext.current
+    val shown = DeviceSource.focusShown
+    val level = DeviceSource.focusLevel
+    val othersOn = shown == null && level != null && level != FocusLevel.OFF
+    SectionTitle(
+        "Do Not Disturb",
+        note = when {
+            shown != null -> "On until ${DateFormat.getTimeFormat(context).format(Date(shown.endsAtMillis))}. " +
+                "The Island counts it down and turns it off then."
+            othersOn -> (if (DeviceSource.modesEra) "Do Not Disturb or a mode is on already. " else "Do Not Disturb is on already. ") +
+                "Android does not tell other apps when it ends, so the Island counts down only one it turned on."
+            else -> "Turn it on for a while. The Island counts it down and turns it off again."
+        },
+    )
+    val chips: List<Pair<String, () -> Boolean>> = when {
+        !access.doNotDisturb -> {
+            InlineNote("Needs Do Not Disturb access", onClick = actions::openDoNotDisturbAccess)
+            emptyList()
+        }
+        shown != null -> listOf("+30 min" to DeviceSource::extendFocus, "End now" to DeviceSource::endFocusNow)
+        othersOn -> emptyList()
+        else -> FocusSession.DURATIONS_MIN.map { minutes -> MinuteClock.words(minutes) to { DeviceSource.startFocus(minutes) } }
+    }
+    if (chips.isEmpty()) return
+    FlowRow(
+        Modifier.fillMaxWidth().gutter(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        for ((label, press) in chips) {
+            Chip(label, onClick = { if (!press()) notify("Android did not let Island change Do Not Disturb. Try again.") })
+        }
     }
 }
 

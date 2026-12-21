@@ -149,11 +149,13 @@ fun PhonePreview(
     locked: Boolean = false,
 ) {
     val cutout = remember(display) { IslandGeometry.classify(display) }
-    val target = remember(snapshot, display, settings, locked) { IslandLayouts.target(snapshot, display, settings, locked) }
+    // As the real Island draws it: as calm as the phone asks for, the layout included.
+    val drawn = frameSettings(settings, SystemMotion.reduced, SystemMotion.powerSave)
+    val target = remember(snapshot, display, drawn, locked) { IslandLayouts.target(snapshot, display, drawn, locked) }
     val home = remember(display, settings) { IslandLayouts.home(display, settings) }
     // Only the live Island can be dragged anywhere: a sample has nothing behind it to open.
-    val reach = remember(snapshot, display, settings, locked, interactive) {
-        if (interactive) IslandLayouts.reach(snapshot, display, settings, locked) else IslandReach.None
+    val reach = remember(snapshot, display, drawn, locked, interactive) {
+        if (interactive) IslandLayouts.reach(snapshot, display, drawn, locked) else IslandReach.None
     }
     val regionPx = regionHeightPx(display)
     val hostDensity = LocalDensity.current
@@ -221,8 +223,7 @@ fun PhonePreview(
                         snapshot = snapshot,
                         target = target,
                         home = home,
-                        // As the real Island draws it: calm whenever the phone has animations turned off.
-                        settings = frameSettings(settings, SystemMotion.reduced),
+                        settings = drawn,
                         origin = Offset.Zero,
                         locked = locked,
                         actions = if (interactive) LiveActions else InertActions,
@@ -248,7 +249,8 @@ fun SidewaysPreview(
     modifier: Modifier = Modifier,
 ) {
     val hole = remember(display) { IslandGeometry.sideCutout(display) }
-    val target = remember(snapshot, display, settings) { IslandLayouts.target(snapshot, display, settings) }
+    val drawn = frameSettings(settings, SystemMotion.reduced, SystemMotion.powerSave)
+    val target = remember(snapshot, display, drawn) { IslandLayouts.target(snapshot, display, drawn) }
     val home = remember(display, settings) { IslandLayouts.home(display, settings) }
     val hostDensity = LocalDensity.current
     // A square piece of the camera edge around the hole, large enough to read the capsule.
@@ -299,7 +301,7 @@ fun SidewaysPreview(
                         snapshot = snapshot,
                         target = target,
                         home = home,
-                        settings = frameSettings(settings, SystemMotion.reduced),
+                        settings = drawn,
                         origin = Offset(leftPx.toFloat(), topPx.toFloat()),
                         locked = false,
                         actions = InertActions,

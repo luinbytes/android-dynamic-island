@@ -49,14 +49,15 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.sp
+import dev.luinbytes.dynamicisland.core.IslandMotion
 import dev.luinbytes.dynamicisland.core.IslandPalette
 import dev.luinbytes.dynamicisland.geometry.IslandSizing
 import dev.luinbytes.dynamicisland.geometry.RectPx
 import kotlin.math.min
 import kotlin.math.roundToInt
 
-/** True when the user asked for calmer motion: no overshoot, no blur, no bouncing bars. */
-internal val LocalReduceMotion = staticCompositionLocalOf { false }
+/** How much the scene moves. Calm means no overshoot, no blur, no bouncing bars. See [IslandMotion]. */
+internal val LocalMotion = staticCompositionLocalOf { IslandMotion.FULL }
 
 /** Ink on the black body. These never change: the body is always black. */
 internal object SceneColors {
@@ -154,6 +155,10 @@ internal object SceneType {
     val Compact = style(IslandSizing.COMPACT_SP.sp, FontWeight.Medium, lineHeight = 18.sp)
     val Caption = style(11.sp, FontWeight.Medium, SceneColors.InkSecondary, 14.sp)
     val Button = style(14.sp, FontWeight.Medium, lineHeight = 20.sp)
+
+    /** The song peek's title over its artist, beside the camera. */
+    val PeekTitle = style(IslandSizing.PEEK_TITLE_SP.sp, FontWeight.Medium, lineHeight = IslandSizing.PEEK_TITLE_LINE_SP.sp)
+    val PeekText = style(IslandSizing.PEEK_TEXT_SP.sp, color = SceneColors.InkSecondary, lineHeight = IslandSizing.PEEK_TEXT_LINE_SP.sp)
 
     /** The large clock of a timer card. */
     val Hero = style(36.sp, lineHeight = 40.sp, align = TextAlign.End, family = Display)
@@ -277,7 +282,7 @@ internal fun FadingText(
     words: Boolean = false,
     minKept: Float = MIN_LINE_KEPT,
 ) {
-    if (LocalReduceMotion.current) {
+    if (LocalMotion.current.calm) {
         if (words) WordText(text, style, modifier, maxLines, minKept) else SceneText(text, style, modifier, maxLines)
     } else {
         Crossfade(targetState = text, modifier = modifier, animationSpec = tween(220), label = "text") {
@@ -382,11 +387,11 @@ private class RollState(var text: String) {
  *
  * It measures exactly as [SceneText] does with the same text and style, and at rest it draws
  * the same single line, so the room the geometry reserves fits either. Nothing moves the first
- * time it is shown, with Reduce motion on, or in a face without tabular figures.
+ * time it is shown, with calm motion, or in a face without tabular figures.
  */
 @Composable
 internal fun RollingText(text: String, style: TextStyle, modifier: Modifier = Modifier) {
-    if (LocalReduceMotion.current) {
+    if (LocalMotion.current.calm) {
         SceneText(text, style, modifier)
         return
     }

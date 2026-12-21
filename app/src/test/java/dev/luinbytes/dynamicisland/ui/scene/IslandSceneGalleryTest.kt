@@ -17,6 +17,9 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performTouchInput
 import dev.luinbytes.dynamicisland.core.IslandAccessory
 import dev.luinbytes.dynamicisland.core.IslandAlert
+import dev.luinbytes.dynamicisland.core.IslandContent
+import dev.luinbytes.dynamicisland.core.IslandGlance
+import dev.luinbytes.dynamicisland.core.IslandMotion
 import dev.luinbytes.dynamicisland.core.IslandPresentation
 import dev.luinbytes.dynamicisland.core.IslandProgress
 import dev.luinbytes.dynamicisland.core.IslandSettings
@@ -24,6 +27,11 @@ import dev.luinbytes.dynamicisland.core.IslandSnapshot
 import dev.luinbytes.dynamicisland.geometry.DevicePresets
 import dev.luinbytes.dynamicisland.geometry.DisplaySpec
 import dev.luinbytes.dynamicisland.geometry.IslandLayouts
+import dev.luinbytes.dynamicisland.sources.calendar.CalendarEvent
+import dev.luinbytes.dynamicisland.sources.calendar.MeetingLink
+import dev.luinbytes.dynamicisland.sources.calendar.MeetingService
+import dev.luinbytes.dynamicisland.sources.calendar.NextUp
+import dev.luinbytes.dynamicisland.sources.media.SongPeek
 import org.junit.Assume.assumeTrue
 import org.junit.Rule
 import org.junit.Test
@@ -88,6 +96,44 @@ class IslandSceneGalleryTest {
         )
     }
 
+    /** Design standup at 10:30, as Next up shows it 8 minutes before, or a minute after it started. */
+    private fun nextUp(
+        phase: NextUp.Phase = NextUp.Phase.SOON,
+        title: String = "Design standup",
+        link: Boolean = true,
+        place: String? = null,
+        sensitive: Boolean = false,
+    ): IslandContent {
+        val minute = 60_000L
+        val begin = 1_800_000_000_000L
+        val meet = MeetingLink("https://meet.google.com/abc-defg-hij", MeetingService.MEET).takeIf { link }
+        val event = CalendarEvent(7L, 1L, begin, begin + 15 * minute, title, place, meet)
+        val now = if (phase == NextUp.Phase.SOON) begin - 8 * minute else begin + minute
+        return NextUp.content(NextUp.Shown(event, phase), now, { "10:${30 + (it - begin) / minute}" }, sensitive)
+    }
+
+    /** The unread stack: its faces beside music and on their own, its card, and the lock screen. */
+    private fun unread(): List<Shot> {
+        val three = IslandSamples.unreadStack(photo = true)
+        val five = IslandSamples.unreadStack("Mia", "Jordan", "Sam", "Alex", "Robin", photo = true)
+        val one = IslandSamples.unreadStack("Mia")
+        val private = IslandSamples.unreadStack(private = true)
+        return listOf(
+            Shot("k0-unread-beside-music", IslandSamples.withUnread(three, beside = IslandSamples.media())),
+            Shot("k1-unread-beside-music-more", IslandSamples.withUnread(five, beside = IslandSamples.media())),
+            Shot("k2-unread-beside-timer", IslandSamples.withUnread(three, beside = IslandSamples.timer())),
+            Shot("k3-unread-own-pill", IslandSamples.withUnread(three)),
+            Shot("k4-unread-own-pill-one", IslandSamples.withUnread(one)),
+            Shot("k5-unread-card", IslandSamples.withUnread(five, expanded = true)),
+            Shot("k6-unread-card-one", IslandSamples.withUnread(one, expanded = true)),
+            Shot("k7-unread-locked-private", IslandSamples.withUnread(private, beside = IslandSamples.media()), locked = true),
+            Shot("k8-unread-locked-card", IslandSamples.withUnread(private, expanded = true), locked = true),
+            Shot("k9-unread-large-text-card", IslandSamples.withUnread(five, expanded = true), fontScale = 1.15f),
+            Shot("k10-unread-large-text-pill", IslandSamples.withUnread(five, beside = IslandSamples.media()), fontScale = 1.5f),
+            Shot("k11-unread-still", IslandSamples.withUnread(three, beside = IslandSamples.media()), IslandSettings(motion = IslandMotion.STILL)),
+        )
+    }
+
     private var display by mutableStateOf(DevicePresets.centerHole)
     private var shot by mutableStateOf(Shot("idle", IslandSamples.snapshot(SampleState.IDLE)))
     private var generation by mutableStateOf(0)
@@ -131,6 +177,14 @@ class IslandSceneGalleryTest {
         },
     )
 
+    /** A song with its cover, as the song peek shows it. */
+    private val song = IslandSamples.media().copy(
+        icon = dev.luinbytes.dynamicisland.core.IslandIcon.Image(Cases.picture(0xFF7C3A8C.toInt(), 0xFFFFD166.toInt())),
+        artwork = Cases.picture(0xFF7C3A8C.toInt(), 0xFFFFD166.toInt()),
+        title = "Midnight City",
+        subtitle = "M83",
+    )
+
     /** A pop up over the activity it belongs to. */
     private fun over(content: dev.luinbytes.dynamicisland.core.IslandContent, alert: IslandAlert) =
         Cases.snapshot(IslandPresentation.ALERT, listOf(content), alert = alert)
@@ -155,7 +209,33 @@ class IslandSceneGalleryTest {
             settings,
             fontScale = fontScale,
         )
+        val next = nextUp()
+        val nextPill = Cases.snapshot(IslandPresentation.COMPACT, listOf(next))
+        // Do Not Disturb that Island turned on at 14:00 for an hour, 18:30 in.
+        fun dnd(endsAt: String): dev.luinbytes.dynamicisland.core.IslandContent {
+            val wall = 1_800_000_000_000L
+            val session = dev.luinbytes.dynamicisland.sources.device.FocusSession(wall - 1_110_000L, wall + 2_490_000L, seenOn = true)
+            return dev.luinbytes.dynamicisland.sources.device.focusContent(session, endsAt, wall, android.os.SystemClock.elapsedRealtime())
+        }
+        val dndPill = Cases.snapshot(IslandPresentation.COMPACT, listOf(dnd("15:00")))
         return listOf(
+            pill("cal0-pill-soon", next),
+            pill("cal1-pill-now", nextUp(NextUp.Phase.NOW)),
+            card("cal2-card-join", next),
+            card("cal3-card-room-no-link", nextUp(link = false, place = "Room 4")),
+            pill("cal4-pill-long-title", nextUp(title = "Quarterly planning with the whole design team")),
+            Shot("cal5-pill-locked-private", Cases.snapshot(IslandPresentation.COMPACT, listOf(nextUp(sensitive = true))), locked = true),
+            card("cal6-card-locked-public", next, locked = true),
+            Shot("cal7-pill-still", nextPill, IslandSettings(motion = IslandMotion.STILL)),
+            Shot("cal8-bubble-beside-music", several(IslandSamples.media(), next)),
+            Shot("cal9-pill-beside-music", several(next, IslandSamples.media())),
+            Shot("cal10-card-large-text", Cases.snapshot(IslandPresentation.EXPANDED, listOf(next)), fontScale = 1.15f),
+            pill("dnd0-pill", dnd("15:00")),
+            card("dnd1-card", dnd("15:00")),
+            pill("dnd2-pill-12-hour", dnd("3:00 PM")),
+            Shot("dnd3-pill-large-text", dndPill, fontScale = 1.15f),
+            Shot("dnd4-pill-still", dndPill, IslandSettings(motion = dev.luinbytes.dynamicisland.core.IslandMotion.STILL)),
+            Shot("dnd5-beside-music", Cases.snapshot(IslandPresentation.MULTIPLE, listOf(IslandSamples.media(), dnd("15:00")))),
             card("b0-progress", IslandSamples.download()),
             card("b1-progress-actions", Cases.downloadWithActions),
             card("b2-progress-unknown", Cases.indeterminate),
@@ -274,6 +354,13 @@ class IslandSceneGalleryTest {
             Shot("u2-update-locked", over(IslandSamples.rideArrived(), IslandSamples.updateAlert(IslandSamples.rideArrived())), locked = true),
             Shot("u3-update-download", over(Cases.downloadWithActions, IslandSamples.updateAlert(Cases.downloadWithActions))),
             Shot("u4-update-large-text", over(IslandSamples.delivery(), IslandSamples.updateAlert(IslandSamples.delivery())), fontScale = 1.15f),
+            // A new track: the music pill widens for a moment to name it, and settles back.
+            Shot("peek0-song", over(song, SongPeek.alert("case:0", song))),
+            Shot("peek1-song-no-cover", over(IslandSamples.media(), SongPeek.alert("case:0", IslandSamples.media()))),
+            Shot("peek2-song-long-title", over(Cases.mediaArtworkNoProgress(), SongPeek.alert("case:0", Cases.mediaArtworkNoProgress()))),
+            Shot("peek3-song-large-text", over(song, SongPeek.alert("case:0", song)), fontScale = 1.15f),
+            Shot("peek4-song-hugging", over(song, SongPeek.alert("case:0", song)), IslandSettings(balancedSides = false)),
+            pill("peek5-song-settled", song),
             // An activity whose app stopped updating it: dimmed, and nothing written about it.
             Shot("v0-stale-pill", stale(Cases.snapshot(IslandPresentation.COMPACT, listOf(IslandSamples.download())), "case:0")),
             Shot("v1-fresh-pill", Cases.snapshot(IslandPresentation.COMPACT, listOf(IslandSamples.download()))),
@@ -319,6 +406,13 @@ class IslandSceneGalleryTest {
             ),
             Shot("s5-replies-locked", appButtons(IslandSamples.messageWithReplies()), locked = true),
             Shot("s6-replies-hugging", appButtons(IslandSamples.messageWithReplies("Yes", "No")), IslandSettings(balancedSides = false)),
+            // A message with a one time code: the code beside the camera and Copy, at a glance and pulled open.
+            Shot("code0-glance", Cases.snapshot(IslandPresentation.ALERT, emptyList(), alert = IslandSamples.messageWithCode())),
+            Shot("code1-opened", appButtons(IslandSamples.messageWithCode())),
+            Shot("code2-copied", Cases.snapshot(IslandPresentation.ALERT, emptyList(), alert = IslandSamples.messageWithCode(copied = true))),
+            Shot("code3-locked", Cases.snapshot(IslandPresentation.ALERT, emptyList(), alert = IslandSamples.messageWithCode()), locked = true),
+            Shot("code4-large-text", Cases.snapshot(IslandPresentation.ALERT, emptyList(), alert = IslandSamples.messageWithCode()), fontScale = 1.15f),
+            Shot("code5-hugging", Cases.snapshot(IslandPresentation.ALERT, emptyList(), alert = IslandSamples.messageWithCode()), IslandSettings(balancedSides = false)),
             // The first bubble says what its activity is doing where there is room for it.
             Shot("x0-bubble-countdown", several(IslandSamples.media(), IslandSamples.timer())),
             Shot("x1-bubble-countdown-and-circle", several(IslandSamples.media(), IslandSamples.timer(), IslandSamples.download())),
@@ -362,7 +456,7 @@ class IslandSceneGalleryTest {
         val extraPresets = setOf("centerHole", "pixel9ProXl", "centerPill", "leftHole", "rightPill", "teardrop", "wideNotch", "tallNotch", "noCutout", "compactPhone", "foldableInner", "dualHoles")
         for ((key, preset) in presets) {
             if (only.isNotEmpty() && key !in only) continue
-            val shots = samples() + if (key in extraPresets) extras() + indicatorAndBattery() else emptyList()
+            val shots = samples() + if (key in extraPresets) extras() + indicatorAndBattery() + unread() else emptyList()
             for (next in shots) {
                 display = if (next.sensorsInUse) dev.luinbytes.dynamicisland.geometry.PrivacyDotTest.indicator(preset) else preset
                 shot = next
@@ -378,7 +472,187 @@ class IslandSceneGalleryTest {
         renderRolls(out, only)
         if (only.isEmpty() || "merge" in only) renderMerge(out)
         renderReply(out, only)
+        renderBuds(out, only)
+        renderShelf(out, only)
+        renderGlance(out, only)
         if (only.isEmpty() || "slim" in only) renderSlim(out)
+    }
+
+    /**
+     * The screenshot shelf: the picture and "Saved" beside the camera, pulled open with its
+     * buttons, locked, beside music, without a picture, and in calm motion.
+     * `-Pisland.gallery.only=shelf` renders just these.
+     */
+    private fun renderShelf(out: File, only: List<String>) {
+        val saved = dev.luinbytes.dynamicisland.sources.screenshot.Screenshot(42L, "image/png", 1_234_567L, 0L)
+        fun shelf(canDelete: Boolean = true, picture: Bitmap? = Cases.screenshot()) =
+            dev.luinbytes.dynamicisland.sources.screenshot.ScreenshotShelf.alert(saved, picture, canDelete)
+        val glance = Cases.snapshot(IslandPresentation.ALERT, emptyList(), alert = shelf())
+        val opened = glance.copy(alertOpened = true)
+        val music = Cases.snapshot(IslandPresentation.ALERT, listOf(IslandSamples.media()), alert = shelf())
+        val shots = listOf(
+            Shot("shelf0-glance", glance),
+            Shot("shelf1-opened", opened),
+            Shot("shelf2-opened-large-text", opened, fontScale = 1.15f),
+            Shot("shelf3-locked", glance, locked = true),
+            Shot("shelf4-beside-music", music),
+            Shot("shelf5-opened-no-delete", Cases.snapshot(IslandPresentation.ALERT, emptyList(), alert = shelf(canDelete = false)).copy(alertOpened = true)),
+            Shot("shelf6-no-picture", Cases.snapshot(IslandPresentation.ALERT, emptyList(), alert = shelf(picture = null))),
+            Shot("shelf7-glance-still", glance, IslandSettings(motion = dev.luinbytes.dynamicisland.core.IslandMotion.STILL)),
+            Shot("shelf8-opened-reduced", opened, IslandSettings(motion = dev.luinbytes.dynamicisland.core.IslandMotion.REDUCED)),
+            Shot("shelf9-glance-hugging", glance, IslandSettings(balancedSides = false)),
+        )
+        for (key in listOf("pixel9ProXl", "centerHole", "leftHole", "rightPill", "compactPhone", "wideNotch", "noCutout")) {
+            if (only.isNotEmpty() && key !in only && "shelf" !in only) continue
+            val preset = presets.getValue(key)
+            for (next in shots) {
+                display = preset
+                shot = next
+                generation++
+                compose.waitForIdle()
+                compose.mainClock.advanceTimeBy(2_400L)
+                capture(preset, File(out, "$key--${next.name}.png"))
+            }
+        }
+    }
+
+    /**
+     * The pull down glance: open with every part, low, without an event, locked with a private
+     * event, at large text, still, and with a long event; then pulled out of a camera with no
+     * pill drawn, and opening in each Motion. `-Pisland.gallery.only=glance` renders just these.
+     */
+    private fun renderGlance(out: File, only: List<String>) {
+        val phone = IslandGlance.Battery(IslandGlance.Device.PHONE, 82)
+        val buds = IslandGlance.Battery(IslandGlance.Device.HEADPHONES, 60)
+        val full = IslandGlance(
+            "Mon 21 Dec",
+            IslandGlance.Event("Standup", "10:30"),
+            listOf(phone, buds),
+        )
+        fun idle(glance: IslandGlance) = Cases.snapshot(IslandPresentation.IDLE, emptyList())
+            .copy(glance = glance.source(1L))
+        fun open(glance: IslandGlance) = idle(glance).pulledOpen(locked = false)!!
+        val still = IslandSettings(motion = IslandMotion.STILL)
+        val shots = listOf(
+            Shot("glance0-open", open(full)),
+            Shot("glance1-open-low", open(full.copy(batteries = listOf(phone.copy(percent = 18), buds.copy(percent = 15))))),
+            Shot("glance2-open-no-event", open(full.copy(event = null, batteries = listOf(phone)))),
+            Shot(
+                "glance3-open-locked-private",
+                open(full.copy(event = IslandGlance.Event("Doctor", "16:00", private = true))),
+                locked = true,
+            ),
+            Shot("glance4-open-large-text", open(full), fontScale = 1.15f),
+            Shot("glance5-open-still", open(full), still),
+            Shot("glance6-open-long-event", open(full.copy(event = IslandGlance.Event("Quarterly planning with the design team", "14:00")))),
+            Shot("glance7-open-us-date-12h", open(full.copy(date = "Mon, Dec 21", event = IslandGlance.Event("Standup", "10:30 AM")))),
+        )
+        for (key in listOf("pixel9ProXl", "centerHole", "leftHole", "rightPill", "compactPhone", "wideNotch", "teardrop", "noCutout")) {
+            if (only.isNotEmpty() && key !in only && "glance" !in only) continue
+            val preset = presets.getValue(key)
+            for (next in shots) {
+                display = preset
+                shot = next
+                generation++
+                compose.waitForIdle()
+                compose.mainClock.advanceTimeBy(2_400L)
+                capture(preset, File(out, "$key--${next.name}.png"))
+            }
+        }
+        if (only.isNotEmpty() && "glance" !in only) return
+        // Out of a camera with no pill drawn: part way, armed, and let go short of the commit.
+        val preset = DevicePresets.pixel9ProXl
+        fun dp(value: Float) = value * preset.density
+        display = preset
+        for ((name, stops) in listOf("pull" to listOf(16f, 40f, 90f), "short" to listOf(14f))) {
+            shot = Shot("glance-drag-$name", idle(full))
+            generation++
+            compose.waitForIdle()
+            compose.mainClock.advanceTimeBy(2_400L)
+            val start = IslandLayouts.home(preset, IslandSettings()).pill.let { Offset(it.centerX, it.centerY) }
+            compose.onRoot().performTouchInput { down(start) }
+            for (dy in stops) {
+                compose.onRoot().performTouchInput { moveTo(start + Offset(0f, dp(dy))) }
+                compose.waitForIdle()
+                compose.mainClock.advanceTimeBy(400L)
+                capture(preset, File(out, "glance--drag-$name-${dy.toInt()}.png"))
+            }
+            compose.onRoot().performTouchInput { up() }
+            compose.waitForIdle()
+            compose.mainClock.advanceTimeBy(160L)
+            capture(preset, File(out, "glance--drag-$name-released-160.png"))
+            compose.mainClock.advanceTimeBy(1_500L)
+            capture(preset, File(out, "glance--drag-$name-released.png"))
+        }
+        // Opening and closing from nothing at all, in each Motion.
+        for (motion in IslandMotion.entries) {
+            val settings = IslandSettings(motion = motion)
+            shot = Shot("glance-motion", idle(full), settings)
+            generation++
+            compose.waitForIdle()
+            compose.mainClock.advanceTimeBy(1_000L)
+            for ((step, snapshot) in listOf("open" to open(full), "close" to idle(full))) {
+                shot = Shot("glance-motion", snapshot, settings)
+                compose.waitForIdle()
+                var elapsed = 0L
+                for (at in listOf(48L, 120L, 240L, 560L)) {
+                    compose.mainClock.advanceTimeBy(at - elapsed)
+                    elapsed = at
+                    capture(preset, File(out, "glance--motion-${motion.name.lowercase()}-$step-${at.toString().padStart(3, '0')}.png"))
+                }
+                compose.mainClock.advanceTimeBy(1_500L)
+            }
+        }
+    }
+
+    /**
+     * The headphone pop up with its battery: shut and pulled open, low, at large text, and half
+     * way through a new level arriving. `-Pisland.gallery.only=buds` renders just these.
+     */
+    private fun renderBuds(out: File, only: List<String>) {
+        fun shut(name: String, percent: Int) = Cases.snapshot(IslandPresentation.ALERT, emptyList(), alert = headset(name, percent))
+        fun open(name: String, percent: Int) = shut(name, percent).copy(alertOpened = true)
+        val still = IslandSettings(motion = IslandMotion.STILL)
+        val shots = listOf(
+            Shot("buds0-pill", shut("Pixel Buds Pro", 80)),
+            Shot("buds1-pill-low", shut("Pixel Buds Pro", 15)),
+            Shot("buds2-open", open("Pixel Buds Pro", 80)),
+            Shot("buds3-open-low", open("Pixel Buds Pro", 15)),
+            Shot("buds4-pill-large-text", shut("Bose QuietComfort Ultra Earbuds", 82), fontScale = 1.15f),
+            Shot("buds5-open-large-text", open("Bose QuietComfort Ultra Earbuds", 82), fontScale = 1.15f),
+            Shot("buds6-open-hugging", open("Pixel Buds Pro", 80), IslandSettings(balancedSides = false)),
+            Shot("buds7-pill-still", shut("Pixel Buds Pro", 15), still),
+        )
+        // A new level while the pop up is up, part way: shut, and pulled open.
+        val updates = listOf(
+            Triple("buds8-update-pill", shut("Pixel Buds Pro", 80), shut("Pixel Buds Pro", 40)),
+            Triple("buds9-update-open", open("Pixel Buds Pro", 80), open("Pixel Buds Pro", 40)),
+        )
+        for (key in listOf("pixel9ProXl", "centerHole", "leftHole", "rightPill", "compactPhone", "wideNotch", "noCutout")) {
+            if (only.isNotEmpty() && key !in only && "buds" !in only) continue
+            val preset = presets.getValue(key)
+            for (next in shots) {
+                display = preset
+                shot = next
+                generation++
+                compose.waitForIdle()
+                compose.mainClock.advanceTimeBy(2_400L)
+                capture(preset, File(out, "$key--${next.name}.png"))
+            }
+            for ((name, from, to) in updates) {
+                display = preset
+                shot = Shot(name, from)
+                generation++
+                compose.waitForIdle()
+                compose.mainClock.advanceTimeBy(2_400L)
+                shot = Shot(name, to)
+                compose.waitForIdle()
+                compose.mainClock.advanceTimeBy(120L)
+                capture(preset, File(out, "$key--$name-mid.png"))
+                compose.mainClock.advanceTimeBy(2_400L)
+                capture(preset, File(out, "$key--$name-done.png"))
+            }
+        }
     }
 
     /**

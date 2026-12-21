@@ -135,7 +135,13 @@ internal class BodyMotion(initial: BodyGoal) {
     var dragging by mutableStateOf(false)
         private set
 
-    val presence: Float get() = presenceAnim.value * (held?.alpha ?: heldAlpha.value)
+    /**
+     * True when a finger pulled the body out of a camera it had faded into: it is drawn whole
+     * from the first pixel of the drag, and [animateTo] takes it from there.
+     */
+    private var drawnWhole by mutableStateOf(false)
+
+    val presence: Float get() = (if (drawnWhole) 1f else presenceAnim.value) * (held?.alpha ?: heldAlpha.value)
 
     /** True while the top corners are square, which is when the body hangs from the display edge. */
     val squareTop: Boolean get() = (held?.topRadius ?: radii.value.x) <= 0.5f
@@ -147,6 +153,7 @@ internal class BodyMotion(initial: BodyGoal) {
     fun dragTo(shape: BodyShape) {
         held = shape
         dragging = true
+        if (presenceAnim.value < 1f) drawnWhole = true
     }
 
     /** Counts the touches that have ended on the body, so the scene settles again after each one. */
@@ -217,6 +224,11 @@ internal class BodyMotion(initial: BodyGoal) {
             radii.snapTo(Offset(left.topRadius, left.bottomRadius))
             heldAlpha.snapTo(left.alpha)
             held = null
+        }
+        if (drawnWhole) {
+            // Shrinks back into the camera before it fades, as a body that was there all along.
+            presenceAnim.snapTo(1f)
+            drawnWhole = false
         }
         val from = rect.value
         val growing = goal.rect.width * goal.rect.height >= from.width * from.height

@@ -58,10 +58,13 @@ class RemovedTimersTest {
         assertEquals("a second run finds nothing", 0, RemovedTimers.cleanUp(context))
     }
 
-    /** The merged manifest of the real app: no alarm or boot permission, and no receiver at all. */
+    /**
+     * The merged manifest of the real app: no alarm or boot permission, and one receiver only,
+     * for the end of a Do Not Disturb Island turned on (see docs/product/01-product-decisions.md).
+     */
     @Test
     @Config(sdk = [35])
-    fun theAppAsksForNoAlarmOrBootPermissionAndHasNoReceivers() {
+    fun theAppAsksForNoAlarmOrBootPermissionAndHasOnlyTheDoNotDisturbReceiver() {
         val info: PackageInfo = context.packageManager.getPackageInfo(
             context.packageName,
             PackageManager.GET_PERMISSIONS or PackageManager.GET_RECEIVERS or PackageManager.GET_SERVICES,
@@ -85,6 +88,9 @@ class RemovedTimersTest {
             assertTrue("$kept is needed", kept in asked)
         }
         val ownReceivers = info.receivers.orEmpty().filter { it.name.startsWith("dev.luinbytes.dynamicisland") }
-        assertTrue("no receiver of Island's own is declared", ownReceivers.isEmpty())
+        // Was "no receiver at all". Do Not Disturb for a while brought back this one: without it
+        // a Do Not Disturb would outlast its end while Android keeps Island stopped.
+        assertEquals(listOf("dev.luinbytes.dynamicisland.sources.device.FocusEndReceiver"), ownReceivers.map { it.name })
+        assertFalse("only its own alarm may send it", ownReceivers.single().exported)
     }
 }

@@ -18,8 +18,12 @@ internal enum class GestureSurface {
     /** A pop up, whether it is a card or only a widened pill. */
     POP_UP,
 
-    /** The resting pill that stands in for everything the user swiped away. */
-    RESTORE,
+    /**
+     * The Island at rest that still answers a finger: the resting pill that stands in for
+     * everything the user swiped away, or the camera with a glance to pull open, whether a
+     * resting pill is drawn there or not. A pull brings back or opens; a hold opens the glance.
+     */
+    REST,
 
     /**
      * The slim upright capsule beside a side camera. It answers a tap and nothing else: it sits
@@ -181,8 +185,8 @@ internal sealed interface GestureEnd {
  *
  * Which gesture wins:
  * - Until the finger has travelled [GestureRules.slop] it is a tap or a touch and hold in the
- *   making. Lifting inside the tap area is a tap; staying down is a hold, but only on a pill or a
- *   pop up that a hold opens ([GestureContext.holdOpens]). Anywhere else a finger may rest for as
+ *   making. Lifting inside the tap area is a tap; staying down is a hold, but only on a pill, a
+ *   pop up or the resting camera that a hold opens ([GestureContext.holdOpens]). Anywhere else a finger may rest for as
  *   long as it likes and still drag or tap afterwards.
  * - The first axis to pass its threshold takes the touch and keeps it. Mostly vertical travel
  *   becomes a tracked [DragKind.PULL] or [DragKind.PUSH], and a drag that has started never turns
@@ -199,7 +203,7 @@ internal sealed interface GestureEnd {
  * - A pull or a push completes past [GestureRules.commitFraction] of its travel, or on a fling in
  *   its direction. A fling up also needs [GestureRules.swipeY] of travel: it takes something
  *   away, and the twitch of a finger leaving the glass must not. A pull with nowhere to go ([GestureContext.pullTravel] of zero) never
- *   completes; on [GestureSurface.RESTORE], where there is nothing to measure, it completes
+ *   completes; on [GestureSurface.REST], where there is nothing to measure, it completes
  *   after [GestureRules.swipeY].
  * - A slide completes past [GestureRules.deliberateX] or on a fling in its direction. Like the
  *   fling up, the fling sideways needs travel, [GestureRules.swipeX] of it: a pop up starts to
@@ -225,13 +229,13 @@ internal class IslandGesture(private val rules: GestureRules, private val contex
     /** True while staying down long enough would still be a touch and hold. */
     val canHold: Boolean
         get() = !over && axis == Axis.UNDECIDED && withinTap && context.holdOpens &&
-            (context.surface == GestureSurface.PILL || context.surface == GestureSurface.POP_UP)
+            (context.surface == GestureSurface.PILL || context.surface == GestureSurface.POP_UP || context.surface == GestureSurface.REST)
     // GestureSurface.SLIM is in neither list, so a hold on it is nothing whatever the context says.
 
     private val canPull: Boolean
-        get() = context.pullTravel > 0f || context.surface == GestureSurface.RESTORE
+        get() = context.pullTravel > 0f || context.surface == GestureSurface.REST
 
-    private val canPush: Boolean get() = context.surface != GestureSurface.RESTORE
+    private val canPush: Boolean get() = context.surface != GestureSurface.REST
 
     /** The finger moved to ([dx], [dy]) from where it landed. */
     fun onMove(dx: Float, dy: Float): GestureStep {
@@ -247,7 +251,7 @@ internal class IslandGesture(private val rules: GestureRules, private val contex
             val sideways = abs(dx) > abs(dy)
             when {
                 surface == GestureSurface.POP_UP && sideways && abs(dx) >= rules.slop -> axis = Axis.SLIDE
-                surface != GestureSurface.POP_UP && surface != GestureSurface.RESTORE && sideways && abs(dx) >= switchTravel() -> {
+                surface != GestureSurface.POP_UP && surface != GestureSurface.REST && sideways && abs(dx) >= switchTravel() -> {
                     over = true
                     return GestureStep(swipe = horizontal(dx))
                 }

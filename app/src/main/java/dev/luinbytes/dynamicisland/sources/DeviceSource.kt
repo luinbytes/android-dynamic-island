@@ -9,12 +9,17 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.text.format.DateFormat
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import dev.luinbytes.dynamicisland.core.DiagnosticLine
 import dev.luinbytes.dynamicisland.core.IslandAccessory
 import dev.luinbytes.dynamicisland.core.IslandAction
 import dev.luinbytes.dynamicisland.core.IslandActionRole
 import dev.luinbytes.dynamicisland.core.IslandAdapter
 import dev.luinbytes.dynamicisland.core.IslandContent
+import dev.luinbytes.dynamicisland.core.IslandGlance
 import dev.luinbytes.dynamicisland.core.IslandGlyph
 import dev.luinbytes.dynamicisland.core.IslandIcon
 import dev.luinbytes.dynamicisland.core.IslandLevel
@@ -28,21 +33,29 @@ import dev.luinbytes.dynamicisland.core.IslandSourceKind
 import dev.luinbytes.dynamicisland.core.IslandStateEngine
 import dev.luinbytes.dynamicisland.core.IslandTemplate
 import dev.luinbytes.dynamicisland.geometry.DisplayProbe
+import dev.luinbytes.dynamicisland.geometry.MinuteClock
 import dev.luinbytes.dynamicisland.overlay.IslandOverlay
 import dev.luinbytes.dynamicisland.sources.device.AccessoryBattery
 import dev.luinbytes.dynamicisland.sources.device.DeviceAlertPolicy
 import dev.luinbytes.dynamicisland.sources.device.DeviceAlertSpec
 import dev.luinbytes.dynamicisland.sources.device.DeviceAlertToggles
 import dev.luinbytes.dynamicisland.sources.device.DeviceReading
+import dev.luinbytes.dynamicisland.sources.device.FocusKeeper
 import dev.luinbytes.dynamicisland.sources.device.FocusLevel
+import dev.luinbytes.dynamicisland.sources.device.FocusSession
+import dev.luinbytes.dynamicisland.sources.device.HeadsetLevels
+import dev.luinbytes.dynamicisland.sources.device.focusContent
 import dev.luinbytes.dynamicisland.sources.device.RingerMode
 import dev.luinbytes.dynamicisland.sources.device.chargingContent
 import dev.luinbytes.dynamicisland.sources.device.toAlert
+import java.util.Date
+import kotlin.math.abs
 
 /**
  * The phone itself: brief banners for power, battery, Battery Saver, ringer, Do Not Disturb,
  * airplane mode, audio outputs and, when asked for, the Wi-Fi and Bluetooth switches, and
- * activities for the flashlight and for charging.
+ * activities for the flashlight, for charging and for a Do Not Disturb Island turned on for a
+ * set time (see [FocusSession]).
  */
 object DeviceSource : IslandAdapter {
     override val idPrefix = "system"
@@ -52,6 +65,7 @@ object DeviceSource : IslandAdapter {
     const val ACTION_TORCH_OFF = "off"
     private const val TORCH_ID = "system:torch"
     private const val CHARGING_ID = "system:charging"
+    internal const val FOCUS_ID = "system:focus"
     private const val PUBLISHER = "dev.luinbytes.dynamicisland"
 
     /** BatteryManager.BATTERY_PLUGGED_DOCK, which only has a name from API 33. */
@@ -76,10 +90,45 @@ object DeviceSource : IslandAdapter {
         policy.onSettle(toggles(), SystemClock.elapsedRealtime())?.let(::post)
     }
     private var state = DeviceSignalSnapshot()
+
+    /** The levels the connected headsets reported, for the pull down glance. */
+    private val headsets = HeadsetLevels()
     private val activities = HashMap<String, Published>()
+    private val keeper: FocusKeeper? get() = appContext?.let(::FocusKeeper)
+
+    /** The Do Not Disturb Island turned on, until it is over. Only [keepFocus] changes it. */
+    private var focusSession: FocusSession? = null
+
+    /**
+     * The wall clock less the clock the ring runs on, as last seen. Kept, so the ring of the
+     * same session is the same value each time it is built; taken again when the clock is set.
+     */
+    private var focusClockOffset = 0L
+    private val focusTick = Runnable {
+        reconcileFocus()
+        syncActivities()
+    }
+
+    /** The wall clock a session is timed on. Tests stand a clock of their own in for it. */
+    internal var wallClock: () -> Long = System::currentTimeMillis
+
+    /** The session the Island shows, for the Home tab. Null while there is none, it is not on yet or its time is up. */
+    internal var focusShown by mutableStateOf<FocusSession?>(null)
+        private set
+
+    /** How much Android lets through right now, for the Home tab. Null until it has said. */
+    internal var focusLevel by mutableStateOf<FocusLevel?>(null)
+        private set
+
     private var torchLevelLoggedAt = -LEVEL_LOG_GAP_MS
     private var torchLevelLoggedSet = true
     private const val LEVEL_LOG_GAP_MS = 1_000L
+
+    /** A jump of the wall clock larger than this is the clock being set, not two readings a moment apart. */
+    private const val CLOCK_SET_MS = 1_000L
+
+    /** How soon a Do Not Disturb that would not turn off is tried again. */
+    private const val FOCUS_RETRY_MS = 60_000L
 
     private class Published(val startedAt: Long, var revision: Long, var content: IslandContent)
 
@@ -87,17 +136,41 @@ object DeviceSource : IslandAdapter {
         if (signals != null) return
         appContext = context.applicationContext
         val settings = IslandSettingsStore.settings
-        signals = DeviceSignals(context, ::onAudioOutput, ::onSignals, ::onTorchLevel, ::onSensorsInUse, ::onAccessoryBattery).also {
-            it.watchConnectivity(settings.connectivityAlerts)
-            it.watchSensors(sensorsWanted(settings))
-            it.watchAccessoryBattery(accessoryBatteryWanted(settings))
-            it.start()
-        }
+        // Before the first reading, which decides whether a stored session is still on. Kept
+        // again at once: a restart of the phone took its alarm away.
+        keeper?.let { stored -> focusSession = stored.load()?.also(stored::keep) }
+        // Assigned before start(): its first reading can end an expired session, which needs
+        // signals to turn Do Not Disturb off.
+        val created = DeviceSignals(context, ::onAudioOutput, ::onSignals, ::onTorchLevel, ::onSensorsInUse, ::onAccessoryBattery)
+        signals = created
+        created.watchConnectivity(settings.connectivityAlerts)
+        created.watchSensors(sensorsWanted(settings))
+        created.watchAccessoryBattery(accessoryBatteryWanted(settings))
+        created.start()
+        IslandStateEngine.addListener { onIslandChanged() }
     }
 
     /** The user may have allowed or taken back Nearby devices while the app was out of sight. */
     override fun onForeground() {
-        signals?.watchAccessoryBattery(accessoryBatteryWanted(IslandSettingsStore.settings))
+        val wanted = accessoryBatteryWanted(IslandSettingsStore.settings)
+        signals?.watchAccessoryBattery(wanted)
+        if (!wanted) forgetHeadsets()
+    }
+
+    /**
+     * The batteries the pull down glance shows: the phone's, then the first connected headset
+     * that reported a level. A headset is only heard with Headphone battery on and Nearby
+     * devices allowed. Nothing else is listed: Android has no public way to read the battery
+     * of a watch or any other Bluetooth device.
+     */
+    internal fun glanceBatteries(s: DeviceSignalSnapshot = state): List<IslandGlance.Battery> = buildList {
+        s.batteryPercent?.takeIf { it in 0..100 }?.let { add(IslandGlance.Battery(IslandGlance.Device.PHONE, it, charging = powered(s) == true)) }
+        headsets.level(s.audioOutputs)?.let { add(IslandGlance.Battery(IslandGlance.Device.HEADPHONES, it)) }
+    }
+
+    private fun forgetHeadsets() {
+        headsets.clear()
+        GlanceSource.refresh()
     }
 
     /**
@@ -125,14 +198,30 @@ object DeviceSource : IslandAdapter {
     }
 
     private fun onAccessoryBattery(name: String, percent: Int) {
-        policy.onAccessoryBattery(name, percent, toggles(), SystemClock.elapsedRealtime())?.let(::post)
+        val now = SystemClock.elapsedRealtime()
+        headsets.onLevel(name, percent, state.audioOutputs, now)
+        policy.onAccessoryBattery(name, percent, toggles(), now, headsetPopUpUp())?.let(::post)
         scheduleAccessoryExpiry()
+        GlanceSource.refresh()
     }
+
+    /** True while the headphone pop up is on the Island or waiting its turn. */
+    private fun headsetPopUpUp(): Boolean = IslandStateEngine.alerts.any { it.id == DeviceAlertPolicy.ID_AUDIO }
 
     /** Drops the device names the policy holds once the moment they were kept for has passed. */
     private val expireAccessory = Runnable {
-        policy.expireAccessory(SystemClock.elapsedRealtime())
+        policy.expireAccessory(SystemClock.elapsedRealtime(), headsetPopUpUp())
         scheduleAccessoryExpiry()
+    }
+
+    /**
+     * A headset kept past its window because its pop up was still up is forgotten the moment
+     * the pop up has gone, not at the next scheduled look.
+     */
+    private fun onIslandChanged() {
+        if (!policy.holdsAccessory || headsetPopUpUp()) return
+        policy.expireAccessory(SystemClock.elapsedRealtime())
+        if (!policy.holdsAccessory) handler.removeCallbacks(expireAccessory)
     }
 
     private fun scheduleAccessoryExpiry() {
@@ -193,13 +282,120 @@ object DeviceSource : IslandAdapter {
             if (!wanted) {
                 policy.forgetAccessory()
                 handler.removeCallbacks(expireAccessory)
+                forgetHeadsets()
             }
         }
     }
 
-    override fun performAction(sourceId: String, actionId: String): Boolean =
-        sourceId == TORCH_ID && actionId == ACTION_TORCH_OFF &&
-            sourceId in activities && signals?.turnTorchOff() == true
+    override fun performAction(sourceId: String, actionId: String): Boolean = when {
+        sourceId !in activities -> false
+        sourceId == TORCH_ID -> actionId == ACTION_TORCH_OFF && signals?.turnTorchOff() == true
+        sourceId == FOCUS_ID -> when (actionId) {
+            FocusSession.ACTION_EXTEND -> extendFocus()
+            FocusSession.ACTION_END -> endFocusNow()
+            else -> false
+        }
+        else -> false
+    }
+
+    /** Whether the user lets Island turn Do Not Disturb on and off. */
+    val focusAllowed: Boolean get() = signals?.doNotDisturbAccess == true
+
+    /**
+     * Turns Do Not Disturb on for [minutes] and counts it down in the Island, for the Home tab.
+     * Only from off: a Do Not Disturb the user or another app turned on is theirs, and Android
+     * would not say when it ends. False when it is on already or Island may not turn it on.
+     */
+    fun startFocus(minutes: Long): Boolean {
+        val signals = signals ?: return false
+        if (focusSession != null || state.focus != FocusLevel.OFF) return false
+        val now = wallClock()
+        if (!signals.setDoNotDisturb(true)) {
+            IslandLog.log("device", "do not disturb for a while: Android did not let Island turn it on")
+            return false
+        }
+        policy.islandSwitchesFocus(SystemClock.elapsedRealtime())
+        IslandLog.log("device", "do not disturb for a while: on for $minutes min")
+        keepFocus(FocusSession(now, now + minutes * MinuteClock.MINUTE_MS))
+        return true
+    }
+
+    /** "+30 min". */
+    fun extendFocus(): Boolean {
+        val now = wallClock()
+        val session = focusSession?.takeIf { it.showsWith(state.focus, now) } ?: return false
+        IslandLog.log("device", "do not disturb for a while: ${FocusSession.EXTEND_MS / MinuteClock.MINUTE_MS} min more")
+        keepFocus(session.extended(now))
+        return true
+    }
+
+    /** "End now". False when Android would not turn it off: the countdown goes on as it was. */
+    fun endFocusNow(): Boolean = focusSession != null && endFocus("End now was pressed")
+
+    /** The alarm at the end of a session went off, maybe in a process that has only just started. */
+    internal fun onFocusDue() {
+        reconcileFocus()
+        syncActivities()
+    }
+
+    /** A handler does not count while the phone sleeps, so the session is checked against the clock again. */
+    override fun onScreenOn() = onFocusDue()
+
+    /** Takes one reading of the phone, or the clock, to the session: see [FocusSession.after]. */
+    private fun reconcileFocus() {
+        val before = focusSession ?: return
+        val now = wallClock()
+        when (val after = before.after(state.focus, now)) {
+            before -> Unit
+            null -> if (!endFocus(if (now >= before.endsAtMillis) "its time is up" else "Do Not Disturb went off")) {
+                // Its time is up and Do Not Disturb would not turn off. Kept, so the screen coming
+                // on, a restart or this wake up tries again.
+                keeper?.keep(before, wakeAtMillis = now + FOCUS_RETRY_MS)
+            }
+            else -> keepFocus(after)
+        }
+    }
+
+    /**
+     * Ends the session and turns off what Island turned on, while it is still on: from Android 15
+     * that is Island's own mode only, and before it nothing else could have been on with it.
+     * False, with the session left as it was, when Android would not turn it off.
+     */
+    private fun endFocus(why: String): Boolean {
+        if (state.focus != FocusLevel.OFF) {
+            if (signals?.setDoNotDisturb(false) != true) {
+                IslandLog.log("device", "do not disturb for a while: Android did not let Island turn it off ($why)")
+                return false
+            }
+            policy.islandSwitchesFocus(SystemClock.elapsedRealtime())
+        }
+        IslandLog.log("device", "do not disturb for a while ended: $why")
+        keepFocus(null)
+        return true
+    }
+
+    private fun keepFocus(session: FocusSession?) {
+        focusSession = session
+        keeper?.keep(session)
+        syncActivities()
+    }
+
+    /** The card for [session] as of now, in the phone's own way of writing a time. */
+    private fun focusCard(session: FocusSession): IslandContent {
+        val now = wallClock()
+        val offset = now - SystemClock.elapsedRealtime()
+        if (abs(offset - focusClockOffset) > CLOCK_SET_MS) focusClockOffset = offset
+        val endsAt = appContext?.let { DateFormat.getTimeFormat(it).format(Date(session.endsAtMillis)) }.orEmpty()
+        return focusContent(session, endsAt, now, now - focusClockOffset)
+    }
+
+    /** Publishes the card again when its minutes change, and checks the end when it comes. */
+    private fun scheduleFocusTick(shown: FocusSession?, nowMillis: Long) {
+        handler.removeCallbacks(focusTick)
+        if (shown == null) return
+        // Shown only while some of its time is left, so this is never sooner than a millisecond.
+        handler.postDelayed(focusTick, MinuteClock.leftHoldsMs(shown.remainingMs(nowMillis)))
+    }
 
     /**
      * The flashlight's brightness, from a finger on the slider. Once this has run Island is the
@@ -259,6 +455,13 @@ object DeviceSource : IslandAdapter {
                     FocusLevel.NONE -> "total silence"
                 },
             ),
+            DiagnosticLine(
+                "Do Not Disturb for a while",
+                focusSession?.let { session ->
+                    val left = MinuteClock.left(session.remainingMs(wallClock()))
+                    if (session.seenOn) "on, $left left" else "asked for, $left left, Android has not said it is on"
+                } ?: if (focusAllowed) "off" else "off, no Do Not Disturb access",
+            ),
             DiagnosticLine("Airplane mode", onOff(s.airplaneMode)),
             DiagnosticLine("Battery Saver", onOff(s.powerSave)),
             DiagnosticLine(
@@ -302,6 +505,7 @@ object DeviceSource : IslandAdapter {
 
     private fun onSignals(snapshot: DeviceSignalSnapshot) {
         state = snapshot
+        headsets.onConnected(snapshot.audioOutputs, SystemClock.elapsedRealtime())
         IslandLog.log(
             "device",
             "reading battery=${snapshot.batteryPercent} powered=${powered(snapshot)} full=${snapshot.batteryFull} " +
@@ -331,7 +535,9 @@ object DeviceSource : IslandAdapter {
         }
         alerts.forEach(::post)
         scheduleSettle()
+        reconcileFocus()
         syncActivities()
+        GlanceSource.refresh()
     }
 
     /** Only the brightness moved: the card follows, and nothing else is looked at again. */
@@ -399,6 +605,12 @@ object DeviceSource : IslandAdapter {
                 remainingMs = s.chargeTimeRemainingMs,
             ).takeIf { settings.chargingActivity && powered(s) == true },
         )
+        val now = wallClock()
+        val focus = focusSession?.takeIf { it.showsWith(s.focus, now) }
+        show(FOCUS_ID, focus?.let(::focusCard))
+        scheduleFocusTick(focus, now)
+        focusShown = focus
+        focusLevel = s.focus
     }
 
     /** Publishes [content] under [id], or ends the activity when it is null. */

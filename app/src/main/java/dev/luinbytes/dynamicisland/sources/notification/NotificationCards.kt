@@ -25,6 +25,9 @@ object NotificationCards {
     const val ACTION_HANG_UP = "hangup"
     const val ACTION_PREFIX = "action:"
 
+    /** The Copy button of a pop up with a one time code. Not one of the app's own buttons. */
+    const val ACTION_COPY_CODE = "copy-code"
+
     private const val MAX_LIVE_ACTIONS = 3
     private const val MAX_CALL_ACTIONS = 2
 
@@ -66,7 +69,13 @@ object NotificationCards {
         else -> live(decision, facts, parts, appLabel, images, chronometerBase, lockScreen)
     }
 
-    /** @param image the sender's photo, when the notification is a conversation and it is loaded */
+    /**
+     * A message pop up. One with a one time code ([NotificationParts.otpCode]) also shows the
+     * code beside the camera and a Copy button, already at a glance, and is private whatever
+     * its app says: on a locked phone neither the code nor the button is shown.
+     *
+     * @param image the sender's photo, when the notification is a conversation and it is loaded
+     */
     fun popUp(
         facts: NotificationFacts,
         parts: NotificationParts,
@@ -74,8 +83,9 @@ object NotificationCards {
         image: Bitmap?,
         lockScreen: LockScreenFacts = LockScreenFacts(),
     ): IslandContent {
-        val sensitive = isSensitive(facts, lockScreen)
+        val sensitive = isSensitive(facts, parts, lockScreen)
         val subtitle = facts.alertText
+        val code = parts.otpCode
         return IslandContent(
             template = IslandTemplate.MESSAGE,
             icon = when {
@@ -86,6 +96,8 @@ object NotificationCards {
             title = facts.alertTitle ?: appLabel ?: facts.packageName,
             subtitle = subtitle,
             appLabel = appLabel,
+            accessory = code?.let { IslandAccessory.Label(it.shown, keep = true) } ?: IslandAccessory.None,
+            actions = listOfNotNull(code?.let { copyButton("Copy", IslandGlyph.COPY) }),
             sensitive = sensitive,
             canOpen = true,
             details = if (lockScreen.locked && sensitive) {
@@ -101,10 +113,24 @@ object NotificationCards {
         )
     }
 
+    private fun copyButton(label: String, glyph: IslandGlyph) =
+        IslandAction(ACTION_COPY_CODE, label, glyph, IslandActionRole.PRIMARY, needsUnlock = true)
+
+    /** [content], a pop up with a code, once the code is on the clipboard: its Copy button says so. */
+    fun copied(content: IslandContent): IslandContent = content.copy(
+        actions = content.actions.map { if (it.id == ACTION_COPY_CODE) copyButton("Copied", IslandGlyph.CHECK) else it },
+    )
+
+    /** [content] with its code and Copy taken off, for when "Copy codes from pop ups" is switched off. */
+    fun withoutCode(content: IslandContent): IslandContent = content.copy(
+        actions = content.actions.filterNot { it.id == ACTION_COPY_CODE },
+        accessory = content.accessory.takeUnless { it is IslandAccessory.Label && it.keep } ?: IslandAccessory.None,
+    )
+
     /**
      * What [glance], a pop up made by [popUp], shows once it is pulled open: the same card with
-     * the notification's buttons, and room for its text to run on. Null when there is neither
-     * text nor a button to add, and on a locked device that must not show the text.
+     * the notification's buttons after its own, and room for its text to run on. Null when there
+     * is neither text nor a button to add, and on a locked device that must not show the text.
      *
      * A notification that takes an answer also gets its [IslandContent.reply], see [replyOf],
      * and its Reply button stands among the others at the place the app gave it. That button is
@@ -123,11 +149,11 @@ object NotificationCards {
         val replyButton = facts?.takeIf { it.freeForm }?.let {
             Triple(it.contextual, it.index, IslandAction(id = ACTION_PREFIX + it.index, label = it.label, glyph = IslandGlyph.REPLY))
         }
-        val actions = (parts.buttons.map { Triple(it.contextual, it.index, actionOf(it, parts, packageName)) } + listOfNotNull(replyButton))
+        val appActions = (parts.buttons.map { Triple(it.contextual, it.index, actionOf(it, parts, packageName)) } + listOfNotNull(replyButton))
             // The app's order, with the buttons it marked as fitting the moment after the others.
             .sortedWith(compareBy({ it.first }, { it.second }))
-            .take(MAX_LIVE_ACTIONS)
             .map { it.third }
+        val actions = (glance.actions + appActions).take(MAX_LIVE_ACTIONS)
         val reply = replyOf(parts, lockScreen, replies)
         if (actions.isEmpty() && reply?.suggestions.isNullOrEmpty() && glance.subtitle.isNullOrBlank() && glance.details?.longText == null) {
             return null
@@ -373,6 +399,8 @@ object NotificationCards {
         lockScreen: LockScreenFacts,
     ): IslandContent {
         val navigation = decision.kind == IslandSourceKind.NAVIGATION
+        // Directions lead with what to do and keep the distance for the pill.
+        val cue = if (navigation) NavigationCues.parse(facts) else null
         // Something going off: an alarm, or a clock's timer that has run out.
         val goingOff = decision.sticky
         val accent = when {
@@ -384,7 +412,8 @@ object NotificationCards {
         val progress = progressOf(facts)
         val bigText = facts.bigText.orNullIfBlank()
         val subText = facts.subText.orNullIfBlank()
-        val subtitle = facts.text.orNullIfBlank() ?: bigText ?: subText
+        val subtitle = if (cue != null) cue.eta else facts.text.orNullIfBlank() ?: bigText ?: subText
+        val distance = cue?.distance
         val sensitive = isSensitive(facts, lockScreen)
         // A navigation app's large icon is the next turn, which is what the pill should lead with.
         val turnArrow = images.main.takeIf { navigation }
@@ -392,10 +421,11 @@ object NotificationCards {
             template = decision.template,
             icon = if (turnArrow != null) IslandIcon.Image(turnArrow) else appIcon,
             accent = accent,
-            title = facts.title.orNullIfBlank() ?: appLabel ?: facts.packageName,
+            title = cue?.instruction ?: facts.title.orNullIfBlank() ?: appLabel ?: facts.packageName,
             subtitle = subtitle,
             appLabel = appLabel,
             accessory = when {
+                distance != null -> IslandAccessory.Label(distance)
                 !goingOff -> accessoryOf(facts, progress, chronometerBase)
                 // How long it has been going off, when the clock app counts that. A bell otherwise.
                 // A timer that ran out counts down to a moment that has passed, so the time
@@ -416,7 +446,8 @@ object NotificationCards {
                     appIcon = appIcon,
                     // Nothing is said twice: sub text that had to stand in for the text stays there.
                     headerText = subText.takeIf { it != subtitle },
-                    longText = bigText,
+                    // Drawn in place of the subtitle, so it would hide the time of arrival.
+                    longText = bigText.takeUnless { navigation },
                     largeIcon = images.main.takeUnless { navigation },
                     chronometer = chronometerBase?.let { IslandChronometer(it, facts.chronometerCountDown && !goingOff) },
                     segmentedProgress = segmentedProgressOf(facts, accent, images),
@@ -428,6 +459,10 @@ object NotificationCards {
     /** Sensitive unless the app and the user both allow the content on the lock screen. */
     fun isSensitive(facts: NotificationFacts, lockScreen: LockScreenFacts): Boolean =
         lockScreen.hidesPrivateContent || facts.effectiveVisibility != Notification.VISIBILITY_PUBLIC
+
+    /** A pop up with a one time code is sensitive whatever its app says: the code opens an account. */
+    fun isSensitive(facts: NotificationFacts, parts: NotificationParts, lockScreen: LockScreenFacts): Boolean =
+        parts.otpCode != null || isSensitive(facts, lockScreen)
 
     fun progressOf(facts: NotificationFacts): IslandProgress? = when {
         facts.indeterminate -> IslandProgress.Indeterminate

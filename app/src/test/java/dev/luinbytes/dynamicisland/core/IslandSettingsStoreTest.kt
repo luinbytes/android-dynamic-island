@@ -49,9 +49,13 @@ class IslandSettingsStoreTest {
         assertTrue(settings.alarmsEnabled)
         assertTrue(settings.quickReply)
         assertTrue(settings.suggestedReplies)
+        assertTrue(settings.copyCodes)
+        assertTrue(settings.unreadStack)
         assertTrue(settings.mediaOutputButton)
         assertTrue(settings.mediaCastVolume)
         assertTrue(settings.mediaExtraButtons)
+        assertTrue(settings.mediaSongPeek)
+        assertTrue(settings.pullDownGlance)
         assertTrue(settings.airplaneAlerts)
         assertTrue(settings.batterySaverAlerts)
         assertTrue(settings.recordingActivity)
@@ -69,9 +73,13 @@ class IslandSettingsStoreTest {
             alarmsEnabled = false,
             quickReply = false,
             suggestedReplies = false,
+            copyCodes = false,
+            unreadStack = false,
             mediaOutputButton = false,
             mediaCastVolume = false,
             mediaExtraButtons = false,
+            mediaSongPeek = false,
+            pullDownGlance = false,
             airplaneAlerts = false,
             batterySaverAlerts = false,
             connectivityAlerts = true,
@@ -161,11 +169,25 @@ class IslandSettingsStoreTest {
         assertTrue(change, change.contains("quickReply true to false"))
         val all = IslandLog.describe(after)
         for (name in listOf(
-            "fullscreenMode=SHOW", "alertingUpdates=", "alarmsEnabled=", "quickReply=", "suggestedReplies=", "mediaOutputButton=",
-            "mediaCastVolume=", "mediaExtraButtons=", "airplaneAlerts=", "batterySaverAlerts=", "connectivityAlerts=", "recordingActivity=",
+            "fullscreenMode=SHOW", "alertingUpdates=", "alarmsEnabled=", "quickReply=", "suggestedReplies=", "copyCodes=", "unreadStack=", "mediaOutputButton=",
+            "mediaCastVolume=", "mediaExtraButtons=", "mediaSongPeek=", "pullDownGlance=", "airplaneAlerts=", "batterySaverAlerts=", "connectivityAlerts=", "recordingActivity=",
         )) {
             assertTrue("$name in $all", all.contains(name))
         }
+    }
+
+    @Test
+    fun nextUpIsOffUntilAskedForAndTheCalendarsLeftOutAreSavedAsACount() {
+        // It needs the Calendar permission, so nobody gets it without switching it on.
+        assertFalse(load().nextUp)
+        assertTrue(load().nextUpSkippedCalendars.isEmpty())
+
+        IslandSettingsStore.update { it.copy(nextUp = true, nextUpSkippedCalendars = setOf(3L, 12L)) }
+        val loaded = load()
+        assertTrue(loaded.nextUp)
+        assertEquals(setOf(3L, 12L), loaded.nextUpSkippedCalendars)
+        assertTrue(IslandLog.describeChange(IslandSettings(), loaded).contains("nextUpSkippedCalendars 0 calendars to 2 calendars"))
+        assertTrue(IslandLog.describe(loaded).contains("nextUpSkippedCalendars=2 calendars"))
     }
 
     @Test
@@ -230,5 +252,42 @@ class IslandSettingsStoreTest {
     fun aLandscapeChangeIsNamedInTheDebugLog() {
         val change = IslandLog.describeChange(IslandSettings(), IslandSettings(landscapeMode = LandscapeMode.SLIM))
         assertEquals("landscapeMode HIDE to SLIM", change)
+    }
+
+    @Test
+    fun motionIsFullAndNotStillOnANewInstallAndEveryChoiceIsSavedAndReadBack() {
+        val fresh = load()
+        assertEquals(IslandMotion.FULL, fresh.motion)
+        assertFalse(fresh.stillWithBatterySaver)
+        for (motion in IslandMotion.entries) {
+            for (withSaver in listOf(true, false)) {
+                IslandSettingsStore.update { it.copy(motion = motion, stillWithBatterySaver = withSaver) }
+                val read = load()
+                assertEquals(motion, read.motion)
+                assertEquals(withSaver, read.stillWithBatterySaver)
+            }
+        }
+    }
+
+    @Test
+    fun anInstallWithTheOlderReduceMotionSwitchKeepsItsChoice() {
+        prefs().edit().putBoolean("enabled", true).putBoolean("reduce_motion", true).commit()
+        assertEquals(IslandMotion.REDUCED, load().motion)
+        assertTrue(IslandLog.lines().joinToString("\n").contains("motion choice taken from the older switch: REDUCED"))
+        assertEquals("REDUCED", prefs().getString("motion", null))
+
+        prefs().edit().clear().putBoolean("enabled", true).putBoolean("reduce_motion", false).commit()
+        assertEquals(IslandMotion.FULL, load().motion)
+        assertFalse("Battery Saver is not something the older switch knew of", load().stillWithBatterySaver)
+    }
+
+    @Test
+    fun aLaterMotionChoiceWinsOverTheOlderSwitch() {
+        prefs().edit().putBoolean("enabled", true).putBoolean("reduce_motion", true).commit()
+        load()
+        IslandSettingsStore.update { it.copy(motion = IslandMotion.STILL) }
+        assertEquals(IslandMotion.STILL, load().motion)
+        IslandSettingsStore.update { it.copy(motion = IslandMotion.FULL) }
+        assertEquals("the older switch, still stored as on, is not read again", IslandMotion.FULL, load().motion)
     }
 }

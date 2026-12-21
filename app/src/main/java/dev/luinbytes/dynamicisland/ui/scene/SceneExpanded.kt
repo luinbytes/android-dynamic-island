@@ -3,6 +3,7 @@ package dev.luinbytes.dynamicisland.ui.scene
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -41,6 +42,9 @@ import dev.luinbytes.dynamicisland.core.IslandAccessory
 import dev.luinbytes.dynamicisland.core.IslandAction
 import dev.luinbytes.dynamicisland.core.IslandActionRole
 import dev.luinbytes.dynamicisland.core.IslandContent
+import dev.luinbytes.dynamicisland.core.IslandGlance
+import dev.luinbytes.dynamicisland.core.IslandGlyph
+import dev.luinbytes.dynamicisland.core.IslandPalette
 import dev.luinbytes.dynamicisland.core.IslandProgress
 import dev.luinbytes.dynamicisland.core.IslandTemplate
 import dev.luinbytes.dynamicisland.geometry.CardPlan
@@ -225,7 +229,8 @@ private fun CardHeader(
 ) {
     val leading = layout.leading
     val trailing = layout.trailing
-    if (plan.labelInBody || leading.isEmpty || trailing.isEmpty) return
+    // The glance keeps the camera row empty, whatever room the display leaves there.
+    if (plan.labelInBody || plan.glance != null || leading.isEmpty || trailing.isEmpty) return
     val row = leading.union(trailing)
     val split = trailing.left - leading.right > (IslandSizing.HEADER_GAP_DP + 1f) * layout.density
     val holeStart = (leading.right - row.left).roundToInt()
@@ -406,6 +411,20 @@ private fun CardRowContent(
                 }
             }
         }
+        CardRowKind.UNREAD -> content.unread.getOrNull(row.item)?.let { unread -> UnreadRow(unread) { onAction(unread.id) } }
+        CardRowKind.BATTERY -> (content.accessory as? IslandAccessory.Battery)?.let { battery ->
+            BatteryReading(
+                battery,
+                accent,
+                SceneType.Title,
+                ring = IslandCards.BATTERY_RING_DP.dp,
+                stroke = 4.dp,
+                gap = IslandCards.AVATAR_GAP_DP.dp,
+            )
+        }
+        CardRowKind.DAY -> DayRow(plan)
+        CardRowKind.RULE -> Box(Modifier.fillMaxSize().background(SceneColors.Keyline))
+        CardRowKind.BATTERIES -> plan.glance?.let { BatteriesRow(it.batteries, accent) }
         CardRowKind.REPLY -> content.reply?.let { reply ->
             ReplyRow(
                 draft = typed.draft,
@@ -418,6 +437,52 @@ private fun CardRowContent(
         }
     }
 }
+
+/** The glance's date, and under it the next event with a calendar before it. */
+@Composable
+private fun DayRow(plan: CardPlan) {
+    Column(Modifier.wrapContentHeight(unbounded = true)) {
+        plan.title?.let { FadingText(it, SceneType.Title, words = true, minKept = MIN_TITLE_KEPT) }
+        plan.text?.let { event ->
+            Spacer(Modifier.height(IslandCards.GLANCE_LINE_GAP_DP.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                GlyphImage(IslandGlyph.CALENDAR, SceneColors.InkSecondary, IslandCards.GLANCE_GLYPH_DP.dp)
+                Spacer(Modifier.width(IslandCards.GLANCE_EVENT_GAP_DP.dp))
+                FadingText(event, SceneType.Body, words = true)
+            }
+        }
+    }
+}
+
+/**
+ * The glance's batteries, spread across the card: a small drawing of each device in the
+ * [accent], and its percentage in plain ink. One that is low is amber, drawing and number.
+ */
+@Composable
+private fun BatteriesRow(batteries: List<IslandGlance.Battery>, accent: Color) {
+    Row(
+        Modifier.fillMaxSize(),
+        // The card is hugged wide enough for the least gap between them, see IslandCards.hug.
+        horizontalArrangement = if (batteries.size > 1) Arrangement.SpaceBetween else Arrangement.Start,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        for (battery in batteries) {
+            val low = Color(IslandPalette.LOW_CHARGE).takeIf { battery.low }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                GlyphImage(battery.device.glyph, low ?: accent, IslandCards.GLANCE_GLYPH_DP.dp)
+                Spacer(Modifier.width(IslandCards.GLANCE_BATTERY_GAP_DP.dp))
+                RollingText("${battery.percent}%", SceneType.Compact.copy(color = low ?: SceneColors.Ink))
+            }
+        }
+    }
+}
+
+/** The drawing the glance shows for a device. */
+private val IslandGlance.Device.glyph: IslandGlyph
+    get() = when (this) {
+        IslandGlance.Device.PHONE -> IslandGlyph.SMARTPHONE
+        IslandGlance.Device.HEADPHONES -> IslandGlyph.HEADPHONES
+    }
 
 @Composable
 private fun TitleLines(plan: CardPlan, modifier: Modifier = Modifier) {
@@ -433,12 +498,16 @@ private fun TitleLines(plan: CardPlan, modifier: Modifier = Modifier) {
 private fun MediaRow(plan: CardPlan, content: IslandContent, accent: Color, onAction: (String) -> Unit) {
     Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
         if (content.artwork != null) {
-            val shape = RoundedCornerShape(10.dp)
-            if (LocalReduceMotion.current) {
-                BitmapImage(content.artwork, IslandCards.ARTWORK_DP.dp, shape, accent)
+            // A cover is square. A screenshot stands upright, taller, as the phone is held.
+            val pictured = IslandCards.pictured(content)
+            val shape = RoundedCornerShape(if (pictured) 8.dp else 10.dp)
+            val size = (if (pictured) IslandCards.PICTURE_DP else IslandCards.ARTWORK_DP).dp
+            val aspect = if (pictured) IslandCards.PICTURE_ASPECT else 1f
+            if (LocalMotion.current.calm) {
+                BitmapImage(content.artwork, size, shape, accent, aspect = aspect)
             } else {
                 Crossfade(content.artwork, animationSpec = tween(260), label = "artwork") { art ->
-                    BitmapImage(art, IslandCards.ARTWORK_DP.dp, shape, accent)
+                    BitmapImage(art, size, shape, accent, aspect = aspect)
                 }
             }
             Spacer(Modifier.width(IslandCards.AVATAR_GAP_DP.dp))

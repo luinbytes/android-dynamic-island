@@ -25,6 +25,7 @@ import dev.luinbytes.dynamicisland.core.IslandAppRegistry
 import dev.luinbytes.dynamicisland.core.IslandHaptic
 import dev.luinbytes.dynamicisland.core.IslandSettings
 import dev.luinbytes.dynamicisland.core.IslandLog
+import dev.luinbytes.dynamicisland.core.IslandPresentation
 import dev.luinbytes.dynamicisland.core.IslandSettingsStore
 import dev.luinbytes.dynamicisland.core.IslandSnapshot
 import dev.luinbytes.dynamicisland.core.IslandStateEngine
@@ -34,10 +35,14 @@ import dev.luinbytes.dynamicisland.core.pendingKey
 import dev.luinbytes.dynamicisland.overlay.IslandKeepAliveService
 import dev.luinbytes.dynamicisland.overlay.IslandOverlay
 import dev.luinbytes.dynamicisland.overlay.UnlockActivity
+import dev.luinbytes.dynamicisland.sources.CalendarSource
 import dev.luinbytes.dynamicisland.sources.DeviceSource
+import dev.luinbytes.dynamicisland.sources.GlanceSource
 import dev.luinbytes.dynamicisland.sources.MediaSource
 import dev.luinbytes.dynamicisland.sources.NotificationSource
+import dev.luinbytes.dynamicisland.sources.ScreenshotSource
 import dev.luinbytes.dynamicisland.sources.TestActivitySource
+import dev.luinbytes.dynamicisland.sources.notification.NotificationCards
 import java.util.IdentityHashMap
 
 class IslandApplication : Application() {
@@ -117,10 +122,12 @@ object IslandRuntime {
         private set
 
     /**
-     * In start order. Island starts nothing of its own: everything shown is observed from the
-     * phone or from other apps. [TestActivitySource] is only the "Show a test activity" button.
+     * In start order. Everything shown is observed from the phone, its calendar or other apps,
+     * with two exceptions the user starts on the Home tab: [TestActivitySource], the "Show a test
+     * activity" button, and a Do Not Disturb for a set time, which [DeviceSource] counts down.
      */
-    val adapters: List<IslandAdapter> = listOf(MediaSource, DeviceSource, NotificationSource, TestActivitySource)
+    val adapters: List<IslandAdapter> =
+        listOf(MediaSource, DeviceSource, NotificationSource, CalendarSource, GlanceSource, ScreenshotSource, TestActivitySource)
 
     var listenerConnected by mutableStateOf(false)
         private set
@@ -222,6 +229,15 @@ object IslandRuntime {
             entry.value.forEach(handler::removeCallbacks)
             iterator.remove()
         }
+    }
+
+    /**
+     * The user sent the pop up [alertId] away. Its owner, found through [sourceId], hears of it
+     * first, see [IslandSourceOwner.dismissedByUser]; then it goes.
+     */
+    fun dismissByUser(alertId: String, sourceId: String?): Boolean {
+        if (sourceId != null) guarded { ownerOf(sourceId)?.dismissedByUser(sourceId, alertId) }
+        return IslandStateEngine.dismissAlert(alertId)
     }
 
     /**
@@ -581,6 +597,8 @@ object IslandRuntime {
             handler.removeCallbacks(autoCollapse)
             handler.removeCallbacks(expireAlert)
             handler.removeCallbacks(replyIdle)
+            // A finger on the resting camera may be about to pull the glance open: it says now.
+            if (IslandStateEngine.snapshot.presentation == IslandPresentation.IDLE) guarded { GlanceSource.refresh() }
         }
         // Lifting publishes whatever waited, and with it the timers for what shows now.
         IslandStateEngine.setHeld(down)
@@ -778,6 +796,7 @@ object IslandRuntime {
         }
         if (!previous.quickReply && current.quickReply) IslandOverlay.retryReplyKeyboard()
         if (previous.suggestedReplies && !current.suggestedReplies) dropPhoneSuggestionsFromAlerts()
+        if (previous.copyCodes && !current.copyCodes) dropCodesFromAlerts()
         adapters.forEach { adapter -> guarded { adapter.onSettingsChanged(previous, current) } }
         if (previous.persistentService != current.persistentService || previous.enabled != current.enabled) {
             IslandKeepAliveService.sync(appContext)
@@ -818,6 +837,25 @@ object IslandRuntime {
             if (IslandStateEngine.postAlert(replaced) && posted != null) alertPostedAt[replaced] = posted
         }
         if (carrying.isNotEmpty()) IslandLog.log("settings", "phone suggestions taken off ${carrying.size} pop up(s): the switch is off")
+    }
+
+    /**
+     * "Copy codes from pop ups" was switched off: the pop ups that are showing or waiting were
+     * made with it on. Each is put back in its place without its code and its Copy button.
+     */
+    internal fun dropCodesFromAlerts() {
+        val carrying = IslandStateEngine.alerts.filter { alert ->
+            alert.content.actions.any { it.id == NotificationCards.ACTION_COPY_CODE }
+        }
+        carrying.forEach { alert ->
+            val posted = alertPostedAt[alert]
+            val without = alert.copy(
+                content = NotificationCards.withoutCode(alert.content),
+                detail = alert.detail?.let(NotificationCards::withoutCode),
+            )
+            if (IslandStateEngine.postAlert(without) && posted != null) alertPostedAt[without] = posted
+        }
+        if (carrying.isNotEmpty()) IslandLog.log("settings", "codes taken off ${carrying.size} pop up(s): Copy codes from pop ups is off")
     }
 
     /** Ordinary touch feedback. Best effort: a phone without a vibrator stays quiet. */

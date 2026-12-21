@@ -117,6 +117,11 @@ fun ActivitiesScreen() {
             ThisPhoneSection(settings)
         }
 
+        item(key = "calendar") {
+            SectionTitle("Calendar")
+            NextUpSection(settings)
+        }
+
         val loaded = apps
         item(key = "apps-title") {
             SectionTitle(
@@ -166,6 +171,13 @@ private fun MusicSection(settings: IslandSettings, accessNote: (@Composable () -
         description = "Set the volume of the TV or speaker from the music card.",
         enabled = settings.mediaEnabled,
     )
+    SwitchRow(
+        "Peek at new songs",
+        settings.mediaSongPeek,
+        { on -> update { it.copy(mediaSongPeek = on) } },
+        description = "When the track changes, the pill widens for a moment to show the song and the artist.",
+        enabled = settings.mediaEnabled,
+    )
 }
 
 /** Live activities, pop ups and calls from other apps. */
@@ -182,7 +194,7 @@ private fun PopUpsAndActivitiesSection(settings: IslandSettings, accessNote: (@C
         "Open on important updates",
         settings.alertingUpdates,
         { on -> update { it.copy(alertingUpdates = on) } },
-        description = "When a running activity reaches a new stage, the Island opens for a moment.",
+        description = "When a running activity reaches a new stage, or a turn is close, the Island opens for a moment.",
         enabled = settings.liveNotificationsEnabled,
     )
     SwitchRow(
@@ -205,6 +217,20 @@ private fun PopUpsAndActivitiesSection(settings: IslandSettings, accessNote: (@C
         { on -> update { it.copy(suggestedReplies = on) } },
         description = "Answers your phone suggests for a message, beside the ones the app offers.",
         enabled = settings.notificationAlertsEnabled && settings.quickReply,
+    )
+    SwitchRow(
+        "Copy codes from pop ups",
+        settings.copyCodes,
+        { on -> update { it.copy(copyCodes = on) } },
+        description = "A sign in or verification code in a message shows on its pop up with a Copy button. Never on a locked phone.",
+        enabled = settings.notificationAlertsEnabled,
+    )
+    SwitchRow(
+        "Keep unread messages",
+        settings.unreadStack,
+        { on -> update { it.copy(unreadStack = on) } },
+        description = "Messages you let pass without opening stay beside the pill as a small stack of faces. Pull down to read, reply or clear them.",
+        enabled = settings.notificationAlertsEnabled,
     )
     SwitchRow(
         "Calls",
@@ -276,6 +302,7 @@ private fun ThisPhoneSection(settings: IslandSettings) {
         description = "A pop up when an audio device connects or disconnects.",
     )
     AccessoryBatteryRow(settings)
+    ScreenshotShelfRow(settings)
     // From Android 15 on, Bedtime, Driving and other modes use the same switch. Android does
     // not say which one it was, so neither does the pop up.
     SwitchRow(
