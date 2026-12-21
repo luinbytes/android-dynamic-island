@@ -577,6 +577,11 @@ internal object SceneGlyphs {
                 lineTo(5f, 16f)
                 roundRect(9f, 8f, 15f, 16f, 1.6f)
             }
+
+            IslandGlyph.SMARTPHONE -> b.stroke {
+                roundRect(7f, 2f, 17f, 22f, 2f)
+                line(11f, 18f, 13f, 18f)
+            }
         }
         return b.build()
     }

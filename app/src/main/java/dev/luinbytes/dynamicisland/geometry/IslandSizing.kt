@@ -421,8 +421,9 @@ object IslandSizing {
                     },
                 )
                 else -> {
-                    // A pop up is a glance: only as wide as its longest line. Pulled open it is a card.
-                    val hug = if (mode == IslandPresentation.ALERT && !opened) {
+                    // A pop up is a glance: only as wide as its longest line. Pulled open it is a
+                    // card. The pull down glance is as small as a pop up, open as it is.
+                    val hug = if ((mode == IslandPresentation.ALERT && !opened) || plan.glance != null) {
                         IslandCards.hug(plan, content, fontScale, measure, nowElapsedRealtime)
                     } else {
                         null

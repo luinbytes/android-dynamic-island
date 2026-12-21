@@ -3,6 +3,9 @@ package dev.luinbytes.dynamicisland.core
 /** The title a hidden activity gets when not even its app has a name. */
 const val PRIVATE_TITLE = "Notification"
 
+/** What the glance calls an event whose title may not show, as in "Event at 10:30". */
+const val PRIVATE_EVENT_TITLE = "Event"
+
 /**
  * What may be shown on a locked device: who it is from, and nothing about what it says. The
  * result is small enough that the Island draws it as a widened pill instead of a card. A call
@@ -42,10 +45,12 @@ fun IslandContent.redactedForLock(): IslandContent = copy(
  * Unlocked, everything shows. Locked with private text, only who it is from. Locked with text
  * that is public anyway, the card stays but loses what a stranger holding the phone should not
  * be able to do: any control that would need the phone unlocked, the level, and the reply. The
- * rows of the unread stack each follow the same rule, as the pop ups they stand for would.
+ * rows of the unread stack each follow the same rule, as the pop ups they stand for would. The
+ * glance keeps its date and batteries and, when its event is private, only the time of it.
  */
 fun IslandContent.forDisplay(locked: Boolean): IslandContent = when {
     !locked -> this
+    glance?.event?.private == true -> copy(glance = glance.copy(event = glance.event.copy(title = PRIVATE_EVENT_TITLE)))
     sensitive -> redactedForLock()
     level == null && reply == null && output?.needsUnlock != true && actions.none { it.needsUnlock } && unread.isEmpty() -> this
     else -> copy(

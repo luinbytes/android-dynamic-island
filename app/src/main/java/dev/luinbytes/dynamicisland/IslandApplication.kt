@@ -25,6 +25,7 @@ import dev.luinbytes.dynamicisland.core.IslandAppRegistry
 import dev.luinbytes.dynamicisland.core.IslandHaptic
 import dev.luinbytes.dynamicisland.core.IslandSettings
 import dev.luinbytes.dynamicisland.core.IslandLog
+import dev.luinbytes.dynamicisland.core.IslandPresentation
 import dev.luinbytes.dynamicisland.core.IslandSettingsStore
 import dev.luinbytes.dynamicisland.core.IslandSnapshot
 import dev.luinbytes.dynamicisland.core.IslandStateEngine
@@ -36,6 +37,7 @@ import dev.luinbytes.dynamicisland.overlay.IslandOverlay
 import dev.luinbytes.dynamicisland.overlay.UnlockActivity
 import dev.luinbytes.dynamicisland.sources.CalendarSource
 import dev.luinbytes.dynamicisland.sources.DeviceSource
+import dev.luinbytes.dynamicisland.sources.GlanceSource
 import dev.luinbytes.dynamicisland.sources.MediaSource
 import dev.luinbytes.dynamicisland.sources.NotificationSource
 import dev.luinbytes.dynamicisland.sources.ScreenshotSource
@@ -124,7 +126,8 @@ object IslandRuntime {
      * with two exceptions the user starts on the Home tab: [TestActivitySource], the "Show a test
      * activity" button, and a Do Not Disturb for a set time, which [DeviceSource] counts down.
      */
-    val adapters: List<IslandAdapter> = listOf(MediaSource, DeviceSource, NotificationSource, CalendarSource, ScreenshotSource, TestActivitySource)
+    val adapters: List<IslandAdapter> =
+        listOf(MediaSource, DeviceSource, NotificationSource, CalendarSource, GlanceSource, ScreenshotSource, TestActivitySource)
 
     var listenerConnected by mutableStateOf(false)
         private set
@@ -594,6 +597,8 @@ object IslandRuntime {
             handler.removeCallbacks(autoCollapse)
             handler.removeCallbacks(expireAlert)
             handler.removeCallbacks(replyIdle)
+            // A finger on the resting camera may be about to pull the glance open: it says now.
+            if (IslandStateEngine.snapshot.presentation == IslandPresentation.IDLE) guarded { GlanceSource.refresh() }
         }
         // Lifting publishes whatever waited, and with it the timers for what shows now.
         IslandStateEngine.setHeld(down)

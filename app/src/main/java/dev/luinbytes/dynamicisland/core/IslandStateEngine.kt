@@ -68,6 +68,12 @@ object IslandStateEngine {
     /** The pop up that was showing when the finger landed, or null when there was none. */
     private var heldAlertId: String? = null
 
+    /** The pull down glance its owner keeps ready. Never one of [sourceRecords]. See [setGlance]. */
+    private var glance: IslandSource? = null
+
+    /** True while the glance is pulled open. See [setExpanded]. */
+    private var glanceOpen = false
+
     private val observableSnapshot = mutableStateOf(emptySnapshot(0L))
     private val listeners = LinkedHashSet<(IslandSnapshot) -> Unit>()
 
@@ -214,6 +220,7 @@ object IslandStateEngine {
     fun setExpanded(sourceId: String, expanded: Boolean): Boolean {
         threadGuard()
         require(sourceId.isNotBlank()) { "Source ID must not be blank" }
+        if (sourceId == glance?.id) return setGlanceOpen(expanded)
         if (sourceId != selectedSourceId || sourceId !in snapshot.visibleIds) return false
 
         val nextExpandedId = if (expanded) sourceId else null
@@ -231,12 +238,66 @@ object IslandStateEngine {
         return true
     }
 
-    /** Collapses whatever is expanded. */
+    /** Collapses whatever is expanded, the glance too. */
     fun collapse(): Boolean {
         threadGuard()
+        if (glanceOpen) return setGlanceOpen(false)
         if (expandedSourceId == null) return false
         IslandLog.log("engine", "collapse ${IslandLog.ref(expandedSourceId)}")
         expandedSourceId = null
+        publish()
+        return true
+    }
+
+    /**
+     * The pull down glance: what the resting Island opens to when it is pulled down, or held,
+     * and nothing is live. Null when there is none, and the glance closes if it was open. Its
+     * owner calls this again whenever what the glance says changes; nothing is published when
+     * it is the same as before.
+     *
+     * The glance is not an activity. It takes no place in the pill or the bubbles, is never
+     * selected, hidden or counted, and shows only as the card it is pulled open to, with
+     * [setExpanded] on its ID. It opens only while nothing else is on the Island: no activity,
+     * no pop up, nothing hidden by the user (a pull brings that back instead), and no priority
+     * floor. It closes by itself the moment one of those arrives, unless a finger is on it, and
+     * with [collapse] like any card.
+     */
+    fun setGlance(source: IslandSource?): Boolean {
+        threadGuard()
+        if (source != null) validate(source)
+        if (source == glance) return false
+        if ((source == null) != (glance == null)) {
+            IslandLog.log("engine", if (source == null) "glance gone open=$glanceOpen" else "glance ready ${IslandLog.ref(source.id)}")
+        }
+        glance = source
+        publish()
+        return true
+    }
+
+    /** The glance as its owner last handed it over, whether or not it may show now. See [setGlance]. */
+    val readyGlance: IslandGlance? get() = glance?.content?.glance
+
+    /**
+     * Why the glance may not be open now, or null when it may: no activity takes a place or
+     * waits hidden by the user, and no floor is up. A pop up is left to [publish], which may
+     * keep it waiting under a finger.
+     */
+    private fun glanceBlocker(): String? = when {
+        glance == null -> "there is no glance"
+        floor > 0 -> "the floor is up"
+        sourceRecords.values.any { it.lifecycle.isEligible() && (it.id in hiddenIds || it.id !in withheld) } ->
+            "an activity is on the Island or hidden"
+        else -> null
+    }
+
+    private fun setGlanceOpen(open: Boolean): Boolean {
+        if (open == glanceOpen) return false
+        if (open) {
+            val blocker = glanceBlocker() ?: "a pop up is showing".takeIf { snapshot.presentation != IslandPresentation.IDLE }
+            if (blocker != null) return refused("glance", glance?.id ?: "none", blocker)
+        }
+        glanceOpen = open
+        IslandLog.log("engine", "glance open=$open")
         publish()
         return true
     }
@@ -592,6 +653,8 @@ object IslandStateEngine {
         composingAlertId = null
         held = false
         heldAlertId = null
+        glance = null
+        glanceOpen = false
         floor = 0
         withheld = emptySet()
         parkedSelectionId = null
@@ -730,8 +793,24 @@ object IslandStateEngine {
             else -> IslandPresentation.MULTIPLE
         }
 
+        // The glance stays open while nothing else wants the Island. A finger on it keeps it
+        // for as long as it is down, unless the glance itself is gone or the floor went up.
+        if (glanceOpen) {
+            val blocker = when {
+                glance == null || floor > 0 -> glanceBlocker()
+                held -> null
+                presentation != IslandPresentation.IDLE -> "$presentation took the Island"
+                else -> glanceBlocker()
+            }
+            if (blocker != null) {
+                glanceOpen = false
+                IslandLog.log("engine", "glance closed: $blocker")
+            }
+        }
+        val ready = glance?.takeIf { floor == 0 }
+
         val previousVersion = observableSnapshot.value.version
-        observableSnapshot.value = IslandSnapshot(
+        val published = IslandSnapshot(
             version = previousVersion + 1L,
             policyVersion = POLICY_VERSION,
             sourcesById = Collections.unmodifiableMap(LinkedHashMap(sourceRecords)),
@@ -747,8 +826,9 @@ object IslandStateEngine {
             pendingActions = if (pendingMarks.isEmpty()) emptySet() else Collections.unmodifiableSet(LinkedHashSet(pendingMarks.keys)),
             composing = alert != null && composingAlertId == alert.id,
             unreadId = riding?.id,
-        )
-        val published = observableSnapshot.value
+            glance = ready,
+        ).let { if (glanceOpen && ready != null) it.withGlanceOpen(ready) else it }
+        observableSnapshot.value = published
         listeners.toList().forEach { it(published) }
     }
 

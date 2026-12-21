@@ -77,7 +77,8 @@ fun HomeScreen() {
     val hiddenIds = snapshot.hiddenIds
     val activities = remember(snapshot) {
         snapshot.sourcesById.values
-            .filter { it.lifecycle in LiveLifecycles && it.content.title.isNotBlank() }
+            // The glance is not an activity, open or not.
+            .filter { it.lifecycle in LiveLifecycles && it.content.title.isNotBlank() && it.content.glance == null }
             .sortedByDescending { it.priority }
     }
 

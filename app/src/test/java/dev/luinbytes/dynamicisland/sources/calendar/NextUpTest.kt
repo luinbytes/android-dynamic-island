@@ -79,6 +79,21 @@ class NextUpTest {
     }
 
     @Test
+    fun theGlanceNamesTheNextCountedEventToStartHoweverFarOff() {
+        val lunch = standup.copy(eventId = 9L, begin = at1030 + 120 * minute, end = at1030 + 180 * minute, title = "Lunch")
+        val early = at1030 - 90 * minute
+        assertEquals(standup, NextUp.upcoming(listOf(lunch, standup), early))
+        // Once it has started it is no longer next, though the pill still shows it.
+        assertEquals(lunch, NextUp.upcoming(listOf(lunch, standup), at1030))
+        assertNull(NextUp.upcoming(listOf(lunch, standup), lunch.begin))
+        for (skipped in listOf(standup.copy(allDay = true), standup.copy(declined = true), standup.copy(cancelled = true))) {
+            assertEquals(lunch, NextUp.upcoming(listOf(skipped, lunch), early))
+        }
+        val elsewhere = lunch.copy(calendarId = 2L)
+        assertEquals(elsewhere, NextUp.upcoming(listOf(standup, elsewhere), early, skippedCalendars = setOf(1L)))
+    }
+
+    @Test
     fun theOneThatStartsFirstWinsAndTheNextFollowsWhenItGoes() {
         val after = standup.copy(eventId = 8L, begin = at1030 + 5 * minute, end = at1030 + 30 * minute, title = "Review")
         assertEquals(standup, shownAt(at1030 - minute, after, standup)?.event)

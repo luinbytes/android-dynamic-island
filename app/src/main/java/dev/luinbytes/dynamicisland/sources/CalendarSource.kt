@@ -73,6 +73,9 @@ object CalendarSource : IslandAdapter {
     private val snoozedUntil = HashMap<String, Long>()
     private var published: Published? = null
 
+    /** The next event the pull down glance last heard of, so it hears again only when that changes. */
+    private var toldGlance: CalendarEvent? = null
+
     private class Published(val id: String, var event: CalendarEvent, val startedAt: Long, var revision: Long, var content: IslandContent)
 
     /** Stands in for the wall clock in unit tests. */
@@ -130,6 +133,7 @@ object CalendarSource : IslandAdapter {
         val context = appContext ?: return
         val on = IslandSettingsStore.settings.nextUp && CalendarProvider.permitted(context)
         watch(context, on)
+        GlanceSource.nextEvent = if (on) ::nextForGlance else null
         val read = ++reads
         if (!on) {
             handler.removeCallbacks(tick)
@@ -137,6 +141,7 @@ object CalendarSource : IslandAdapter {
             events = emptyList()
             snoozedUntil.clear()
             publish(null, 0L)
+            tellGlance(now())
             return
         }
         val now = now()
@@ -162,6 +167,7 @@ object CalendarSource : IslandAdapter {
         snoozedUntil.values.removeAll { it <= now }
         val plan = NextUp.plan(events, now, settings.nextUpSkippedCalendars, snoozedUntil)
         publish(plan.shown, now)
+        tellGlance(now)
         handler.removeCallbacks(tick)
         // The calendar is read again before an event past the day read could be due.
         val next = minOf(plan.nextChangeAt ?: Long.MAX_VALUE, readUntil - NextUp.LEAD_MS)
@@ -228,6 +234,27 @@ object CalendarSource : IslandAdapter {
                 priority = IslandPriority.NEXT_UP,
             ),
         )
+    }
+
+    /**
+     * The next event of the calendar for the pull down glance, as Next up counts them. It may
+     * be days away: the glance keeps only one that starts today.
+     */
+    private fun nextForGlance(now: Long): GlanceSource.NextEvent? {
+        val context = appContext ?: return null
+        val event = NextUp.upcoming(events, now, IslandSettingsStore.settings.nextUpSkippedCalendars) ?: return null
+        return GlanceSource.NextEvent(event.title.trim().ifEmpty { NextUp.UNTITLED }, event.begin, private = hidesPrivate(context))
+    }
+
+    /**
+     * Has the glance read [nextForGlance] again when the next event is another one: after a
+     * read, once an event starts (the tick is due then anyway) and when Next up stops.
+     */
+    private fun tellGlance(now: Long) {
+        val next = NextUp.upcoming(events, now, IslandSettingsStore.settings.nextUpSkippedCalendars)
+        if (next == toldGlance) return
+        toldGlance = next
+        GlanceSource.refresh()
     }
 
     /** True when the lock screen keeps what notifications say to itself, and so what an event is called. */
@@ -300,6 +327,8 @@ object CalendarSource : IslandAdapter {
         readUntil = 0L
         snoozedUntil.clear()
         published = null
+        toldGlance = null
+        GlanceSource.nextEvent = null
         clockForTest = null
         ioForTest = null
     }

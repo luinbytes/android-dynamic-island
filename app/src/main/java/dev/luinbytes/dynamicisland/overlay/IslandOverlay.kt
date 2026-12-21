@@ -58,7 +58,9 @@ data class OverlayStatus(
  *
  * There are at most two windows. The Island window is on the chosen host (the app's own window
  * manager for "display over other apps", or the accessibility service's for the system layer):
- * - the Island window ([IslandWindow]), present only while something is drawn;
+ * - the Island window ([IslandWindow]), present only while something is drawn, or while the
+ *   camera answers with nothing drawn: with a glance to pull open, it waits there, untouched
+ *   by anything but a finger on the camera;
  * - the probe ([ProbeWindow]), a 1 x 1 px invisible, untouchable window that reports whether
  *   the status bar is hidden, since the Island window is gone exactly when that matters. It is
  *   on "display over other apps" whenever the app may draw there, also while the Island is on
@@ -71,7 +73,7 @@ data class OverlayStatus(
  * | Activity appears | Adds the window sized to the home and target rectangles; the scene grows out of home; the window shrinks to the target when the scene settles. |
  * | Target changes (expand, collapse, pop up, bubbles) | Grows the window to cover old and new, hands the scene the new target and origin together, shrinks on settle. On the envelope strategy only the touchable region changes. |
  * | Finger lands on the body | Not a pass: the scene asks for room and the window grows at once to everything the drag can reach, or widens its touchable region to it on the envelope. It holds that until the finger lifts, then shrinks on settle as after any transition. |
- * | Last activity ends, or landscape with "hide in landscape" | Hands the scene the invisible target so it can play its exit, then removes the window on settle (or after a timeout). |
+ * | Last activity ends, or landscape with "hide in landscape" | Hands the scene the invisible target so it can play its exit, then removes the window on settle (or after a timeout). With a glance to pull open the window stays, shrunk to the camera, and takes touches there. |
  * | Screen off | Removes both windows. |
  * | Locked | Overlay layer: removes the Island window. System layer: keeps it when "show on lock screen" is on. |
  * | Unlocked, screen on | Re-adds whatever the rules above allow. |
@@ -460,10 +462,12 @@ object IslandOverlay {
         }
         lastTarget = target
 
+        val reach = IslandLayouts.reach(snapshot, display, drawn, locked)
         var current = window
         if (current == null) {
-            // Nothing drawn means no window at all, not an empty one.
-            if (!target.visible) {
+            // Nothing drawn and nothing to answer means no window at all, not an empty one. With
+            // a glance to pull open the camera answers, drawn or not, so a window waits there.
+            if (!target.visible && !IslandLayouts.restsAnswering(snapshot, target, reach)) {
                 outcome("no window", idleReason, target)
                 publish(false, idleReason, geometry)
                 return
@@ -472,7 +476,6 @@ object IslandOverlay {
             window = current
         }
 
-        val reach = IslandLayouts.reach(snapshot, display, drawn, locked)
         when (current.render(IslandFrame(snapshot, drawn, display, target, home, locked, reach))) {
             RenderResult.FAILED -> {
                 outcome("render failed", "window call refused", target)
@@ -671,8 +674,10 @@ object IslandOverlay {
 
     private fun finishTransition(current: IslandWindow) {
         handler.removeCallbacks(settleTimedOut)
-        val visible = current.frame?.target?.visible == true
-        // An invisible target was an exit: the window has nothing left to draw.
+        val frame = current.frame
+        // An invisible target was an exit: the window has nothing left to draw, unless the camera
+        // still answers there, with a glance to pull open.
+        val visible = frame != null && (frame.target.visible || IslandLayouts.restsAnswering(frame.snapshot, frame.target, frame.reach))
         val settled = visible && current.settle()
         if (!settled) IslandLog.log("overlay", if (visible) "settle failed, removing the window" else "exit finished, removing the window")
         if (!settled) {

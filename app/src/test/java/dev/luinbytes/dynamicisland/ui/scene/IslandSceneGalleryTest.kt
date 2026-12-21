@@ -18,6 +18,7 @@ import androidx.compose.ui.test.performTouchInput
 import dev.luinbytes.dynamicisland.core.IslandAccessory
 import dev.luinbytes.dynamicisland.core.IslandAlert
 import dev.luinbytes.dynamicisland.core.IslandContent
+import dev.luinbytes.dynamicisland.core.IslandGlance
 import dev.luinbytes.dynamicisland.core.IslandMotion
 import dev.luinbytes.dynamicisland.core.IslandPresentation
 import dev.luinbytes.dynamicisland.core.IslandProgress
@@ -473,6 +474,7 @@ class IslandSceneGalleryTest {
         renderReply(out, only)
         renderBuds(out, only)
         renderShelf(out, only)
+        renderGlance(out, only)
         if (only.isEmpty() || "slim" in only) renderSlim(out)
     }
 
@@ -515,13 +517,102 @@ class IslandSceneGalleryTest {
     }
 
     /**
+     * The pull down glance: open with every part, low, without an event, locked with a private
+     * event, at large text, still, and with a long event; then pulled out of a camera with no
+     * pill drawn, and opening in each Motion. `-Pisland.gallery.only=glance` renders just these.
+     */
+    private fun renderGlance(out: File, only: List<String>) {
+        val phone = IslandGlance.Battery(IslandGlance.Device.PHONE, 82)
+        val buds = IslandGlance.Battery(IslandGlance.Device.HEADPHONES, 60)
+        val full = IslandGlance(
+            "Mon 21 Dec",
+            IslandGlance.Event("Standup", "10:30"),
+            listOf(phone, buds),
+        )
+        fun idle(glance: IslandGlance) = Cases.snapshot(IslandPresentation.IDLE, emptyList())
+            .copy(glance = glance.source(1L))
+        fun open(glance: IslandGlance) = idle(glance).pulledOpen(locked = false)!!
+        val still = IslandSettings(motion = IslandMotion.STILL)
+        val shots = listOf(
+            Shot("glance0-open", open(full)),
+            Shot("glance1-open-low", open(full.copy(batteries = listOf(phone.copy(percent = 18), buds.copy(percent = 15))))),
+            Shot("glance2-open-no-event", open(full.copy(event = null, batteries = listOf(phone)))),
+            Shot(
+                "glance3-open-locked-private",
+                open(full.copy(event = IslandGlance.Event("Doctor", "16:00", private = true))),
+                locked = true,
+            ),
+            Shot("glance4-open-large-text", open(full), fontScale = 1.15f),
+            Shot("glance5-open-still", open(full), still),
+            Shot("glance6-open-long-event", open(full.copy(event = IslandGlance.Event("Quarterly planning with the design team", "14:00")))),
+            Shot("glance7-open-us-date-12h", open(full.copy(date = "Mon, Dec 21", event = IslandGlance.Event("Standup", "10:30 AM")))),
+        )
+        for (key in listOf("pixel9ProXl", "centerHole", "leftHole", "rightPill", "compactPhone", "wideNotch", "teardrop", "noCutout")) {
+            if (only.isNotEmpty() && key !in only && "glance" !in only) continue
+            val preset = presets.getValue(key)
+            for (next in shots) {
+                display = preset
+                shot = next
+                generation++
+                compose.waitForIdle()
+                compose.mainClock.advanceTimeBy(2_400L)
+                capture(preset, File(out, "$key--${next.name}.png"))
+            }
+        }
+        if (only.isNotEmpty() && "glance" !in only) return
+        // Out of a camera with no pill drawn: part way, armed, and let go short of the commit.
+        val preset = DevicePresets.pixel9ProXl
+        fun dp(value: Float) = value * preset.density
+        display = preset
+        for ((name, stops) in listOf("pull" to listOf(16f, 40f, 90f), "short" to listOf(14f))) {
+            shot = Shot("glance-drag-$name", idle(full))
+            generation++
+            compose.waitForIdle()
+            compose.mainClock.advanceTimeBy(2_400L)
+            val start = IslandLayouts.home(preset, IslandSettings()).pill.let { Offset(it.centerX, it.centerY) }
+            compose.onRoot().performTouchInput { down(start) }
+            for (dy in stops) {
+                compose.onRoot().performTouchInput { moveTo(start + Offset(0f, dp(dy))) }
+                compose.waitForIdle()
+                compose.mainClock.advanceTimeBy(400L)
+                capture(preset, File(out, "glance--drag-$name-${dy.toInt()}.png"))
+            }
+            compose.onRoot().performTouchInput { up() }
+            compose.waitForIdle()
+            compose.mainClock.advanceTimeBy(160L)
+            capture(preset, File(out, "glance--drag-$name-released-160.png"))
+            compose.mainClock.advanceTimeBy(1_500L)
+            capture(preset, File(out, "glance--drag-$name-released.png"))
+        }
+        // Opening and closing from nothing at all, in each Motion.
+        for (motion in IslandMotion.entries) {
+            val settings = IslandSettings(motion = motion)
+            shot = Shot("glance-motion", idle(full), settings)
+            generation++
+            compose.waitForIdle()
+            compose.mainClock.advanceTimeBy(1_000L)
+            for ((step, snapshot) in listOf("open" to open(full), "close" to idle(full))) {
+                shot = Shot("glance-motion", snapshot, settings)
+                compose.waitForIdle()
+                var elapsed = 0L
+                for (at in listOf(48L, 120L, 240L, 560L)) {
+                    compose.mainClock.advanceTimeBy(at - elapsed)
+                    elapsed = at
+                    capture(preset, File(out, "glance--motion-${motion.name.lowercase()}-$step-${at.toString().padStart(3, '0')}.png"))
+                }
+                compose.mainClock.advanceTimeBy(1_500L)
+            }
+        }
+    }
+
+    /**
      * The headphone pop up with its battery: shut and pulled open, low, at large text, and half
      * way through a new level arriving. `-Pisland.gallery.only=buds` renders just these.
      */
     private fun renderBuds(out: File, only: List<String>) {
         fun shut(name: String, percent: Int) = Cases.snapshot(IslandPresentation.ALERT, emptyList(), alert = headset(name, percent))
         fun open(name: String, percent: Int) = shut(name, percent).copy(alertOpened = true)
-        val still = IslandSettings(motion = dev.luinbytes.dynamicisland.core.IslandMotion.STILL)
+        val still = IslandSettings(motion = IslandMotion.STILL)
         val shots = listOf(
             Shot("buds0-pill", shut("Pixel Buds Pro", 80)),
             Shot("buds1-pill-low", shut("Pixel Buds Pro", 15)),
