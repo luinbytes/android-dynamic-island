@@ -39,6 +39,7 @@ import dev.luinbytes.dynamicisland.core.IslandStateEngine
 import dev.luinbytes.dynamicisland.sources.notification.ExtractedNotification
 import dev.luinbytes.dynamicisland.sources.notification.LargeIconLoader
 import dev.luinbytes.dynamicisland.sources.notification.LockScreenFacts
+import dev.luinbytes.dynamicisland.sources.notification.NavigationCues
 import dev.luinbytes.dynamicisland.sources.notification.NotificationAdmission
 import dev.luinbytes.dynamicisland.sources.notification.NotificationAdmission.Decision
 import dev.luinbytes.dynamicisland.sources.notification.NotificationCards
@@ -48,6 +49,7 @@ import dev.luinbytes.dynamicisland.sources.notification.NotificationImages
 import dev.luinbytes.dynamicisland.sources.notification.NotificationParts
 import dev.luinbytes.dynamicisland.sources.notification.PublishPacer
 import dev.luinbytes.dynamicisland.sources.notification.RankingFacts
+import kotlin.math.ceil
 
 /**
  * Other apps' notifications as Island activities and pop ups: calls, navigation, downloads,
@@ -73,6 +75,9 @@ object NotificationSource : IslandAdapter {
     private const val MAX_SEEN = 256
     private const val MAX_LABELS = 200
     private const val MAX_REASONS = 6
+
+    /** How finely the log says how far away a turn was when the Island opened for it. */
+    private const val TURN_LOG_STEP_M = 50
 
     /** A look at an activity's age lands just past the moment it is waiting for, never just before. */
     private const val RECHECK_SLACK_MS = 50L
@@ -102,6 +107,9 @@ object NotificationSource : IslandAdapter {
 
         /** What tells a new stage from a tick. A hash and two times, no text. */
         var updateMemory: NotificationAdmission.UpdateMemory? = null
+
+        /** Which turn the Island last opened for, so it opens once per turn. A hash, no text. */
+        var turnMemory: NavigationCues.TurnMemory? = null
 
         /** A hash of everything that shows the activity is kept up to date, and when it last changed. */
         var freshness: Int? = null
@@ -566,18 +574,43 @@ object NotificationSource : IslandAdapter {
         } else if (before != null && before.signature != verdict.memory.signature) {
             IslandLog.log("notif", "new stage ${record.packageName} ${IslandLog.keyHash(record.key)} not opened: ${verdict.reason}")
         }
+        if (decision.kind == IslandSourceKind.NAVIGATION && !fromSnapshot) approachTurn(record, facts)
     }
 
     /**
-     * Opens the Island for a moment because [record] reached a new stage. Returns why it did
-     * not, or null when it did. A change that cannot be shown right now is let go, not kept
-     * for later: the pill already shows it, and a late replay is worse than none.
+     * Opens the Island for a moment as a turn comes close, see [NavigationCues.approach]. Unlike
+     * a new stage, a turn that cannot be shown right now stays due: the next post is still
+     * before the turn, so it tries again.
+     */
+    private fun approachTurn(record: Record, facts: NotificationFacts) {
+        val cue = NavigationCues.parse(facts)
+        val step = NavigationCues.approach(record.turnMemory, cue)
+        if (!step.open) {
+            record.turnMemory = step.memory
+            return
+        }
+        val refused = openForUpdate(record)
+        if (refused == null) record.turnMemory = step.memory
+        // Rounded up to 50 m: enough to tell an early opening from a late one.
+        val meters = cue.meters?.let { ceil(it / TURN_LOG_STEP_M).toInt() * TURN_LOG_STEP_M }
+        IslandLog.log(
+            "notif",
+            "approaching turn ${record.packageName} ${IslandLog.keyHash(record.key)} within=${meters}m " +
+                (refused?.let { "not opened: $it" } ?: "opened"),
+        )
+    }
+
+    /**
+     * Opens the Island for a moment because [record] reached a new stage or a turn. Returns why
+     * it did not, or null when it did. A new stage that cannot be shown right now is let go,
+     * not kept for later: the pill already shows it, and a late replay is worse than none.
      */
     private fun openForUpdate(record: Record): String? {
         val sourceId = SOURCE_PREFIX + record.key
         val snapshot = IslandStateEngine.snapshot
         when {
             !IslandSettingsStore.settings.alertingUpdates -> return "turned off"
+            !record.facts.matchesInterruptionFilter -> return "silenced by Do Not Disturb"
             record.parked || record.staleSince != null -> return "no longer updating"
             snapshot.expandedSourceId == sourceId -> return "its card is open"
             IslandStateEngine.alerts.isNotEmpty() -> return "another pop up is up or waiting"
