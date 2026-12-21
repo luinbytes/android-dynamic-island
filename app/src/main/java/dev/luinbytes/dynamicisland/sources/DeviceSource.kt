@@ -93,6 +93,7 @@ object DeviceSource : IslandAdapter {
             it.watchAccessoryBattery(accessoryBatteryWanted(settings))
             it.start()
         }
+        IslandStateEngine.addListener { onIslandChanged() }
     }
 
     /** The user may have allowed or taken back Nearby devices while the app was out of sight. */
@@ -125,14 +126,27 @@ object DeviceSource : IslandAdapter {
     }
 
     private fun onAccessoryBattery(name: String, percent: Int) {
-        policy.onAccessoryBattery(name, percent, toggles(), SystemClock.elapsedRealtime())?.let(::post)
+        policy.onAccessoryBattery(name, percent, toggles(), SystemClock.elapsedRealtime(), headsetPopUpUp())?.let(::post)
         scheduleAccessoryExpiry()
     }
 
+    /** True while the headphone pop up is on the Island or waiting its turn. */
+    private fun headsetPopUpUp(): Boolean = IslandStateEngine.alerts.any { it.id == DeviceAlertPolicy.ID_AUDIO }
+
     /** Drops the device names the policy holds once the moment they were kept for has passed. */
     private val expireAccessory = Runnable {
-        policy.expireAccessory(SystemClock.elapsedRealtime())
+        policy.expireAccessory(SystemClock.elapsedRealtime(), headsetPopUpUp())
         scheduleAccessoryExpiry()
+    }
+
+    /**
+     * A headset kept past its window because its pop up was still up is forgotten the moment
+     * the pop up has gone, not at the next scheduled look.
+     */
+    private fun onIslandChanged() {
+        if (!policy.holdsAccessory || headsetPopUpUp()) return
+        policy.expireAccessory(SystemClock.elapsedRealtime())
+        if (!policy.holdsAccessory) handler.removeCallbacks(expireAccessory)
     }
 
     private fun scheduleAccessoryExpiry() {

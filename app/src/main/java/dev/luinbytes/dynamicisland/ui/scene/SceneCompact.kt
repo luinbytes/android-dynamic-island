@@ -138,6 +138,7 @@ internal const val SLIM_DOT_DP = 6f
  */
 internal fun slimRing(content: IslandContent): IslandProgress? {
     (content.accessory as? IslandAccessory.Ring)?.let { return it.progress }
+    (content.accessory as? IslandAccessory.Battery)?.let { return IslandProgress.Fraction(it.fraction) }
     return when (val progress = content.progress) {
         is IslandProgress.Timed, is IslandProgress.Fraction -> progress
         else -> null
@@ -162,7 +163,8 @@ internal fun SlimContent(stage: Stage, origin: Offset) {
         Box(Modifier.placeAt(layout.trailing, origin).testTag(SLIM_MARK_TAG), contentAlignment = Alignment.Center) {
             val ring = slimRing(content)
             if (ring != null) {
-                ProgressRing(ring, accent, SLIM_RING_DP.dp, stroke = 2.dp, still = still)
+                val battery = content.accessory as? IslandAccessory.Battery
+                ProgressRing(ring, battery?.let { batteryTint(it, accent) } ?: accent, SLIM_RING_DP.dp, stroke = 2.dp, still = still)
             } else {
                 Box(Modifier.size(SLIM_DOT_DP.dp).background(accent, CircleShape))
             }

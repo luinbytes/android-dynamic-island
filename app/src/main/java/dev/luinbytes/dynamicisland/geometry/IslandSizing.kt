@@ -28,6 +28,10 @@ object IslandSizing {
     /** Between the icon and the reading of a bubble that carries one. */
     const val BUBBLE_TEXT_GAP_DP = 4f
 
+    /** The ring of a [IslandAccessory.Battery] in the pill, across, and the black before its number. */
+    const val BATTERY_RING_DP = 18f
+    const val BATTERY_GAP_DP = 5f
+
     /**
      * The widest a bubble gets when it spells out what its activity is doing. What needs more
      * stays a circle: a row of side shapes wider than the pill they belong to reads as chunky.
@@ -241,6 +245,8 @@ object IslandSizing {
         is IslandAccessory.Ring -> ICON_DP
         is IslandAccessory.Waveform -> 23f
         is IslandAccessory.Glyph -> ICON_DP
+        is IslandAccessory.Battery -> BATTERY_RING_DP + BATTERY_GAP_DP +
+            textWidthDp(IslandCards.percentLabel(accessory.fraction), COMPACT_SP, fontScale, medium = true) + 1f
     }
 
     /**

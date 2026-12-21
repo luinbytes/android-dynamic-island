@@ -406,6 +406,16 @@ private fun CardRowContent(
                 }
             }
         }
+        CardRowKind.BATTERY -> (content.accessory as? IslandAccessory.Battery)?.let { battery ->
+            BatteryReading(
+                battery,
+                accent,
+                SceneType.Title,
+                ring = IslandCards.BATTERY_RING_DP.dp,
+                stroke = 4.dp,
+                gap = IslandCards.AVATAR_GAP_DP.dp,
+            )
+        }
         CardRowKind.REPLY -> content.reply?.let { reply ->
             ReplyRow(
                 draft = typed.draft,

@@ -58,6 +58,9 @@ enum class CardRowKind {
      * turn into the field and back.
      */
     REPLY,
+
+    /** A headset's battery, large: its ring with the percentage beside it. See [IslandAccessory.Battery]. */
+    BATTERY,
 }
 
 /** One row of a card. It starts [gapBeforeDp] under the row above, or under the top of the body. */
@@ -155,6 +158,10 @@ object IslandCards {
     const val AVATAR_DP = 40f
     const val ARTWORK_DP = 48f
     const val AVATAR_GAP_DP = 12f
+
+    /** The ring of a [CardRowKind.BATTERY] row, across: the place a photo has in other cards. */
+    const val BATTERY_RING_DP = AVATAR_DP
+
     const val SEEK_ROW_DP = 28f
     const val SEEK_VISIBLE_DP = 14f
     const val BAR_DP = 6f
@@ -397,7 +404,10 @@ object IslandCards {
         var note = details?.headerText?.trim()?.takeIf { it.isNotEmpty() }
         val hasBar = content.progress != null && template != IslandTemplate.MEDIA &&
             template != IslandTemplate.TIMER && template != IslandTemplate.CALL
-        var value = headerValue(content, hasBar)
+        // Opened, a battery grows into a row of its own and the camera row says the state.
+        val battery = (content.accessory as? IslandAccessory.Battery)
+            ?.takeIf { (mode == IslandPresentation.EXPANDED || opened) && template == IslandTemplate.STATUS }
+        var value = if (battery != null) IslandAccessory.None else headerValue(content, hasBar)
 
         var noteNames = false
         if (template == IslandTemplate.TIMER) {
@@ -497,6 +507,7 @@ object IslandCards {
                     val lines = (if (title != null) titleLine else 0f) + textLines * textLine
                     rows.add(CardRowKind.TEXT, if (avatar != null || picture != null) max(AVATAR_DP, lines) else lines)
                 }
+                if (battery != null) rows.add(CardRowKind.BATTERY, BATTERY_RING_DP)
                 if (hasBar) rows.add(CardRowKind.PROGRESS, barHeightDp(content))
                 if (chips.isNotEmpty()) {
                     rows.add(
