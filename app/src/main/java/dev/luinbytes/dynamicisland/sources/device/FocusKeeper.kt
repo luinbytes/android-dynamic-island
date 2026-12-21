@@ -27,8 +27,8 @@ internal class FocusKeeper(context: Context) {
         return FocusSession(store.getLong(KEY_STARTED, ends), ends, store.getBoolean(KEY_SEEN_ON, false))
     }
 
-    /** Stores [session] and wakes Island at its end, or forgets both when it is null. */
-    fun keep(session: FocusSession?) {
+    /** Stores [session] and wakes Island at its end, or at [wakeAtMillis], or forgets both when it is null. */
+    fun keep(session: FocusSession?, wakeAtMillis: Long? = null) {
         if (session == null) {
             store.edit { clear() }
             alarms()?.cancel(wake())
@@ -39,7 +39,7 @@ internal class FocusKeeper(context: Context) {
             putLong(KEY_ENDS, session.endsAtMillis)
             putBoolean(KEY_SEEN_ON, session.seenOn)
         }
-        schedule(session.endsAtMillis)
+        schedule(wakeAtMillis ?: session.endsAtMillis)
     }
 
     /**

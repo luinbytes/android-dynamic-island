@@ -122,6 +122,9 @@ object DeviceSource : IslandAdapter {
     /** A jump of the wall clock larger than this is the clock being set, not two readings a moment apart. */
     private const val CLOCK_SET_MS = 1_000L
 
+    /** How soon a Do Not Disturb that would not turn off is tried again. */
+    private const val FOCUS_RETRY_MS = 60_000L
+
     private class Published(val startedAt: Long, var revision: Long, var content: IslandContent)
 
     override fun start(context: Context) {
@@ -316,11 +319,17 @@ object DeviceSource : IslandAdapter {
      * that is Island's own mode only, and before it nothing else could have been on with it.
      */
     private fun endFocus(why: String) {
-        IslandLog.log("device", "do not disturb for a while ended: $why")
-        keepFocus(null)
-        if (state.focus != FocusLevel.OFF && signals?.setDoNotDisturb(false) == true) {
+        if (state.focus != FocusLevel.OFF) {
+            if (signals?.setDoNotDisturb(false) != true) {
+                // Kept, so the screen coming on, a restart or the retry alarm tries again.
+                IslandLog.log("device", "do not disturb for a while: Android did not let Island turn it off, trying again")
+                focusSession?.let { keeper?.keep(it, wakeAtMillis = wallClock() + FOCUS_RETRY_MS) }
+                return
+            }
             policy.islandSwitchesFocus(SystemClock.elapsedRealtime())
         }
+        IslandLog.log("device", "do not disturb for a while ended: $why")
+        keepFocus(null)
     }
 
     private fun keepFocus(session: FocusSession?) {

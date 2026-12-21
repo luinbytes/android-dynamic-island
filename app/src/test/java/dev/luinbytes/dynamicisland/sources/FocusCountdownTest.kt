@@ -146,6 +146,26 @@ class FocusCountdownTest {
         shadowOf(manager).setNotificationPolicyAccessGranted(false)
         assertFalse(DeviceSource.startFocus(30L))
         assertEquals(NotificationManager.INTERRUPTION_FILTER_ALL, filter())
+
+        // Its time is up but Android refuses to turn it off: the session and a wake up stay,
+        // and the next try turns it off.
+        shadowOf(manager).setNotificationPolicyAccessGranted(true)
+        assertTrue(DeviceSource.startFocus(30L))
+        idle()
+        shadowOf(manager).setNotificationPolicyAccessGranted(false)
+        wall += 31 * minute
+        DeviceSource.onScreenOn()
+        idle()
+        assertEquals(NotificationManager.INTERRUPTION_FILTER_PRIORITY, filter())
+        assertNotNull(FocusKeeper(app).load())
+        assertTrue(alarm()!!.triggerAtMs > wall)
+        shadowOf(manager).setNotificationPolicyAccessGranted(true)
+        wall += minute
+        FocusEndReceiver().onReceive(app, Intent())
+        idle()
+        assertEquals(NotificationManager.INTERRUPTION_FILTER_ALL, filter())
+        assertNull(FocusKeeper(app).load())
+        assertNull(pill())
     }
 
     @Test
