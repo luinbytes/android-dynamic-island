@@ -98,6 +98,7 @@ enum class IslandGlyph {
     BLUETOOTH,
     RECORD,
     COPY,
+    CALENDAR,
 }
 
 /** What identifies an activity at a glance. */
@@ -365,6 +366,12 @@ data class IslandContent(
     val level: IslandLevel? = null,
     /** Set when the open pop up can be answered from the Island. Never set on a locked phone. */
     val reply: IslandReply? = null,
+    /**
+     * A short name the pill shows after its icon, for an activity whose icon and detail alone do
+     * not say which one it is, such as the next calendar event. Only on a pill on its own: beside
+     * bubbles the pill keeps to its icon. As private as [title].
+     */
+    val pillLabel: String? = null,
 )
 
 /**
@@ -399,6 +406,12 @@ object IslandPriority {
     const val PROGRESS = 40
     const val MEDIA_PAUSED = 30
     const val OTHER = 20
+
+    /**
+     * The next calendar event, for the minutes around its start. With Live Updates: under music
+     * that is playing, which keeps the pill while the event waits as a bubble.
+     */
+    const val NEXT_UP = LIVE_UPDATE
 
     /** An activity that stopped updating a while ago. It gives way to everything still alive. */
     const val STALE = 15
@@ -588,4 +601,10 @@ object IslandPalette {
 
     /** Airplane mode while it is on. Named for what it marks, so nothing borrows the timer's colour. */
     const val AIRPLANE: Int = 0xFFFF9F0A.toInt()
+
+    /** A calendar event that is about to start. */
+    const val CALENDAR: Int = 0xFF7CC8FF.toInt()
+
+    /** A calendar event that has started: the moment to join it. */
+    const val CALENDAR_NOW: Int = 0xFF62DACF.toInt()
 }

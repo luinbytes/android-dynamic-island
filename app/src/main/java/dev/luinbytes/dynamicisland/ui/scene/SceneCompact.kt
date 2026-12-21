@@ -97,14 +97,27 @@ internal fun CompactContent(stage: Stage, origin: Offset) {
     val layout = stage.layout
     val accent = Color(content.accent)
     val still = LocalMotion.current.still
+    val label = IslandSizing.pillLabel(layout.mode, content)
+    val icon = @Composable {
+        Box {
+            CompactIcon(content, accent, IslandSizing.ICON_DP.dp)
+            // No bubble fits beside the pill on this display, so the pill says how many
+            // other activities are running.
+            if (stage.uncounted > 0) CountBadge(stage.uncounted, Modifier.align(Alignment.BottomEnd), small = true)
+        }
+    }
     // An activity that stopped updating is dimmed. Nothing is written about it: it may just be slow.
     Box(Modifier.fillMaxSize().resting(stage.stale, still)) {
-        FitBox(Modifier.placeAt(layout.leading, origin), hug(layout.leading, layout, leading = true)) {
-            Box {
-                CompactIcon(content, accent, IslandSizing.ICON_DP.dp)
-                // No bubble fits beside the pill on this display, so the pill says how many
-                // other activities are running.
-                if (stage.uncounted > 0) CountBadge(stage.uncounted, Modifier.align(Alignment.BottomEnd), small = true)
+        if (label == null) {
+            FitBox(Modifier.placeAt(layout.leading, origin), hug(layout.leading, layout, leading = true)) { icon() }
+        } else {
+            // As in a wing: a name that is too long is cut short, never shrunk.
+            Box(Modifier.placeAt(layout.leading, origin), contentAlignment = hug(layout.leading, layout, leading = true)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    icon()
+                    Spacer(Modifier.width(IslandSizing.WING_ICON_GAP_DP.dp))
+                    FadingText(label, SceneType.Compact, Modifier.weight(1f, fill = false), words = true)
+                }
             }
         }
         if (content.accessory != IslandAccessory.None && !layout.trailing.isEmpty) {
