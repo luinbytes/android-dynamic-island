@@ -281,6 +281,30 @@ class NotificationSourceUnreadTest {
     }
 
     @Test
+    fun turningCopyCodesOnTakesAwayARowThatHoldsACode() {
+        val off = IslandSettings(haptics = false, copyCodes = false)
+        IslandSettingsStore.setForTest(off)
+        missed(message(name = "Priya Raman", text = "G-482913 is your Google verification code."), id = 1)
+        missed(message(name = "Jordan"), id = 2)
+        assertEquals("with Copy codes off a code is words like any other", listOf("Jordan", "Priya Raman"), names())
+
+        val on = off.copy(copyCodes = true)
+        IslandSettingsStore.setForTest(on)
+        NotificationSource.onSettingsChanged(off, on)
+
+        assertEquals(listOf("Jordan"), names())
+    }
+
+    @Test
+    fun aPopUpWhoseNotificationTurnsSecretWhileItIsUpNeverJoins() {
+        post(message(visibility = Notification.VISIBILITY_PRIVATE))
+        post(message(visibility = Notification.VISIBILITY_SECRET))
+        letItPass()
+
+        assertNull(stack())
+    }
+
+    @Test
     fun withItsSwitchOffNothingStaysAndTurningItOffClearsTheStack() {
         IslandSettingsStore.setForTest(IslandSettings(haptics = false, unreadStack = false))
         missed()
@@ -310,6 +334,33 @@ class NotificationSourceUnreadTest {
         assertEquals(listOf("Jordan"), names())
         remove(jordan)
         assertNull("the last row gone takes the stack with it", engine.snapshot.sourcesById[stackId])
+    }
+
+    @Test
+    fun aRowWhoseNotificationTurnsSecretLeaves() {
+        missed(message(name = "Priya Raman"), id = 1)
+        missed(message(name = "Jordan"), id = 2)
+
+        post(message(name = "Priya Raman", visibility = Notification.VISIBILITY_SECRET), id = 1)
+        assertEquals(listOf("Jordan"), names())
+
+        // Not only hidden while locked: it does not come back once the phone is unlocked.
+        lockNow()
+        lock(false)
+        post(message(name = "Downloads", category = null), id = 98)
+        assertEquals(listOf("Jordan"), names())
+    }
+
+    @Test
+    fun theRowsOfAPausedAppLeave() {
+        missed()
+
+        NotificationSource.rankingForTest = RankingFacts(importance = 4, isSuspended = true)
+        NotificationSource.onNotificationRankingUpdate(
+            org.robolectric.shadow.api.Shadow.newInstanceOf(NotificationListenerService.RankingMap::class.java),
+        )
+
+        assertNull(stack())
     }
 
     @Test
