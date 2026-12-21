@@ -77,6 +77,16 @@ object NextUp {
     }
 
     /**
+     * The first event that starts after [now] among those that count, however far off: the one
+     * the pull down glance names. A snooze leaves it in, since it quiets the pill and not the
+     * calendar. Two at the same time give the one [plan] would show first.
+     */
+    fun upcoming(events: List<CalendarEvent>, now: Long, skippedCalendars: Set<Long> = emptySet()): CalendarEvent? =
+        events
+            .filter { it.begin > now && counts(it, skippedCalendars) }
+            .minWithOrNull(compareBy<CalendarEvent>({ it.begin }, { it.eventId }))
+
+    /**
      * The pill and the card for [shown] at [now]. [time] writes a time of day the way the phone
      * does, "10:30" or "10:30 AM". [sensitive] is true when the lock screen hides private content,
      * so a locked phone shows "Calendar" and not what the event is called.

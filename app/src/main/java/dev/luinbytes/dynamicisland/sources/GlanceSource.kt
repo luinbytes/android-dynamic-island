@@ -38,9 +38,10 @@ object GlanceSource : IslandAdapter {
     data class NextEvent(val title: String, val beginMillis: Long, val private: Boolean)
 
     /**
-     * Where the glance learns of the next event, or null while nothing reads the calendar. The
-     * calendar source sets it and calls [refresh] whenever its answer may have changed. Only an
-     * event that starts today is shown: "Standup at 10:30" always means today.
+     * Where the glance learns of the next event, or null while nothing reads the calendar.
+     * [CalendarSource] sets it while Next up is on and allowed, and calls [refresh] when its
+     * answer changes. Only an event that starts today is shown: "Standup at 10:30" always means
+     * today.
      */
     var nextEvent: ((nowMillis: Long) -> NextEvent?)? = null
 
