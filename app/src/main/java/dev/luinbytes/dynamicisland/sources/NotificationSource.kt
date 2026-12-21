@@ -1264,6 +1264,8 @@ object NotificationSource : IslandAdapter {
     /** The pop up [alertId], showing or waiting, says Copied for a moment and then goes. */
     private fun sayCopiedAndLeave(alertId: String) {
         val alert = IslandStateEngine.alerts.firstOrNull { it.id == alertId } ?: return
+        // A sender's photo still on its way would put the pop up back as it was, Copy and all.
+        icons?.cancel(alertId)
         val copied = alert.copy(
             content = NotificationCards.copied(alert.content),
             detail = alert.detail?.let(NotificationCards::copied),
