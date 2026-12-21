@@ -132,13 +132,15 @@ class NotificationSourceUnreadTest {
     private val stillPosted = HashMap<String, StatusBarNotification>()
 
     /** Posts [notification] as a new message and returns its notification key. */
-    private fun post(notification: Notification, id: Int = 1): String {
+    private fun post(notification: Notification, id: Int = 1): String = arrive(notification, id).also { pass(300L) }
+
+    /** Posts [notification] without letting time pass, so whatever it waits for has not happened yet. */
+    private fun arrive(notification: Notification, id: Int = 1): String {
         postTime += 10_000L
         val posted = StatusBarNotification(chat, chat, id, null, 10_001, 0, 0, notification, Process.myUserHandle(), postTime)
         stillPosted[posted.key] = posted
         shadowOf(listener).addActiveNotification(posted)
         NotificationSource.onNotificationPosted(posted, null)
-        pass(300L)
         return posted.key
     }
 
@@ -257,6 +259,28 @@ class NotificationSourceUnreadTest {
     }
 
     @Test
+    fun aCodeWhosePopUpEndsWhileTheNextMessageWaitsForItsPhotoNeverJoins() {
+        NotificationSource.rankingForTest = RankingFacts(importance = 4, isConversation = true)
+        post(message(text = "G-482913 is your Google verification code."))
+        pass(3_000L)
+
+        // The next message waits a moment for its photo, and the code's pop up runs out meanwhile.
+        arrive(message(text = "Running late", photo = Bitmap.createBitmap(8, 8, Bitmap.Config.ARGB_8888)))
+        val code = engine.snapshot.alert!!
+        assertTrue("the code is still up", code.content.subtitle.orEmpty().contains("482913"))
+        engine.dismissAlert(code.id)
+        pass(10L)
+
+        val rows = stack()?.unread.orEmpty().map { it.content.toString() }
+        assertFalse(rows.toString(), rows.any { it.contains("482913") })
+
+        // The message after it is the one that goes by unread.
+        pass(300L)
+        letItPass()
+        assertEquals(listOf("Running late"), stack()!!.unread.map { it.content.subtitle })
+    }
+
+    @Test
     fun withItsSwitchOffNothingStaysAndTurningItOffClearsTheStack() {
         IslandSettingsStore.setForTest(IslandSettings(haptics = false, unreadStack = false))
         missed()
@@ -286,6 +310,33 @@ class NotificationSourceUnreadTest {
         assertEquals(listOf("Jordan"), names())
         remove(jordan)
         assertNull("the last row gone takes the stack with it", engine.snapshot.sourcesById[stackId])
+    }
+
+    @Test
+    fun aLaterPopUpPulledOpenTakesItsRowAway() {
+        missed(message(name = "Priya Raman"), id = 1)
+        missed(message(name = "Jordan"), id = 2)
+        pass(3_000L)
+
+        post(message(name = "Priya Raman", text = "Here now"), id = 1)
+        assertTrue(engine.openAlert(engine.snapshot.alert!!.id))
+        letItPass()
+
+        assertEquals(listOf("Jordan"), names())
+    }
+
+    @Test
+    fun aLaterPopUpSwipedAwayTakesItsRowAway() {
+        missed(message(name = "Priya Raman"), id = 1)
+        missed(message(name = "Jordan"), id = 2)
+        pass(3_000L)
+
+        post(message(name = "Priya Raman", text = "Here now"), id = 1)
+        val alert = engine.snapshot.alert!!
+        assertTrue(IslandRuntime.dismissByUser(alert.id, alert.sourceId))
+        pass(10L)
+
+        assertEquals(listOf("Jordan"), names())
     }
 
     @Test
@@ -341,12 +392,27 @@ class NotificationSourceUnreadTest {
         assertNull(engine.snapshot.expandedSourceId)
         val answers = engine.snapshot.alertContent!!.reply!!
         assertEquals(listOf("On my way"), answers.suggestions)
+        pass(10L)
         assertEquals("still unread until it is answered", 1, names().size)
 
         assertTrue(NotificationSource.reply("notif:$key", answers.actionId, "On my way", fromChoice = true))
         pass(10L)
         assertNull(stack())
         assertFalse(log().contains("On my way"))
+    }
+
+    @Test
+    fun replySentAwayUnansweredLeavesTheRow() {
+        missed(message(reply = true))
+        engine.select(stackId)
+        engine.setExpanded(stackId, true)
+        assertTrue(NotificationSource.performAction(stackId, stack()!!.actions.first().id))
+
+        val alert = engine.snapshot.alert!!
+        assertTrue(IslandRuntime.dismissByUser(alert.id, alert.sourceId))
+        pass(10L)
+
+        assertEquals(listOf("Priya Raman"), names())
     }
 
     @Test
