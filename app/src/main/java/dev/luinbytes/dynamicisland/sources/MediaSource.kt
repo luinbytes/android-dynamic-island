@@ -46,6 +46,10 @@ import dev.luinbytes.dynamicisland.sources.media.OutputKind
 import dev.luinbytes.dynamicisland.sources.media.OutputRoute
 import dev.luinbytes.dynamicisland.sources.media.MediaPhase
 import dev.luinbytes.dynamicisland.sources.media.MediaPlayback
+import dev.luinbytes.dynamicisland.sources.media.SongPeek
+import dev.luinbytes.dynamicisland.sources.media.TrackChanges
+import dev.luinbytes.dynamicisland.sources.media.trackArtist
+import dev.luinbytes.dynamicisland.sources.media.trackTitle
 import java.util.UUID
 
 /**
@@ -120,6 +124,9 @@ object MediaSource : IslandAdapter {
         var revision = 0L
         var content: IslandContent? = null
         var priority = 0
+
+        /** Which reports bring a new track, for the song peek. */
+        val changes = TrackChanges()
     }
 
     /** [visible] is false when Android will not show this app to Island, so nothing of it can be loaded. */
@@ -359,25 +366,35 @@ object MediaSource : IslandAdapter {
 
     private fun publish(track: Track, facts: MediaSessionFacts, phase: MediaPhase, now: Long) {
         val shown = track.shown ?: Shown("media:${UUID.randomUUID()}", now).also { track.shown = it }
+        val newTrack = shown.changes.isNewTrack(facts)
         val content = contentFor(track, facts, phase, shown.content, now)
         val priority = if (phase.active) IslandPriority.MEDIA_PLAYING else IslandPriority.MEDIA_PAUSED
-        if (shown.content == content && shown.priority == priority) return
-        shown.content = content
-        shown.priority = priority
-        shown.revision += 1L
-        IslandStateEngine.upsert(
-            IslandSource(
-                id = shown.id,
-                kind = IslandSourceKind.MEDIA,
-                lifecycle = IslandLifecycle.ACTIVE,
-                revision = shown.revision,
-                publisherId = facts.packageName,
-                startedAtMillis = shown.startedAt,
-                updatedAtMillis = now,
-                content = content,
-                priority = priority,
-            ),
-        )
+        val changed = shown.content != content || shown.priority != priority
+        if (changed) {
+            shown.content = content
+            shown.priority = priority
+            shown.revision += 1L
+            IslandStateEngine.upsert(
+                IslandSource(
+                    id = shown.id,
+                    kind = IslandSourceKind.MEDIA,
+                    lifecycle = IslandLifecycle.ACTIVE,
+                    revision = shown.revision,
+                    publisherId = facts.packageName,
+                    startedAtMillis = shown.startedAt,
+                    updatedAtMillis = now,
+                    content = content,
+                    priority = priority,
+                ),
+            )
+        }
+        // After the upsert, so the peek is weighed against the Island that shows the new track.
+        if (newTrack) {
+            val refused = SongPeek.show(shown.id, content, IslandSettingsStore.settings.mediaSongPeek)
+            IslandLog.log("media", "new track by=${facts.packageName} id=${shown.id} " + (refused?.let { "no peek: $it" } ?: "peek shown"))
+        } else if (changed) {
+            SongPeek.refresh(shown.id, content)
+        }
     }
 
     /** One line per change of phase or outcome for a session. Package, state and reason only. */
@@ -455,13 +472,8 @@ object MediaSource : IslandAdapter {
             template = IslandTemplate.MEDIA,
             icon = if (artwork != null) IslandIcon.Image(artwork) else IslandIcon.App(facts.packageName),
             accent = track.accent,
-            title = facts.displayTitle.orNullIfBlank()
-                ?: facts.title.orNullIfBlank()
-                ?: app.label
-                ?: "Now playing",
-            subtitle = facts.artist.orNullIfBlank()
-                ?: facts.displaySubtitle.orNullIfBlank()
-                ?: facts.album.orNullIfBlank(),
+            title = facts.trackTitle() ?: app.label ?: "Now playing",
+            subtitle = facts.trackArtist(),
             appLabel = app.label,
             accessory = mediaWaveform(phase, facts.playbackSpeed, facts.title ?: facts.displayTitle),
             progress = MediaPlayback.settle(previous?.progress as? IslandProgress.Playback, progress),

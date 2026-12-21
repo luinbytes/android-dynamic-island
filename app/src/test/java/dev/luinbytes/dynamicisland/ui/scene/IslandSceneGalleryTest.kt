@@ -24,6 +24,7 @@ import dev.luinbytes.dynamicisland.core.IslandSnapshot
 import dev.luinbytes.dynamicisland.geometry.DevicePresets
 import dev.luinbytes.dynamicisland.geometry.DisplaySpec
 import dev.luinbytes.dynamicisland.geometry.IslandLayouts
+import dev.luinbytes.dynamicisland.sources.media.SongPeek
 import org.junit.Assume.assumeTrue
 import org.junit.Rule
 import org.junit.Test
@@ -129,6 +130,14 @@ class IslandSceneGalleryTest {
         sourcesById = snapshot.sourcesById.mapValues { (id, source) ->
             if (id in ids) source.copy(lifecycle = dev.luinbytes.dynamicisland.core.IslandLifecycle.STALE) else source
         },
+    )
+
+    /** A song with its cover, as the song peek shows it. */
+    private val song = IslandSamples.media().copy(
+        icon = dev.luinbytes.dynamicisland.core.IslandIcon.Image(Cases.picture(0xFF7C3A8C.toInt(), 0xFFFFD166.toInt())),
+        artwork = Cases.picture(0xFF7C3A8C.toInt(), 0xFFFFD166.toInt()),
+        title = "Midnight City",
+        subtitle = "M83",
     )
 
     /** A pop up over the activity it belongs to. */
@@ -287,6 +296,13 @@ class IslandSceneGalleryTest {
             Shot("u2-update-locked", over(IslandSamples.rideArrived(), IslandSamples.updateAlert(IslandSamples.rideArrived())), locked = true),
             Shot("u3-update-download", over(Cases.downloadWithActions, IslandSamples.updateAlert(Cases.downloadWithActions))),
             Shot("u4-update-large-text", over(IslandSamples.delivery(), IslandSamples.updateAlert(IslandSamples.delivery())), fontScale = 1.15f),
+            // A new track: the music pill widens for a moment to name it, and settles back.
+            Shot("peek0-song", over(song, SongPeek.alert("case:0", song))),
+            Shot("peek1-song-no-cover", over(IslandSamples.media(), SongPeek.alert("case:0", IslandSamples.media()))),
+            Shot("peek2-song-long-title", over(Cases.mediaArtworkNoProgress(), SongPeek.alert("case:0", Cases.mediaArtworkNoProgress()))),
+            Shot("peek3-song-large-text", over(song, SongPeek.alert("case:0", song)), fontScale = 1.15f),
+            Shot("peek4-song-hugging", over(song, SongPeek.alert("case:0", song)), IslandSettings(balancedSides = false)),
+            pill("peek5-song-settled", song),
             // An activity whose app stopped updating it: dimmed, and nothing written about it.
             Shot("v0-stale-pill", stale(Cases.snapshot(IslandPresentation.COMPACT, listOf(IslandSamples.download())), "case:0")),
             Shot("v1-fresh-pill", Cases.snapshot(IslandPresentation.COMPACT, listOf(IslandSamples.download()))),
