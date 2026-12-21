@@ -72,10 +72,16 @@ object OtpExtractor {
         RegexOption.IGNORE_CASE,
     )
 
-    private val NOT_A_CODE_BEFORE = Regex(
+    /** A number that names an order, an account or a seat. Unless a code word labels it, see [looksLikeCode]. */
+    private val NUMBER_LABEL_BEFORE = Regex(
         "\\b(order|pedido|orden|ref|reference|referencia|account|cuenta|card|tarjeta|ending( in)?|" +
-            "terminaci[oó]n|terminada en|tracking|gu[ií]a|invoice|factura|ticket|flight|vuelo|seat|" +
-            "promo|promotional|coupon|cup[oó]n|discount|descuento|referral|gift)\\b[^\\d]{0,12}$",
+            "terminaci[oó]n|terminada en|tracking|gu[ií]a|invoice|factura|ticket|flight|vuelo|seat)\\b[^\\d]{0,12}$",
+        RegexOption.IGNORE_CASE,
+    )
+
+    /** A code that gets a discount, not a sign in, however it is labelled. */
+    private val PROMOTION_BEFORE = Regex(
+        "\\b(promo|promotional|coupon|cup[oó]n|discount|descuento|referral|gift)\\b[^\\d]{0,12}$",
         RegexOption.IGNORE_CASE,
     )
 
@@ -114,7 +120,9 @@ object OtpExtractor {
         val after = text.substring(range.last + 1, minOf(text.length, range.last + 4))
         if (CURRENCY_BEFORE.containsMatchIn(before)) return false
         if (CURRENCY_AFTER.containsMatchIn(text.substring(range.last + 1, minOf(text.length, range.last + 12)))) return false
-        if (NOT_A_CODE_BEFORE.containsMatchIn(before)) return false
+        if (PROMOTION_BEFORE.containsMatchIn(before)) return false
+        // "Your account code is 482913": the code word right before it says what it is.
+        if (NUMBER_LABEL_BEFORE.containsMatchIn(before) && !KEYWORD_RIGHT_BEFORE.containsMatchIn(before)) return false
         if (after.matches(NUMBER_GOES_ON)) return false
         if (after.startsWith("%")) return false
         if (before.matches(NUMBER_CAME_BEFORE)) return false

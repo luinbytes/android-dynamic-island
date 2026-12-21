@@ -76,6 +76,13 @@ class OtpExtractorTest {
     }
 
     @Test
+    fun aCodeWordRightBeforeTheNumberWinsOverAnAccountOrOrderWord() {
+        assertEquals("482913", code("Your account code is 482913"))
+        assertNull(code("Your account 48291374 was charged. Verification complete"))
+        assertNull(code("Your promo code is 4829"))
+    }
+
+    @Test
     fun ignoresMessagesWithoutCodes() {
         assertNull(code("Your order #123456 has shipped"))
         assertNull(code("You paid $1234 to Maria"))
