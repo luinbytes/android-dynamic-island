@@ -559,6 +559,12 @@ internal object SceneGlyphs {
                 lineTo(9f, 15f)
             }
 
+            IslandGlyph.CALENDAR -> b.stroke {
+                roundRect(3f, 5f, 21f, 21f, 3f)
+                line(3f, 10f, 21f, 10f)
+                line(8f, 3f, 8f, 7f)
+                line(16f, 3f, 16f, 7f)
+            }
             // The corners of the screen being taken, around the screen.
             IslandGlyph.SCREENSHOT -> b.stroke {
                 line(5f, 8f, 5f, 3.5f)

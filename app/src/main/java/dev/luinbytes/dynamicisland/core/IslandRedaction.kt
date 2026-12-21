@@ -31,6 +31,7 @@ fun IslandContent.redactedForLock(): IslandContent = copy(
     output = null,
     level = null,
     reply = null,
+    pillLabel = null,
     unread = emptyList(),
 )
 

@@ -576,11 +576,12 @@ object IslandLog {
             "alertMs=${alert?.durationMillis ?: 0} alertOpened=${snapshot.alertOpened} sources=[$sources]"
     }
 
-    /** Every setting, with the app lists reduced to how many apps are in them. */
+    /** Every setting, with the app and calendar lists reduced to how many are in them. */
     internal fun describe(settings: IslandSettings): String =
-        settings.copy(blockedPackages = emptySet(), alwaysShowPackages = emptySet()).toString()
+        settings.copy(blockedPackages = emptySet(), alwaysShowPackages = emptySet(), nextUpSkippedCalendars = emptySet()).toString()
             .replace("blockedPackages=[]", "blockedPackages=${settings.blockedPackages.size} apps")
             .replace("alwaysShowPackages=[]", "alwaysShowPackages=${settings.alwaysShowPackages.size} apps")
+            .replace("nextUpSkippedCalendars=[]", "nextUpSkippedCalendars=${settings.nextUpSkippedCalendars.size} calendars")
 
     /** Which settings differ, as "name old to new". A list of apps is given as a count only. */
     internal fun describeChange(previous: IslandSettings, current: IslandSettings): String {
@@ -595,12 +596,16 @@ object IslandLog {
             }
             if (before == after) continue
             if (out.isNotEmpty()) out.append(", ")
-            out.append(field.name).append(' ').append(shown(before)).append(" to ").append(shown(after))
+            out.append(field.name).append(' ').append(shown(field.name, before)).append(" to ").append(shown(field.name, after))
         }
         return out.toString()
     }
 
-    private fun shown(value: Any?): String = if (value is Collection<*>) "${value.size} apps" else value.toString()
+    private fun shown(name: String, value: Any?): String = when {
+        value !is Collection<*> -> value.toString()
+        name.endsWith("Calendars") -> "${value.size} calendars"
+        else -> "${value.size} apps"
+    }
 
     private fun device(): String =
         "${Build.MANUFACTURER} ${Build.MODEL}, Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})"

@@ -117,6 +117,11 @@ fun ActivitiesScreen() {
             ThisPhoneSection(settings)
         }
 
+        item(key = "calendar") {
+            SectionTitle("Calendar")
+            NextUpSection(settings)
+        }
+
         val loaded = apps
         item(key = "apps-title") {
             SectionTitle(

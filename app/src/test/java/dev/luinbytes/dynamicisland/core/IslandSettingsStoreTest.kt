@@ -175,6 +175,20 @@ class IslandSettingsStoreTest {
     }
 
     @Test
+    fun nextUpIsOffUntilAskedForAndTheCalendarsLeftOutAreSavedAsACount() {
+        // It needs the Calendar permission, so nobody gets it without switching it on.
+        assertFalse(load().nextUp)
+        assertTrue(load().nextUpSkippedCalendars.isEmpty())
+
+        IslandSettingsStore.update { it.copy(nextUp = true, nextUpSkippedCalendars = setOf(3L, 12L)) }
+        val loaded = load()
+        assertTrue(loaded.nextUp)
+        assertEquals(setOf(3L, 12L), loaded.nextUpSkippedCalendars)
+        assertTrue(IslandLog.describeChange(IslandSettings(), loaded).contains("nextUpSkippedCalendars 0 calendars to 2 calendars"))
+        assertTrue(IslandLog.describe(loaded).contains("nextUpSkippedCalendars=2 calendars"))
+    }
+
+    @Test
     fun theAccessoryBatteryIsOffUntilAskedForAndIsSavedAndReadBack() {
         // It needs a permission of its own, so nobody gets it without switching it on.
         assertFalse(load().accessoryBattery)

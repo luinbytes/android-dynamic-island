@@ -105,6 +105,19 @@ fun SetupScreen() {
                 onClick = actions::openListener,
             )
             if (stuck == SpecialAccess.LISTENER) RestrictedHint(Modifier.gutter().padding(bottom = 12.dp))
+            // Once turned down, Android shows its prompt no more: the Settings app is the way left.
+            var calendarRefused by rememberSaveable { mutableStateOf(false) }
+            val askCalendar = rememberCalendarAsk(onRefused = { calendarRefused = true })
+            val calendarInSettings = access.calendar || calendarRefused
+            AccessRow(
+                title = "Calendar",
+                detail = "Optional. Lets Next up on the Activities tab show your next event for the 15 minutes before it starts. " +
+                    "Island only reads your calendar, and never changes it.",
+                state = onOff(access.calendar),
+                ok = access.calendar.takeIf { it || settings.nextUp },
+                button = if (calendarInSettings) "Review" else "Allow",
+                onClick = if (calendarInSettings) actions::openAppInfo else askCalendar,
+            )
             PhotosAccessRow(access.photos, settings.screenshotShelf)
             AccessRow(
                 title = "Do Not Disturb access",

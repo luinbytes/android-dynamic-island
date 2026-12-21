@@ -17,6 +17,7 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performTouchInput
 import dev.luinbytes.dynamicisland.core.IslandAccessory
 import dev.luinbytes.dynamicisland.core.IslandAlert
+import dev.luinbytes.dynamicisland.core.IslandContent
 import dev.luinbytes.dynamicisland.core.IslandMotion
 import dev.luinbytes.dynamicisland.core.IslandPresentation
 import dev.luinbytes.dynamicisland.core.IslandProgress
@@ -25,6 +26,10 @@ import dev.luinbytes.dynamicisland.core.IslandSnapshot
 import dev.luinbytes.dynamicisland.geometry.DevicePresets
 import dev.luinbytes.dynamicisland.geometry.DisplaySpec
 import dev.luinbytes.dynamicisland.geometry.IslandLayouts
+import dev.luinbytes.dynamicisland.sources.calendar.CalendarEvent
+import dev.luinbytes.dynamicisland.sources.calendar.MeetingLink
+import dev.luinbytes.dynamicisland.sources.calendar.MeetingService
+import dev.luinbytes.dynamicisland.sources.calendar.NextUp
 import dev.luinbytes.dynamicisland.sources.media.SongPeek
 import org.junit.Assume.assumeTrue
 import org.junit.Rule
@@ -88,6 +93,22 @@ class IslandSceneGalleryTest {
             popUp("o8-headphones-battery-full", headset("Pixel Buds Pro", 100)),
             popUp("o9-headphones-battery-long-name-large", headset("Bose QuietComfort Ultra Earbuds", 82), fontScale = 1.15f),
         )
+    }
+
+    /** Design standup at 10:30, as Next up shows it 8 minutes before, or a minute after it started. */
+    private fun nextUp(
+        phase: NextUp.Phase = NextUp.Phase.SOON,
+        title: String = "Design standup",
+        link: Boolean = true,
+        place: String? = null,
+        sensitive: Boolean = false,
+    ): IslandContent {
+        val minute = 60_000L
+        val begin = 1_800_000_000_000L
+        val meet = MeetingLink("https://meet.google.com/abc-defg-hij", MeetingService.MEET).takeIf { link }
+        val event = CalendarEvent(7L, 1L, begin, begin + 15 * minute, title, place, meet)
+        val now = if (phase == NextUp.Phase.SOON) begin - 8 * minute else begin + minute
+        return NextUp.content(NextUp.Shown(event, phase), now, { "10:${30 + (it - begin) / minute}" }, sensitive)
     }
 
     /** The unread stack: its faces beside music and on their own, its card, and the lock screen. */
@@ -187,6 +208,8 @@ class IslandSceneGalleryTest {
             settings,
             fontScale = fontScale,
         )
+        val next = nextUp()
+        val nextPill = Cases.snapshot(IslandPresentation.COMPACT, listOf(next))
         // Do Not Disturb that Island turned on at 14:00 for an hour, 18:30 in.
         fun dnd(endsAt: String): dev.luinbytes.dynamicisland.core.IslandContent {
             val wall = 1_800_000_000_000L
@@ -195,6 +218,17 @@ class IslandSceneGalleryTest {
         }
         val dndPill = Cases.snapshot(IslandPresentation.COMPACT, listOf(dnd("15:00")))
         return listOf(
+            pill("cal0-pill-soon", next),
+            pill("cal1-pill-now", nextUp(NextUp.Phase.NOW)),
+            card("cal2-card-join", next),
+            card("cal3-card-room-no-link", nextUp(link = false, place = "Room 4")),
+            pill("cal4-pill-long-title", nextUp(title = "Quarterly planning with the whole design team")),
+            Shot("cal5-pill-locked-private", Cases.snapshot(IslandPresentation.COMPACT, listOf(nextUp(sensitive = true))), locked = true),
+            card("cal6-card-locked-public", next, locked = true),
+            Shot("cal7-pill-still", nextPill, IslandSettings(motion = IslandMotion.STILL)),
+            Shot("cal8-bubble-beside-music", several(IslandSamples.media(), next)),
+            Shot("cal9-pill-beside-music", several(next, IslandSamples.media())),
+            Shot("cal10-card-large-text", Cases.snapshot(IslandPresentation.EXPANDED, listOf(next)), fontScale = 1.15f),
             pill("dnd0-pill", dnd("15:00")),
             card("dnd1-card", dnd("15:00")),
             pill("dnd2-pill-12-hour", dnd("3:00 PM")),

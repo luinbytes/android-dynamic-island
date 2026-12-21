@@ -153,6 +153,12 @@ object IslandSizing {
     /** The widest name a widened pill spells out before it is cut short. */
     const val MAX_WING_LABEL_DP = 150f
 
+    /**
+     * The widest name a pill on its own spells out after its icon, such as "Design standup",
+     * before it is cut short. Narrower than a wing's, because the pill stays up for a while.
+     */
+    const val MAX_PILL_LABEL_DP = 96f
+
     /** The widest the title and artist of a song peek get before they are cut short. */
     const val MAX_PEEK_TEXT_DP = 120f
 
@@ -308,12 +314,19 @@ object IslandSizing {
     fun compactTrailingDp(readingDp: Float, facesDp: Float): Float =
         if (readingDp > 0f && facesDp > 0f) readingDp + FACES_GAP_DP + facesDp else readingDp + facesDp
 
-    /** Width of a widened pill's leading side: the icon and the name beside it. */
-    fun wingLeadingDp(label: String, fontScale: Float = 1f): Float {
+    /** Width of a widened pill's leading side: the icon and the name beside it, cut at [maxLabelDp]. */
+    fun wingLeadingDp(label: String, fontScale: Float = 1f, maxLabelDp: Float = MAX_WING_LABEL_DP): Float {
         if (label.isBlank()) return ICON_DP
-        val text = (textWidthDp(label, COMPACT_SP, fontScale, medium = true) + 1f).coerceAtMost(MAX_WING_LABEL_DP)
+        val text = (textWidthDp(label, COMPACT_SP, fontScale, medium = true) + 1f).coerceAtMost(maxLabelDp)
         return ICON_DP + WING_ICON_GAP_DP + text
     }
+
+    /**
+     * The name a pill in [mode] shows after its icon, or null for the icon alone. Only a pill on
+     * its own has one: beside bubbles the room goes to them. See [IslandContent.pillLabel].
+     */
+    fun pillLabel(mode: IslandPresentation, content: IslandContent?): String? =
+        content?.pillLabel?.trim()?.takeIf { it.isNotEmpty() && mode == IslandPresentation.COMPACT }
 
     const val WING_ICON_GAP_DP = 6f
 
@@ -381,7 +394,7 @@ object IslandSizing {
         IslandPresentation.IDLE -> LayoutRequest(mode)
         IslandPresentation.COMPACT, IslandPresentation.MULTIPLE -> LayoutRequest(
             mode = mode,
-            leadingDp = ICON_DP,
+            leadingDp = wingLeadingDp(pillLabel(mode, content).orEmpty(), fontScale, MAX_PILL_LABEL_DP),
             trailingDp = compactTrailingDp(
                 content?.let { accessoryWidthDp(it.accessory, fontScale, nowElapsedRealtime, minutes) } ?: 0f,
                 unreadFacesDp(unreadFaces, fontScale),

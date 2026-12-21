@@ -22,6 +22,7 @@ import dev.luinbytes.dynamicisland.core.IslandLayer
 import dev.luinbytes.dynamicisland.core.IslandSettingsStore
 import dev.luinbytes.dynamicisland.overlay.IslandAccessibilityService
 import dev.luinbytes.dynamicisland.overlay.OverlayPermission
+import dev.luinbytes.dynamicisland.sources.calendar.CalendarProvider
 import dev.luinbytes.dynamicisland.sources.ScreenshotSource
 
 /** What Android currently lets Island do. Re-read every time the app comes forward. */
@@ -31,6 +32,8 @@ data class Access(
     val listener: Boolean = false,
     val notifications: Boolean = false,
     val batteryUnrestricted: Boolean = false,
+    /** The Calendar permission, which only Next up uses. */
+    val calendar: Boolean = false,
     /** Do Not Disturb access, which Android also gives every app with notification access. */
     val doNotDisturb: Boolean = false,
     /** Seeing the phone's photos, which only the screenshot shelf uses. */
@@ -96,6 +99,7 @@ object AppAccess {
                 context.getSystemService(PowerManager::class.java)
                     ?.isIgnoringBatteryOptimizations(context.packageName) == true
             },
+            calendar = guarded(false) { CalendarProvider.permitted(context) },
             doNotDisturb = guarded(false) { notifications?.isNotificationPolicyAccessGranted == true },
             photos = guarded(false) { ScreenshotSource.permitted(context) },
         )

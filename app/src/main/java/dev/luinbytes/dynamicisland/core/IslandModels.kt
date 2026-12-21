@@ -105,6 +105,7 @@ enum class IslandGlyph {
     RECORD,
     COPY,
     SCREENSHOT,
+    CALENDAR,
 }
 
 /** What identifies an activity at a glance. */
@@ -400,6 +401,12 @@ data class IslandContent(
     val level: IslandLevel? = null,
     /** Set when the open pop up can be answered from the Island. Never set on a locked phone. */
     val reply: IslandReply? = null,
+    /**
+     * A short name the pill shows after its icon, for an activity whose icon and detail alone do
+     * not say which one it is, such as the next calendar event. Only on a pill on its own: beside
+     * bubbles the pill keeps to its icon. As private as [title].
+     */
+    val pillLabel: String? = null,
     /** The conversations of the unread stack, most recent first. Empty for everything else. */
     val unread: List<IslandUnread> = emptyList(),
 )
@@ -446,6 +453,12 @@ object IslandPriority {
     const val PROGRESS = 40
     const val MEDIA_PAUSED = 30
     const val OTHER = 20
+
+    /**
+     * The next calendar event, for the minutes around its start. With Live Updates: under music
+     * that is playing, which keeps the pill while the event waits as a bubble.
+     */
+    const val NEXT_UP = LIVE_UPDATE
 
     /** An activity that stopped updating a while ago. It gives way to everything still alive. */
     const val STALE = 15
@@ -665,4 +678,10 @@ object IslandPalette {
 
     /** Amber, for a battery that is not the phone's and is running low. See [IslandAccessory.Battery]. */
     const val LOW_CHARGE: Int = 0xFFFFB340.toInt()
+
+    /** A calendar event that is about to start. */
+    const val CALENDAR: Int = 0xFF7CC8FF.toInt()
+
+    /** A calendar event that has started: the moment to join it. */
+    const val CALENDAR_NOW: Int = 0xFF62DACF.toInt()
 }
