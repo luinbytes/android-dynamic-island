@@ -196,6 +196,13 @@ data class IslandSettings(
     val connectivityAlerts: Boolean = false,
     /** Shows while Android's own screen recorder runs, with its Stop button. */
     val recordingActivity: Boolean = true,
+    /**
+     * The next calendar event, for the 15 minutes before it starts. Needs the Calendar
+     * permission, asked for only when this is switched on. Off until the user allows it.
+     */
+    val nextUp: Boolean = false,
+    /** Calendars the user left out of [nextUp], by the calendar provider's ID. Every other visible one counts. */
+    val nextUpSkippedCalendars: Set<Long> = emptySet(),
     /** Apps that may never appear in the Island. */
     val blockedPackages: Set<String> = emptySet(),
     /** Apps whose every ongoing notification is shown, beyond the automatic rules. */
@@ -345,6 +352,8 @@ object IslandSettingsStore {
             batterySaverAlerts = p.getBoolean(Keys.BATTERY_SAVER, d.batterySaverAlerts),
             connectivityAlerts = p.getBoolean(Keys.CONNECTIVITY, d.connectivityAlerts),
             recordingActivity = p.getBoolean(Keys.RECORDING, d.recordingActivity),
+            nextUp = p.getBoolean(Keys.NEXT_UP, d.nextUp),
+            nextUpSkippedCalendars = p.getStringSet(Keys.NEXT_UP_SKIPPED, emptySet()).orEmpty().mapNotNull(String::toLongOrNull).toSet(),
             blockedPackages = p.getStringSet(Keys.BLOCKED, emptySet())?.toSet().orEmpty(),
             alwaysShowPackages = p.getStringSet(Keys.ALWAYS_SHOW, emptySet())?.toSet().orEmpty(),
         ).sanitized()
@@ -443,6 +452,8 @@ object IslandSettingsStore {
             .putBoolean(Keys.BATTERY_SAVER, s.batterySaverAlerts)
             .putBoolean(Keys.CONNECTIVITY, s.connectivityAlerts)
             .putBoolean(Keys.RECORDING, s.recordingActivity)
+            .putBoolean(Keys.NEXT_UP, s.nextUp)
+            .putStringSet(Keys.NEXT_UP_SKIPPED, s.nextUpSkippedCalendars.map(Long::toString).toSet())
             .putStringSet(Keys.BLOCKED, s.blockedPackages)
             .putStringSet(Keys.ALWAYS_SHOW, s.alwaysShowPackages)
             .apply()
@@ -508,6 +519,8 @@ object IslandSettingsStore {
         const val BATTERY_SAVER = "battery_saver_alerts"
         const val CONNECTIVITY = "connectivity_alerts"
         const val RECORDING = "recording_activity"
+        const val NEXT_UP = "next_up"
+        const val NEXT_UP_SKIPPED = "next_up_skipped_calendars"
         const val BLOCKED = "blocked_packages"
         const val ALWAYS_SHOW = "always_show_packages"
     }

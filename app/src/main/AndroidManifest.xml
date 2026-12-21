@@ -12,6 +12,11 @@
         disconnects a device. Android 12 and newer; the older Bluetooth permission is not taken.
     -->
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
+    <!--
+        Optional. Asked for only when Next up is switched on, and used only to read the events of
+        the next day to show the next one. Island never writes to a calendar.
+    -->
+    <uses-permission android:name="android.permission.READ_CALENDAR" />
 
     <queries>
         <intent>
