@@ -50,6 +50,7 @@ class IslandSettingsStoreTest {
         assertTrue(settings.quickReply)
         assertTrue(settings.suggestedReplies)
         assertTrue(settings.copyCodes)
+        assertTrue(settings.unreadStack)
         assertTrue(settings.mediaOutputButton)
         assertTrue(settings.mediaCastVolume)
         assertTrue(settings.mediaExtraButtons)
@@ -72,6 +73,7 @@ class IslandSettingsStoreTest {
             quickReply = false,
             suggestedReplies = false,
             copyCodes = false,
+            unreadStack = false,
             mediaOutputButton = false,
             mediaCastVolume = false,
             mediaExtraButtons = false,
@@ -165,7 +167,7 @@ class IslandSettingsStoreTest {
         assertTrue(change, change.contains("quickReply true to false"))
         val all = IslandLog.describe(after)
         for (name in listOf(
-            "fullscreenMode=SHOW", "alertingUpdates=", "alarmsEnabled=", "quickReply=", "suggestedReplies=", "copyCodes=", "mediaOutputButton=",
+            "fullscreenMode=SHOW", "alertingUpdates=", "alarmsEnabled=", "quickReply=", "suggestedReplies=", "copyCodes=", "unreadStack=", "mediaOutputButton=",
             "mediaCastVolume=", "mediaExtraButtons=", "mediaSongPeek=", "airplaneAlerts=", "batterySaverAlerts=", "connectivityAlerts=", "recordingActivity=",
         )) {
             assertTrue("$name in $all", all.contains(name))

@@ -274,6 +274,8 @@ object IslandLog {
         val canOpen: Boolean,
         val sensitive: Boolean,
         val redacted: Boolean,
+        /** The rows of the unread stack, each as the shape of its face. Never a name or a word. */
+        val unread: List<String> = emptyList(),
     ) {
         override fun toString(): String = buildString {
             append("template=").append(template)
@@ -293,6 +295,7 @@ object IslandLog {
             append(" opens=").append(yes(canOpen))
             append(" private=").append(yes(sensitive))
             append(" lockRedacted=").append(yes(redacted))
+            if (unread.isNotEmpty()) append(" unread=").append(unread)
         }
     }
 
@@ -307,6 +310,8 @@ object IslandLog {
         val replyField: Boolean,
         val main: Shape?,
         val bubbles: List<String>,
+        /** The unread stack riding on the far side of the pill, as its ID and how many rows it has. */
+        val unreadBeside: String? = null,
     ) {
         override fun toString(): String = buildString {
             append(presentation)
@@ -321,6 +326,7 @@ object IslandLog {
             if (replyField) append(" replyField=open")
             if (main != null) append(' ').append(main) else append(" content=missing")
             if (bubbles.isNotEmpty()) append(" bubbles=").append(bubbles)
+            if (unreadBeside != null) append(" unreadBeside=").append(unreadBeside)
         }
     }
 
@@ -403,6 +409,7 @@ object IslandLog {
             canOpen = drawn.canOpen,
             sensitive = content.sensitive,
             redacted = locked && content.sensitive,
+            unread = drawn.unread.map { row -> iconShape(row.content.icon) + if (locked && row.content.sensitive) " lockRedacted" else "" },
         )
     }
 
@@ -463,6 +470,9 @@ object IslandLog {
             replyField = false,
             main = source?.let { shape(it.content, locked) },
             bubbles = bubbles,
+            unreadBeside = snapshot.unreadId?.takeIf { drawsBubbles }?.let { id ->
+                "${ref(id)} rows=${snapshot.sourcesById[id]?.content?.unread?.size ?: 0}"
+            },
         )
     }
 
@@ -487,7 +497,7 @@ object IslandLog {
         if (a === b) return true
         if (a.presentation != b.presentation || a.selectedId != b.selectedId ||
             a.selectionOrigin != b.selectionOrigin || a.expandedSourceId != b.expandedSourceId ||
-            a.queuedCount != b.queuedCount || a.alertOpened != b.alertOpened
+            a.queuedCount != b.queuedCount || a.alertOpened != b.alertOpened || a.unreadId != b.unreadId
         ) {
             return false
         }
@@ -562,7 +572,7 @@ object IslandLog {
         return (if (counters) "v${snapshot.version} " else "") + "presentation=${snapshot.presentation} selected=${ref(snapshot.selectedId)} " +
             "origin=${snapshot.selectionOrigin} expanded=${ref(snapshot.expandedSourceId)} " +
             "visible=${snapshot.visibleIds.map(::ref)} hidden=${snapshot.hiddenIds.map(::ref)} " +
-            "queued=${snapshot.queuedCount} alert=${ref(alert?.id)} alertFor=${ref(alert?.sourceId)} " +
+            "queued=${snapshot.queuedCount} unreadBeside=${ref(snapshot.unreadId)} alert=${ref(alert?.id)} alertFor=${ref(alert?.sourceId)} " +
             "alertMs=${alert?.durationMillis ?: 0} alertOpened=${snapshot.alertOpened} sources=[$sources]"
     }
 

@@ -1,9 +1,11 @@
 package dev.luinbytes.dynamicisland.ui.scene
 
+import android.app.Notification
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.os.SystemClock
+import androidx.core.graphics.createBitmap
 import dev.luinbytes.dynamicisland.core.IslandAccessory
 import dev.luinbytes.dynamicisland.core.IslandAction
 import dev.luinbytes.dynamicisland.core.IslandActionRole
@@ -45,6 +47,7 @@ import dev.luinbytes.dynamicisland.sources.notification.NotificationButton
 import dev.luinbytes.dynamicisland.sources.notification.NotificationCards
 import dev.luinbytes.dynamicisland.sources.notification.NotificationParts
 import dev.luinbytes.dynamicisland.sources.notification.OtpCode
+import dev.luinbytes.dynamicisland.sources.notification.UnreadStack
 
 /** The states the appearance preview can show. */
 enum class SampleState(val label: String, /** Shown as on a locked phone, with private content left out. */ val locked: Boolean = false) {
@@ -638,6 +641,74 @@ object IslandSamples {
         paint.color = DELIVERY
         canvas.drawCircle(size / 2f, size / 2f, size * 0.24f, paint)
         bitmap
+    }
+
+    /**
+     * The unread stack after [names] went by unread, the first the most recent, built by the
+     * code the app runs from the pop ups those messages had. The first has a contact photo
+     * where [photo] is set; the rest are a letter on a colour. [private] marks every
+     * conversation as one the lock screen hides the words of.
+     */
+    internal fun unreadStack(
+        vararg names: String = arrayOf("Mia", "Jordan", "Sam"),
+        photo: Boolean = false,
+        private: Boolean = false,
+    ): IslandContent {
+        val lines = listOf("Running 5 late, order me one?", "Sent you the photos", "are we still on for Friday", "Call me back", "Haha yes")
+        val stack = UnreadStack()
+        names.reversed().forEachIndexed { index, name ->
+            val facts = NotificationFacts(
+                key = "sample:unread:$name",
+                packageName = "com.example.chat",
+                title = name,
+                text = lines[(names.size - 1 - index) % lines.size],
+                category = Notification.CATEGORY_MESSAGE,
+                visibility = if (private) Notification.VISIBILITY_PRIVATE else Notification.VISIBILITY_PUBLIC,
+            )
+            val face = if (photo && index == names.size - 1) unreadPhoto else null
+            stack.add(facts.key, facts.packageName, facts, NotificationCards.popUp(facts, NotificationParts(), "Chat", face))
+        }
+        return stack.content()!!
+    }
+
+    /** A contact photo for the unread stack: two soft shapes, nobody real. */
+    private val unreadPhoto: Bitmap by lazy {
+        val size = 96
+        val bitmap = createBitmap(size, size)
+        val canvas = Canvas(bitmap)
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+        paint.color = 0xFF3A5A8C.toInt()
+        canvas.drawRect(0f, 0f, size.toFloat(), size.toFloat(), paint)
+        paint.color = 0xFFFFC9A8.toInt()
+        canvas.drawCircle(size / 2f, size * 0.4f, size * 0.2f, paint)
+        canvas.drawCircle(size / 2f, size * 1.02f, size * 0.38f, paint)
+        bitmap
+    }
+
+    /**
+     * [stack] as the engine places it: riding on the far side of the pill of [beside], or in a
+     * pill of its own when there is nothing beside it. [expanded] opens the stack's card.
+     */
+    internal fun withUnread(stack: IslandContent, beside: IslandContent? = null, expanded: Boolean = false): IslandSnapshot {
+        val unread = source("sample:unread", IslandSourceKind.UNREAD, stack)
+        val live = beside?.let { source("sample:live", IslandSourceKind.MEDIA, it) }
+        val selected = if (expanded || live == null) unread else live
+        return IslandSnapshot(
+            version = 1L,
+            policyVersion = IslandStateEngine.POLICY_VERSION,
+            sourcesById = listOfNotNull(live, unread).associateBy { it.id },
+            visibleIds = listOfNotNull(selected, live.takeIf { expanded && it != null }).map { it.id },
+            selectedId = selected.id,
+            selectionOrigin = IslandSelectionOrigin.AUTOMATIC,
+            presentation = when {
+                expanded -> IslandPresentation.EXPANDED
+                else -> IslandPresentation.COMPACT
+            },
+            expandedSourceId = unread.id.takeIf { expanded },
+            alert = null,
+            queuedCount = 0,
+            unreadId = unread.id.takeIf { !expanded && live != null },
+        )
     }
 
     fun snapshot(state: SampleState, now: Long = SystemClock.elapsedRealtime()): IslandSnapshot {

@@ -61,6 +61,7 @@ object IslandLayouts {
             // Never on a locked phone, whatever the snapshot says: there is no field to lay out there.
             composing = snapshot.composing && !locked,
             minutes = minutes,
+            unreadFaces = snapshot.unreadStack?.content?.unread?.size ?: 0,
         )
         return IslandGeometry.layout(display, tuning, request)
     }

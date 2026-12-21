@@ -111,6 +111,28 @@ class IslandSceneGalleryTest {
         return NextUp.content(NextUp.Shown(event, phase), now, { "10:${30 + (it - begin) / minute}" }, sensitive)
     }
 
+    /** The unread stack: its faces beside music and on their own, its card, and the lock screen. */
+    private fun unread(): List<Shot> {
+        val three = IslandSamples.unreadStack(photo = true)
+        val five = IslandSamples.unreadStack("Mia", "Jordan", "Sam", "Alex", "Robin", photo = true)
+        val one = IslandSamples.unreadStack("Mia")
+        val private = IslandSamples.unreadStack(private = true)
+        return listOf(
+            Shot("k0-unread-beside-music", IslandSamples.withUnread(three, beside = IslandSamples.media())),
+            Shot("k1-unread-beside-music-more", IslandSamples.withUnread(five, beside = IslandSamples.media())),
+            Shot("k2-unread-beside-timer", IslandSamples.withUnread(three, beside = IslandSamples.timer())),
+            Shot("k3-unread-own-pill", IslandSamples.withUnread(three)),
+            Shot("k4-unread-own-pill-one", IslandSamples.withUnread(one)),
+            Shot("k5-unread-card", IslandSamples.withUnread(five, expanded = true)),
+            Shot("k6-unread-card-one", IslandSamples.withUnread(one, expanded = true)),
+            Shot("k7-unread-locked-private", IslandSamples.withUnread(private, beside = IslandSamples.media()), locked = true),
+            Shot("k8-unread-locked-card", IslandSamples.withUnread(private, expanded = true), locked = true),
+            Shot("k9-unread-large-text-card", IslandSamples.withUnread(five, expanded = true), fontScale = 1.15f),
+            Shot("k10-unread-large-text-pill", IslandSamples.withUnread(five, beside = IslandSamples.media()), fontScale = 1.5f),
+            Shot("k11-unread-still", IslandSamples.withUnread(three, beside = IslandSamples.media()), IslandSettings(motion = IslandMotion.STILL)),
+        )
+    }
+
     private var display by mutableStateOf(DevicePresets.centerHole)
     private var shot by mutableStateOf(Shot("idle", IslandSamples.snapshot(SampleState.IDLE)))
     private var generation by mutableStateOf(0)
@@ -433,7 +455,7 @@ class IslandSceneGalleryTest {
         val extraPresets = setOf("centerHole", "pixel9ProXl", "centerPill", "leftHole", "rightPill", "teardrop", "wideNotch", "tallNotch", "noCutout", "compactPhone", "foldableInner", "dualHoles")
         for ((key, preset) in presets) {
             if (only.isNotEmpty() && key !in only) continue
-            val shots = samples() + if (key in extraPresets) extras() + indicatorAndBattery() else emptyList()
+            val shots = samples() + if (key in extraPresets) extras() + indicatorAndBattery() + unread() else emptyList()
             for (next in shots) {
                 display = if (next.sensorsInUse) dev.luinbytes.dynamicisland.geometry.PrivacyDotTest.indicator(preset) else preset
                 shot = next

@@ -406,6 +406,7 @@ private fun CardRowContent(
                 }
             }
         }
+        CardRowKind.UNREAD -> content.unread.getOrNull(row.item)?.let { unread -> UnreadRow(unread) { onAction(unread.id) } }
         CardRowKind.BATTERY -> (content.accessory as? IslandAccessory.Battery)?.let { battery ->
             BatteryReading(
                 battery,
