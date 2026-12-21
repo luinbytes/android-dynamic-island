@@ -22,7 +22,9 @@ import dev.luinbytes.dynamicisland.core.IslandLog
  * - Hearing it needs the Nearby devices permission (`BLUETOOTH_CONNECT`), which also lets an app
  *   see paired devices. Island uses it for nothing but this: it never lists, connects to or
  *   disconnects anything, and calls no hidden method.
- * - One level per device. Left, right and case levels are kept by the system for itself.
+ * - One level per device. Left, right and case levels are kept by the system for itself: no
+ *   public class in `android.bluetooth` or `android.companion` has a battery member, and the one
+ *   public headset broadcast for vendor AT commands relays commands that carry a single level.
  * - Nothing is stored and the device's name never reaches the log.
  *
  * Android 12 and newer only. Main thread only.

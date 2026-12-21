@@ -632,10 +632,12 @@ class DeviceAlertPolicyTest {
         assertEquals(DeviceAlertPolicy.ID_AUDIO, level.id)
         assertEquals("Pixel Buds", level.title)
         assertNull(level.subtitle)
-        assertEquals("82%", level.label)
+        // Re pinned: the level was the label "82%". It is now a ring with its number.
+        assertNull(level.label)
+        assertEquals(82, level.battery)
         assertEquals(IslandGlyph.HEADPHONES, level.glyph)
         assertEquals(IslandHaptic.NONE, level.haptic)
-        assertEquals(IslandAccessory.Label("82%"), level.toAlert().content.accessory)
+        assertEquals(IslandAccessory.Battery(82), level.toAlert().content.accessory)
     }
 
     @Test
@@ -657,7 +659,7 @@ class DeviceAlertPolicyTest {
         // A watch reporting at the same moment.
         assertNull(policy.onAccessoryBattery("Pixel Watch", 55, on, 51_000L))
         // The right one still gets through after it.
-        assertEquals("82%", policy.onAccessoryBattery("Pixel Buds", 82, on, 52_000L)!!.label)
+        assertEquals(82, policy.onAccessoryBattery("Pixel Buds", 82, on, 52_000L)!!.battery)
     }
 
     @Test
@@ -673,8 +675,8 @@ class DeviceAlertPolicyTest {
         connect(atMs = 50_000L)
         assertNull(policy.onAccessoryBattery("Pixel Buds", -1, on, 51_000L))
         assertNull(policy.onAccessoryBattery("Pixel Buds", 101, on, 51_000L))
-        assertEquals("0%", policy.onAccessoryBattery("Pixel Buds", 0, on, 51_000L)!!.label)
-        assertEquals("100%", policy.onAccessoryBattery("Pixel Buds", 100, on, 51_000L)!!.label)
+        assertEquals(0, policy.onAccessoryBattery("Pixel Buds", 0, on, 51_000L)!!.battery)
+        assertEquals(100, policy.onAccessoryBattery("Pixel Buds", 100, on, 51_000L)!!.battery)
     }
 
     @Test
@@ -706,7 +708,7 @@ class DeviceAlertPolicyTest {
         val joined = connect(atMs = 50_000L)!!
         assertEquals("Pixel Buds", joined.title)
         assertNull(joined.subtitle)
-        assertEquals("82%", joined.label)
+        assertEquals(82, joined.battery)
         // It is the first pop up for this headset, so it buzzes like any connect.
         assertEquals(IslandHaptic.LIGHT, joined.haptic)
     }
@@ -777,6 +779,54 @@ class DeviceAlertPolicyTest {
         assertEquals(listOf("Low battery"), read(percent = 19, powered = false).map { it.title })
         assertEquals(listOf("Charging"), read(percent = 19, powered = true).map { it.title })
         assertEquals("never the pop up this same reading raised", listOf(DeviceAlertPolicy.ID_BATTERY), policy.withdrawn)
+    }
+
+    @Test
+    fun aNewLevelWhileThePopUpIsStillUpUpdatesItInPlaceAfterTheWindow() {
+        connect(atMs = 50_000L)
+        assertEquals(82, policy.onAccessoryBattery("Pixel Buds", 82, on, 51_000L)!!.battery)
+        val late = 50_001L + DeviceAlertPolicy.BATTERY_WINDOW_MS + 10_000L
+        // Pulled open or held under a finger, the pop up outlives the window.
+        policy.expireAccessory(late, popUpShowing = true)
+        val update = policy.onAccessoryBattery("Pixel Buds", 79, on, late, popUpShowing = true)!!
+        assertEquals(DeviceAlertPolicy.ID_AUDIO, update.id)
+        assertEquals("Pixel Buds", update.title)
+        assertEquals(79, update.battery)
+        assertEquals("an update does not buzz", IslandHaptic.NONE, update.haptic)
+        // Gone from the Island, the same late level shows nothing.
+        assertNull(policy.onAccessoryBattery("Pixel Buds", 78, on, late + 1L, popUpShowing = false))
+    }
+
+    @Test
+    fun aPopUpThatIsStillUpTakesNoLevelFromAnotherDevice() {
+        connect("Pixel Buds", atMs = 50_000L)
+        val late = 50_001L + DeviceAlertPolicy.BATTERY_WINDOW_MS
+        assertNull(policy.onAccessoryBattery("Pixel Watch", 55, on, late, popUpShowing = true))
+        assertNotNull(policy.onAccessoryBattery("Pixel Buds", 82, on, late, popUpShowing = true))
+    }
+
+    @Test
+    fun theHeadsetIsHeldWhileItsPopUpIsUpAndForgottenOnceItGoes() {
+        assertNotNull(connect(atMs = 50_000L))
+        val late = 50_001L + DeviceAlertPolicy.BATTERY_WINDOW_MS
+        policy.expireAccessory(late, popUpShowing = true)
+        assertTrue("its name is on screen", policy.holdsAccessory)
+        policy.expireAccessory(late + 30_000L, popUpShowing = false)
+        assertFalse(policy.holdsAccessory)
+        assertNull(policy.onAccessoryBattery("Pixel Buds", 82, on, late + 30_001L, popUpShowing = true))
+    }
+
+    @Test
+    fun aBatteryPopUpOpensToItsRingAndSaysTheHeadsetIsConnected() {
+        connect(atMs = 50_000L)
+        val alert = policy.onAccessoryBattery("Pixel Buds", 15, on, 51_000L)!!.toAlert()
+        assertEquals(IslandAccessory.Battery(15), alert.content.accessory)
+        val detail = alert.detail!!
+        assertEquals("Pixel Buds", detail.title)
+        assertEquals("Connected", detail.subtitle)
+        assertEquals(IslandAccessory.Battery(15), detail.accessory)
+        // A pop up without a level has nothing more to show.
+        assertNull(DeviceAlertPolicy().onAudioOutput("Pixel Buds", AudioOutputKind.HEADPHONES, true, on, 10_000L)!!.toAlert().detail)
     }
 
     @Test

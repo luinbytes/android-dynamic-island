@@ -5,7 +5,10 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
@@ -15,6 +18,7 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -28,6 +32,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.luinbytes.dynamicisland.core.IslandAccessory
 import dev.luinbytes.dynamicisland.core.IslandGlyph
+import dev.luinbytes.dynamicisland.core.IslandPalette
 import dev.luinbytes.dynamicisland.core.IslandProgress
 import dev.luinbytes.dynamicisland.geometry.IslandCards
 import dev.luinbytes.dynamicisland.geometry.IslandSizing
@@ -230,6 +235,32 @@ internal fun AccessoryView(
         } else {
             GlyphImage(accessory.glyph, accent, IslandSizing.ICON_DP.dp, modifier)
         }
+        is IslandAccessory.Battery -> BatteryReading(accessory, accent, style, modifier)
+    }
+}
+
+/** The colour of a battery's ring: the activity's own, and amber once the battery is low. */
+internal fun batteryTint(battery: IslandAccessory.Battery, accent: Color): Color =
+    if (battery.low) Color(IslandPalette.LOW_CHARGE) else accent
+
+/**
+ * A battery that is not the phone's: its ring, then its percentage in plain ink. A new level
+ * fills the ring and rolls the number as the Motion setting allows, in place.
+ */
+@Composable
+internal fun BatteryReading(
+    battery: IslandAccessory.Battery,
+    accent: Color,
+    style: TextStyle,
+    modifier: Modifier = Modifier,
+    ring: Dp = IslandSizing.BATTERY_RING_DP.dp,
+    stroke: Dp = 2.5.dp,
+    gap: Dp = IslandSizing.BATTERY_GAP_DP.dp,
+) {
+    Row(modifier, verticalAlignment = Alignment.CenterVertically) {
+        ProgressRing(IslandProgress.Fraction(battery.fraction), batteryTint(battery, accent), ring, stroke = stroke)
+        Spacer(Modifier.width(gap))
+        RollingText(IslandCards.percentLabel(battery.fraction), style.copy(color = SceneColors.Ink))
     }
 }
 

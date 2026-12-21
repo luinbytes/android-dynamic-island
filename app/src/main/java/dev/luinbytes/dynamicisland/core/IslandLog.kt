@@ -356,6 +356,7 @@ object IslandLog {
         is IslandAccessory.Ring -> "ring"
         is IslandAccessory.Waveform -> if (accessory.animating) "waveform-moving" else "waveform-still"
         is IslandAccessory.Glyph -> "glyph:${accessory.glyph}"
+        is IslandAccessory.Battery -> if (accessory.low) "battery-low" else "battery"
     }
 
     private fun progressShape(progress: IslandProgress?): String = when (progress) {
