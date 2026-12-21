@@ -44,7 +44,7 @@ object CalendarSource : IslandAdapter {
     /** Snooze changes the activity here and now; Join goes to another app and expects no answer. */
     override val actionsSettleInstantly = true
 
-    /** How far ahead the calendar is read. With nothing in it, it is read again before that runs out. */
+    /** How far ahead the calendar is read. It is read again 15 minutes before that runs out. */
     internal const val READ_AHEAD_MS = 24 * 60 * 60_000L
 
     /** A calendar app writes many rows while it syncs: one read for the whole burst. */
@@ -55,6 +55,9 @@ object CalendarSource : IslandAdapter {
     private var appContext: Context? = null
     private var watching = false
     private var events: List<CalendarEvent> = emptyList()
+
+    /** The end of the stretch [events] was read for. */
+    private var readUntil = 0L
 
     /** Snoozed occurrences, by [CalendarEvent.key], to when they may show again. */
     private val snoozedUntil = HashMap<String, Long>()
@@ -68,7 +71,9 @@ object CalendarSource : IslandAdapter {
 
     private fun now(): Long = clockForTest?.invoke() ?: System.currentTimeMillis()
 
-    private val tick = Runnable { show("time") }
+    private val tick = Runnable {
+        if (now() >= readUntil - NextUp.LEAD_MS) refresh("day ahead") else show("time")
+    }
     private val reread = Runnable { refresh("calendar changed") }
     private val observer = object : ContentObserver(handler) {
         override fun onChange(selfChange: Boolean) {
@@ -108,7 +113,8 @@ object CalendarSource : IslandAdapter {
             return
         }
         val now = now()
-        events = CalendarProvider.events(context, now - NextUp.STAYS_MS, now + READ_AHEAD_MS)
+        readUntil = now + READ_AHEAD_MS
+        events = CalendarProvider.events(context, now - NextUp.STAYS_MS, readUntil)
         IslandLog.log("calendar", "read ${events.size} events for the day ahead ($why)")
         show(why)
     }
@@ -121,8 +127,8 @@ object CalendarSource : IslandAdapter {
         val plan = NextUp.plan(events, now, settings.nextUpSkippedCalendars, snoozedUntil)
         publish(plan.shown, now)
         handler.removeCallbacks(tick)
-        // With nothing due in the day read, the next read is before that day runs out.
-        val next = plan.nextChangeAt ?: (now + READ_AHEAD_MS - NextUp.LEAD_MS)
+        // The calendar is read again before an event past the day read could be due.
+        val next = minOf(plan.nextChangeAt ?: Long.MAX_VALUE, readUntil - NextUp.LEAD_MS)
         handler.postDelayed(tick, (next - now).coerceAtLeast(1L))
         if (why != "time") IslandLog.log("calendar", "next up ${plan.shown?.phase ?: "none"}, looks again in ${(next - now) / 1_000L}s")
     }
@@ -246,6 +252,7 @@ object CalendarSource : IslandAdapter {
         handler.removeCallbacks(reread)
         appContext = null
         events = emptyList()
+        readUntil = 0L
         snoozedUntil.clear()
         published = null
         clockForTest = null

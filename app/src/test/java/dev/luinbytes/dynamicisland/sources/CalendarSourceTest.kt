@@ -168,6 +168,18 @@ class CalendarSourceTest {
     }
 
     @Test
+    fun anEventBeyondTheDayReadStillShowsWithNothingElseToWakeIt() {
+        val later = begin + 30 * 60 * minute
+        FakeCalendar.rows += standup + mapOf(Instances.BEGIN to later, Instances.END to later + 15 * minute)
+        allow()
+        CalendarSource.start(app)
+        assertNull(shown())
+
+        pass(30 * 60 * minute)
+        assertEquals("8 min", label())
+    }
+
+    @Test
     fun snoozeHidesItForFiveMinutesAndThenItIsBack() {
         FakeCalendar.rows += standup
         allow()
