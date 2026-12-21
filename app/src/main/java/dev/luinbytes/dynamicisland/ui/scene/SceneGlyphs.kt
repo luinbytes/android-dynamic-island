@@ -546,6 +546,18 @@ internal object SceneGlyphs {
                 b.stroke { circle(12f, 12f, 8.2f) }
                 b.solid { circle(12f, 12f, 4.4f) }
             }
+
+            IslandGlyph.COPY -> b.stroke {
+                roundRect(9f, 9f, 19.5f, 19.5f, 2.4f)
+                moveTo(15f, 9f)
+                lineTo(15f, 6.9f)
+                arcTo(2.4f, 2.4f, 0f, false, false, 12.6f, 4.5f)
+                lineTo(6.9f, 4.5f)
+                arcTo(2.4f, 2.4f, 0f, false, false, 4.5f, 6.9f)
+                lineTo(4.5f, 12.6f)
+                arcTo(2.4f, 2.4f, 0f, false, false, 6.9f, 15f)
+                lineTo(9f, 15f)
+            }
         }
         return b.build()
     }

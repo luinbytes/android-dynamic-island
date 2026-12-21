@@ -404,7 +404,7 @@ object IslandCards {
         }
 
         // Nothing is said twice.
-        val said = (value as? IslandAccessory.Label)?.text?.trim()
+        val said = (value as? IslandAccessory.Label)?.takeUnless { it.keep }?.text?.trim()
         // The percentage of the bar belongs beside the camera, so a text that opens with it gives it up.
         val percent = hasBar && content.accessory is IslandAccessory.Ring
         if (said != null) {

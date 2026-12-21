@@ -300,6 +300,8 @@ class NotificationParts(
     val appInfo: ApplicationInfo? = null,
     /** The one action that takes a typed or chosen answer, when the notification has one that can be used. */
     val reply: ReplyFacts? = null,
+    /** A one time code in the notification's words, for its pop up to offer for copying. As private as the words. */
+    val otpCode: OtpCode? = null,
 )
 
 enum class CallActionRole { ANSWER, END, OTHER }

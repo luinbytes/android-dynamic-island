@@ -38,6 +38,7 @@ import dev.luinbytes.dynamicisland.sources.DeviceSource
 import dev.luinbytes.dynamicisland.sources.MediaSource
 import dev.luinbytes.dynamicisland.sources.NotificationSource
 import dev.luinbytes.dynamicisland.sources.TestActivitySource
+import dev.luinbytes.dynamicisland.sources.notification.NotificationCards
 import java.util.IdentityHashMap
 
 class IslandApplication : Application() {
@@ -779,6 +780,7 @@ object IslandRuntime {
         }
         if (!previous.quickReply && current.quickReply) IslandOverlay.retryReplyKeyboard()
         if (previous.suggestedReplies && !current.suggestedReplies) dropPhoneSuggestionsFromAlerts()
+        if (previous.copyCodes && !current.copyCodes) dropCodesFromAlerts()
         adapters.forEach { adapter -> guarded { adapter.onSettingsChanged(previous, current) } }
         if (previous.persistentService != current.persistentService || previous.enabled != current.enabled) {
             IslandKeepAliveService.sync(appContext)
@@ -819,6 +821,25 @@ object IslandRuntime {
             if (IslandStateEngine.postAlert(replaced) && posted != null) alertPostedAt[replaced] = posted
         }
         if (carrying.isNotEmpty()) IslandLog.log("settings", "phone suggestions taken off ${carrying.size} pop up(s): the switch is off")
+    }
+
+    /**
+     * "Copy codes from pop ups" was switched off: the pop ups that are showing or waiting were
+     * made with it on. Each is put back in its place without its code and its Copy button.
+     */
+    internal fun dropCodesFromAlerts() {
+        val carrying = IslandStateEngine.alerts.filter { alert ->
+            alert.content.actions.any { it.id == NotificationCards.ACTION_COPY_CODE }
+        }
+        carrying.forEach { alert ->
+            val posted = alertPostedAt[alert]
+            val without = alert.copy(
+                content = NotificationCards.withoutCode(alert.content),
+                detail = alert.detail?.let(NotificationCards::withoutCode),
+            )
+            if (IslandStateEngine.postAlert(without) && posted != null) alertPostedAt[without] = posted
+        }
+        if (carrying.isNotEmpty()) IslandLog.log("settings", "codes taken off ${carrying.size} pop up(s): Copy codes from pop ups is off")
     }
 
     /** Ordinary touch feedback. Best effort: a phone without a vibrator stays quiet. */
