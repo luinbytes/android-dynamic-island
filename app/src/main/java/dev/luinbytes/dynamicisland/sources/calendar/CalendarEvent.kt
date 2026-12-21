@@ -44,10 +44,26 @@ data class MeetingLink(val url: String, val service: MeetingService)
 /** Finds the link to join a call in what an event says about itself. */
 object MeetingLinks {
     /**
-     * A web address with or without its scheme. The path stops at white space, quotes and angle
-     * brackets, so a link inside an HTML description is found without its markup.
+     * A web address with or without its scheme. The path stops at white space, a no-break space,
+     * quotes and angle brackets, so a link inside an HTML description is found without its markup.
      */
-    private val address = Regex("""(?i)\b(https?://)?((?:[a-z0-9-]+\.)+[a-z]{2,})(/[^\s<>"'\]]*)?""")
+    private val address = Regex("""(?i)\b(https?://)?((?:[a-z0-9-]+\.)+[a-z]{2,})(/[^\s\u00A0<>"'\]]*)?""")
+
+    /** An HTML character reference: a name such as "amp", or a number such as "#38" or "#x26". */
+    private val entity = Regex("""&(#[0-9]{1,7}|#[xX][0-9a-fA-F]{1,6}|[a-zA-Z]+);""")
+
+    private val named = mapOf("amp" to "&", "lt" to "<", "gt" to ">", "quot" to "\"", "apos" to "'", "nbsp" to "\u00A0")
+
+    /** [text] with its character references spelled out, as a calendar's HTML description shows. */
+    private fun decode(text: String): String = entity.replace(text) { match ->
+        val name = match.groupValues[1]
+        val code = when {
+            name.startsWith("#x", ignoreCase = true) -> name.substring(2).toIntOrNull(16)
+            name.startsWith("#") -> name.substring(1).toIntOrNull()
+            else -> return@replace named[name] ?: match.value
+        }
+        if (code != null && Character.isValidCodePoint(code)) String(Character.toChars(code)) else match.value
+    }
 
     /** Ends a sentence or a list rather than the link: "Join at zoom.us/j/1." */
     private const val TRAILING = ".,;:!?)"
@@ -60,7 +76,7 @@ object MeetingLinks {
     fun find(vararg texts: String?): MeetingLink? {
         for (text in texts) {
             if (text.isNullOrBlank()) continue
-            for (match in address.findAll(text)) {
+            for (match in address.findAll(decode(text))) {
                 val host = match.groupValues[2].lowercase()
                 val service = MeetingService.entries.firstOrNull { it.serves(host) } ?: continue
                 val path = match.groupValues[3].trimEnd { it in TRAILING }
