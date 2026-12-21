@@ -104,6 +104,7 @@ enum class IslandGlyph {
     BLUETOOTH,
     RECORD,
     COPY,
+    SCREENSHOT,
 }
 
 /** What identifies an activity at a glance. */
@@ -374,6 +375,10 @@ data class IslandContent(
     val appLabel: String? = null,
     val accessory: IslandAccessory = IslandAccessory.None,
     val progress: IslandProgress? = null,
+    /**
+     * The picture this is about: a song's cover, or a screenshot just taken. On a [IslandTemplate.STATUS]
+     * pop up or card it leads, see [dev.luinbytes.dynamicisland.geometry.IslandCards.pictured].
+     */
     val artwork: Bitmap? = null,
     val actions: List<IslandAction> = emptyList(),
     /** True when the text must not be shown on a locked device or in a capture. */

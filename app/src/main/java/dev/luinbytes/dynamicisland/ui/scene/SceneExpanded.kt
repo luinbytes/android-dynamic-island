@@ -444,12 +444,16 @@ private fun TitleLines(plan: CardPlan, modifier: Modifier = Modifier) {
 private fun MediaRow(plan: CardPlan, content: IslandContent, accent: Color, onAction: (String) -> Unit) {
     Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
         if (content.artwork != null) {
-            val shape = RoundedCornerShape(10.dp)
+            // A cover is square. A screenshot stands upright, taller, as the phone is held.
+            val pictured = IslandCards.pictured(content)
+            val shape = RoundedCornerShape(if (pictured) 8.dp else 10.dp)
+            val size = (if (pictured) IslandCards.PICTURE_DP else IslandCards.ARTWORK_DP).dp
+            val aspect = if (pictured) IslandCards.PICTURE_ASPECT else 1f
             if (LocalMotion.current.calm) {
-                BitmapImage(content.artwork, IslandCards.ARTWORK_DP.dp, shape, accent)
+                BitmapImage(content.artwork, size, shape, accent, aspect = aspect)
             } else {
                 Crossfade(content.artwork, animationSpec = tween(260), label = "artwork") { art ->
-                    BitmapImage(art, IslandCards.ARTWORK_DP.dp, shape, accent)
+                    BitmapImage(art, size, shape, accent, aspect = aspect)
                 }
             }
             Spacer(Modifier.width(IslandCards.AVATAR_GAP_DP.dp))

@@ -37,6 +37,7 @@ import dev.luinbytes.dynamicisland.overlay.UnlockActivity
 import dev.luinbytes.dynamicisland.sources.DeviceSource
 import dev.luinbytes.dynamicisland.sources.MediaSource
 import dev.luinbytes.dynamicisland.sources.NotificationSource
+import dev.luinbytes.dynamicisland.sources.ScreenshotSource
 import dev.luinbytes.dynamicisland.sources.TestActivitySource
 import dev.luinbytes.dynamicisland.sources.notification.NotificationCards
 import java.util.IdentityHashMap
@@ -121,7 +122,7 @@ object IslandRuntime {
      * In start order. Island starts nothing of its own: everything shown is observed from the
      * phone or from other apps. [TestActivitySource] is only the "Show a test activity" button.
      */
-    val adapters: List<IslandAdapter> = listOf(MediaSource, DeviceSource, NotificationSource, TestActivitySource)
+    val adapters: List<IslandAdapter> = listOf(MediaSource, DeviceSource, NotificationSource, ScreenshotSource, TestActivitySource)
 
     var listenerConnected by mutableStateOf(false)
         private set

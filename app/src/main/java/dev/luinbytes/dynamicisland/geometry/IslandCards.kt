@@ -19,7 +19,7 @@ enum class CardRowKind {
     /** The app's icon and name and the live detail, where the camera leaves no room for the name beside it. */
     LABEL,
 
-    /** Artwork with the track and the artist beside it. */
+    /** A picture with the title and text beside it: a song's cover, or a screenshot. See [IslandCards.pictured]. */
     MEDIA,
 
     /** Elapsed time, the seek bar and the time left. */
@@ -167,6 +167,18 @@ object IslandCards {
     const val AVATAR_DP = 40f
     const val ARTWORK_DP = 48f
     const val AVATAR_GAP_DP = 12f
+
+    /** How tall a [pictured] card draws its picture, which stands upright at [PICTURE_ASPECT]. */
+    const val PICTURE_DP = 64f
+
+    /** Width over height of the picture of a [pictured] pop up or card: upright, the way a phone screen is held. */
+    const val PICTURE_ASPECT = 5f / 7f
+
+    /**
+     * True when [content] is about a picture, such as a screenshot just taken. Its pop up shows
+     * the picture beside the camera, and opened, the picture leads the title as a cover does.
+     */
+    fun pictured(content: IslandContent): Boolean = content.template == IslandTemplate.STATUS && content.artwork != null
 
     /** The ring of a [CardRowKind.BATTERY] row, across: the place a photo has in other cards. */
     const val BATTERY_RING_DP = AVATAR_DP
@@ -410,14 +422,19 @@ object IslandCards {
         // A pop up about what is playing is the song peek: the music pill widens to name the new
         // track, and nothing drops below the camera.
         if (content.template == IslandTemplate.MEDIA && mode == IslandPresentation.ALERT) return peek(content, icon)
+        // A pop up about a picture is a glance at it: the picture, and on the far side what happened.
+        val pictured = pictured(content)
+        if (pictured && mode == IslandPresentation.ALERT && !opened) return glance(content)
 
         val scale = IslandSizing.fontScale(fontScale)
         val template = content.template
         val details = content.details
         val appLabel = content.appLabel?.trim().orEmpty()
-        // A song and a caller are the point of their card, so they never move up into the header.
-        val titleStays = template == IslandTemplate.MEDIA || template == IslandTemplate.CALL
+        // A song, a caller and a picture are the point of their card, so they never move up into the header.
+        val titleStays = template == IslandTemplate.MEDIA || template == IslandTemplate.CALL || pictured
         val label = when {
+            // The picture and its title say what this is; the camera row keeps the icon and the time.
+            pictured -> ""
             appLabel.isNotEmpty() -> appLabel
             titleStays -> ""
             else -> content.title.trim()
@@ -528,7 +545,10 @@ object IslandCards {
                 if (opened && mode == IslandPresentation.ALERT && offered.isNotEmpty()) {
                     chips = replyChipsThatFit(offered, bodyWidthDp, scale, measure)
                 }
-                if (title != null || text != null) {
+                if (pictured) {
+                    val lines = (if (title != null) titleLine else 0f) + (if (text != null) textLine else 0f)
+                    rows.add(CardRowKind.MEDIA, max(PICTURE_DP, lines))
+                } else if (title != null || text != null) {
                     val beside = (if (avatar != null) AVATAR_DP + AVATAR_GAP_DP else 0f) +
                         (if (picture != null) AVATAR_DP + AVATAR_GAP_DP else 0f)
                     // A pop up is a glance; the card has room for a message to run on.
@@ -592,6 +612,21 @@ object IslandCards {
             noteNames = noteNames,
         )
     }
+
+    /** The glance at a [pictured] pop up: the picture beside the camera, and what happened to it, such as "Saved", on the far side. */
+    private fun glance(content: IslandContent): CardPlan = CardPlan(
+        icon = IslandIcon.Image(content.artwork!!),
+        label = "",
+        note = null,
+        value = content.accessory,
+        title = null,
+        text = null,
+        textLines = 0,
+        avatar = null,
+        picture = null,
+        rows = emptyList(),
+        bottomPadDp = 0f,
+    )
 
     /** The song peek: the cover, then the title over the artist on the far side of the camera. */
     private fun peek(content: IslandContent, icon: IslandIcon): CardPlan {
