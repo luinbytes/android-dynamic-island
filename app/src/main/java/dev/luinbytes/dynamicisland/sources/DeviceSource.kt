@@ -15,6 +15,7 @@ import dev.luinbytes.dynamicisland.core.IslandAction
 import dev.luinbytes.dynamicisland.core.IslandActionRole
 import dev.luinbytes.dynamicisland.core.IslandAdapter
 import dev.luinbytes.dynamicisland.core.IslandContent
+import dev.luinbytes.dynamicisland.core.IslandGlance
 import dev.luinbytes.dynamicisland.core.IslandGlyph
 import dev.luinbytes.dynamicisland.core.IslandIcon
 import dev.luinbytes.dynamicisland.core.IslandLevel
@@ -35,6 +36,7 @@ import dev.luinbytes.dynamicisland.sources.device.DeviceAlertSpec
 import dev.luinbytes.dynamicisland.sources.device.DeviceAlertToggles
 import dev.luinbytes.dynamicisland.sources.device.DeviceReading
 import dev.luinbytes.dynamicisland.sources.device.FocusLevel
+import dev.luinbytes.dynamicisland.sources.device.HeadsetLevels
 import dev.luinbytes.dynamicisland.sources.device.RingerMode
 import dev.luinbytes.dynamicisland.sources.device.chargingContent
 import dev.luinbytes.dynamicisland.sources.device.toAlert
@@ -76,6 +78,9 @@ object DeviceSource : IslandAdapter {
         policy.onSettle(toggles(), SystemClock.elapsedRealtime())?.let(::post)
     }
     private var state = DeviceSignalSnapshot()
+
+    /** The levels the connected headsets reported, for the pull down glance. */
+    private val headsets = HeadsetLevels()
     private val activities = HashMap<String, Published>()
     private var torchLevelLoggedAt = -LEVEL_LOG_GAP_MS
     private var torchLevelLoggedSet = true
@@ -98,7 +103,25 @@ object DeviceSource : IslandAdapter {
 
     /** The user may have allowed or taken back Nearby devices while the app was out of sight. */
     override fun onForeground() {
-        signals?.watchAccessoryBattery(accessoryBatteryWanted(IslandSettingsStore.settings))
+        val wanted = accessoryBatteryWanted(IslandSettingsStore.settings)
+        signals?.watchAccessoryBattery(wanted)
+        if (!wanted) forgetHeadsets()
+    }
+
+    /**
+     * The batteries the pull down glance shows: the phone's, then the first connected headset
+     * that reported a level. A headset is only heard with Headphone battery on and Nearby
+     * devices allowed. Nothing else is listed: Android has no public way to read the battery
+     * of a watch or any other Bluetooth device.
+     */
+    internal fun glanceBatteries(s: DeviceSignalSnapshot = state): List<IslandGlance.Battery> = buildList {
+        s.batteryPercent?.takeIf { it in 0..100 }?.let { add(IslandGlance.Battery(IslandGlance.Device.PHONE, it, charging = powered(s) == true)) }
+        headsets.level(s.audioOutputs)?.let { add(IslandGlance.Battery(IslandGlance.Device.HEADPHONES, it)) }
+    }
+
+    private fun forgetHeadsets() {
+        headsets.clear()
+        GlanceSource.refresh()
     }
 
     /**
@@ -126,8 +149,11 @@ object DeviceSource : IslandAdapter {
     }
 
     private fun onAccessoryBattery(name: String, percent: Int) {
-        policy.onAccessoryBattery(name, percent, toggles(), SystemClock.elapsedRealtime(), headsetPopUpUp())?.let(::post)
+        val now = SystemClock.elapsedRealtime()
+        headsets.onLevel(name, percent, state.audioOutputs, now)
+        policy.onAccessoryBattery(name, percent, toggles(), now, headsetPopUpUp())?.let(::post)
         scheduleAccessoryExpiry()
+        GlanceSource.refresh()
     }
 
     /** True while the headphone pop up is on the Island or waiting its turn. */
@@ -207,6 +233,7 @@ object DeviceSource : IslandAdapter {
             if (!wanted) {
                 policy.forgetAccessory()
                 handler.removeCallbacks(expireAccessory)
+                forgetHeadsets()
             }
         }
     }
@@ -316,6 +343,7 @@ object DeviceSource : IslandAdapter {
 
     private fun onSignals(snapshot: DeviceSignalSnapshot) {
         state = snapshot
+        headsets.onConnected(snapshot.audioOutputs, SystemClock.elapsedRealtime())
         IslandLog.log(
             "device",
             "reading battery=${snapshot.batteryPercent} powered=${powered(snapshot)} full=${snapshot.batteryFull} " +
@@ -346,6 +374,7 @@ object DeviceSource : IslandAdapter {
         alerts.forEach(::post)
         scheduleSettle()
         syncActivities()
+        GlanceSource.refresh()
     }
 
     /** Only the brightness moved: the card follows, and nothing else is looked at again. */

@@ -274,6 +274,9 @@ object IslandStateEngine {
         return true
     }
 
+    /** The glance as its owner last handed it over, whether or not it may show now. See [setGlance]. */
+    val readyGlance: IslandGlance? get() = glance?.content?.glance
+
     /**
      * Why the glance may not be open now, or null when it may: no activity takes a place or
      * waits hidden by the user, and no floor is up. A pop up is left to [publish], which may

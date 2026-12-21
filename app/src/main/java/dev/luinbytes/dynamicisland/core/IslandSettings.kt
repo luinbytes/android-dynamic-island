@@ -138,6 +138,11 @@ data class IslandSettings(
 
     // Behaviour
     val tapAction: IslandTapAction = IslandTapAction.EXPAND,
+    /**
+     * With nothing live, a pull down or a hold on the camera opens a small card with the date,
+     * the next event and the batteries. See [IslandSnapshot.glance].
+     */
+    val pullDownGlance: Boolean = true,
     val haptics: Boolean = true,
     /** Seconds before an expanded card collapses on its own. 0 keeps it open. */
     val autoCollapseSeconds: Int = 8,
@@ -315,6 +320,7 @@ object IslandSettingsStore {
             stillWithBatterySaver = p.getBoolean(Keys.STILL_WITH_BATTERY_SAVER, d.stillWithBatterySaver),
             liquidMerge = p.getBoolean(Keys.LIQUID_MERGE, d.liquidMerge),
             tapAction = enumOr(p.getString(Keys.TAP_ACTION, null), d.tapAction),
+            pullDownGlance = p.getBoolean(Keys.PULL_DOWN_GLANCE, d.pullDownGlance),
             haptics = p.getBoolean(Keys.HAPTICS, d.haptics),
             autoCollapseSeconds = p.getInt(Keys.AUTO_COLLAPSE, d.autoCollapseSeconds),
             popUpSeconds = p.getInt(Keys.POP_UP_SECONDS, d.popUpSeconds),
@@ -414,6 +420,7 @@ object IslandSettingsStore {
             .putBoolean(Keys.STILL_WITH_BATTERY_SAVER, s.stillWithBatterySaver)
             .putBoolean(Keys.LIQUID_MERGE, s.liquidMerge)
             .putString(Keys.TAP_ACTION, s.tapAction.name)
+            .putBoolean(Keys.PULL_DOWN_GLANCE, s.pullDownGlance)
             .putBoolean(Keys.HAPTICS, s.haptics)
             .putInt(Keys.AUTO_COLLAPSE, s.autoCollapseSeconds)
             .putInt(Keys.POP_UP_SECONDS, s.popUpSeconds)
@@ -476,6 +483,7 @@ object IslandSettingsStore {
         const val MOTION = "motion"
         const val STILL_WITH_BATTERY_SAVER = "still_with_battery_saver"
         const val TAP_ACTION = "tap_action"
+        const val PULL_DOWN_GLANCE = "pull_down_glance"
         const val HAPTICS = "haptics"
         const val AUTO_COLLAPSE = "auto_collapse_seconds"
         const val POP_UP_SECONDS = "pop_up_seconds"

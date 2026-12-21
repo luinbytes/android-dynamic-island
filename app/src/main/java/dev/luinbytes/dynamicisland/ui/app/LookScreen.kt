@@ -419,6 +419,12 @@ private fun LazyListScope.controls(
             Modifier.gutter().padding(bottom = 8.dp),
         )
         SwitchRow(
+            "Pull down for a glance",
+            settings.pullDownGlance,
+            { on -> update { it.copy(pullDownGlance = on) } },
+            description = "When nothing is live, pull down on the camera or hold it to see the date, your next event and your batteries.",
+        )
+        SwitchRow(
             "Haptics",
             settings.haptics,
             { on -> update { it.copy(haptics = on) } },
