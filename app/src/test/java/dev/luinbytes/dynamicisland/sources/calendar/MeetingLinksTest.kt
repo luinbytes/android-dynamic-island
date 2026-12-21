@@ -40,6 +40,27 @@ class MeetingLinksTest {
     }
 
     @Test
+    fun aLinkInHtmlKeepsTheQueryItsEntitiesSpellOut() {
+        assertEquals(
+            "https://zoom.us/j/123?from=addon&pwd=secret",
+            MeetingLinks.find("""<a href="https://zoom.us/j/123?from=addon&amp;pwd=secret">Join</a>""")?.url,
+        )
+        assertEquals(
+            "https://zoom.us/j/123?from=addon&pwd=secret",
+            MeetingLinks.find("https://zoom.us/j/123?from=addon&#38;pwd=secret")?.url,
+        )
+        assertEquals(
+            "https://zoom.us/j/123?from=addon&pwd=secret",
+            MeetingLinks.find("https://zoom.us/j/123?from=addon&#x26;pwd=secret")?.url,
+        )
+        assertEquals(
+            "https://zoom.us/j/123",
+            MeetingLinks.find("Join: https://zoom.us/j/123&nbsp;Passcode: 456")?.url,
+        )
+        assertEquals("https://zoom.us/j/123", MeetingLinks.find("&lt;https://zoom.us/j/123&gt;")?.url)
+    }
+
+    @Test
     fun lookalikesHomePagesAndOtherLinksAreNoMeeting() {
         assertNull(MeetingLinks.find("https://meet.google.com.example.net/abc"))
         assertNull(MeetingLinks.find("https://notzoom.us/j/123"))
