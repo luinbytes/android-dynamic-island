@@ -207,11 +207,17 @@ object NotificationExtractor {
      * A one time code in the notification's words. Not read from one that is ongoing or that
      * reports a state, such as a call, a route or playback, where a number is a time, a
      * distance or a track.
+     *
+     * The message is read before its title, because the title of a text is often the sender's
+     * short number, which would otherwise stand closer to the word "code" than the code does.
+     * The title only counts when the message alone holds no code, such as a title that says
+     * "Your verification code" above a message that is just the digits.
      */
     private fun otpCodeOf(facts: NotificationFacts): OtpCode? {
         if (facts.isOngoing || facts.category in noCodeCategories) return null
-        val words = listOfNotNull(facts.title, facts.text, facts.bigText, facts.latestMessage).distinct()
-        return OtpExtractor.extract(words.joinToString("\n"))
+        val message = listOfNotNull(facts.text, facts.bigText, facts.latestMessage).distinct()
+        return OtpExtractor.extract(message.joinToString("\n"))
+            ?: OtpExtractor.extract((listOfNotNull(facts.title) + message).joinToString("\n"))
     }
 
     @SuppressLint("InlinedApi")

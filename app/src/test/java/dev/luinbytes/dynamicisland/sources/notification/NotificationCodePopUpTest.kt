@@ -41,6 +41,7 @@ class NotificationCodePopUpTest {
     ).build()
 
     private fun notification(
+        title: String = "22000",
         text: String = "G-482913 is your Google verification code.",
         actions: List<Notification.Action> = emptyList(),
         category: String? = Notification.CATEGORY_MESSAGE,
@@ -49,7 +50,7 @@ class NotificationCodePopUpTest {
     ): ExtractedNotification {
         val notification = Notification.Builder(app, "messages")
             .setSmallIcon(android.R.drawable.ic_dialog_info)
-            .setContentTitle("22000")
+            .setContentTitle(title)
             .setContentText(text)
             .setCategory(category)
             .setOngoing(ongoing)
@@ -112,6 +113,18 @@ class NotificationCodePopUpTest {
         assertEquals(IslandAccessory.None, shown.accessory)
         assertTrue(shown.actions.isEmpty())
         assertEquals(listOf("Mark as read"), detail(extracted)!!.actions.map { it.label })
+    }
+
+    @Test
+    fun theSendersShortNumberInTheTitleIsNotTakenForTheCode() {
+        val shown = glance(notification(text = "Your code to sign in to Example is 482913"))
+        assertEquals(IslandAccessory.Label("482 913", keep = true), shown.accessory)
+    }
+
+    @Test
+    fun aTitleThatNamesTheCodeStillFindsItInTheMessage() {
+        val shown = glance(notification(title = "Your verification code", text = "482913"))
+        assertEquals(IslandAccessory.Label("482 913", keep = true), shown.accessory)
     }
 
     @Test
