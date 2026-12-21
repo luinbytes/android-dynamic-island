@@ -1025,13 +1025,16 @@ object NotificationSource : IslandAdapter {
 
     /**
      * Builds the pop up from [extracted] and hands it to the Island. [inPlace] is for one that
-     * is already there: it is replaced at once, keeping the photo it shows.
+     * is already there: it is replaced at once, keeping the photo it shows. [atOnce] posts it
+     * without waiting for its photo, with [photoAtHand] where there is one, for a caller that
+     * acts on the pop up straight away. A photo still to come is added while the pop up is up.
      */
     private fun draw(
         entry: PopUp,
         extracted: ExtractedNotification,
         smartReplies: List<String>,
         inPlace: Boolean,
+        atOnce: Boolean = false,
         photoAtHand: Bitmap? = null,
     ) {
         val facts = extracted.facts
@@ -1109,7 +1112,7 @@ object NotificationSource : IslandAdapter {
             return
         }
         var posted = false
-        if (inPlace) {
+        if (inPlace || atOnce) {
             // The words go up at once, with the photo that is already there. Only where none
             // has arrived yet is it asked for again, and added if the pop up is still showing.
             val current = IslandStateEngine.alerts.firstOrNull { it.id == alertId }?.content?.icon
@@ -1708,14 +1711,21 @@ object NotificationSource : IslandAdapter {
     /**
      * The notification of an unread row was posted again: the row shows what it says now, in
      * its place. A post with nothing left to say, such as a message taken back, takes the row
-     * away. The photo the row has stays unless the post brings none at all.
+     * away, and so does one with a one time code, which never joins the stack either (see
+     * [joinsUnread]): the stack shows its rows on a locked phone by the app's own rules. The
+     * photo the row has stays unless the post brings none at all.
      */
     private fun refreshUnread(extracted: ExtractedNotification) {
         val facts = extracted.facts
         val row = unread.row(facts.key) ?: return
-        if (facts.alertTitle == null && facts.alertText == null) {
+        val gone = when {
+            facts.alertTitle == null && facts.alertText == null -> "nothing left to say"
+            extracted.parts.otpCode != null -> "it now has a code"
+            else -> null
+        }
+        if (gone != null) {
             unread.remove(facts.key)
-            IslandLog.log("notif", "unread stack let go of ${IslandLog.keyHash(facts.key)}: nothing left to say, rows=${unread.size}")
+            IslandLog.log("notif", "unread stack let go of ${IslandLog.keyHash(facts.key)}: $gone, rows=${unread.size}")
             publishUnread()
             return
         }
@@ -1785,7 +1795,7 @@ object NotificationSource : IslandAdapter {
         // Asked for on an unlocked phone, so it carries its answers whenever it first arrived.
         entry.arrivedLocked = false
         IslandStateEngine.collapse()
-        draw(entry, extracted, ranking.smartReplies, inPlace = false, photoAtHand = (row.content.icon as? IslandIcon.Image)?.bitmap)
+        draw(entry, extracted, ranking.smartReplies, inPlace = false, atOnce = true, photoAtHand = (row.content.icon as? IslandIcon.Image)?.bitmap)
         val alertId = ALERT_PREFIX + key
         val opened = IslandStateEngine.openAlert(alertId)
         return unreadPressed(rowId, done = IslandStateEngine.alerts.any { it.id == alertId }, why = "pulled open=$opened")
