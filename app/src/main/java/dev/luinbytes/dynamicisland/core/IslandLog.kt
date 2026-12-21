@@ -347,7 +347,7 @@ object IslandLog {
         is IslandAccessory.Countdown -> "countdown"
         is IslandAccessory.Stopwatch -> "stopwatch"
         is IslandAccessory.Frozen -> "frozen-time"
-        is IslandAccessory.Ring -> "ring"
+        is IslandAccessory.Ring -> if (accessory.label != null) "ring-with-words" else "ring"
         is IslandAccessory.Waveform -> if (accessory.animating) "waveform-moving" else "waveform-still"
         is IslandAccessory.Glyph -> "glyph:${accessory.glyph}"
         is IslandAccessory.Battery -> if (accessory.low) "battery-low" else "battery"

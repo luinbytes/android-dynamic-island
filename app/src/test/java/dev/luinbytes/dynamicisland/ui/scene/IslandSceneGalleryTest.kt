@@ -164,7 +164,20 @@ class IslandSceneGalleryTest {
             settings,
             fontScale = fontScale,
         )
+        // Do Not Disturb that Island turned on at 14:00 for an hour, 18:30 in.
+        fun dnd(endsAt: String): dev.luinbytes.dynamicisland.core.IslandContent {
+            val wall = 1_800_000_000_000L
+            val session = dev.luinbytes.dynamicisland.sources.device.FocusSession(wall - 1_110_000L, wall + 2_490_000L, seenOn = true)
+            return dev.luinbytes.dynamicisland.sources.device.focusContent(session, endsAt, wall, android.os.SystemClock.elapsedRealtime())
+        }
+        val dndPill = Cases.snapshot(IslandPresentation.COMPACT, listOf(dnd("15:00")))
         return listOf(
+            pill("dnd0-pill", dnd("15:00")),
+            card("dnd1-card", dnd("15:00")),
+            pill("dnd2-pill-12-hour", dnd("3:00 PM")),
+            Shot("dnd3-pill-large-text", dndPill, fontScale = 1.15f),
+            Shot("dnd4-pill-still", dndPill, IslandSettings(motion = dev.luinbytes.dynamicisland.core.IslandMotion.STILL)),
+            Shot("dnd5-beside-music", Cases.snapshot(IslandPresentation.MULTIPLE, listOf(IslandSamples.media(), dnd("15:00")))),
             card("b0-progress", IslandSamples.download()),
             card("b1-progress-actions", Cases.downloadWithActions),
             card("b2-progress-unknown", Cases.indeterminate),
