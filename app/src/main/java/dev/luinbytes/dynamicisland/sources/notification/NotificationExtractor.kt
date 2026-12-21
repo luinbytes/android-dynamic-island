@@ -18,6 +18,9 @@ class ExtractedNotification(val facts: NotificationFacts, val parts: Notificatio
 /** Reads a [StatusBarNotification]. Another app wrote it, so nothing in it is trusted. */
 object NotificationExtractor {
     private const val MAX_TEXT = 240
+
+    /** How much of each text a code is looked for in. */
+    private const val MAX_CODE_TEXT = 4_000
     private const val LIVE_FLAGS = Notification.FLAG_ONGOING_EVENT or Notification.FLAG_FOREGROUND_SERVICE
 
     // Extras that have a public name only on newer API levels, or none at all.
@@ -198,7 +201,7 @@ object NotificationExtractor {
             buttons = buttons,
             appInfo = extras.parcelable<ApplicationInfo>(EXTRA_APP_INFO),
             reply = replyOf(actions),
-            otpCode = if (findCode) otpCodeOf(facts) else null,
+            otpCode = if (findCode) otpCodeOf(facts, extras) else null,
         )
         return ExtractedNotification(facts, parts)
     }
@@ -213,11 +216,27 @@ object NotificationExtractor {
      * The title only counts when the message alone holds no code, such as a title that says
      * "Your verification code" above a message that is just the digits.
      */
-    private fun otpCodeOf(facts: NotificationFacts): OtpCode? {
+    private fun otpCodeOf(facts: NotificationFacts, extras: Bundle): OtpCode? {
         if (facts.isOngoing || facts.category in noCodeCategories) return null
-        val message = listOfNotNull(facts.text, facts.bigText, facts.latestMessage).distinct()
+        // Read before [clean] cuts the words short for the card, which could cut a code in two.
+        val message = listOfNotNull(
+            extras.getCharSequence(Notification.EXTRA_TEXT).codeText(),
+            extras.getCharSequence(Notification.EXTRA_BIG_TEXT).codeText(),
+            latestMessageText(extras).codeText(),
+        ).distinct()
+        val title = extras.getCharSequence(Notification.EXTRA_TITLE).codeText()
         return OtpExtractor.extract(message.joinToString("\n"))
-            ?: OtpExtractor.extract((listOfNotNull(facts.title) + message).joinToString("\n"))
+            ?: OtpExtractor.extract((listOfNotNull(title) + message).joinToString("\n"))
+    }
+
+    /**
+     * Words to look for a code in. Bounded like [clean], but far longer than a card shows, and
+     * cut only between words, so no code is ever read half.
+     */
+    private fun CharSequence?.codeText(): String? {
+        val text = this?.toString()?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        if (text.length <= MAX_CODE_TEXT) return text
+        return text.take(MAX_CODE_TEXT + 1).substringBeforeLast(' ').trim().takeIf { it.isNotEmpty() }
     }
 
     @SuppressLint("InlinedApi")
@@ -316,10 +335,12 @@ object NotificationExtractor {
         return n.largeIcon?.let(Icon::createWithBitmap)
     }
 
-    private fun latestMessage(extras: Bundle): String? {
+    private fun latestMessage(extras: Bundle): String? = latestMessageText(extras).clean()
+
+    private fun latestMessageText(extras: Bundle): CharSequence? {
         @Suppress("DEPRECATION")
         val messages = extras.getParcelableArray(Notification.EXTRA_MESSAGES) ?: return null
-        return (messages.lastOrNull() as? Bundle)?.getCharSequence(MESSAGE_TEXT).clean()
+        return (messages.lastOrNull() as? Bundle)?.getCharSequence(MESSAGE_TEXT)
     }
 
     /** A ProgressStyle bar and its full length, which also counts the segments past the kept ones. */

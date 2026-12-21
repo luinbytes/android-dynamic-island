@@ -128,6 +128,12 @@ class NotificationCodePopUpTest {
     }
 
     @Test
+    fun aCodePastWhereTheCardCutsItsTextIsFoundWhole() {
+        val long = "Hello there, ".repeat(17) + "!Your code is 482913"
+        assertEquals(IslandAccessory.Label("482 913", keep = true), glance(notification(text = long)).accessory)
+    }
+
+    @Test
     fun aMessageWithoutACodeGetsNoCopy() {
         val shown = glance(notification(text = "Running ten minutes late"))
         assertEquals(IslandAccessory.None, shown.accessory)
