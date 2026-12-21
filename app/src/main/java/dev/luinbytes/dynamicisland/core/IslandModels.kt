@@ -259,6 +259,23 @@ sealed interface IslandAccessory {
     ) : IslandAccessory
 
     data class Glyph(val glyph: IslandGlyph) : IslandAccessory
+
+    /**
+     * The battery of something that is not the phone, such as a pair of headphones: a ring with
+     * [percent] beside it. [percent] is within 0..100; the adapter checks it. At [LOW_PERCENT]
+     * and under the ring turns [IslandPalette.LOW_CHARGE], so a battery about to run out is
+     * noticed. A card, and a pop up pulled open, draw it large under the camera row.
+     */
+    data class Battery(val percent: Int) : IslandAccessory {
+        val low: Boolean get() = percent <= LOW_PERCENT
+
+        /** How full the ring is, from 0 to 1. */
+        val fraction: Float get() = percent.coerceIn(0, 100) / 100f
+
+        companion object {
+            const val LOW_PERCENT = 20
+        }
+    }
 }
 
 enum class IslandActionRole {
@@ -586,4 +603,7 @@ object IslandPalette {
 
     /** Airplane mode while it is on. Named for what it marks, so nothing borrows the timer's colour. */
     const val AIRPLANE: Int = 0xFFFF9F0A.toInt()
+
+    /** Amber, for a battery that is not the phone's and is running low. See [IslandAccessory.Battery]. */
+    const val LOW_CHARGE: Int = 0xFFFFB340.toInt()
 }

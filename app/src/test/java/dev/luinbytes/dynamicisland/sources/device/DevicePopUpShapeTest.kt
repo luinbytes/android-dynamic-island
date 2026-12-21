@@ -18,9 +18,12 @@ import dev.luinbytes.dynamicisland.geometry.IslandSizing
 import dev.luinbytes.dynamicisland.geometry.GeometryTuning
 import dev.luinbytes.dynamicisland.ui.scene.IslandSamples
 import kotlin.math.abs
+import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Test
 
 /**
@@ -42,6 +45,97 @@ class DevicePopUpShapeTest {
         alert = alert,
         queuedCount = 0,
     )
+
+    @Before
+    fun setUp() {
+        IslandStateEngine.threadGuard = {}
+        IslandStateEngine.reset()
+    }
+
+    @After
+    fun tearDown() = IslandStateEngine.reset()
+
+    /** The pop up for headphones that connected and then said their battery, as the policy words it. */
+    private fun headset(name: String = "Pixel Buds", percent: Int = 82): IslandAlert {
+        val policy = DeviceAlertPolicy()
+        policy.onAudioOutput(name, AudioOutputKind.HEADPHONES, connected = true, toggles = DeviceAlertToggles(), nowMs = 0L)
+        return policy.onAccessoryBattery(name, percent, DeviceAlertToggles(), 500L)!!.toAlert()
+    }
+
+    @Test
+    fun aHeadsetBatteryPopUpIsAWingWithTheRingAndItsNumberBesideTheCamera() {
+        val plan = IslandCards.plan(headset().content, IslandPresentation.ALERT, 300f)
+        assertTrue(plan.isWing)
+        assertEquals("Pixel Buds", plan.label)
+        assertEquals(IslandAccessory.Battery(82), plan.value)
+    }
+
+    @Test
+    fun pulledOpenTheRingTakesTheRowUnderTheCameraAndTheCameraRowSaysConnected() {
+        val alert = headset()
+        val pulled = snapshot(alert).pulledOpen(locked = false)!!
+        assertTrue("a pull opens it in place", pulled.alertOpened)
+        val shown = pulled.alertContent!!
+        val plan = IslandCards.plan(shown, IslandPresentation.ALERT, 300f, opened = true)
+        assertEquals("Pixel Buds", plan.label)
+        assertEquals(IslandAccessory.Label("Connected"), plan.value)
+        assertEquals(listOf(CardRowKind.BATTERY), plan.rows.map { it.kind })
+        assertEquals(IslandCards.BATTERY_RING_DP, plan.bodyHeightDp)
+
+        // The pop up that only says "Connected" has nothing more to show.
+        val connected = DeviceAlertPolicy().onAudioOutput("Pixel Buds", AudioOutputKind.HEADPHONES, true, DeviceAlertToggles(), 0L)!!
+        assertNull(snapshot(connected.toAlert()).pulledOpen(locked = false))
+    }
+
+    @Test
+    fun aBatteryIsLowAtTwentyPercentAndUnder() {
+        assertTrue(IslandAccessory.Battery(20).low)
+        assertTrue(IslandAccessory.Battery(0).low)
+        assertFalse(IslandAccessory.Battery(21).low)
+    }
+
+    @Test
+    fun aNewLevelUpdatesThePopUpInPlaceAndKeepsItOpen() {
+        val policy = DeviceAlertPolicy()
+        val toggles = DeviceAlertToggles()
+        policy.onAudioOutput("Pixel Buds", AudioOutputKind.HEADPHONES, connected = true, toggles = toggles, nowMs = 0L)
+        IslandStateEngine.postAlert(policy.onAccessoryBattery("Pixel Buds", 82, toggles, 500L)!!.toAlert())
+        assertTrue(IslandStateEngine.openAlert(DeviceAlertPolicy.ID_AUDIO))
+
+        val late = DeviceAlertPolicy.BATTERY_WINDOW_MS + 6_000L
+        IslandStateEngine.postAlert(policy.onAccessoryBattery("Pixel Buds", 79, toggles, late, popUpShowing = true)!!.toAlert())
+
+        val now = IslandStateEngine.snapshot
+        assertEquals("one pop up, replaced", 1, IslandStateEngine.alerts.size)
+        assertTrue("still pulled open", now.alertOpened)
+        assertEquals(IslandAccessory.Battery(79), now.alertContent!!.accessory)
+    }
+
+    @Test
+    fun theBatteryPopUpStaysOnScreenShutAndOpenAndIsCentredOnACentredCameraShut() {
+        var checked = 0
+        val failures = ArrayList<String>()
+        val shut = snapshot(headset("Pixel Buds Pro", 15))
+        val open = shut.pulledOpen(locked = false)!!
+        for (preset in DevicePresets.all) {
+            val cutout = IslandGeometry.classify(preset)
+            val camera = cutout.sensor
+            for (fontScale in listOf(0.85f, 1f, 1.15f)) {
+                val display = preset.copy(fontScale = fontScale)
+                for ((name, state) in listOf("shut" to shut, "open" to open)) {
+                    val pill = IslandLayouts.target(state, display, IslandSettings(), nowElapsedRealtime = 0L).pill
+                    val where = "${preset.name} at $fontScale, $name"
+                    if (pill.left < -0.5f || pill.right > display.widthPx + 0.5f) failures += "$where leaves the screen: ${pill.left}..${pill.right}"
+                    // Only the wing: a pop up with a body is placed as every card is.
+                    if (camera == null || cutout.side != CutoutSide.CENTER || name == "open") continue
+                    checked++
+                    if (abs(pill.centerX - camera.centerX) > 1f) failures += "$where is off centre by ${pill.centerX - camera.centerX}px"
+                }
+            }
+        }
+        assertTrue("nothing was checked", checked > 10)
+        assertTrue("${failures.size} of $checked:\n" + failures.take(12).joinToString("\n"), failures.isEmpty())
+    }
 
     @Test
     fun theSamplesHoldEveryPopUpThePolicyCanRaiseInBothWordings() {

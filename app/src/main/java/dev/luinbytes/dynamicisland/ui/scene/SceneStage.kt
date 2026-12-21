@@ -7,6 +7,7 @@ import dev.luinbytes.dynamicisland.core.IslandPresentation
 import dev.luinbytes.dynamicisland.core.IslandSnapshot
 import dev.luinbytes.dynamicisland.core.forDisplay
 import dev.luinbytes.dynamicisland.geometry.CardPlan
+import dev.luinbytes.dynamicisland.geometry.CardRowKind
 import dev.luinbytes.dynamicisland.geometry.IslandCards
 import dev.luinbytes.dynamicisland.geometry.IslandLayout
 import dev.luinbytes.dynamicisland.geometry.PlatformTextWidth
@@ -209,7 +210,8 @@ internal fun stageLabel(stage: Stage): String {
     val content = stage.content
     val plan = stage.plan
     val parts = if (plan != null) {
-        listOf(plan.label, plan.note, spoken(plan.value), plan.title, plan.text)
+        val battery = spoken(content.accessory).takeIf { plan.rows.any { it.kind == CardRowKind.BATTERY } }
+        listOf(plan.label, plan.note, spoken(plan.value), plan.title, plan.text, battery)
     } else {
         listOf(content.title, content.subtitle, spoken(content.accessory))
     }
@@ -221,9 +223,10 @@ internal fun stageLabel(stage: Stage): String {
     return if (said.isEmpty()) content.title.trim() else said.joinToString(", ")
 }
 
-/** The words of a value that stands still. Clocks, rings and glyphs have none worth saying. */
+/** The words of a value that stands still, a battery's level among them. Clocks, rings and glyphs have none worth saying. */
 private fun spoken(value: IslandAccessory): String? = when (value) {
     is IslandAccessory.Label -> value.text
     is IslandAccessory.Frozen -> value.text
+    is IslandAccessory.Battery -> IslandCards.percentLabel(value.fraction)
     else -> null
 }
