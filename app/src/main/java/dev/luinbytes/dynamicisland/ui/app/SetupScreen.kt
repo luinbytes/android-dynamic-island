@@ -104,6 +104,15 @@ fun SetupScreen() {
             )
             if (stuck == SpecialAccess.LISTENER) RestrictedHint(Modifier.gutter().padding(bottom = 12.dp))
             AccessRow(
+                title = "Do Not Disturb access",
+                detail = "Optional. Lets Island turn on Do Not Disturb for a set time from the Home tab, count it down " +
+                    "and turn it off again. Android gives it to every app with notification access.",
+                state = onOff(access.doNotDisturb),
+                ok = access.doNotDisturb.takeIf { it },
+                button = if (access.doNotDisturb) "Review" else "Allow",
+                onClick = actions::openDoNotDisturbAccess,
+            )
+            AccessRow(
                 title = "Battery optimisation",
                 detail = "If the Island vanishes after a while, find Island in this list and choose not to optimise it.",
                 state = if (access.batteryUnrestricted) "Not restricted" else "Android may pause Island to save battery",
