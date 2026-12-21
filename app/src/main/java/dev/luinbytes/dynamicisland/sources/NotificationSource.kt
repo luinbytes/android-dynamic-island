@@ -176,7 +176,7 @@ object NotificationSource : IslandAdapter {
         /** True from the moment the pop up was handed to the Island until it is seen to have left. */
         var raised = false
 
-        /** [NotificationFacts.alertSignature] of the words on screen: a hash, so a change under it is noticed. */
+        /** [ExtractedNotification.alertSignature] of the words on screen: a hash, so a change under it is noticed. */
         var shownSignature = 0
 
         /** The phone was locked when the message first popped up. It carries no answers, also after a redraw. */
@@ -417,8 +417,8 @@ object NotificationSource : IslandAdapter {
             return
         }
         val facts = extracted.facts
-        val isNewPost = NotificationAdmission.isNewPost(seen[key], facts, fromSnapshot)
-        remember(key, facts.alertSignature)
+        val isNewPost = NotificationAdmission.isNewPost(seen[key], facts, fromSnapshot, extracted.alertSignature)
+        remember(key, extracted.alertSignature)
         popUps[key]?.let { known ->
             // Keep the tap target current even when the update itself is not announced. The
             // buttons already on screen keep the actions they were drawn from. Nothing of the
@@ -948,7 +948,7 @@ object NotificationSource : IslandAdapter {
      */
     private fun redrawIfChanged(entry: PopUp, extracted: ExtractedNotification, smartReplies: List<String>) {
         val key = extracted.facts.key
-        if (entry.shownSignature == extracted.facts.alertSignature) return
+        if (entry.shownSignature == extracted.alertSignature) return
         val up = isUp(key)
         // Neither up nor about to go up, where it waits a moment for its photo: nothing to redraw.
         if (!up && entry.parts == null) return
@@ -990,7 +990,7 @@ object NotificationSource : IslandAdapter {
         entry.parts = extracted.parts
         entry.shownParts = extracted.parts
         entry.shownSensitive = NotificationCards.isSensitive(facts, extracted.parts, lockScreen)
-        entry.shownSignature = facts.alertSignature
+        entry.shownSignature = extracted.alertSignature
 
         val parts = extracted.parts
         val label = appLabel(facts.packageName, parts.appInfo)

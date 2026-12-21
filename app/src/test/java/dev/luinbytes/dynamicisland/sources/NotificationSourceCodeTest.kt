@@ -160,6 +160,16 @@ class NotificationSourceCodeTest {
     }
 
     @Test
+    fun aNewCodeFurtherIntoTheTextThanTheCardShowsReplacesTheOldOne() {
+        val opening = "Hello there, ".repeat(20)
+        post(message(opening + "Your code is 482913"))
+        val id = post(message(opening + "Your code is 739104"))
+        assertEquals(IslandAccessory.Label("739 104", keep = true), engine.snapshot.alert!!.content.accessory)
+        assertTrue(NotificationSource.performAction(id, copy))
+        assertEquals("739104", clipText())
+    }
+
+    @Test
     fun pulledOpenCopyComesFirstAndCopiesTheSame() {
         val id = post(message(buttons = listOf("Mark as read")))
         assertTrue(engine.openAlert(engine.snapshot.alert!!.id))

@@ -13,7 +13,13 @@ import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 
 /** A notification split into plain [facts] and the platform objects in [parts]. */
-class ExtractedNotification(val facts: NotificationFacts, val parts: NotificationParts)
+class ExtractedNotification(val facts: NotificationFacts, val parts: NotificationParts) {
+    /**
+     * What the post says, for telling news from a repost: its words, and its code, which may sit
+     * further into the text than the words kept for the card. Only a hash, kept in memory.
+     */
+    val alertSignature: Int get() = 31 * facts.alertSignature + (parts.otpCode?.value?.hashCode() ?: 0)
+}
 
 /** Reads a [StatusBarNotification]. Another app wrote it, so nothing in it is trusted. */
 object NotificationExtractor {

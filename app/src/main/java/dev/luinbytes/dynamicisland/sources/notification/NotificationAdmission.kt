@@ -293,13 +293,20 @@ object NotificationAdmission {
      * True when a post should be treated as news: the first time a key is seen after connecting,
      * or an update that says something different and has not asked to stay quiet.
      *
-     * @param previousSignature the [NotificationFacts.alertSignature] last seen under this key
+     * @param previousSignature the [signature] last seen under this key
+     * @param signature what the post says now, [NotificationFacts.alertSignature] unless more
+     * than its words count, see [ExtractedNotification.alertSignature]
      */
-    fun isNewPost(previousSignature: Int?, facts: NotificationFacts, fromSnapshot: Boolean): Boolean {
+    fun isNewPost(
+        previousSignature: Int?,
+        facts: NotificationFacts,
+        fromSnapshot: Boolean,
+        signature: Int = facts.alertSignature,
+    ): Boolean {
         if (fromSnapshot) return false
         if (previousSignature == null) return true
         val alertsOnce = facts.flags and Notification.FLAG_ONLY_ALERT_ONCE != 0
-        return !alertsOnce && previousSignature != facts.alertSignature
+        return !alertsOnce && previousSignature != signature
     }
 
     private fun neverShown(facts: NotificationFacts, settings: IslandSettings, ownPackage: String): String? = when {
