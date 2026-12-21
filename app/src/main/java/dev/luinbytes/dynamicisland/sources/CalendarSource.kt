@@ -1,9 +1,12 @@
 package dev.luinbytes.dynamicisland.sources
 
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.database.ContentObserver
 import android.net.Uri
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -32,11 +35,11 @@ import java.util.Date
  * decides what shows; this reads the calendar and publishes it.
  *
  * The calendar is read again whenever something may have changed: the calendar itself, a
- * setting, the screen coming on, the app coming forward. Between those, one handler on the main
- * thread looks again at the next moment the pill can change. There is no alarm and nothing
- * wakes the phone: Island has no timers of its own, so while the screen is off nothing moves,
- * and it is put right the moment the screen comes on. Titles, places and links stay in memory
- * and never reach the debug log.
+ * setting, the clock or the time zone, the screen coming on, the app coming forward. Between
+ * those, one handler on the main thread looks again at the next moment the pill can change.
+ * There is no alarm and nothing wakes the phone: Island has no timers of its own, so while the
+ * screen is off nothing moves, and it is put right the moment the screen comes on. Titles,
+ * places and links stay in memory and never reach the debug log.
  */
 object CalendarSource : IslandAdapter {
     override val idPrefix = "calendar"
@@ -80,6 +83,11 @@ object CalendarSource : IslandAdapter {
             handler.removeCallbacks(reread)
             handler.postDelayed(reread, SETTLE_MS)
         }
+    }
+
+    /** The handler counts uptime, so a clock set by hand or by the network leaves it out of step. */
+    private val clockChanged = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) = refresh("clock changed")
     }
 
     override fun start(context: Context) {
@@ -138,8 +146,17 @@ object CalendarSource : IslandAdapter {
         try {
             if (wanted) {
                 context.contentResolver.registerContentObserver(CalendarProvider.changes, true, observer)
+                // A new time zone moves no event, but the start time the card shows.
+                val clock = IntentFilter(Intent.ACTION_TIME_CHANGED).apply { addAction(Intent.ACTION_TIMEZONE_CHANGED) }
+                // Sent by the system only, so nothing needs to be exported.
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    context.registerReceiver(clockChanged, clock, Context.RECEIVER_NOT_EXPORTED)
+                } else {
+                    context.registerReceiver(clockChanged, clock)
+                }
             } else {
                 context.contentResolver.unregisterContentObserver(observer)
+                context.unregisterReceiver(clockChanged)
             }
             watching = wanted
             IslandLog.log("calendar", "watching the calendar=$wanted")
