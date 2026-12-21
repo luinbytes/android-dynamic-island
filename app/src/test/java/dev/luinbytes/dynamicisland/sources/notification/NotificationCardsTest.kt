@@ -363,6 +363,40 @@ class NotificationCardsTest {
     }
 
     @Test
+    fun directionsLeadWithTheInstructionAndKeepTheDistanceForThePill() {
+        val navigation = Decision.Activity(IslandSourceKind.NAVIGATION, IslandTemplate.STATUS)
+        val maps = base.copy(
+            title = "200 m",
+            text = "Turn left onto Main St",
+            subText = "12 min · 10:42",
+            bigText = "Turn left onto Main St",
+            visibility = Notification.VISIBILITY_PUBLIC,
+        )
+        val card = card(navigation, maps)
+        assertEquals("Turn left onto Main St", card.title)
+        assertEquals("12 min · 10:42", card.subtitle)
+        assertEquals(IslandAccessory.Label("200 m"), card.accessory)
+        // The time of arrival is said once, and nothing is drawn over it.
+        assertNull(card.details!!.headerText)
+        assertNull(card.details!!.longText)
+        // What the app calls critical is the distance when it has one.
+        assertEquals(IslandAccessory.Label("150 m"), card(navigation, maps.copy(shortCriticalText = "150 m")).accessory)
+        // With no distance to read the pill falls back to the usual rules.
+        val rerouting = card(navigation, base.copy(title = "Rerouting", text = null))
+        assertEquals("Rerouting", rerouting.title)
+        assertEquals(IslandAccessory.None, rerouting.accessory)
+    }
+
+    @Test
+    fun directionsStayPrivateOnALockedPhone() {
+        val navigation = Decision.Activity(IslandSourceKind.NAVIGATION, IslandTemplate.STATUS)
+        val maps = base.copy(title = "200 m", text = "Turn left onto Main St", subText = "12 min")
+        val locked = card(navigation, maps, lockScreen = LockScreenFacts(locked = true))
+        assertTrue(locked.sensitive)
+        assertNull(locked.details)
+    }
+
+    @Test
     fun callCardShowsAStopwatchOnceConnected() {
         val ringing = card(call, base)
         assertEquals(IslandTemplate.CALL, ringing.template)
