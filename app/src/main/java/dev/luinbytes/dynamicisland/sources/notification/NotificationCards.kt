@@ -121,6 +121,12 @@ object NotificationCards {
         actions = content.actions.map { if (it.id == ACTION_COPY_CODE) copyButton("Copied", IslandGlyph.CHECK) else it },
     )
 
+    /** [content] with its code and Copy taken off, for when "Copy codes from pop ups" is switched off. */
+    fun withoutCode(content: IslandContent): IslandContent = content.copy(
+        actions = content.actions.filterNot { it.id == ACTION_COPY_CODE },
+        accessory = content.accessory.takeUnless { it is IslandAccessory.Label && it.keep } ?: IslandAccessory.None,
+    )
+
     /**
      * What [glance], a pop up made by [popUp], shows once it is pulled open: the same card with
      * the notification's buttons after its own, and room for its text to run on. Null when there

@@ -1261,6 +1261,7 @@ object NotificationSource : IslandAdapter {
      */
     private fun copyCode(packageName: String, key: String, code: OtpCode?, afterUnlock: Boolean): Boolean {
         if (code == null) return codeCopied(packageName, key, copied = false, why = "no code")
+        if (!IslandSettingsStore.settings.copyCodes) return codeCopied(packageName, key, copied = false, why = "Copy codes is off")
         val context = service ?: appContext ?: return codeCopied(packageName, key, copied = false, why = "no context")
         if (isLocked(context)) {
             if (afterUnlock) return codeCopied(packageName, key, copied = false, why = "after unlock: still locked")

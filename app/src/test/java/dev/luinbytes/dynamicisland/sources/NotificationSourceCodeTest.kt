@@ -170,6 +170,30 @@ class NotificationSourceCodeTest {
     }
 
     @Test
+    fun switchingCopyCodesOffTakesTheCodeOffAPopUpAlreadyUp() {
+        val id = post(message())
+        IslandSettingsStore.setForTest(IslandSettings(haptics = false, copyCodes = false))
+        dev.luinbytes.dynamicisland.IslandRuntime.dropCodesFromAlerts()
+
+        val shown = engine.snapshot.alert!!.content
+        assertEquals(IslandAccessory.None, shown.accessory)
+        assertTrue(shown.actions.none { it.id == copy })
+        assertFalse(NotificationSource.performAction(id, copy))
+        assertNull(clipText())
+    }
+
+    @Test
+    fun aCopyWaitingForTheUnlockIsDroppedOnceCopyCodesIsOff() {
+        val id = post(message())
+        lock(true)
+        NotificationSource.performAction(id, copy)
+        IslandSettingsStore.setForTest(IslandSettings(haptics = false, copyCodes = false))
+        lock(false)
+        unlocks.single().second()
+        assertNull(clipText())
+    }
+
+    @Test
     fun pulledOpenCopyComesFirstAndCopiesTheSame() {
         val id = post(message(buttons = listOf("Mark as read")))
         assertTrue(engine.openAlert(engine.snapshot.alert!!.id))
