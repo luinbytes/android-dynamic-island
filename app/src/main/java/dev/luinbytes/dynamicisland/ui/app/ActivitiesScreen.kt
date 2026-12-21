@@ -182,7 +182,7 @@ private fun PopUpsAndActivitiesSection(settings: IslandSettings, accessNote: (@C
         "Open on important updates",
         settings.alertingUpdates,
         { on -> update { it.copy(alertingUpdates = on) } },
-        description = "When a running activity reaches a new stage, the Island opens for a moment.",
+        description = "When a running activity reaches a new stage, or a turn is close, the Island opens for a moment.",
         enabled = settings.liveNotificationsEnabled,
     )
     SwitchRow(
