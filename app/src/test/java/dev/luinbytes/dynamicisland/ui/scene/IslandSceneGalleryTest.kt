@@ -378,7 +378,58 @@ class IslandSceneGalleryTest {
         renderRolls(out, only)
         if (only.isEmpty() || "merge" in only) renderMerge(out)
         renderReply(out, only)
+        renderBuds(out, only)
         if (only.isEmpty() || "slim" in only) renderSlim(out)
+    }
+
+    /**
+     * The headphone pop up with its battery: shut and pulled open, low, at large text, and half
+     * way through a new level arriving. `-Pisland.gallery.only=buds` renders just these.
+     */
+    private fun renderBuds(out: File, only: List<String>) {
+        fun shut(name: String, percent: Int) = Cases.snapshot(IslandPresentation.ALERT, emptyList(), alert = headset(name, percent))
+        fun open(name: String, percent: Int) = shut(name, percent).copy(alertOpened = true)
+        val still = IslandSettings(motion = dev.luinbytes.dynamicisland.core.IslandMotion.STILL)
+        val shots = listOf(
+            Shot("buds0-pill", shut("Pixel Buds Pro", 80)),
+            Shot("buds1-pill-low", shut("Pixel Buds Pro", 15)),
+            Shot("buds2-open", open("Pixel Buds Pro", 80)),
+            Shot("buds3-open-low", open("Pixel Buds Pro", 15)),
+            Shot("buds4-pill-large-text", shut("Bose QuietComfort Ultra Earbuds", 82), fontScale = 1.15f),
+            Shot("buds5-open-large-text", open("Bose QuietComfort Ultra Earbuds", 82), fontScale = 1.15f),
+            Shot("buds6-open-hugging", open("Pixel Buds Pro", 80), IslandSettings(balancedSides = false)),
+            Shot("buds7-pill-still", shut("Pixel Buds Pro", 15), still),
+        )
+        // A new level while the pop up is up, part way: shut, and pulled open.
+        val updates = listOf(
+            Triple("buds8-update-pill", shut("Pixel Buds Pro", 80), shut("Pixel Buds Pro", 40)),
+            Triple("buds9-update-open", open("Pixel Buds Pro", 80), open("Pixel Buds Pro", 40)),
+        )
+        for (key in listOf("pixel9ProXl", "centerHole", "leftHole", "rightPill", "compactPhone", "wideNotch", "noCutout")) {
+            if (only.isNotEmpty() && key !in only && "buds" !in only) continue
+            val preset = presets.getValue(key)
+            for (next in shots) {
+                display = preset
+                shot = next
+                generation++
+                compose.waitForIdle()
+                compose.mainClock.advanceTimeBy(2_400L)
+                capture(preset, File(out, "$key--${next.name}.png"))
+            }
+            for ((name, from, to) in updates) {
+                display = preset
+                shot = Shot(name, from)
+                generation++
+                compose.waitForIdle()
+                compose.mainClock.advanceTimeBy(2_400L)
+                shot = Shot(name, to)
+                compose.waitForIdle()
+                compose.mainClock.advanceTimeBy(120L)
+                capture(preset, File(out, "$key--$name-mid.png"))
+                compose.mainClock.advanceTimeBy(2_400L)
+                capture(preset, File(out, "$key--$name-done.png"))
+            }
+        }
     }
 
     /**
