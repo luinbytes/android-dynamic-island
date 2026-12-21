@@ -166,6 +166,13 @@ private fun MusicSection(settings: IslandSettings, accessNote: (@Composable () -
         description = "Set the volume of the TV or speaker from the music card.",
         enabled = settings.mediaEnabled,
     )
+    SwitchRow(
+        "Peek at new songs",
+        settings.mediaSongPeek,
+        { on -> update { it.copy(mediaSongPeek = on) } },
+        description = "When the track changes, the pill widens for a moment to show the song and the artist.",
+        enabled = settings.mediaEnabled,
+    )
 }
 
 /** Live activities, pop ups and calls from other apps. */

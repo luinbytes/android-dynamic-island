@@ -18,7 +18,7 @@ Island puts a small black pill around your front camera and fills it with whatev
 
 | | |
 | --- | --- |
-| **Music and media** | Artwork, an animated waveform, a seek bar and the playback buttons your player offers, including its own extra ones such as like, shuffle or skip 30 seconds. The card names your headphones or speaker, has a button that opens your phone's sound output switcher, and while you cast it says so and lets you set the volume of the TV or speaker. |
+| **Music and media** | Artwork, an animated waveform, a seek bar and the playback buttons your player offers, including its own extra ones such as like, shuffle or skip 30 seconds. The card names your headphones or speaker, has a button that opens your phone's sound output switcher, and while you cast it says so and lets you set the volume of the TV or speaker. When the song changes, the pill widens for a moment to show the new one. |
 | **Timers** | The timers and stopwatches you start in your clock app, or in any other app that posts one, with the countdown in the pill and the buttons that app offers. Island has no timers of its own and cannot start one. |
 | **Alarms and timers going off** | When an alarm or a clock timer goes off while you are using the phone, the Island opens into a small card with what is ringing and your clock app's own buttons, such as Snooze and Stop. It stays until you press one, swipe it away, or the alarm ends. Swiping leaves a pill with a bell. |
 | **Calls** | Who is calling, how long you have been talking, and the answer and hang up buttons your phone app provides. During a call the card also shows up to two more round buttons, such as Speaker and Mute, when your phone app puts them on its call notification. |
