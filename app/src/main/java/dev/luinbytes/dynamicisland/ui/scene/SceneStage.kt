@@ -2,6 +2,7 @@ package dev.luinbytes.dynamicisland.ui.scene
 
 import dev.luinbytes.dynamicisland.core.IslandAccessory
 import dev.luinbytes.dynamicisland.core.IslandContent
+import dev.luinbytes.dynamicisland.core.IslandGlance
 import dev.luinbytes.dynamicisland.core.IslandLifecycle
 import dev.luinbytes.dynamicisland.core.IslandPresentation
 import dev.luinbytes.dynamicisland.core.IslandSnapshot
@@ -163,7 +164,8 @@ private fun slimStage(snapshot: IslandSnapshot, target: IslandLayout, locked: Bo
             layout = target,
         )
     }
-    if (snapshot.presentation == IslandPresentation.IDLE) return null
+    // The glance is a card, and the capsule has no card to show.
+    if (snapshot.presentation == IslandPresentation.IDLE || snapshot.glanceOpen) return null
     val source = snapshot.selected ?: return null
     return Stage(
         family = StageFamily.COMPACT,
@@ -211,7 +213,8 @@ internal fun stageLabel(stage: Stage): String {
     val plan = stage.plan
     val parts = if (plan != null) {
         val battery = spoken(content.accessory).takeIf { plan.rows.any { it.kind == CardRowKind.BATTERY } }
-        listOf(plan.label, plan.note, spoken(plan.value), plan.title, plan.text, battery)
+        listOf(plan.label, plan.note, spoken(plan.value), plan.title, plan.text, battery) +
+            plan.glance?.batteries.orEmpty().map(::spoken)
     } else {
         listOf(content.title, content.subtitle, spoken(content.accessory))
     }
@@ -221,6 +224,15 @@ internal fun stageLabel(stage: Stage): String {
         if (words.isNotEmpty() && said.none { it.equals(words, ignoreCase = true) }) said += words
     }
     return if (said.isEmpty()) content.title.trim() else said.joinToString(", ")
+}
+
+/** One of the glance's batteries, as in "Phone 82%" or "Headphones 18%, low". */
+private fun spoken(battery: IslandGlance.Battery): String {
+    val device = when (battery.device) {
+        IslandGlance.Device.PHONE -> "Phone"
+        IslandGlance.Device.HEADPHONES -> "Headphones"
+    }
+    return "$device ${battery.percent}%" + if (battery.low) ", low" else ""
 }
 
 /** The words of a value that stands still, a battery's level among them. Clocks, rings and glyphs have none worth saying. */

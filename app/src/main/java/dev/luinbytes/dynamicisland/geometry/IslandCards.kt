@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import dev.luinbytes.dynamicisland.core.IslandAccessory
 import dev.luinbytes.dynamicisland.core.IslandAction
 import dev.luinbytes.dynamicisland.core.IslandContent
+import dev.luinbytes.dynamicisland.core.IslandGlance
 import dev.luinbytes.dynamicisland.core.IslandGlyph
 import dev.luinbytes.dynamicisland.core.IslandIcon
 import dev.luinbytes.dynamicisland.core.IslandLevel
@@ -61,6 +62,15 @@ enum class CardRowKind {
 
     /** A headset's battery, large: its ring with the percentage beside it. See [IslandAccessory.Battery]. */
     BATTERY,
+
+    /** The glance's date, over the next event with a calendar before it. See [CardPlan.glance]. */
+    DAY,
+
+    /** A hairline across the card. */
+    RULE,
+
+    /** The glance's batteries side by side, each a small drawing of the device and its percentage. */
+    BATTERIES,
 }
 
 /** One row of a card. It starts [gapBeforeDp] under the row above, or under the top of the body. */
@@ -123,6 +133,11 @@ data class CardPlan(
      * timer. Where the header has no room for it, it is shown in place of the app's name.
      */
     val noteNames: Boolean = false,
+    /**
+     * Set for the pull down glance. Its camera row stays empty, [title] is the date and [text]
+     * the next event, and its batteries are drawn from here.
+     */
+    val glance: IslandGlance? = null,
 ) {
     val isWing: Boolean get() = rows.isEmpty()
 
@@ -374,6 +389,8 @@ object IslandCards {
         composing: Boolean = false,
     ): CardPlan {
         val icon = headerIcon(content)
+        // Nothing of the glance is private but a private event's title, and forDisplay took that.
+        content.glance?.let { return glance(it, icon, IslandSizing.fontScale(fontScale)) }
         if (redacted) {
             // Who it is from, and that there is something to unlock for. Never an empty card.
             // A message is counted; anything else only shows that it is locked.
@@ -575,6 +592,58 @@ object IslandCards {
         )
     }
 
+    /** The glance's small drawings: the calendar before the event, the device before its percentage. */
+    const val GLANCE_GLYPH_DP = 14f
+
+    /** Between the calendar and the event. */
+    const val GLANCE_EVENT_GAP_DP = 8f
+
+    /** Between a device and its percentage. */
+    const val GLANCE_BATTERY_GAP_DP = 4f
+
+    /** The least between two batteries, which otherwise spread across the card. */
+    const val GLANCE_BATTERIES_GAP_DP = 16f
+
+    /** Between the date and the event under it. */
+    const val GLANCE_LINE_GAP_DP = 4f
+
+    /** Above and below the hairline over the batteries. */
+    const val GLANCE_RULE_GAP_DP = 10f
+    const val HAIRLINE_DP = 1f
+
+    /** The glance is never narrower than this, so a short date and one battery still make a card. */
+    const val GLANCE_MIN_BODY_DP = 188f
+
+    /** What the glance says of its next event, such as "Standup at 10:30". */
+    fun eventLine(event: IslandGlance.Event): String = "${event.title.trim()} at ${event.time.trim()}"
+
+    /** The pull down glance: the date and the next event, then the batteries under a hairline. */
+    private fun glance(glance: IslandGlance, icon: IslandIcon, scale: Float): CardPlan {
+        val event = glance.event?.let(::eventLine)
+        val rows = Rows(IslandSizing.CARD_BOTTOM_PAD_DP)
+        val day = IslandSizing.TITLE_LINE_SP * scale +
+            if (event != null) GLANCE_LINE_GAP_DP + IslandSizing.TEXT_LINE_SP * scale else 0f
+        rows.add(CardRowKind.DAY, day)
+        if (glance.batteries.isNotEmpty()) {
+            rows.add(CardRowKind.RULE, HAIRLINE_DP, gapDp = GLANCE_RULE_GAP_DP)
+            rows.add(CardRowKind.BATTERIES, max(GLANCE_GLYPH_DP, IslandSizing.TEXT_LINE_SP * scale), gapDp = GLANCE_RULE_GAP_DP)
+        }
+        return CardPlan(
+            icon = icon,
+            label = "",
+            note = null,
+            value = IslandAccessory.None,
+            title = glance.date,
+            text = event,
+            textLines = if (event != null) 1 else 0,
+            avatar = null,
+            picture = null,
+            rows = rows.list,
+            bottomPadDp = rows.bottomPadDp,
+            glance = glance,
+        )
+    }
+
     const val HEADER_ICON_GAP_DP = 6f
 
     /** The least width the caller's name keeps on the card of a call, whatever buttons want the room. */
@@ -630,6 +699,16 @@ object IslandCards {
         val scale = IslandSizing.fontScale(fontScale)
         fun measured(text: String, sizeSp: Float, medium: Boolean, display: Boolean = false): Float =
             measure.widthDp(text, sizeSp, scale, medium, display) + MEASURE_SLACK_DP
+
+        plan.glance?.let { glance ->
+            // The camera row holds nothing: the card is as wide as its longest line, or its least.
+            val date = plan.title?.let { measured(it, IslandSizing.TITLE_SP, medium = true, display = true) } ?: 0f
+            val event = plan.text?.let { GLANCE_GLYPH_DP + GLANCE_EVENT_GAP_DP + measured(it, IslandSizing.TEXT_SP, medium = false) } ?: 0f
+            val batteries = glance.batteries.sumOf { battery ->
+                (GLANCE_GLYPH_DP + GLANCE_BATTERY_GAP_DP + measured("${battery.percent}%", IslandSizing.COMPACT_SP, medium = true)).toDouble()
+            }.toFloat() + (glance.batteries.size - 1).coerceAtLeast(0) * GLANCE_BATTERIES_GAP_DP
+            return CardHug(maxOf(GLANCE_MIN_BODY_DP, date, event, batteries), 0f, 0f)
+        }
 
         val name = if (plan.label.isBlank()) {
             IslandSizing.HEADER_ICON_DP
