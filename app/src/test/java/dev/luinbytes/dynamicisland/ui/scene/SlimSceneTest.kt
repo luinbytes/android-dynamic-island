@@ -16,6 +16,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
+import dev.luinbytes.dynamicisland.core.IslandMotion
 import dev.luinbytes.dynamicisland.core.IslandAccessory
 import dev.luinbytes.dynamicisland.core.IslandPresentation
 import dev.luinbytes.dynamicisland.core.IslandProgress
@@ -307,7 +308,7 @@ class SlimSceneTest {
 
     @Test
     fun calmMotionAndAPopUpStillSettle() {
-        settings = slim.copy(reduceMotion = true)
+        settings = slim.copy(motion = IslandMotion.REDUCED)
         start(pill(IslandSamples.media()))
         settled.clear()
         snapshot = Cases.snapshot(IslandPresentation.ALERT, listOf(IslandSamples.media()), alert = Cases.messageAlert)

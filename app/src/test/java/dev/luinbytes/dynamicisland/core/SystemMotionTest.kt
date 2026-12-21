@@ -1,6 +1,8 @@
 package dev.luinbytes.dynamicisland.core
 
 import android.app.Application
+import android.content.Intent
+import android.os.PowerManager
 import android.provider.Settings
 import androidx.test.core.app.ApplicationProvider
 import org.junit.After
@@ -15,7 +17,7 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import android.os.Looper
 
-/** The phone's own "Remove animations" turns Reduce motion on for what is drawn, and never for what is stored. */
+/** What the phone says (animations removed, Battery Saver) makes what is drawn calmer, and never what is stored. */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], application = Application::class)
 class SystemMotionTest {
@@ -37,33 +39,65 @@ class SystemMotionTest {
         assertTrue(SystemMotion.systemReduced(scale = 0f, animatorsEnabled = false))
     }
 
+    /** The motion a frame is drawn with, for a choice and what the phone says. */
+    private fun drawn(choice: IslandMotion, withSaver: Boolean, systemReduced: Boolean = false, powerSave: Boolean = false): IslandMotion =
+        frameSettings(IslandSettings(motion = choice, stillWithBatterySaver = withSaver), systemReduced, powerSave).motion
+
     @Test
-    fun aFrameIsCalmWhenTheUserOrThePhoneAsksForIt() {
-        val own = IslandSettings(reduceMotion = false)
-        assertFalse(frameSettings(own, systemReduced = false).reduceMotion)
-        assertTrue(frameSettings(own, systemReduced = true).reduceMotion)
-        assertTrue(frameSettings(own.copy(reduceMotion = true), systemReduced = false).reduceMotion)
-        assertTrue(frameSettings(own.copy(reduceMotion = true), systemReduced = true).reduceMotion)
+    fun stillOffNeverGoesStillEvenOnBatterySaver() {
+        for (choice in listOf(IslandMotion.FULL, IslandMotion.REDUCED)) {
+            assertEquals(choice, drawn(choice, withSaver = false))
+            assertEquals("Battery Saver alone changes nothing", choice, drawn(choice, withSaver = false, powerSave = true))
+        }
     }
 
     @Test
-    fun nothingButReduceMotionChangesAndTheStoredChoiceIsLeftAlone() {
-        val own = IslandSettings(widthScale = 1.1f, accentGlow = true, haptics = false, popUpSeconds = 7, reduceMotion = false)
-        val drawn = frameSettings(own, systemReduced = true)
-        assertEquals(own, drawn.copy(reduceMotion = false))
-        assertFalse("the input is not touched", own.reduceMotion)
-        // With nothing to add, the very same object goes through, so nothing is redrawn for it.
-        assertSame(own, frameSettings(own, systemReduced = false))
-        val calm = own.copy(reduceMotion = true)
-        assertSame(calm, frameSettings(calm, systemReduced = true))
+    fun stillOnIsStillWhateverThePhoneSays() {
+        for (reduced in listOf(false, true)) {
+            for (saver in listOf(false, true)) {
+                assertEquals(IslandMotion.STILL, drawn(IslandMotion.STILL, withSaver = false, systemReduced = reduced, powerSave = saver))
+                assertEquals(IslandMotion.STILL, drawn(IslandMotion.STILL, withSaver = true, systemReduced = reduced, powerSave = saver))
+            }
+        }
     }
 
     @Test
-    fun thePhonesSettingIsReadAtStartAndFollowedAfterwards() {
+    fun stillWithBatterySaverFollowsBatterySaver() {
+        assertEquals(IslandMotion.FULL, drawn(IslandMotion.FULL, withSaver = true, powerSave = false))
+        assertEquals(IslandMotion.STILL, drawn(IslandMotion.FULL, withSaver = true, powerSave = true))
+        assertEquals("a Reduced choice stays Reduced off Battery Saver", IslandMotion.REDUCED, drawn(IslandMotion.REDUCED, withSaver = true))
+        assertEquals(IslandMotion.STILL, drawn(IslandMotion.REDUCED, withSaver = true, powerSave = true))
+        assertEquals("Battery Saver wins over animations removed", IslandMotion.STILL, drawn(IslandMotion.FULL, withSaver = true, systemReduced = true, powerSave = true))
+    }
+
+    @Test
+    fun aPhoneWithAnimationsRemovedMakesAFullChoiceReducedAndNoCalmer() {
+        assertEquals(IslandMotion.REDUCED, drawn(IslandMotion.FULL, withSaver = false, systemReduced = true))
+        assertEquals(IslandMotion.REDUCED, drawn(IslandMotion.REDUCED, withSaver = false, systemReduced = true))
+        assertEquals(IslandMotion.REDUCED, drawn(IslandMotion.FULL, withSaver = true, systemReduced = true, powerSave = false))
+    }
+
+    @Test
+    fun nothingButTheMotionChangesAndTheStoredChoiceIsLeftAlone() {
+        val own = IslandSettings(widthScale = 1.1f, accentGlow = true, haptics = false, popUpSeconds = 7, stillWithBatterySaver = true)
+        val frame = frameSettings(own, systemReduced = false, powerSave = true)
+        assertEquals(IslandMotion.STILL, frame.motion)
+        assertEquals("nothing else changes", own, frame.copy(motion = IslandMotion.FULL))
+        assertEquals("the input is not touched", IslandMotion.FULL, own.motion)
+        // With nothing to change, the very same object goes through, so nothing is redrawn for it.
+        assertSame(own, frameSettings(own, systemReduced = false, powerSave = false))
+        val calm = own.copy(motion = IslandMotion.REDUCED)
+        assertSame(calm, frameSettings(calm, systemReduced = true, powerSave = false))
+        val still = own.copy(motion = IslandMotion.STILL)
+        assertSame(still, frameSettings(still, systemReduced = true, powerSave = true))
+    }
+
+    @Test
+    fun thePhonesStateIsReadAtStartAndFollowedAfterwards() {
         val resolver = app.contentResolver
         Settings.Global.putFloat(resolver, Settings.Global.ANIMATOR_DURATION_SCALE, 0f)
         val changes = ArrayList<Boolean>()
-        SystemMotion.onChange = { changes += it }
+        SystemMotion.onChange = { changes += SystemMotion.reduced }
         SystemMotion.start(app)
         SystemMotion.refresh()
         assertTrue("animations were already removed when the app started", SystemMotion.reduced)
@@ -82,12 +116,26 @@ class SystemMotionTest {
         SystemMotion.refresh()
         assertEquals(listOf(false, true), changes.takeLast(2))
         assertEquals(changes.size, changes.zipWithNext().count { (a, b) -> a != b } + 1)
+
+        // Battery Saver is followed by its broadcast alone, with no read asked for.
+        assertFalse(SystemMotion.powerSave)
+        val told = changes.size
+        shadowOf(app.getSystemService(PowerManager::class.java)).setIsPowerSaveMode(true)
+        app.sendBroadcast(Intent(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED))
+        shadowOf(Looper.getMainLooper()).idle()
+        assertTrue(SystemMotion.powerSave)
+        assertEquals(told + 1, changes.size)
+        shadowOf(app.getSystemService(PowerManager::class.java)).setIsPowerSaveMode(false)
+        app.sendBroadcast(Intent(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED))
+        shadowOf(Looper.getMainLooper()).idle()
+        assertFalse(SystemMotion.powerSave)
+        assertEquals(told + 2, changes.size)
     }
 
     @Test
     fun theNoteOnTheLookScreenHasNoDashes() {
         val note = SystemMotion.FORCED_NOTE
         assertFalse(note.contains(" - ") || note.contains('–') || note.contains('—'))
-        assertTrue(note.startsWith("On because"))
+        assertTrue(note.startsWith("Reduced for now"))
     }
 }

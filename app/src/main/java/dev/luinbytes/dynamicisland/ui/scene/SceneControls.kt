@@ -180,7 +180,7 @@ private fun pressScale(interaction: MutableInteractionSource, pressed: Float = 0
     val isPressed by interaction.collectIsPressedAsState()
     val scale by animateFloatAsState(
         targetValue = if (isPressed) pressed else 1f,
-        animationSpec = if (LocalReduceMotion.current) tween(120) else spring(dampingRatio = 0.6f, stiffness = 700f),
+        animationSpec = if (LocalMotion.current.calm) tween(120) else spring(dampingRatio = 0.6f, stiffness = 700f),
         label = "press",
     )
     return scale
@@ -524,7 +524,7 @@ internal fun ReplyRow(
     LaunchedEffect(Unit) { started.value = true }
     val appear by animateFloatAsState(
         targetValue = if (started.value) 1f else 0f,
-        animationSpec = tween(if (LocalReduceMotion.current) 120 else 180),
+        animationSpec = tween(if (LocalMotion.current.calm) 120 else 180),
         label = "replyField",
     )
     val hasText = draft.text.isNotBlank()
@@ -786,7 +786,7 @@ internal fun LinearProgress(
     val track = LocalSceneTones.current.track
     val live by rememberLiveFraction(progress)
     val fraction = live
-    val reduceMotion = LocalReduceMotion.current
+    val reduceMotion = LocalMotion.current.calm
     val shown = remember { Animatable(fraction ?: 0f) }
     LaunchedEffect(fraction, reduceMotion) {
         if (fraction != null) shown.animateTo(fraction, if (reduceMotion) tween(160) else spring(stiffness = 200f))
@@ -920,7 +920,7 @@ private fun SlimSlider(
     var held by remember { mutableStateOf(false) }
     val grow by animateFloatAsState(
         targetValue = if (held) 1f else 0f,
-        animationSpec = if (LocalReduceMotion.current) tween(120) else spring(dampingRatio = 0.7f, stiffness = 600f),
+        animationSpec = if (LocalMotion.current.calm) tween(120) else spring(dampingRatio = 0.7f, stiffness = 600f),
         label = "thumb",
     )
     val currentDrag by rememberUpdatedState(onDrag)
@@ -1226,7 +1226,7 @@ private const val UNREACHED_ALPHA = 0.34f
  */
 @Composable
 internal fun SegmentedProgress(bar: IslandSegmentedProgress, modifier: Modifier = Modifier) {
-    val reduceMotion = LocalReduceMotion.current
+    val reduceMotion = LocalMotion.current.calm
     val shown = remember { Animatable(bar.fraction) }
     LaunchedEffect(bar.fraction, reduceMotion) {
         shown.animateTo(bar.fraction, if (reduceMotion) tween(160) else spring(stiffness = 200f))

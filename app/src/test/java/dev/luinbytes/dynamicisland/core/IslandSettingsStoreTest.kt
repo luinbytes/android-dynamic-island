@@ -233,4 +233,41 @@ class IslandSettingsStoreTest {
         val change = IslandLog.describeChange(IslandSettings(), IslandSettings(landscapeMode = LandscapeMode.SLIM))
         assertEquals("landscapeMode HIDE to SLIM", change)
     }
+
+    @Test
+    fun motionIsFullAndNotStillOnANewInstallAndEveryChoiceIsSavedAndReadBack() {
+        val fresh = load()
+        assertEquals(IslandMotion.FULL, fresh.motion)
+        assertFalse(fresh.stillWithBatterySaver)
+        for (motion in IslandMotion.entries) {
+            for (withSaver in listOf(true, false)) {
+                IslandSettingsStore.update { it.copy(motion = motion, stillWithBatterySaver = withSaver) }
+                val read = load()
+                assertEquals(motion, read.motion)
+                assertEquals(withSaver, read.stillWithBatterySaver)
+            }
+        }
+    }
+
+    @Test
+    fun anInstallWithTheOlderReduceMotionSwitchKeepsItsChoice() {
+        prefs().edit().putBoolean("enabled", true).putBoolean("reduce_motion", true).commit()
+        assertEquals(IslandMotion.REDUCED, load().motion)
+        assertTrue(IslandLog.lines().joinToString("\n").contains("motion choice taken from the older switch: REDUCED"))
+        assertEquals("REDUCED", prefs().getString("motion", null))
+
+        prefs().edit().clear().putBoolean("enabled", true).putBoolean("reduce_motion", false).commit()
+        assertEquals(IslandMotion.FULL, load().motion)
+        assertFalse("Battery Saver is not something the older switch knew of", load().stillWithBatterySaver)
+    }
+
+    @Test
+    fun aLaterMotionChoiceWinsOverTheOlderSwitch() {
+        prefs().edit().putBoolean("enabled", true).putBoolean("reduce_motion", true).commit()
+        load()
+        IslandSettingsStore.update { it.copy(motion = IslandMotion.STILL) }
+        assertEquals(IslandMotion.STILL, load().motion)
+        IslandSettingsStore.update { it.copy(motion = IslandMotion.FULL) }
+        assertEquals("the older switch, still stored as on, is not read again", IslandMotion.FULL, load().motion)
+    }
 }

@@ -76,7 +76,7 @@ Installed from a file rather than a store? Recent Android versions hide these pe
 ## Make it yours
 
 - **Activities** tab: switch each kind of activity or pop up on or off, and choose per app whether it may appear, always appears, or never appears.
-- **Look** tab: position, size, a resting pill when nothing is happening, balanced sides (the camera sits in the exact middle of the pill), matching your phone's colours, accent glow, reduced motion, what a tap does, how long pop ups stay, how long a card stays open, haptics, what to show with the phone turned sideways (nothing, a slim capsule around the camera, or the floating pill), and whether to hide in fullscreen apps and from screenshots.
+- **Look** tab: position, size, a resting pill when nothing is happening, balanced sides (the camera sits in the exact middle of the pill), matching your phone's colours, accent glow, motion (Full, Reduced, or Still to save battery, always or only with Battery Saver), what a tap does, how long pop ups stay, how long a card stays open, haptics, what to show with the phone turned sideways (nothing, a slim capsule around the camera, or the floating pill), and whether to hide in fullscreen apps and from screenshots.
 - **Setup** tab: permissions at a glance, the drawing layer, a keep-running option for phones with aggressive battery managers, diagnostics, and a **Copy debug report** button for when something does not show. The report holds states, app package names and numbers, never what a notification says.
 
 ## Privacy

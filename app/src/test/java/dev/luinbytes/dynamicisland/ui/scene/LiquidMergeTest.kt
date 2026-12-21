@@ -6,6 +6,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.onAllNodesWithTag
+import dev.luinbytes.dynamicisland.core.IslandMotion
 import dev.luinbytes.dynamicisland.core.IslandPresentation
 import dev.luinbytes.dynamicisland.core.IslandSettings
 import dev.luinbytes.dynamicisland.core.IslandSnapshot
@@ -66,7 +67,7 @@ class LiquidMergeTest {
 
     @Test
     fun reduceMotionKeepsThePlainScaleIn() {
-        settings = IslandSettings(reduceMotion = true)
+        settings = IslandSettings(motion = IslandMotion.REDUCED)
         start()
         assertEquals(0, jointsAfter(several, 80L))
     }
