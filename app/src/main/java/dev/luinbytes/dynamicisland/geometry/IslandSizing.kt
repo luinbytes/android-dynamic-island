@@ -117,6 +117,10 @@ object IslandSizing {
     /** The widest trailing element a pill carries. Longer text is scaled down to fit. */
     const val MAX_ACCESSORY_DP = 96f
 
+    /** A ring with words after it, as on the pill of a Do Not Disturb Island turned on: smaller, so the words lead. */
+    const val LABELLED_RING_DP = 16f
+    const val LABELLED_RING_GAP_DP = 5f
+
     /** The widest name a widened pill spells out before it is cut short. */
     const val MAX_WING_LABEL_DP = 150f
 
@@ -226,7 +230,10 @@ object IslandSizing {
         }
         is IslandAccessory.Frozen ->
             (textWidthDp(accessory.text, COMPACT_SP, fontScale, medium = true) + 1f).coerceIn(MIN_REGION_DP, MAX_ACCESSORY_DP)
-        is IslandAccessory.Ring -> ICON_DP
+        is IslandAccessory.Ring -> accessory.label?.let {
+            (LABELLED_RING_DP + LABELLED_RING_GAP_DP + textWidthDp(it, COMPACT_SP, fontScale, medium = true) + 1f)
+                .coerceAtMost(MAX_ACCESSORY_DP)
+        } ?: ICON_DP
         is IslandAccessory.Waveform -> 23f
         is IslandAccessory.Glyph -> ICON_DP
     }

@@ -709,6 +709,8 @@ object IslandCards {
                 IslandProgress.Indeterminate -> accessory
                 else -> IslandAccessory.None
             }
+            // The words after a ring are the pill's short form of what the card's text says in full.
+            accessory is IslandAccessory.Ring && accessory.label != null -> accessory.copy(label = null)
             accessory is IslandAccessory.Glyph && (content.icon as? IslandIcon.Glyph)?.glyph == accessory.glyph ->
                 IslandAccessory.None
             // The sound output button of the card already shows this drawing, right under the camera row.
