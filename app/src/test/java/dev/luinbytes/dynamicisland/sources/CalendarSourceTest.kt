@@ -169,6 +169,35 @@ class CalendarSourceTest {
     }
 
     @Test
+    fun aReadThatLandsAfterTheSwitchWentOffShowsNothing() {
+        FakeCalendar.rows += standup
+        allow()
+        // The read is done, and its answer waits for the main thread.
+        CalendarSource.start(app)
+        val before = IslandSettingsStore.settings
+        IslandSettingsStore.setForTest(before.copy(nextUp = false))
+        CalendarSource.onSettingsChanged(before, IslandSettingsStore.settings)
+        idle()
+        assertNull(shown())
+        pass(minute)
+        assertNull(shown())
+    }
+
+    @Test
+    fun aReadOvertakenByANewerOneNeverShows() {
+        FakeCalendar.rows += standup
+        allow()
+        CalendarSource.start(app)
+        FakeCalendar.rows.clear()
+        CalendarSource.onScreenOn()
+        var flashed = false
+        val stop = engine.addListener { snapshot -> if (snapshot.sourcesById.keys.any { it.startsWith("calendar:") }) flashed = true }
+        idle()
+        stop()
+        assertFalse("the event the newer read no longer finds showed for a moment", flashed)
+    }
+
+    @Test
     fun anEventInEightMinutesShowsByNameAndNothingItSaysIsLogged() {
         FakeCalendar.rows += standup
         allow()

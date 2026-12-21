@@ -30,6 +30,7 @@ import dev.luinbytes.dynamicisland.sources.calendar.NextUp
 import dev.luinbytes.dynamicisland.sources.notification.LockScreenFacts
 import java.util.Date
 import java.util.concurrent.Executor
+import java.util.concurrent.Executors
 
 /**
  * Next up: the next event in the phone's calendar, for the minutes around its start. [NextUp]
@@ -38,9 +39,11 @@ import java.util.concurrent.Executor
  * The calendar is read again whenever something may have changed: the calendar itself, a
  * setting, the clock or the time zone, the screen coming on, the app coming forward. Between
  * those, one handler on the main thread looks again at the next moment the pill can change.
- * There is no alarm and nothing wakes the phone: Island has no timers of its own, so while the
- * screen is off nothing moves, and it is put right the moment the screen comes on. Titles,
- * places and links stay in memory and never reach the debug log.
+ * Each read runs on a thread of its own, because a calendar app that is syncing, or a long run
+ * of repeating events, can keep the provider busy for a while. There is no alarm and nothing
+ * wakes the phone: Island has no timers of its own, so while the screen is off nothing moves,
+ * and it is put right the moment the screen comes on. Titles, places and links stay in memory
+ * and never reach the debug log.
  */
 object CalendarSource : IslandAdapter {
     override val idPrefix = "calendar"
@@ -63,6 +66,9 @@ object CalendarSource : IslandAdapter {
     /** The end of the stretch [events] was read for. */
     private var readUntil = 0L
 
+    /** Counts the reads started. A read that lands after a newer one started, or after Next up stopped, is dropped. */
+    private var reads = 0L
+
     /** Snoozed occurrences, by [CalendarEvent.key], to when they may show again. */
     private val snoozedUntil = HashMap<String, Long>()
     private var published: Published? = null
@@ -78,6 +84,10 @@ object CalendarSource : IslandAdapter {
     /** Stands in for the thread that reads the calendar, in unit tests. */
     @Volatile
     internal var ioForTest: Executor? = null
+
+    private val io: Executor by lazy {
+        Executors.newSingleThreadExecutor { task -> Thread(task, "island-calendar").apply { isDaemon = true } }
+    }
 
     private val tick = Runnable {
         if (now() >= readUntil - NextUp.LEAD_MS) refresh("day ahead") else show("time")
@@ -112,11 +122,15 @@ object CalendarSource : IslandAdapter {
     /** The handler did not count while the phone slept, so whatever is due is put right now. */
     override fun onScreenOn() = refresh("screen on")
 
-    /** Reads the calendar, then shows what is due. With the switch off or no permission, stops and forgets. */
+    /**
+     * Reads the calendar, then shows what is due once the read is back on the main thread. With
+     * the switch off or no permission, stops and forgets, and drops any read still out.
+     */
     internal fun refresh(why: String) {
         val context = appContext ?: return
         val on = IslandSettingsStore.settings.nextUp && CalendarProvider.permitted(context)
         watch(context, on)
+        val read = ++reads
         if (!on) {
             handler.removeCallbacks(tick)
             handler.removeCallbacks(reread)
@@ -126,9 +140,18 @@ object CalendarSource : IslandAdapter {
             return
         }
         val now = now()
-        readUntil = now + READ_AHEAD_MS
-        events = CalendarProvider.events(context, now - NextUp.STAYS_MS, readUntil)
-        IslandLog.log("calendar", "read ${events.size} events for the day ahead ($why)")
+        val until = now + READ_AHEAD_MS
+        (ioForTest ?: io).execute {
+            val found = CalendarProvider.events(context, now - NextUp.STAYS_MS, until)
+            handler.post { onRead(read, found, until, why) }
+        }
+    }
+
+    private fun onRead(read: Long, found: List<CalendarEvent>, until: Long, why: String) {
+        if (read != reads) return
+        events = found
+        readUntil = until
+        IslandLog.log("calendar", "read ${found.size} events for the day ahead ($why)")
         show(why)
     }
 
