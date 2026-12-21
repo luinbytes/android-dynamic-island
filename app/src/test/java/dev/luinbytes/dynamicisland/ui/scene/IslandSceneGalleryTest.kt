@@ -319,6 +319,13 @@ class IslandSceneGalleryTest {
             ),
             Shot("s5-replies-locked", appButtons(IslandSamples.messageWithReplies()), locked = true),
             Shot("s6-replies-hugging", appButtons(IslandSamples.messageWithReplies("Yes", "No")), IslandSettings(balancedSides = false)),
+            // A message with a one time code: the code beside the camera and Copy, at a glance and pulled open.
+            Shot("code0-glance", Cases.snapshot(IslandPresentation.ALERT, emptyList(), alert = IslandSamples.messageWithCode())),
+            Shot("code1-opened", appButtons(IslandSamples.messageWithCode())),
+            Shot("code2-copied", Cases.snapshot(IslandPresentation.ALERT, emptyList(), alert = IslandSamples.messageWithCode(copied = true))),
+            Shot("code3-locked", Cases.snapshot(IslandPresentation.ALERT, emptyList(), alert = IslandSamples.messageWithCode()), locked = true),
+            Shot("code4-large-text", Cases.snapshot(IslandPresentation.ALERT, emptyList(), alert = IslandSamples.messageWithCode()), fontScale = 1.15f),
+            Shot("code5-hugging", Cases.snapshot(IslandPresentation.ALERT, emptyList(), alert = IslandSamples.messageWithCode()), IslandSettings(balancedSides = false)),
             // The first bubble says what its activity is doing where there is room for it.
             Shot("x0-bubble-countdown", several(IslandSamples.media(), IslandSamples.timer())),
             Shot("x1-bubble-countdown-and-circle", several(IslandSamples.media(), IslandSamples.timer(), IslandSamples.download())),

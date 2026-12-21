@@ -25,6 +25,7 @@ class IslandModelsTest {
             "NAVIGATION", "DOWNLOAD", "MOON", "AIRPLANE", "CLOSE", "CHECK", "MESSAGE", "REPLAY", "OPEN", "LOCK",
             "REPLY", "SEND", "ARCHIVE", "TRASH", "MIC_OFF", "KEYPAD", "VIDEO", "SNOOZE", "CAST", "PHONE_SPEAKER",
             "VOLUME_LOW", "VOLUME_HIGH", "REWIND", "FAST_FORWARD", "BATTERY_SAVER", "WIFI", "BLUETOOTH", "RECORD",
+            "COPY",
         )
         assertEquals(expected, IslandGlyph.entries.map { it.name }.take(expected.size))
     }
