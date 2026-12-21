@@ -1,6 +1,7 @@
 package dev.luinbytes.dynamicisland.ui.app
 
 import dev.luinbytes.dynamicisland.core.FullscreenMode
+import dev.luinbytes.dynamicisland.core.IslandMotion
 import dev.luinbytes.dynamicisland.core.LandscapeMode
 import dev.luinbytes.dynamicisland.geometry.DevicePresets
 import org.junit.Assert.assertEquals
@@ -85,5 +86,18 @@ class LookScreenTextTest {
             val said = moved(value, "right", "left")
             assertFalse(said, said.contains('+') || said.contains('-') || said.contains("dp"))
         }
+    }
+
+    @Test
+    fun everyMotionLevelSaysWhatItDoesWithoutDashes() {
+        val texts = IslandMotion.entries.map(::motionDescription)
+        assertEquals(IslandMotion.entries.size, texts.toSet().size)
+        for (text in texts) {
+            assertFalse(text, text.contains(" - ") || text.contains('–') || text.contains('—'))
+            assertTrue(text, text.endsWith("."))
+        }
+        val still = motionDescription(IslandMotion.STILL)
+        assertTrue("Still says why anyone would want it", still.startsWith("Saves battery."))
+        assertTrue("and where the seconds went", still.contains("Open a card to see the seconds"))
     }
 }

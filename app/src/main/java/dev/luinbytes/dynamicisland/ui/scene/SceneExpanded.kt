@@ -434,7 +434,7 @@ private fun MediaRow(plan: CardPlan, content: IslandContent, accent: Color, onAc
     Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
         if (content.artwork != null) {
             val shape = RoundedCornerShape(10.dp)
-            if (LocalReduceMotion.current) {
+            if (LocalMotion.current.calm) {
                 BitmapImage(content.artwork, IslandCards.ARTWORK_DP.dp, shape, accent)
             } else {
                 Crossfade(content.artwork, animationSpec = tween(260), label = "artwork") { art ->

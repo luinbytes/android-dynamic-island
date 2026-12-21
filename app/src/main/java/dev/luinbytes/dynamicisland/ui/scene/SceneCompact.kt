@@ -271,7 +271,7 @@ private fun Bubble(data: BubbleData?, origin: Offset, pillCenterX: Float, liquid
     val held = remember { arrayOfNulls<BubbleData>(1) }
     if (data != null) held[0] = data
     val shown = data ?: held[0]
-    val reduceMotion = LocalReduceMotion.current
+    val reduceMotion = LocalMotion.current.calm
     val scale = remember { Animatable(0f) }
     val position = remember { Animatable(Offset.Zero, Offset.VectorConverter) }
     // A circle that becomes a capsule, or the other way round, grows and shrinks sideways.

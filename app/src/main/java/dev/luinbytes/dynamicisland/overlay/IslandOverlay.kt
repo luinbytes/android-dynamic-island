@@ -442,13 +442,15 @@ object IslandOverlay {
         }
 
         val snapshot = IslandStateEngine.snapshot
+        // As calm as the phone asks for. The layout is sized with it too: a still pill's clock reads "5 min".
+        val drawn = frameSettings(settings, SystemMotion.reduced, SystemMotion.powerSave)
         // Over a fullscreen app only what is important is drawn, so no resting pill: with
         // nothing to show the target is the invisible home and the window goes.
         val quiet = floor > 0 && snapshot.presentation == IslandPresentation.IDLE
         val target = if (quiet) {
             IslandLayouts.home(display, settings.copy(showIdlePill = false))
         } else {
-            IslandLayouts.target(snapshot, display, settings, locked)
+            IslandLayouts.target(snapshot, display, drawn, locked)
         }
         val idleReason = when {
             landscapeHides(display, settings) -> landscapeReason(settings)
@@ -470,8 +472,8 @@ object IslandOverlay {
             window = current
         }
 
-        val reach = IslandLayouts.reach(snapshot, display, settings, locked)
-        when (current.render(IslandFrame(snapshot, frameSettings(settings, SystemMotion.reduced), display, target, home, locked, reach))) {
+        val reach = IslandLayouts.reach(snapshot, display, drawn, locked)
+        when (current.render(IslandFrame(snapshot, drawn, display, target, home, locked, reach))) {
             RenderResult.FAILED -> {
                 outcome("render failed", "window call refused", target)
                 removeWindow()

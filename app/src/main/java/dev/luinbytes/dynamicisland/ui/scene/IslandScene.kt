@@ -207,7 +207,7 @@ fun IslandScene(
     CompositionLocalProvider(
         LocalDensity provides density,
         LocalSceneTones provides tones,
-        LocalReduceMotion provides settings.reduceMotion,
+        LocalMotion provides settings.motion,
         // Leading and trailing are physical sides of the camera, not reading directions.
         LocalLayoutDirection provides LayoutDirection.Ltr,
     ) {
@@ -268,7 +268,7 @@ private fun SceneRoot(
     }
     val motion = remember { BodyMotion(BodyGoal.of(home, presence = if (home.visible) 1f else 0f)) }
     val guard = remember { TapGuard() }
-    val reduceMotion = settings.reduceMotion
+    val reduceMotion = settings.motion.calm
     val currentReduceMotion by rememberUpdatedState(reduceMotion)
     val currentOnSettled by rememberUpdatedState(onSettled)
     val overshootPx = with(LocalDensity.current) { 2.5.dp.toPx() }

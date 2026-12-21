@@ -20,6 +20,7 @@ import androidx.compose.ui.test.click
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
+import dev.luinbytes.dynamicisland.core.IslandMotion
 import dev.luinbytes.dynamicisland.core.IslandAccessory
 import dev.luinbytes.dynamicisland.core.IslandAction
 import dev.luinbytes.dynamicisland.core.IslandActionRole
@@ -251,7 +252,7 @@ class MediaRowSceneTest {
         wave = initial
         calm = reduceMotion
         compose.setContent {
-            CompositionLocalProvider(LocalReduceMotion provides calm) {
+            CompositionLocalProvider(LocalMotion provides if (calm) IslandMotion.REDUCED else IslandMotion.FULL) {
                 Box(Modifier.size(300.dp, 200.dp).background(Color.Black)) {
                     Waveform(wave, accent, width = 230.dp, height = 180.dp)
                 }

@@ -193,7 +193,7 @@ internal fun ProgressRing(
 ) {
     val live by rememberLiveFraction(progress)
     val fraction = live
-    val reduceMotion = LocalReduceMotion.current
+    val reduceMotion = LocalMotion.current.calm
     val shown = remember { Animatable(fraction ?: 0f) }
     LaunchedEffect(fraction, reduceMotion) {
         if (fraction != null) shown.animateTo(fraction, if (reduceMotion) tween(160) else spring(stiffness = 200f))
@@ -273,7 +273,7 @@ internal fun waveLevel(i: Int, beat: Float, seed: Int, busy: Boolean): Float {
     return (0.58f + 0.3f * a + 0.12f * b).coerceIn(WAVE_MIN, WAVE_MAX)
 }
 
-/** The height of bar [i] while nothing moves: paused, or with reduced motion. */
+/** The height of bar [i] while nothing moves: paused, or with calm motion. */
 internal fun waveRest(i: Int): Float = BAR_REST[((i % BARS) + BARS) % BARS]
 
 /**
@@ -288,7 +288,7 @@ internal fun Waveform(
     width: Dp = 23.dp,
     height: Dp = 18.dp,
 ) {
-    val reduceMotion = LocalReduceMotion.current
+    val reduceMotion = LocalMotion.current.calm
     val beat = remember { mutableFloatStateOf(0f) }
     val busy = wave.busy && !wave.animating
     val alive = wave.animating || busy

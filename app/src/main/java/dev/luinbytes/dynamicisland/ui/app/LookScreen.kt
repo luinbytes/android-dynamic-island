@@ -36,6 +36,8 @@ import androidx.compose.ui.unit.dp
 import dev.luinbytes.dynamicisland.core.SystemMotion
 import dev.luinbytes.dynamicisland.core.FullscreenMode
 import dev.luinbytes.dynamicisland.core.IslandLayer
+import dev.luinbytes.dynamicisland.core.IslandMotion
+import dev.luinbytes.dynamicisland.core.frameSettings
 import dev.luinbytes.dynamicisland.core.IslandPlacement
 import dev.luinbytes.dynamicisland.core.IslandSettings
 import dev.luinbytes.dynamicisland.core.LandscapeMode
@@ -62,6 +64,20 @@ private val FullscreenOptions = listOf(
     FullscreenMode.IMPORTANT to "Important only",
     FullscreenMode.SHOW to "Show",
 )
+
+private val MotionOptions = listOf(
+    IslandMotion.FULL to "Full",
+    IslandMotion.REDUCED to "Reduced",
+    IslandMotion.STILL to "Still",
+)
+
+/** The line under "Motion": what the chosen level does. */
+internal fun motionDescription(motion: IslandMotion): String = when (motion) {
+    IslandMotion.FULL -> "The Island stretches and bounces, music bars dance and clocks count the seconds."
+    IslandMotion.REDUCED -> "Fade between states instead of stretching and bouncing."
+    IslandMotion.STILL -> "Saves battery. Nothing moves on its own: music bars rest, there is no glow, " +
+        "and clocks in the pill count whole minutes, like 5 min. Open a card to see the seconds."
+}
 
 private val LandscapeOptions = listOf(
     LandscapeMode.HIDE to "Hide",
@@ -313,35 +329,54 @@ private fun LazyListScope.controls(
             },
             enabled = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S,
         )
+        // What is drawn right now: the phone's "Remove animations" and Battery Saver can make it calmer than the choice.
+        val drawn = frameSettings(settings, SystemMotion.reduced, SystemMotion.powerSave).motion
         SwitchRow(
             "Accent glow",
-            settings.accentGlow,
+            settings.accentGlow && !drawn.still,
             { on -> update { it.copy(accentGlow = on) } },
-            description = "A subtle edge in the colour of the current activity, instead of a plain hairline.",
+            description = if (drawn.still) {
+                "Off while the Island is still."
+            } else {
+                "A subtle edge in the colour of the current activity, instead of a plain hairline."
+            },
+            enabled = !drawn.still,
         )
-        // The phone's own "Remove animations" wins: the switch shows what is drawn and says why.
-        val systemCalm = SystemMotion.reduced
+        Text("Motion", style = Type.Row, color = Ink.Text, modifier = Modifier.gutter().padding(top = 12.dp, bottom = 10.dp))
+        Segmented(MotionOptions, settings.motion, { choice -> update { it.copy(motion = choice) } }, Modifier.gutter())
+        Text(
+            motionDescription(settings.motion),
+            style = Type.Small,
+            color = Ink.Muted,
+            modifier = Modifier.gutter().padding(top = 8.dp),
+        )
+        if (drawn == IslandMotion.REDUCED && settings.motion == IslandMotion.FULL) InlineNote(SystemMotion.FORCED_NOTE)
+        val alwaysStill = settings.motion.still
         SwitchRow(
-            "Reduce motion",
-            settings.reduceMotion || systemCalm,
-            { on -> update { it.copy(reduceMotion = on) } },
-            description = "Fade between states instead of stretching and bouncing.",
-            enabled = !systemCalm,
-            footer = if (systemCalm) {
-                { InlineNote(SystemMotion.FORCED_NOTE) }
+            "Still with Battery Saver",
+            settings.stillWithBatterySaver || alwaysStill,
+            { on -> update { it.copy(stillWithBatterySaver = on) } },
+            description = if (alwaysStill) {
+                "The Island is always still."
+            } else {
+                "The Island goes still whenever Battery Saver is on, and moves as chosen above again when it goes off."
+            },
+            enabled = !alwaysStill,
+            footer = if (!alwaysStill && drawn.still) {
+                { InlineNote("Battery Saver is on, so the Island is still now") }
             } else {
                 null
             },
         )
         // Android 13 brought what this is drawn with. Calm motion has no stretching to do it in.
-        val canMerge = android.os.Build.VERSION.SDK_INT >= 33 && !settings.reduceMotion && !systemCalm
+        val canMerge = android.os.Build.VERSION.SDK_INT >= 33 && !drawn.calm
         SwitchRow(
             "Liquid bubbles",
             settings.liquidMerge && canMerge,
             { on -> update { it.copy(liquidMerge = on) } },
             description = when {
                 android.os.Build.VERSION.SDK_INT < 33 -> "Needs Android 13 or newer."
-                !canMerge -> "Off while motion is reduced."
+                !canMerge -> "Only with Full motion."
                 else -> "A side bubble comes out of the pill like a drop, and goes back the same way."
             },
             enabled = canMerge,
