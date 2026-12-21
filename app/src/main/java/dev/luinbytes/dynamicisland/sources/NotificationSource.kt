@@ -375,9 +375,13 @@ object NotificationSource : IslandAdapter {
                 endPopUp(key)
             }
         }
-        // The lock screen rules of an unread row follow its channel, which may have changed.
+        // The lock screen rules of an unread row follow its channel, which may have changed, and
+        // the app may have been paused.
         for (row in unread.newestFirst) {
             unread.update(row.key, facts = row.facts.withRanking(rankingForTest ?: NotificationExtractor.ranking(rankingMap, row.key)))
+        }
+        if (unread.removeIf { keptOutOfUnread(it.facts) != null }) {
+            IslandLog.log("notif", "unread stack let go of what is no longer shown, rows=${unread.size}")
         }
         publishUnread()
     }
@@ -389,6 +393,8 @@ object NotificationSource : IslandAdapter {
             previous.alarmsEnabled != current.alarmsEnabled ||
             previous.recordingActivity != current.recordingActivity ||
             previous.unreadStack != current.unreadStack ||
+            // Codes are only looked for while it is on, so a row may hold one found only now.
+            previous.copyCodes != current.copyCodes ||
             previous.blockedPackages != current.blockedPackages ||
             previous.alwaysShowPackages != current.alwaysShowPackages
         if (relevant) reconcile()
@@ -441,12 +447,7 @@ object NotificationSource : IslandAdapter {
         for (sbn in active) process(sbn, rankingForTest ?: NotificationExtractor.ranking(ranking, sbn.key), fromSnapshot = true)
         // A post that says nothing new changes nobody's age, so the ages are looked at here too.
         records.values.toList().forEach(::reviewStaleness)
-        val keep = settings.unreadStack && settings.notificationAlertsEnabled
-        val dropped = if (keep) {
-            unread.removeIf { it.key !in activeKeys || settings.isBlocked(it.packageName) }
-        } else {
-            unread.clear()
-        }
+        val dropped = unread.removeIf { it.key !in activeKeys || keptOutOfUnread(it.facts) != null }
         if (dropped) IslandLog.log("notif", "unread stack let go of what is no longer posted or allowed, rows=${unread.size}")
         // Also for the lock: what the lock screen hides is left out of the stack while it is locked.
         publishUnread()
@@ -1205,13 +1206,26 @@ object NotificationSource : IslandAdapter {
 
     /**
      * Whether the pop up of [entry], which has just left the Island, joins the unread stack: a
-     * message from someone, without a code, that nobody dealt with, with the stack switched on.
-     * A pop up its app or the phone took back never gets this far: its entry is gone first.
+     * message from someone, without a code, that nobody dealt with, and that nothing in
+     * [keptOutOfUnread] keeps out. A pop up its app or the phone took back never gets this far:
+     * its entry is gone first.
      */
-    private fun joinsUnread(entry: PopUp): Boolean {
+    private fun joinsUnread(entry: PopUp): Boolean =
+        !entry.dealtWith && entry.shownParts?.otpCode == null && UnreadStack.isConversation(entry.facts) &&
+            keptOutOfUnread(entry.facts) == null
+
+    /**
+     * Why the unread stack cannot hold a message with [facts], or null when it can: the Island
+     * never shows its notification at all, as one marked secret or from an app that is blocked
+     * or paused, or the stack is off. [facts] may be without text. Asked as a pop up leaves and
+     * again whenever any of it can change, so a row goes as soon as one of these holds.
+     */
+    private fun keptOutOfUnread(facts: NotificationFacts): String? {
         val settings = IslandSettingsStore.settings
-        return !entry.dealtWith && settings.unreadStack && settings.notificationAlertsEnabled &&
-            entry.shownParts?.otpCode == null && UnreadStack.isConversation(entry.facts)
+        return NotificationAdmission.neverShown(facts, settings, ownPackage()) ?: when {
+            !settings.unreadStack || !settings.notificationAlertsEnabled -> "the stack is off"
+            else -> null
+        }
     }
 
     private fun release(entry: PopUp) {
@@ -1738,15 +1752,16 @@ object NotificationSource : IslandAdapter {
 
     /**
      * The notification of an unread row was posted again: the row shows what it says now, in
-     * its place. A post with nothing left to say, such as a message taken back, takes the row
-     * away, and so does one with a one time code, which never joins the stack either (see
-     * [joinsUnread]): the stack shows its rows on a locked phone by the app's own rules. The
-     * photo the row has stays unless the post brings none at all.
+     * its place. The row goes instead when the post could not join the stack: when
+     * [keptOutOfUnread] keeps it out, as one now marked secret, when it has nothing left to say,
+     * as a message taken back, and when it has a one time code, which the stack would show on a
+     * locked phone by the app's own rules. The photo the row has stays unless the post brings
+     * none at all.
      */
     private fun refreshUnread(extracted: ExtractedNotification) {
         val facts = extracted.facts
         val row = unread.row(facts.key) ?: return
-        val gone = when {
+        val gone = keptOutOfUnread(facts) ?: when {
             facts.alertTitle == null && facts.alertText == null -> "nothing left to say"
             extracted.parts.otpCode != null -> "it now has a code"
             else -> null
