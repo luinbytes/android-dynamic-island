@@ -34,6 +34,8 @@ data class Access(
     val batteryUnrestricted: Boolean = false,
     /** The Calendar permission, which only Next up uses. */
     val calendar: Boolean = false,
+    /** Do Not Disturb access, which Android also gives every app with notification access. */
+    val doNotDisturb: Boolean = false,
     /** Seeing the phone's photos, which only the screenshot shelf uses. */
     val photos: Boolean = false,
 ) {
@@ -98,6 +100,7 @@ object AppAccess {
                     ?.isIgnoringBatteryOptimizations(context.packageName) == true
             },
             calendar = guarded(false) { CalendarProvider.permitted(context) },
+            doNotDisturb = guarded(false) { notifications?.isNotificationPolicyAccessGranted == true },
             photos = guarded(false) { ScreenshotSource.permitted(context) },
         )
     }
@@ -227,6 +230,11 @@ class AccessActions(
             Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS),
             Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, packageUri),
         )
+    }
+
+    /** Android's list of apps that may turn Do Not Disturb on and off. It has no page per app. */
+    fun openDoNotDisturbAccess() {
+        open(Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS))
     }
 
     fun openAppInfo() {

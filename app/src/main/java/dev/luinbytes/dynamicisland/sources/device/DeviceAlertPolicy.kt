@@ -160,6 +160,9 @@ internal class DeviceAlertPolicy(private val modesEra: Boolean = false) {
     private var ringer: RingerMode? = null
     private var focus: FocusLevel? = null
     private var focusChangedAt: Long? = null
+
+    /** When Island itself last asked Android to switch Do Not Disturb. See [islandSwitchesFocus]. */
+    private var ownFocusAt: Long? = null
     private var airplane: Boolean? = null
     private var airplaneChangedAt: Long? = null
     private var saver: Boolean? = null
@@ -243,6 +246,16 @@ internal class DeviceAlertPolicy(private val modesEra: Boolean = false) {
         // No status at all is not a reason to say "Not charging": the plug is in.
         powerSaid = true
         return if (charging == false) notCharging(percent) else chargingSpec(percent)
+    }
+
+    /**
+     * Island is about to turn on or off a Do Not Disturb of its own (see [FocusSession]). The
+     * change Android reports next is that request coming true, not news: turning on says
+     * nothing, because the countdown in the pill says it, and turning off is named "Do Not
+     * Disturb", also on Android 15 and newer, where Island cannot tell a mode from it otherwise.
+     */
+    fun islandSwitchesFocus(nowMs: Long) {
+        ownFocusAt = nowMs
     }
 
     /**
@@ -507,10 +520,13 @@ internal class DeviceAlertPolicy(private val modesEra: Boolean = false) {
         focus = now
         if (before == null || before == now) return null
         focusChangedAt = nowMs
+        val island = ownFocusAt.within(nowMs, OWN_FOCUS_MS)
+        ownFocusAt = null
         if (!toggles.focus) return suppressed(ID_FOCUS, "focus alerts are off")
+        if (island && now != FocusLevel.OFF) return suppressed(ID_FOCUS, "Island turned it on, its countdown says so")
         // Android 15 put other modes on this switch and does not say which one it was. Alarms
         // only and Total silence are Do Not Disturb's own, and so is the Off that ends them.
-        val ownLevel = now == FocusLevel.ALARMS || now == FocusLevel.NONE ||
+        val ownLevel = island || now == FocusLevel.ALARMS || now == FocusLevel.NONE ||
             (now == FocusLevel.OFF && (before == FocusLevel.ALARMS || before == FocusLevel.NONE))
         return DeviceAlertSpec(
             id = ID_FOCUS,
@@ -666,6 +682,9 @@ internal class DeviceAlertPolicy(private val modesEra: Boolean = false) {
         const val AIRPLANE_ECHO_MS = 3_000L
 
         private const val FOCUS_ECHO_MS = 1_000L
+
+        /** How soon after Island asked for it a change of Do Not Disturb is Island's own. */
+        private const val OWN_FOCUS_MS = 2_000L
         private const val CRITICAL_THRESHOLD = 10
 
         /** Highest first, so the last one matched in a single drop is the most severe. */

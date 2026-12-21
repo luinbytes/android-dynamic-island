@@ -18,6 +18,8 @@ import dev.luinbytes.dynamicisland.core.IslandSettings
 import dev.luinbytes.dynamicisland.core.IslandSnapshot
 import dev.luinbytes.dynamicisland.geometry.DevicePresets
 import dev.luinbytes.dynamicisland.geometry.IslandLayouts
+import dev.luinbytes.dynamicisland.sources.device.FocusSession
+import dev.luinbytes.dynamicisland.sources.device.focusContent
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -171,6 +173,44 @@ class StillSceneTest {
         pass(1_000L)
         val dim = brightest(window())
         assertTrue("$dim against $bright", dim < bright && dim >= bright * 0.7f)
+    }
+
+    /** Do Not Disturb that Island turned on [spanMs] ago, ending as long again from now, on the clocks of the test. */
+    private fun focusPill(spanMs: Long): IslandSnapshot {
+        val wall = 1_800_000_000_000L
+        val session = FocusSession(wall - spanMs, wall + spanMs, seenOn = true)
+        return pill(focusContent(session, "15:00", wall, SystemClock.elapsedRealtime()))
+    }
+
+    @Test
+    fun theRingOfDoNotDisturbEmptiesAndOnAStillPillOnlyWithItsMinute() {
+        // A minute and a half left of three: the ring is half full and empties.
+        start(focusPill(90_000L), full)
+        val moving = window()
+        pass(2_000L)
+        assertFalse("with Full motion the ring empties as it goes", moving.contentEquals(window()))
+
+        // 1:28 left: a still ring moves next with its minute, when 1:00 is left, 28 seconds from now.
+        settings = still
+        compose.waitForIdle()
+        pass(1_000L)
+        val resting = window()
+        pass(20_000L)
+        assertTrue("still", resting.contentEquals(window()))
+        pass(10_000L)
+        assertFalse("the minute has gone", resting.contentEquals(window()))
+    }
+
+    @Test
+    fun theWordsBesideTheRingGetTheirRoom() {
+        val words = focusPill(30 * 60_000L)
+        val ringAlone = Cases.snapshot(
+            IslandPresentation.COMPACT,
+            listOf(words.selected!!.content.let { it.copy(accessory = (it.accessory as IslandAccessory.Ring).copy(label = null)) }),
+        )
+        val withWords = IslandLayouts.target(words, display, full).trailing.width
+        val without = IslandLayouts.target(ringAlone, display, full).trailing.width
+        assertTrue("$withWords against $without", withWords > without * 2)
     }
 
     @Test

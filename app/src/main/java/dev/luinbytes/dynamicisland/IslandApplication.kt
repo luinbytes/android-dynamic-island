@@ -120,8 +120,9 @@ object IslandRuntime {
         private set
 
     /**
-     * In start order. Island starts nothing of its own: everything shown is observed from the
-     * phone, its calendar or other apps. [TestActivitySource] is only the "Show a test activity" button.
+     * In start order. Everything shown is observed from the phone, its calendar or other apps,
+     * with two exceptions the user starts on the Home tab: [TestActivitySource], the "Show a test
+     * activity" button, and a Do Not Disturb for a set time, which [DeviceSource] counts down.
      */
     val adapters: List<IslandAdapter> = listOf(MediaSource, DeviceSource, NotificationSource, CalendarSource, ScreenshotSource, TestActivitySource)
 
