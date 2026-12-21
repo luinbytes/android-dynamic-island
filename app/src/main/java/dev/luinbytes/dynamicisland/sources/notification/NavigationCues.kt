@@ -36,24 +36,27 @@ object NavigationCues {
     /** Further away than this many thresholds, the same instruction counts as a turn still to come. */
     const val REARM_FACTOR = 1.5
 
-    /** Longer than this, a line that holds a distance is a sentence, not the distance itself. */
-    private const val MAX_DISTANCE_LENGTH = 24
-
     private val UNIT_METERS = mapOf(
         "km" to 1000.0, "m" to 1.0, "mi" to 1609.344, "ft" to 0.3048, "yd" to 0.9144,
         "км" to 1000.0, "м" to 1.0,
         "公里" to 1000.0, "千米" to 1000.0, "公尺" to 1.0, "米" to 1.0,
     )
 
-    // A number with its unit. Many languages put a no-break space between the two. A unit
-    // followed by another letter is a word ("5 min" is not five metres).
+    // A number with its unit. Thousands may be grouped with commas or with spaces, as many
+    // languages write "1 200 m", and many put a no-break space before the unit. A number is
+    // read whole or not at all, and a unit followed by another letter is a word ("5 min" is
+    // not five metres).
+    private const val NUMBER = """(\d{1,3}(?:[,\u0020\u00A0\u202F]\d{3})+(?![\d.,])|\d+(?:[.,]\d+)?)"""
+    private val UNIT = UNIT_METERS.keys.sortedByDescending { it.length }.joinToString("|")
     private val DISTANCE = Regex(
-        """(\d{1,3}(?:,\d{3})+|\d+(?:[.,]\d+)?)[\s\u00A0\u202F]?(""" +
-            UNIT_METERS.keys.sortedByDescending { it.length }.joinToString("|") +
-            """)(?!\p{L})""",
+        """(?<![\d.,])$NUMBER[\s\u00A0\u202F]?($UNIT)(?!\p{L})""",
         RegexOption.IGNORE_CASE,
     )
-    private val THOUSANDS = Regex("""\d{1,3}(?:,\d{3})+""")
+
+    // A line that is nothing but a distance, such as "200 m". "Turn left in 100 m" is an instruction.
+    private val DISTANCE_LINE = Regex("""\s*${DISTANCE.pattern}\s*""", RegexOption.IGNORE_CASE)
+    private val GROUPED = Regex("""\d{1,3}(?:[,\u0020\u00A0\u202F]\d{3})+""")
+    private val GROUP_SEPARATORS = Regex("""[,\u0020\u00A0\u202F]""")
 
     /**
      * Directions: the navigation category, or an ongoing notification on a channel named for
@@ -99,12 +102,11 @@ object NavigationCues {
         val match = DISTANCE.find(text ?: return null) ?: return null
         val (number, unit) = match.destructured
         val perUnit = UNIT_METERS[unit.lowercase()] ?: return null
-        val plain = if (THOUSANDS.matches(number)) number.replace(",", "") else number.replace(',', '.')
+        val plain = if (GROUPED.matches(number)) number.replace(GROUP_SEPARATORS, "") else number.replace(',', '.')
         return plain.toDoubleOrNull()?.times(perUnit)
     }
 
-    private fun isDistance(line: String?): Boolean =
-        line != null && line.length <= MAX_DISTANCE_LENGTH && DISTANCE.containsMatchIn(line)
+    private fun isDistance(line: String?): Boolean = line != null && DISTANCE_LINE.matches(line)
 
     /** Which instruction the Island last opened for, as a hash, and whether it did. No text. */
     data class TurnMemory(val instructionHash: Int, val opened: Boolean)

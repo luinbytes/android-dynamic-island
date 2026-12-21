@@ -96,6 +96,22 @@ class NavigationCuesTest {
         assertEquals("500 m", cue.distance)
     }
 
+    @Test
+    fun anInstructionThatEndsInADistanceIsStillTheInstruction() {
+        val cue = parse("Turn left in 100 m", "50 m")
+        assertEquals("Turn left in 100 m", cue.instruction)
+        assertEquals("50 m", cue.distance)
+        assertEquals(50.0, cue.meters!!, 1e-6)
+    }
+
+    @Test
+    fun thousandsGroupedWithSpacesAreReadWhole() {
+        assertEquals(1200.0, NavigationCues.meters("1 200 m")!!, 1e-6)
+        assertEquals(1200.0, NavigationCues.meters("1\u202F200 m")!!, 1e-6)
+        assertEquals(12_500.0, NavigationCues.meters("12\u00A0500\u00A0m")!!, 1e-6)
+        assertEquals(1200.0, parse("1 200 m", "Turn right").meters!!, 1e-6)
+    }
+
     // endregion
 
     // region Recognising directions
