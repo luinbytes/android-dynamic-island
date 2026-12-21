@@ -20,7 +20,6 @@ import android.os.Handler
 import android.os.Looper
 import android.os.PersistableBundle
 import android.os.SystemClock
-import android.provider.Settings
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import dev.luinbytes.dynamicisland.IslandRuntime
@@ -98,10 +97,6 @@ object NotificationSource : IslandAdapter {
 
     /** ClipDescription.EXTRA_IS_SENSITIVE, which has a name only from API 33. Older versions read the same key. */
     private const val EXTRA_IS_SENSITIVE = "android.content.extra.IS_SENSITIVE"
-
-    // Android's own lock screen switches. They have no public names, so reading them may fail.
-    private const val LOCK_SCREEN_SHOW_NOTIFICATIONS = "lock_screen_show_notifications"
-    private const val LOCK_SCREEN_ALLOW_PRIVATE = "lock_screen_allow_private_notifications"
 
     /** One activity backed by one live notification. */
     private class Record(val key: String, val packageName: String, val startedAtMillis: Long) {
@@ -1611,24 +1606,11 @@ object NotificationSource : IslandAdapter {
 
     private fun ownPackage(): String = appContext?.packageName.orEmpty()
 
-    /**
-     * Reads the lock state and the user's lock screen choices. When a choice cannot be read,
-     * private details are hidden, which is the safe side to be wrong on.
-     */
+    /** Reads the lock state and the user's lock screen choices. */
     private fun readLockScreen(): LockScreenFacts {
         val context = appContext ?: return LockScreenFacts()
         // The choices are read while unlocked too, so a card is already right when the device locks.
-        return LockScreenFacts(
-            locked = isLocked(context),
-            showNotifications = secureSwitch(context, LOCK_SCREEN_SHOW_NOTIFICATIONS, missing = true, unreadable = true),
-            allowPrivateContent = secureSwitch(context, LOCK_SCREEN_ALLOW_PRIVATE, missing = false, unreadable = false),
-        )
-    }
-
-    private fun secureSwitch(context: Context, name: String, missing: Boolean, unreadable: Boolean): Boolean = try {
-        Settings.Secure.getInt(context.contentResolver, name, if (missing) 1 else 0) != 0
-    } catch (_: RuntimeException) {
-        unreadable
+        return LockScreenFacts.read(context, locked = isLocked(context))
     }
 
     private fun iconLoader(): LargeIconLoader? =
