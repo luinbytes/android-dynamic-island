@@ -38,6 +38,11 @@
         few picked photos never include a new screenshot.
     -->
     <uses-permission android:name="android.permission.READ_MEDIA_VISUAL_USER_SELECTED" />
+    <!--
+        Used only when the user taps "Share debug report", to upload that report to Litterbox,
+        which deletes it after an hour. Nothing else is ever sent.
+    -->
+    <uses-permission android:name="android.permission.INTERNET" />
 
     <queries>
         <intent>

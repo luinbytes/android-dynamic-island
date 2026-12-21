@@ -24,9 +24,10 @@ import androidx.compose.ui.unit.dp
 import dev.luinbytes.dynamicisland.IslandRuntime
 import dev.luinbytes.dynamicisland.core.DiagnosticLine
 import dev.luinbytes.dynamicisland.core.IslandLayer
-import dev.luinbytes.dynamicisland.core.IslandLog
 import dev.luinbytes.dynamicisland.core.IslandSettingsStore
 import dev.luinbytes.dynamicisland.core.IslandStateEngine
+import dev.luinbytes.dynamicisland.core.ReportShare
+import dev.luinbytes.dynamicisland.core.ReportUpload
 import dev.luinbytes.dynamicisland.geometry.IslandGeometry
 import dev.luinbytes.dynamicisland.overlay.IslandKeepAliveService
 import dev.luinbytes.dynamicisland.overlay.IslandOverlay
@@ -50,6 +51,7 @@ fun SetupScreen() {
     val listenerConnected = IslandRuntime.listenerConnected
     val keepAliveRunning = IslandKeepAliveService.running
     val version = remember { versionName(context) }
+    val report = ReportUpload.state
 
     // Adapter diagnostics are plain values, so re-read them whenever something they report on moves.
     val snapshotVersion = IslandStateEngine.snapshot.version
@@ -204,20 +206,38 @@ fun SetupScreen() {
         }
 
         item(key = "debug-report") {
-            var copied by remember { mutableStateOf<Boolean?>(null) }
+            val uploading = report == ReportShare.Uploading
             Column(Modifier.gutter().padding(top = 12.dp)) {
                 ActionButton(
-                    when (copied) {
-                        true -> "Copied. Paste it wherever you report the problem"
-                        false -> "Could not copy. Try again"
-                        null -> "Copy debug report"
+                    when (report) {
+                        ReportShare.Uploading -> "Uploading…"
+                        is ReportShare.Linked -> "Link copied. It expires in an hour"
+                        ReportShare.UploadFailed -> "Upload failed. Try again"
+                        ReportShare.Idle, ReportShare.Copied, ReportShare.CopyFailed -> "Share debug report"
                     },
-                    onClick = { copied = IslandLog.copyReport(context) },
+                    onClick = { ReportUpload.share(context) },
                     kind = ButtonKind.OUTLINE,
+                    enabled = !uploading,
+                )
+                (report as? ReportShare.Linked)?.let { linked ->
+                    Text(linked.url, style = Type.Small, color = Ink.Text, modifier = Modifier.padding(top = 8.dp))
+                }
+                ActionButton(
+                    when (report) {
+                        ReportShare.Copied -> "Full report copied"
+                        ReportShare.CopyFailed -> "Could not copy. Try again"
+                        ReportShare.Idle, ReportShare.Uploading, is ReportShare.Linked, ReportShare.UploadFailed ->
+                            "Copy full report instead"
+                    },
+                    onClick = { ReportUpload.copy(context) },
+                    modifier = Modifier.padding(top = 4.dp),
+                    kind = ButtonKind.QUIET,
+                    enabled = !uploading,
                 )
                 Text(
-                    "Copies what the Island has been doing to the clipboard: its settings, the checks above and a " +
-                        "log of recent decisions. It names apps but never includes what a notification says.",
+                    "Uploads the report to a temporary link that deletes itself after an hour, and copies the link. " +
+                        "Anyone you give the link to can read it. The report holds Island's settings, the checks above " +
+                        "and a log of recent decisions. It names apps but never includes what a notification says.",
                     style = Type.Small,
                     color = Ink.Muted,
                     modifier = Modifier.padding(top = 8.dp),
@@ -240,8 +260,9 @@ fun SetupScreen() {
 }
 
 private val PrivacyFacts = listOf(
-    "Island has no internet permission. It cannot connect to anything.",
-    "Nothing leaves your phone. There are no accounts, ads or analytics.",
+    "Island goes online only when you tap Share debug report. It sends that report, which never holds " +
+        "what a notification says, and the host deletes it after an hour.",
+    "Nothing else leaves your phone. There are no accounts, ads or analytics.",
     "What your notifications say is kept in memory only while it is shown, and never saved.",
 )
 

@@ -103,7 +103,7 @@ Hiding an activity never ends it. The Island never takes the whole top edge, so 
 
 ## Privacy
 
-- The app has no internet permission. Nothing leaves the phone.
+- The app goes online only when the user taps Share debug report, which uploads that report to a host that deletes it after an hour. Nothing else leaves the phone.
 - Notification and media content is held in memory only while it is on screen. Nothing is written to disk except settings and the names of apps that have appeared.
 - On a locked phone, content from a notification that is not marked public is replaced by the app's name, and its buttons are withheld.
 - An optional setting keeps the Island out of screenshots and recordings.
@@ -130,7 +130,7 @@ The comparison with the iPhone's Island in December 2026 raised the things below
 
 **Layouts supplied by other apps, and a way for apps to publish to Island directly.** Apps reach Island by posting an ongoing notification or an Android 16 Live Update. Drawing another app's own notification layout inside a card would ignore the black body, the type sizes and the measured height, and Google's rules say a Live Update must not carry such a layout anyway. A publishing interface only Island understands would have no apps using it and would open a door into an app that otherwise exports almost nothing.
 
-**A stack of cards on the lock screen, the always on display, a bedside mode, and other devices.** On the lock screen Island stays a pill that can be pulled open, with private text hidden. A second stack of cards would sit on top of Android's own lock screen notifications with no way to know where they are. No ordinary app can draw while the screen is dozing. Watches, cars and desktops would need a network path, and Island has no internet permission.
+**A stack of cards on the lock screen, the always on display, a bedside mode, and other devices.** On the lock screen Island stays a pill that can be pulled open, with private text hidden. A second stack of cards would sit on top of Android's own lock screen notifications with no way to know where they are. No ordinary app can draw while the screen is dozing. Watches, cars and desktops would need a network path, and Island goes online only to share a debug report.
 
 **A lock screen card for each activity that stays for hours after it ended.** Keeping what an activity last said after its notification is gone would break the promise that content is held only while it is on screen. It would also take touches in the middle of the lock screen, where Island must never be in the way.
 
@@ -138,7 +138,7 @@ The comparison with the iPhone's Island in December 2026 raised the things below
 
 **Hold assistance, live voicemail and call screening.** These live inside the phone app. Island sees only its notification, so whatever that says appears on the call card as text. Transcripts are not available to a notification listener, and screening calls would mean replacing the user's screener.
 
-**Shared listening, push to talk and activities that start inside another app.** Android has no system signal for any of them. Such an app appears in the Island through its own ongoing notification, like every other live activity. Hold to talk would need the microphone and a network, and Island has neither.
+**Shared listening, push to talk and activities that start inside another app.** Android has no system signal for any of them. Such an app appears in the Island through its own ongoing notification, like every other live activity. Hold to talk would need the microphone and a network, and Island has no microphone permission and goes online only to share a debug report.
 
 **A waveform that follows the real sound.** The bars beside what is playing are a drawn animation. Reading the actual audio needs the microphone permission, or a screen capture consent for every session with the system's casting indicator on. Neither is worth five moving bars on an app that promises nothing leaves the phone.
 

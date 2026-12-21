@@ -19,14 +19,14 @@ import java.util.Locale
 import kotlin.math.roundToInt
 
 /**
- * A rolling record of what the Island decided and why, kept in memory only, for the
- * "Copy debug report" button on the Setup screen.
+ * A rolling record of what the Island decided and why, kept in memory only, for the debug report
+ * buttons on the Setup screen.
  *
  * It is deliberately chatty about state (which activity, which presentation, why the overlay is
  * or is not showing) and silent about content: titles, message text, names and artwork never go
  * in. Sources are identified by ID, kind and publishing package only, and a notification by a
  * short hash of its key ([keyHash], [ref]). Nothing is written to disk and nothing leaves the
- * phone unless the user pastes the report somewhere.
+ * phone unless the user shares the report ([ReportUpload]) or pastes it somewhere.
  *
  * A "shows" line says what the Island is drawing each time that changes: which activity or pop
  * up, from which app, in which layout, which parts are filled in, which buttons by their
