@@ -414,7 +414,97 @@ class IslandSceneGalleryTest {
         renderRolls(out, only)
         if (only.isEmpty() || "merge" in only) renderMerge(out)
         renderReply(out, only)
+        renderBuds(out, only)
+        renderShelf(out, only)
         if (only.isEmpty() || "slim" in only) renderSlim(out)
+    }
+
+    /**
+     * The screenshot shelf: the picture and "Saved" beside the camera, pulled open with its
+     * buttons, locked, beside music, without a picture, and in calm motion.
+     * `-Pisland.gallery.only=shelf` renders just these.
+     */
+    private fun renderShelf(out: File, only: List<String>) {
+        val saved = dev.luinbytes.dynamicisland.sources.screenshot.Screenshot(42L, "image/png", 1_234_567L, 0L)
+        fun shelf(canDelete: Boolean = true, picture: Bitmap? = Cases.screenshot()) =
+            dev.luinbytes.dynamicisland.sources.screenshot.ScreenshotShelf.alert(saved, picture, canDelete)
+        val glance = Cases.snapshot(IslandPresentation.ALERT, emptyList(), alert = shelf())
+        val opened = glance.copy(alertOpened = true)
+        val music = Cases.snapshot(IslandPresentation.ALERT, listOf(IslandSamples.media()), alert = shelf())
+        val shots = listOf(
+            Shot("shelf0-glance", glance),
+            Shot("shelf1-opened", opened),
+            Shot("shelf2-opened-large-text", opened, fontScale = 1.15f),
+            Shot("shelf3-locked", glance, locked = true),
+            Shot("shelf4-beside-music", music),
+            Shot("shelf5-opened-no-delete", Cases.snapshot(IslandPresentation.ALERT, emptyList(), alert = shelf(canDelete = false)).copy(alertOpened = true)),
+            Shot("shelf6-no-picture", Cases.snapshot(IslandPresentation.ALERT, emptyList(), alert = shelf(picture = null))),
+            Shot("shelf7-glance-still", glance, IslandSettings(motion = dev.luinbytes.dynamicisland.core.IslandMotion.STILL)),
+            Shot("shelf8-opened-reduced", opened, IslandSettings(motion = dev.luinbytes.dynamicisland.core.IslandMotion.REDUCED)),
+            Shot("shelf9-glance-hugging", glance, IslandSettings(balancedSides = false)),
+        )
+        for (key in listOf("pixel9ProXl", "centerHole", "leftHole", "rightPill", "compactPhone", "wideNotch", "noCutout")) {
+            if (only.isNotEmpty() && key !in only && "shelf" !in only) continue
+            val preset = presets.getValue(key)
+            for (next in shots) {
+                display = preset
+                shot = next
+                generation++
+                compose.waitForIdle()
+                compose.mainClock.advanceTimeBy(2_400L)
+                capture(preset, File(out, "$key--${next.name}.png"))
+            }
+        }
+    }
+
+    /**
+     * The headphone pop up with its battery: shut and pulled open, low, at large text, and half
+     * way through a new level arriving. `-Pisland.gallery.only=buds` renders just these.
+     */
+    private fun renderBuds(out: File, only: List<String>) {
+        fun shut(name: String, percent: Int) = Cases.snapshot(IslandPresentation.ALERT, emptyList(), alert = headset(name, percent))
+        fun open(name: String, percent: Int) = shut(name, percent).copy(alertOpened = true)
+        val still = IslandSettings(motion = dev.luinbytes.dynamicisland.core.IslandMotion.STILL)
+        val shots = listOf(
+            Shot("buds0-pill", shut("Pixel Buds Pro", 80)),
+            Shot("buds1-pill-low", shut("Pixel Buds Pro", 15)),
+            Shot("buds2-open", open("Pixel Buds Pro", 80)),
+            Shot("buds3-open-low", open("Pixel Buds Pro", 15)),
+            Shot("buds4-pill-large-text", shut("Bose QuietComfort Ultra Earbuds", 82), fontScale = 1.15f),
+            Shot("buds5-open-large-text", open("Bose QuietComfort Ultra Earbuds", 82), fontScale = 1.15f),
+            Shot("buds6-open-hugging", open("Pixel Buds Pro", 80), IslandSettings(balancedSides = false)),
+            Shot("buds7-pill-still", shut("Pixel Buds Pro", 15), still),
+        )
+        // A new level while the pop up is up, part way: shut, and pulled open.
+        val updates = listOf(
+            Triple("buds8-update-pill", shut("Pixel Buds Pro", 80), shut("Pixel Buds Pro", 40)),
+            Triple("buds9-update-open", open("Pixel Buds Pro", 80), open("Pixel Buds Pro", 40)),
+        )
+        for (key in listOf("pixel9ProXl", "centerHole", "leftHole", "rightPill", "compactPhone", "wideNotch", "noCutout")) {
+            if (only.isNotEmpty() && key !in only && "buds" !in only) continue
+            val preset = presets.getValue(key)
+            for (next in shots) {
+                display = preset
+                shot = next
+                generation++
+                compose.waitForIdle()
+                compose.mainClock.advanceTimeBy(2_400L)
+                capture(preset, File(out, "$key--${next.name}.png"))
+            }
+            for ((name, from, to) in updates) {
+                display = preset
+                shot = Shot(name, from)
+                generation++
+                compose.waitForIdle()
+                compose.mainClock.advanceTimeBy(2_400L)
+                shot = Shot(name, to)
+                compose.waitForIdle()
+                compose.mainClock.advanceTimeBy(120L)
+                capture(preset, File(out, "$key--$name-mid.png"))
+                compose.mainClock.advanceTimeBy(2_400L)
+                capture(preset, File(out, "$key--$name-done.png"))
+            }
+        }
     }
 
     /**

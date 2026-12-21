@@ -37,6 +37,7 @@ import dev.luinbytes.dynamicisland.overlay.UnlockActivity
 import dev.luinbytes.dynamicisland.sources.DeviceSource
 import dev.luinbytes.dynamicisland.sources.MediaSource
 import dev.luinbytes.dynamicisland.sources.NotificationSource
+import dev.luinbytes.dynamicisland.sources.ScreenshotSource
 import dev.luinbytes.dynamicisland.sources.TestActivitySource
 import dev.luinbytes.dynamicisland.sources.notification.NotificationCards
 import java.util.IdentityHashMap
@@ -122,7 +123,7 @@ object IslandRuntime {
      * exceptions the user starts on the Home tab: [TestActivitySource], the "Show a test activity"
      * button, and a Do Not Disturb for a set time, which [DeviceSource] counts down.
      */
-    val adapters: List<IslandAdapter> = listOf(MediaSource, DeviceSource, NotificationSource, TestActivitySource)
+    val adapters: List<IslandAdapter> = listOf(MediaSource, DeviceSource, NotificationSource, ScreenshotSource, TestActivitySource)
 
     var listenerConnected by mutableStateOf(false)
         private set
