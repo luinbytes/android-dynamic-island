@@ -17,6 +17,8 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performTouchInput
 import dev.luinbytes.dynamicisland.core.IslandAccessory
 import dev.luinbytes.dynamicisland.core.IslandAlert
+import dev.luinbytes.dynamicisland.core.IslandContent
+import dev.luinbytes.dynamicisland.core.IslandMotion
 import dev.luinbytes.dynamicisland.core.IslandPresentation
 import dev.luinbytes.dynamicisland.core.IslandProgress
 import dev.luinbytes.dynamicisland.core.IslandSettings
@@ -24,6 +26,10 @@ import dev.luinbytes.dynamicisland.core.IslandSnapshot
 import dev.luinbytes.dynamicisland.geometry.DevicePresets
 import dev.luinbytes.dynamicisland.geometry.DisplaySpec
 import dev.luinbytes.dynamicisland.geometry.IslandLayouts
+import dev.luinbytes.dynamicisland.sources.calendar.CalendarEvent
+import dev.luinbytes.dynamicisland.sources.calendar.MeetingLink
+import dev.luinbytes.dynamicisland.sources.calendar.MeetingService
+import dev.luinbytes.dynamicisland.sources.calendar.NextUp
 import org.junit.Assume.assumeTrue
 import org.junit.Rule
 import org.junit.Test
@@ -86,6 +92,22 @@ class IslandSceneGalleryTest {
             popUp("o8-headphones-battery-full", headset("Pixel Buds Pro", 100)),
             popUp("o9-headphones-battery-long-name-large", headset("Bose QuietComfort Ultra Earbuds", 82), fontScale = 1.15f),
         )
+    }
+
+    /** Design standup at 10:30, as Next up shows it 8 minutes before, or a minute after it started. */
+    private fun nextUp(
+        phase: NextUp.Phase = NextUp.Phase.SOON,
+        title: String = "Design standup",
+        link: Boolean = true,
+        place: String? = null,
+        sensitive: Boolean = false,
+    ): IslandContent {
+        val minute = 60_000L
+        val begin = 1_800_000_000_000L
+        val meet = MeetingLink("https://meet.google.com/abc-defg-hij", MeetingService.MEET).takeIf { link }
+        val event = CalendarEvent(7L, 1L, begin, begin + 15 * minute, title, place, meet)
+        val now = if (phase == NextUp.Phase.SOON) begin - 8 * minute else begin + minute
+        return NextUp.content(NextUp.Shown(event, phase), now, { "10:${30 + (it - begin) / minute}" }, sensitive)
     }
 
     private var display by mutableStateOf(DevicePresets.centerHole)
@@ -155,7 +177,20 @@ class IslandSceneGalleryTest {
             settings,
             fontScale = fontScale,
         )
+        val next = nextUp()
+        val nextPill = Cases.snapshot(IslandPresentation.COMPACT, listOf(next))
         return listOf(
+            pill("cal0-pill-soon", next),
+            pill("cal1-pill-now", nextUp(NextUp.Phase.NOW)),
+            card("cal2-card-join", next),
+            card("cal3-card-room-no-link", nextUp(link = false, place = "Room 4")),
+            pill("cal4-pill-long-title", nextUp(title = "Quarterly planning with the whole design team")),
+            Shot("cal5-pill-locked-private", Cases.snapshot(IslandPresentation.COMPACT, listOf(nextUp(sensitive = true))), locked = true),
+            card("cal6-card-locked-public", next, locked = true),
+            Shot("cal7-pill-still", nextPill, IslandSettings(motion = IslandMotion.STILL)),
+            Shot("cal8-bubble-beside-music", several(IslandSamples.media(), next)),
+            Shot("cal9-pill-beside-music", several(next, IslandSamples.media())),
+            Shot("cal10-card-large-text", Cases.snapshot(IslandPresentation.EXPANDED, listOf(next)), fontScale = 1.15f),
             card("b0-progress", IslandSamples.download()),
             card("b1-progress-actions", Cases.downloadWithActions),
             card("b2-progress-unknown", Cases.indeterminate),
