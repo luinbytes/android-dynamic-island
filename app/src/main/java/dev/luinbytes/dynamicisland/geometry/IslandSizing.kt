@@ -126,6 +126,18 @@ object IslandSizing {
      */
     const val MAX_PILL_LABEL_DP = 96f
 
+    /** The widest the title and artist of a song peek get before they are cut short. */
+    const val MAX_PEEK_TEXT_DP = 120f
+
+    // The song peek's two lines beside the camera: the title over the artist.
+    const val PEEK_TITLE_SP = 12f
+    const val PEEK_TITLE_LINE_SP = 14f
+    const val PEEK_TEXT_SP = 11f
+    const val PEEK_TEXT_LINE_SP = 13f
+
+    /** Black above and below the two lines of a song peek, at the least. */
+    private const val PEEK_PAD_DP = 4f
+
     // The type scale, in sp. Line heights are what a card reserves for one line of each.
     const val TITLE_SP = 15f
     const val TITLE_LINE_SP = 20f
@@ -276,8 +288,27 @@ object IslandSizing {
 
     const val WING_ICON_GAP_DP = 6f
 
-    /** Width of a widened pill's trailing side: the value, then the button when there is one. */
-    fun wingTrailingDp(plan: CardPlan, fontScale: Float = 1f, nowElapsedRealtime: Long? = null): Float {
+    /** How tall a row has to be to carry the lines of a song peek. */
+    fun peekRowDp(plan: CardPlan, fontScale: Float = 1f): Float {
+        val lines = PEEK_TITLE_LINE_SP + if (plan.text != null) PEEK_TEXT_LINE_SP else 0f
+        return lines * fontScale(fontScale) + 2f * PEEK_PAD_DP
+    }
+
+    /**
+     * Width of a widened pill's trailing side: the value, then the button when there is one, or
+     * the two lines of a song peek.
+     */
+    fun wingTrailingDp(
+        plan: CardPlan,
+        fontScale: Float = 1f,
+        nowElapsedRealtime: Long? = null,
+        measure: TextWidth = TextWidth.Estimate,
+    ): Float {
+        plan.title?.let { title ->
+            val titleDp = measure.widthDp(title, PEEK_TITLE_SP, fontScale, true, false)
+            val textDp = plan.text?.let { measure.widthDp(it, PEEK_TEXT_SP, fontScale, false, false) } ?: 0f
+            return (max(titleDp, textDp) + IslandCards.MEASURE_SLACK_DP).coerceAtMost(MAX_PEEK_TEXT_DP)
+        }
         val value = accessoryWidthDp(plan.value, fontScale, nowElapsedRealtime)
         val chip = plan.chip?.let { IslandCards.chipWidthDp(it, fontScale) } ?: return value
         return if (value > 0f) value + IslandCards.CHIP_GAP_DP + chip else chip
@@ -333,9 +364,13 @@ object IslandSizing {
                 plan.isWing -> LayoutRequest(
                     mode = mode,
                     leadingDp = wingLeadingDp(plan.label, fontScale),
-                    trailingDp = wingTrailingDp(plan, fontScale, nowElapsedRealtime),
-                    // A button needs black above and below it; a row too short for that grows.
-                    minRowDp = if (plan.chip != null) IslandCards.CHIP_ROW_DP else 0f,
+                    trailingDp = wingTrailingDp(plan, fontScale, nowElapsedRealtime, measure),
+                    // A button needs black above and below it, and so do two lines; a row too short for that grows.
+                    minRowDp = when {
+                        plan.chip != null -> IslandCards.CHIP_ROW_DP
+                        plan.title != null -> peekRowDp(plan, fontScale)
+                        else -> 0f
+                    },
                 )
                 else -> {
                     // A pop up is a glance: only as wide as its longest line. Pulled open it is a card.

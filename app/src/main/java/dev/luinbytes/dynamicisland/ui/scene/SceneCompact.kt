@@ -12,6 +12,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
@@ -187,7 +188,8 @@ internal const val SLIM_MARK_TAG = "slim-mark"
 
 /**
  * A pop up or card with one thing to say: the pill widens at row height, with what happened on
- * one side of the camera and the detail on the other. Nothing drops below the camera.
+ * one side of the camera and the detail on the other. Nothing drops below the camera. The song
+ * peek has the cover on the near side and the title over the artist on the far side.
  */
 @Composable
 internal fun WingContent(stage: Stage, origin: Offset, onAction: (String) -> Unit = {}) {
@@ -206,7 +208,16 @@ internal fun WingContent(stage: Stage, origin: Offset, onAction: (String) -> Uni
             }
         }
         val chip = plan.chip
-        if (chip != null && !layout.trailing.isEmpty) {
+        val title = plan.title
+        if (title != null && !layout.trailing.isEmpty) {
+            // Cut short, never shrunk, like the name of any other wing.
+            Box(Modifier.placeAt(layout.trailing, origin), contentAlignment = hug(layout.trailing, layout, leading = false)) {
+                Column {
+                    FadingText(title, SceneType.PeekTitle, words = true, minKept = MIN_TITLE_KEPT)
+                    plan.text?.let { FadingText(it, SceneType.PeekText, words = true) }
+                }
+            }
+        } else if (chip != null && !layout.trailing.isEmpty) {
             // The button takes the whole height of its row for the finger, not just the content
             // band, and a little more where the row is shorter than a finger needs.
             val row = IslandCards.chipRowPx(layout)
