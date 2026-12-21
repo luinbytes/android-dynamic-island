@@ -39,12 +39,15 @@ Up to three activities show at once: one in the pill and the others as small bub
 | Swipe sideways | Switch activity, or hide the only one. A pop up goes away |
 | Swipe up | Close the card, hide the activity, or dismiss the pop up |
 | Tap outside | Close the card |
+| Pull down on the camera, or touch and hold it, with nothing live | Open the glance: the date, your next event and your batteries |
 
 A gesture only ever acts on what your finger landed on. If that goes away mid swipe, nothing happens to whatever took its place.
 
 The Island follows your finger while you drag, and springs back if you let go early.
 
 Hiding an activity never stops it. It comes back when it changes (a new song, music playing again, a timer finishing, a call changing) or after the screen has been off and on. When everything is hidden the app says "Hidden by you", and a tap or pull down on the camera brings it all back.
+
+When nothing is live and nothing is hidden, a pull down on the camera opens the glance instead: a small card with the date, your next event of the day and the battery of your phone and headphones, with a low one in amber. Swipe up or tap outside to close it. "Pull down for a glance" on the Look tab switches it off. Android has no public way to read the battery of a watch or other Bluetooth device, so those are not listed.
 
 The look is kept quiet so it reads as part of the phone: a black body with a thin edge, your phone's own font and theme colours on Android 12 and newer, cards only as tall as what they hold, and one line pop ups that simply widen the pill. Cards and pop ups have gently rounded corners (28 dp at most), everything inside lines up on one left and one right edge, and a pop up is only as wide as its text needs. A pop up says how long ago it arrived on the far side of the camera, and a single button sits under the text at the left edge.
 
