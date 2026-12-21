@@ -262,6 +262,20 @@ class NotificationAdmissionTest {
     }
 
     @Test
+    fun anOngoingPostOnAMapsNavigationChannelIsNavigationWithoutACategory() {
+        // What Google Maps posts: no category, no bar, no clock, and not promoted.
+        val maps = ongoing {
+            copy(packageName = "com.google.android.apps.maps", channelId = "navigation_notification_channel", title = "200 m", text = "Turn left")
+        }
+        assertActivity(IslandSourceKind.NAVIGATION, IslandTemplate.STATUS, decide(maps))
+        assertActivity(IslandSourceKind.NAVIGATION, IslandTemplate.STATUS, decide(maps.copy(progress = 1, progressMax = 3)))
+        // A channel the system minimised stays out, as it does for any other activity.
+        assertIgnored(decide(maps.copy(importance = 1)))
+        // A post on the same channel that is not ongoing is not an activity.
+        assertIgnored(decide(maps.copy(isOngoing = false, flags = 0)))
+    }
+
+    @Test
     fun stopwatchAndAlarmChronometersAreTimers() {
         val running: NotificationFacts.() -> NotificationFacts = { copy(showChronometer = true, whenMillis = 5_000L) }
         assertActivity(
