@@ -86,7 +86,11 @@ class CalendarSourceTest {
                 rows.filter { (it[Instances.END] as Long) >= from && (it[Instances.BEGIN] as Long) <= to }
                     .forEach { row -> cursor.addRow(columns.map { row[it] }) }
             }
-            return cursor
+            if (!failWhileReading) return cursor
+            // A later window of rows that will not load, after the query itself answered.
+            return object : android.database.CursorWrapper(cursor) {
+                override fun moveToNext(): Boolean = throw IllegalStateException("window could not be loaded")
+            }
         }
 
         override fun getType(uri: Uri): String? = null
@@ -98,6 +102,7 @@ class CalendarSourceTest {
             val rows = mutableListOf<Map<String, Any?>>()
             var queries = 0
             var mainThreadQueries = 0
+            var failWhileReading = false
         }
     }
 
@@ -109,6 +114,7 @@ class CalendarSourceTest {
         FakeCalendar.rows.clear()
         FakeCalendar.queries = 0
         FakeCalendar.mainThreadQueries = 0
+        FakeCalendar.failWhileReading = false
         Robolectric.setupContentProvider(FakeCalendar::class.java, CalendarContract.AUTHORITY)
         CalendarSource.resetForTest()
         // A thread of its own, waited for, so every read has finished before the test goes on.
@@ -387,5 +393,14 @@ class CalendarSourceTest {
         CalendarSource.onScreenOn()
         idle()
         assertFalse(shown()!!.content.sensitive)
+    }
+
+    @Test
+    fun rowsThatFailToLoadAfterTheQueryReadAsNothing() {
+        allow()
+        FakeCalendar.rows += standup
+        FakeCalendar.failWhileReading = true
+        assertTrue(dev.luinbytes.dynamicisland.sources.calendar.CalendarProvider.events(app, 0L, Long.MAX_VALUE).isEmpty())
+        assertTrue(dev.luinbytes.dynamicisland.sources.calendar.CalendarProvider.calendars(app).isEmpty())
     }
 }

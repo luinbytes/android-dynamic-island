@@ -50,13 +50,13 @@ object CalendarProvider {
             ContentUris.appendId(it, from)
             ContentUris.appendId(it, to)
         }.build()
-        return read("events") {
+        return read("events", {
             context.contentResolver.query(uri, instanceColumns, "${Instances.VISIBLE} = 1", null, "${Instances.BEGIN} ASC")
-        }?.use { cursor ->
+        }) { cursor ->
             val out = ArrayList<CalendarEvent>(cursor.count)
             while (cursor.moveToNext()) out += event(cursor)
             out
-        }.orEmpty()
+        }
     }
 
     private fun event(c: Cursor): CalendarEvent {
@@ -80,9 +80,9 @@ object CalendarProvider {
     fun calendars(context: Context): List<CalendarChoice> {
         if (!permitted(context)) return emptyList()
         val columns = arrayOf(Calendars._ID, Calendars.CALENDAR_DISPLAY_NAME, Calendars.ACCOUNT_NAME)
-        return read("calendars") {
+        return read("calendars", {
             context.contentResolver.query(Calendars.CONTENT_URI, columns, "${Calendars.VISIBLE} = 1", null, null)
-        }?.use { cursor ->
+        }) { cursor ->
             val out = ArrayList<CalendarChoice>(cursor.count)
             while (cursor.moveToNext()) {
                 val account = cursor.string(Calendars.ACCOUNT_NAME)
@@ -90,17 +90,21 @@ object CalendarProvider {
                 out += CalendarChoice(cursor.long(Calendars._ID), name, account?.takeIf { it != name })
             }
             out.sortedWith(compareBy({ it.account.orEmpty().lowercase() }, { it.name.lowercase() }))
-        }.orEmpty()
+        }
     }
 
     /** Where the calendar app opens one event. */
     fun eventUri(eventId: Long) = ContentUris.withAppendedId(Events.CONTENT_URI, eventId)
 
-    private inline fun read(what: String, query: () -> Cursor?): Cursor? = try {
-        query()
+    /**
+     * Queries and reads the rows in one guard: a later window of a cursor can fail to load after
+     * the query itself answered. Any failure answers empty.
+     */
+    private inline fun <T> read(what: String, query: () -> Cursor?, rows: (Cursor) -> List<T>): List<T> = try {
+        query()?.use(rows).orEmpty()
     } catch (error: RuntimeException) {
         IslandLog.log("calendar", "reading $what failed: ${error.javaClass.simpleName}")
-        null
+        emptyList()
     }
 
     private fun Cursor.string(column: String): String? = getColumnIndex(column).takeIf { it >= 0 && !isNull(it) }?.let(::getString)
