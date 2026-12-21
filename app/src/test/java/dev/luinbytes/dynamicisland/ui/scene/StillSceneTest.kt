@@ -141,6 +141,28 @@ class StillSceneTest {
     }
 
     @Test
+    fun theUnreadFacesStandStillBesideStillMusic() {
+        start(IslandSamples.withUnread(IslandSamples.unreadStack(), beside = IslandSamples.media(SystemClock.elapsedRealtime())), still)
+        pass(1_000L)
+        val resting = window()
+        pass(5_000L)
+        assertTrue(resting.contentEquals(window()))
+    }
+
+    @Test
+    fun nothingOnTheUnreadStacksOwnPillMovesAtAnyMotion() {
+        start(IslandSamples.withUnread(IslandSamples.unreadStack(photo = true)), full)
+        for (motion in IslandMotion.entries) {
+            settings = IslandSettings(motion = motion)
+            compose.waitForIdle()
+            pass(1_000L)
+            val resting = window()
+            pass(2_000L)
+            assertTrue("$motion", resting.contentEquals(window()))
+        }
+    }
+
+    @Test
     fun theGlowSwitchChangesNothingOnAStillIsland() {
         val label = pill(IslandSamples.chargingAlert().copy(accessory = IslandAccessory.Label("54%")))
         start(label, full.copy(accentGlow = true))

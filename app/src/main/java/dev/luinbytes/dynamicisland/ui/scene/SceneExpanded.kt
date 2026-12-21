@@ -406,6 +406,7 @@ private fun CardRowContent(
                 }
             }
         }
+        CardRowKind.UNREAD -> content.unread.getOrNull(row.item)?.let { unread -> UnreadRow(unread) { onAction(unread.id) } }
         CardRowKind.REPLY -> content.reply?.let { reply ->
             ReplyRow(
                 draft = typed.draft,

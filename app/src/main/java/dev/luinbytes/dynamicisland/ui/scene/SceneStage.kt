@@ -5,6 +5,7 @@ import dev.luinbytes.dynamicisland.core.IslandContent
 import dev.luinbytes.dynamicisland.core.IslandLifecycle
 import dev.luinbytes.dynamicisland.core.IslandPresentation
 import dev.luinbytes.dynamicisland.core.IslandSnapshot
+import dev.luinbytes.dynamicisland.core.IslandUnread
 import dev.luinbytes.dynamicisland.core.forDisplay
 import dev.luinbytes.dynamicisland.geometry.CardPlan
 import dev.luinbytes.dynamicisland.geometry.IslandCards
@@ -51,6 +52,13 @@ internal data class Stage(
      * to the field. Never on a locked phone. See [IslandSnapshot.composing].
      */
     val composing: Boolean = false,
+    /**
+     * The conversations of the unread stack whose faces the pill draws on its far side, as the
+     * lock screen leaves them. Empty for cards and pop ups. See [IslandSnapshot.unreadStack].
+     */
+    val unread: List<IslandUnread> = emptyList(),
+    /** The unread stack when it rides beside another activity: a tap on its faces opens it. */
+    val unreadId: String? = null,
 ) {
     val key: String get() = "${family.name}:$id"
 
@@ -138,6 +146,8 @@ internal fun resolveStage(snapshot: IslandSnapshot, target: IslandLayout, locked
                 uncounted = if (compact && target.bubbles.isEmpty()) undrawnActivities(snapshot, 0) else 0,
                 pending = if (compact) emptySet() else pendingOn(snapshot, source.id, content),
                 stale = source.lifecycle == IslandLifecycle.STALE,
+                unread = if (compact) snapshot.unreadStack?.content?.forDisplay(locked)?.unread.orEmpty() else emptyList(),
+                unreadId = snapshot.unreadId.takeIf { compact },
             )
         }
     }
@@ -211,7 +221,7 @@ internal fun stageLabel(stage: Stage): String {
     val parts = if (plan != null) {
         listOf(plan.label, plan.note, spoken(plan.value), plan.title, plan.text)
     } else {
-        listOf(content.title, content.subtitle, spoken(content.accessory))
+        listOf(content.title, content.subtitle, spoken(content.accessory), stage.unread.takeIf { it.isNotEmpty() }?.let { unreadSpoken(it.size) })
     }
     val said = ArrayList<String>(parts.size)
     for (part in parts) {

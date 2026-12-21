@@ -58,10 +58,19 @@ enum class CardRowKind {
      * turn into the field and back.
      */
     REPLY,
+
+    /**
+     * One conversation of the unread stack: its face, its name and its last line, the whole
+     * row a target that opens it. [CardRow.item] says which of [IslandContent.unread] it is.
+     */
+    UNREAD,
 }
 
-/** One row of a card. It starts [gapBeforeDp] under the row above, or under the top of the body. */
-data class CardRow(val kind: CardRowKind, val heightDp: Float, val gapBeforeDp: Float)
+/**
+ * One row of a card. It starts [gapBeforeDp] under the row above, or under the top of the body.
+ * [item] tells rows of the same kind apart, counted from 0 in the order they are drawn.
+ */
+data class CardRow(val kind: CardRowKind, val heightDp: Float, val gapBeforeDp: Float, val item: Int = 0)
 
 /**
  * Everything a card or a pop up shows, decided once so the geometry and the renderer cannot
@@ -260,6 +269,21 @@ object IslandCards {
      */
     const val MAX_BODY_DP = 204f
 
+    /** The face before each conversation of the unread stack's card. */
+    const val UNREAD_FACE_DP = 28f
+
+    /**
+     * The least height of a conversation's row on the unread stack's card: the target a finger
+     * gets, a little less than a button's so three rows and the buttons fit [MAX_BODY_DP].
+     */
+    const val UNREAD_ROW_DP = 40f
+
+    /** Between the faces of two conversations on that card, to the eye. */
+    const val UNREAD_ROW_GAP_DP = 4f
+
+    /** Between a face on that card and the name beside it. */
+    const val UNREAD_FACE_GAP_DP = 10f
+
     /** How wide one ready answer is drawn, in dp. */
     fun replyChipWidthDp(text: String, fontScale: Float = 1f, measure: TextWidth = TextWidth.Estimate): Float =
         2f * REPLY_CHIP_PAD_DP + measure.widthDp(text, REPLY_CHIP_SP, IslandSizing.fontScale(fontScale), true, false) + MEASURE_SLACK_DP
@@ -294,10 +318,10 @@ object IslandCards {
          * [slackDp] is the part of the height, top and bottom, that only exists for the finger.
          * [gapDp] is the black the eye sees above the row.
          */
-        fun add(kind: CardRowKind, heightDp: Float, slackDp: Float = 0f, gapDp: Float = IslandSizing.ROW_GAP_DP) {
+        fun add(kind: CardRowKind, heightDp: Float, slackDp: Float = 0f, gapDp: Float = IslandSizing.ROW_GAP_DP, item: Int = 0) {
             if (list.isEmpty()) firstSlack = slackDp
             val gap = if (list.isEmpty()) 0f else max(0f, gapDp - lastSlack - slackDp)
-            list += CardRow(kind, heightDp, gap)
+            list += CardRow(kind, heightDp, gap, item)
             lastSlack = slackDp
         }
 
@@ -468,6 +492,20 @@ object IslandCards {
             IslandTemplate.TIMER -> rows.add(CardRowKind.TIMER, TOUCH_ROW_DP, (TOUCH_ROW_DP - ROUND_BUTTON_DP) / 2f)
 
             IslandTemplate.CALL -> rows.add(CardRowKind.CALL, TOUCH_ROW_DP, (TOUCH_ROW_DP - ROUND_BUTTON_DP) / 2f)
+
+            IslandTemplate.UNREAD -> {
+                // A name over its last line, as many as the pill shows faces of. The header
+                // says how many there are in all.
+                val lines = (IslandSizing.TEXT_LINE_SP + IslandSizing.HEADER_LINE_SP) * scale
+                val height = max(UNREAD_ROW_DP, lines)
+                val slack = (height - max(UNREAD_FACE_DP, lines)) / 2f
+                repeat(content.unread.size.coerceAtMost(IslandSizing.UNREAD_SHOWN)) { item ->
+                    rows.add(CardRowKind.UNREAD, height, slack, UNREAD_ROW_GAP_DP, item)
+                }
+                if (content.actions.isNotEmpty()) {
+                    rows.add(CardRowKind.ACTIONS, TOUCH_ROW_DP, (TOUCH_ROW_DP - PILL_BUTTON_DP) / 2f)
+                }
+            }
 
             IslandTemplate.PROGRESS, IslandTemplate.STATUS, IslandTemplate.MESSAGE -> {
                 // Ready answers only under a message the user pulled open, and only the ones that fit.
@@ -693,7 +731,7 @@ object IslandCards {
                     IslandTemplate.MEDIA -> IslandGlyph.MUSIC
                     IslandTemplate.TIMER -> IslandGlyph.TIMER
                     IslandTemplate.CALL -> IslandGlyph.PHONE
-                    IslandTemplate.MESSAGE -> IslandGlyph.MESSAGE
+                    IslandTemplate.MESSAGE, IslandTemplate.UNREAD -> IslandGlyph.MESSAGE
                     IslandTemplate.PROGRESS, IslandTemplate.STATUS -> IslandGlyph.APP
                 },
             )

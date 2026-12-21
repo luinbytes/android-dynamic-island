@@ -687,13 +687,18 @@ object IslandStateEngine {
         // the user swiped to it, and every other group is shown by its leader, the first of it
         // in the order. The rest are counted in the queue and stay one sideways swipe away.
         val selectedId = selectedSourceId
+        // The unread stack takes no place beside another activity: it rides on the far side of
+        // that activity's pill, so it is neither a bubble nor counted among those waiting. It
+        // stays in the order, so a sideways swipe still gives it the pill.
+        val riding = eligible.firstOrNull { it.kind == IslandSourceKind.UNREAD && it.id != selectedId }
+        val placed = if (riding == null) eligible else eligible.filter { it !== riding }
         val visible = buildList {
             val taken = HashSet<String>()
             if (selectedId != null) {
                 add(selectedId)
-                eligible.firstOrNull { it.id == selectedId }?.let { taken += groupKey(it) }
+                placed.firstOrNull { it.id == selectedId }?.let { taken += groupKey(it) }
             }
-            for (source in eligible) {
+            for (source in placed) {
                 if (size >= MAX_VISIBLE_SOURCES) break
                 if (taken.add(groupKey(source))) add(source.id)
             }
@@ -736,11 +741,12 @@ object IslandStateEngine {
             presentation = presentation,
             expandedSourceId = expandedSourceId,
             alert = alert,
-            queuedCount = eligible.size - visible.size,
+            queuedCount = placed.size - visible.size,
             hiddenIds = Collections.unmodifiableSet(LinkedHashSet(hiddenIds.keys)),
             alertOpened = alert != null && openedAlertId == alert.id,
             pendingActions = if (pendingMarks.isEmpty()) emptySet() else Collections.unmodifiableSet(LinkedHashSet(pendingMarks.keys)),
             composing = alert != null && composingAlertId == alert.id,
+            unreadId = riding?.id,
         )
         val published = observableSnapshot.value
         listeners.toList().forEach { it(published) }

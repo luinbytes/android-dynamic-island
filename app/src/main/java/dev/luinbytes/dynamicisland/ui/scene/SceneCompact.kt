@@ -90,9 +90,13 @@ private fun hug(region: RectPx, layout: IslandLayout, leading: Boolean): Alignme
     }
 }
 
-/** Icon on one side of the camera, live detail on the other. */
+/**
+ * Icon on one side of the camera, live detail on the other, and after it the faces of the
+ * unread stack where there is one. Riding beside another activity, a tap on the faces is
+ * [onUnreadTap]; in the stack's own pill they are part of the pill.
+ */
 @Composable
-internal fun CompactContent(stage: Stage, origin: Offset) {
+internal fun CompactContent(stage: Stage, origin: Offset, onUnreadTap: (String) -> Unit = {}) {
     val content = stage.content
     val layout = stage.layout
     val accent = Color(content.accent)
@@ -107,9 +111,29 @@ internal fun CompactContent(stage: Stage, origin: Offset) {
                 if (stage.uncounted > 0) CountBadge(stage.uncounted, Modifier.align(Alignment.BottomEnd), small = true)
             }
         }
-        if (content.accessory != IslandAccessory.None && !layout.trailing.isEmpty) {
+        val reading = content.accessory != IslandAccessory.None
+        if ((reading || stage.unread.isNotEmpty()) && !layout.trailing.isEmpty) {
             FitBox(Modifier.placeAt(layout.trailing, origin), hug(layout.trailing, layout, leading = false)) {
-                AccessoryView(content.accessory, accent, still = still)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (reading) AccessoryView(content.accessory, accent, still = still)
+                    if (stage.unread.isNotEmpty()) {
+                        if (reading) Spacer(Modifier.width(IslandSizing.FACES_GAP_DP.dp))
+                        val riding = stage.unreadId
+                        UnreadFaces(
+                            stage.unread,
+                            if (riding == null) {
+                                Modifier
+                            } else {
+                                Modifier.clickable(
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication = null,
+                                    role = Role.Button,
+                                    onClickLabel = "Show",
+                                ) { onUnreadTap(riding) }.semantics { contentDescription = unreadSpoken(stage.unread.size) }
+                            },
+                        )
+                    }
+                }
             }
         }
     }
