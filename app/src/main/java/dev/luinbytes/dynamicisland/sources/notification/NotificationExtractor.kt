@@ -1,5 +1,6 @@
 package dev.luinbytes.dynamicisland.sources.notification
 
+import android.annotation.SuppressLint
 import android.app.Notification
 import android.app.PendingIntent
 import android.app.Person
@@ -12,11 +13,20 @@ import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 
 /** A notification split into plain [facts] and the platform objects in [parts]. */
-class ExtractedNotification(val facts: NotificationFacts, val parts: NotificationParts)
+class ExtractedNotification(val facts: NotificationFacts, val parts: NotificationParts) {
+    /**
+     * What the post says, for telling news from a repost: its words, and its code, which may sit
+     * further into the text than the words kept for the card. Only a hash, kept in memory.
+     */
+    val alertSignature: Int get() = 31 * facts.alertSignature + (parts.otpCode?.value?.hashCode() ?: 0)
+}
 
 /** Reads a [StatusBarNotification]. Another app wrote it, so nothing in it is trusted. */
 object NotificationExtractor {
     private const val MAX_TEXT = 240
+
+    /** How much of each text a code is looked for in. */
+    private const val MAX_CODE_TEXT = 4_000
     private const val LIVE_FLAGS = Notification.FLAG_ONGOING_EVENT or Notification.FLAG_FOREGROUND_SERVICE
 
     // Extras that have a public name only on newer API levels, or none at all.
@@ -47,9 +57,12 @@ object NotificationExtractor {
      */
     private const val MAX_PROGRESS_ELEMENTS = 32
 
-    /** Returns null when the notification cannot be read, for example a bundle that fails to unparcel. */
-    fun extract(sbn: StatusBarNotification, ranking: RankingFacts): ExtractedNotification? = try {
-        read(sbn, ranking)
+    /**
+     * Returns null when the notification cannot be read, for example a bundle that fails to
+     * unparcel. [findCode] looks for a one time code in its words, see [otpCodeOf].
+     */
+    fun extract(sbn: StatusBarNotification, ranking: RankingFacts, findCode: Boolean = false): ExtractedNotification? = try {
+        read(sbn, ranking, findCode)
     } catch (_: RuntimeException) {
         null
     }
@@ -96,7 +109,7 @@ object NotificationExtractor {
         } ?: NotificationFacts.VISIBILITY_NO_OVERRIDE
     }
 
-    private fun read(sbn: StatusBarNotification, ranking: RankingFacts): ExtractedNotification {
+    private fun read(sbn: StatusBarNotification, ranking: RankingFacts, findCode: Boolean): ExtractedNotification {
         val n = sbn.notification
         val extras = n.extras ?: Bundle.EMPTY
         val template = extras.getString(Notification.EXTRA_TEMPLATE)
@@ -194,9 +207,57 @@ object NotificationExtractor {
             buttons = buttons,
             appInfo = extras.parcelable<ApplicationInfo>(EXTRA_APP_INFO),
             reply = replyOf(actions),
+            otpCode = if (findCode) otpCodeOf(facts, extras) else null,
         )
         return ExtractedNotification(facts, parts)
     }
+
+    /**
+     * A one time code in the notification's words. Not read from one that is ongoing or that
+     * reports a state, such as a call, a route or playback, where a number is a time, a
+     * distance or a track.
+     *
+     * The message is read before its title, because the title of a text is often the sender's
+     * short number, which would otherwise stand closer to the word "code" than the code does.
+     * The title only counts when the message alone holds no code, such as a title that says
+     * "Your verification code" above a message that is just the digits.
+     */
+    private fun otpCodeOf(facts: NotificationFacts, extras: Bundle): OtpCode? {
+        if (facts.isOngoing || facts.category in noCodeCategories) return null
+        // Read before [clean] cuts the words short for the card, which could cut a code in two.
+        val message = listOfNotNull(
+            extras.getCharSequence(Notification.EXTRA_TEXT).codeText(),
+            extras.getCharSequence(Notification.EXTRA_BIG_TEXT).codeText(),
+            latestMessageText(extras).codeText(),
+        ).distinct()
+        val title = extras.getCharSequence(Notification.EXTRA_TITLE).codeText()
+        return OtpExtractor.extract(message.joinToString("\n"))
+            ?: OtpExtractor.extract((listOfNotNull(title) + message).joinToString("\n"))
+    }
+
+    /**
+     * Words to look for a code in. Bounded like [clean], but far longer than a card shows, and
+     * cut only between words, so no code is ever read half.
+     */
+    private fun CharSequence?.codeText(): String? {
+        val text = this?.toString()?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        if (text.length <= MAX_CODE_TEXT) return text
+        return text.take(MAX_CODE_TEXT + 1).substringBeforeLast(' ').trim().takeIf { it.isNotEmpty() }
+    }
+
+    @SuppressLint("InlinedApi")
+    private val noCodeCategories = setOf(
+        Notification.CATEGORY_CALL,
+        Notification.CATEGORY_TRANSPORT,
+        Notification.CATEGORY_PROGRESS,
+        Notification.CATEGORY_NAVIGATION,
+        Notification.CATEGORY_ALARM,
+        Notification.CATEGORY_STOPWATCH,
+        Notification.CATEGORY_SERVICE,
+        Notification.CATEGORY_SYSTEM,
+        Notification.CATEGORY_STATUS,
+        Notification.CATEGORY_WORKOUT,
+    )
 
     /**
      * Buttons that work with one tap. One that wants an answer is read apart, see [replyOf].
@@ -280,10 +341,12 @@ object NotificationExtractor {
         return n.largeIcon?.let(Icon::createWithBitmap)
     }
 
-    private fun latestMessage(extras: Bundle): String? {
+    private fun latestMessage(extras: Bundle): String? = latestMessageText(extras).clean()
+
+    private fun latestMessageText(extras: Bundle): CharSequence? {
         @Suppress("DEPRECATION")
         val messages = extras.getParcelableArray(Notification.EXTRA_MESSAGES) ?: return null
-        return (messages.lastOrNull() as? Bundle)?.getCharSequence(MESSAGE_TEXT).clean()
+        return (messages.lastOrNull() as? Bundle)?.getCharSequence(MESSAGE_TEXT)
     }
 
     /** A ProgressStyle bar and its full length, which also counts the segments past the kept ones. */
