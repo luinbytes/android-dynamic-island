@@ -249,7 +249,11 @@ sealed interface IslandAccessory {
     /** A time that is not moving, such as a paused timer. */
     data class Frozen(val text: String) : IslandAccessory
 
-    data class Ring(val progress: IslandProgress) : IslandAccessory
+    /**
+     * @param label a few words after the ring on the pill, such as "until 15:00". A card leaves
+     * them out and shows the ring alone: its text says the same thing in full.
+     */
+    data class Ring(val progress: IslandProgress, val label: String? = null) : IslandAccessory
 
     /**
      * The bars beside what is playing. They are drawn from these few facts and never from the
