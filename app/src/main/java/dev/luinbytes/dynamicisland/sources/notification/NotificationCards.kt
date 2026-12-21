@@ -393,6 +393,8 @@ object NotificationCards {
         lockScreen: LockScreenFacts,
     ): IslandContent {
         val navigation = decision.kind == IslandSourceKind.NAVIGATION
+        // Directions lead with what to do and keep the distance for the pill.
+        val cue = if (navigation) NavigationCues.parse(facts) else null
         // Something going off: an alarm, or a clock's timer that has run out.
         val goingOff = decision.sticky
         val accent = when {
@@ -404,7 +406,8 @@ object NotificationCards {
         val progress = progressOf(facts)
         val bigText = facts.bigText.orNullIfBlank()
         val subText = facts.subText.orNullIfBlank()
-        val subtitle = facts.text.orNullIfBlank() ?: bigText ?: subText
+        val subtitle = if (cue != null) cue.eta else facts.text.orNullIfBlank() ?: bigText ?: subText
+        val distance = cue?.distance
         val sensitive = isSensitive(facts, lockScreen)
         // A navigation app's large icon is the next turn, which is what the pill should lead with.
         val turnArrow = images.main.takeIf { navigation }
@@ -412,10 +415,11 @@ object NotificationCards {
             template = decision.template,
             icon = if (turnArrow != null) IslandIcon.Image(turnArrow) else appIcon,
             accent = accent,
-            title = facts.title.orNullIfBlank() ?: appLabel ?: facts.packageName,
+            title = cue?.instruction ?: facts.title.orNullIfBlank() ?: appLabel ?: facts.packageName,
             subtitle = subtitle,
             appLabel = appLabel,
             accessory = when {
+                distance != null -> IslandAccessory.Label(distance)
                 !goingOff -> accessoryOf(facts, progress, chronometerBase)
                 // How long it has been going off, when the clock app counts that. A bell otherwise.
                 // A timer that ran out counts down to a moment that has passed, so the time
@@ -436,7 +440,8 @@ object NotificationCards {
                     appIcon = appIcon,
                     // Nothing is said twice: sub text that had to stand in for the text stays there.
                     headerText = subText.takeIf { it != subtitle },
-                    longText = bigText,
+                    // Drawn in place of the subtitle, so it would hide the time of arrival.
+                    longText = bigText.takeUnless { navigation },
                     largeIcon = images.main.takeUnless { navigation },
                     chronometer = chronometerBase?.let { IslandChronometer(it, facts.chronometerCountDown && !goingOff) },
                     segmentedProgress = segmentedProgressOf(facts, accent, images),

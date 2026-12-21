@@ -44,7 +44,6 @@ object NotificationAdmission {
     }
 
     private val liveCategories = setOf(
-        Notification.CATEGORY_NAVIGATION,
         Notification.CATEGORY_STOPWATCH,
         Notification.CATEGORY_WORKOUT,
         Notification.CATEGORY_LOCATION_SHARING,
@@ -335,6 +334,7 @@ object NotificationAdmission {
         if (!settings.liveNotificationsEnabled) return Decision.Ignore("live activities are turned off")
         // The user's own rule for the app comes before anything guessed from the notification.
         val forced = facts.packageName in settings.alwaysShowPackages
+        val navigation = NavigationCues.isNavigation(facts)
         if (!facts.promoted && !forced) {
             if (facts.importance in 0..NotificationFacts.IMPORTANCE_MIN) {
                 return Decision.Ignore("minimised by the system", canBeForced = true)
@@ -342,12 +342,12 @@ object NotificationAdmission {
             val live = facts.hasProgress ||
                 facts.hasChronometer ||
                 facts.category in liveCategories ||
+                navigation ||
                 facts.requestsPromotion
             if (!live) return Decision.Ignore("ongoing, but nothing live to show", canBeForced = true)
         }
         return when {
-            facts.category == Notification.CATEGORY_NAVIGATION ->
-                Decision.Activity(IslandSourceKind.NAVIGATION, IslandTemplate.STATUS)
+            navigation -> Decision.Activity(IslandSourceKind.NAVIGATION, IslandTemplate.STATUS)
             facts.hasChronometer && isClockCategory(facts.category) ->
                 Decision.Activity(IslandSourceKind.TIMER, IslandTemplate.STATUS)
             facts.hasProgress || facts.category == Notification.CATEGORY_PROGRESS ->
