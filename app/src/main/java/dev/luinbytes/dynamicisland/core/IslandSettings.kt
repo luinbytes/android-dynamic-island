@@ -184,6 +184,11 @@ data class IslandSettings(
     val suggestedReplies: Boolean = true,
     /** A message pop up that holds a one time code shows the code with a Copy button. */
     val copyCodes: Boolean = true,
+    /**
+     * Messages whose pop up went by without being opened, answered or swiped away stay on the
+     * far side of the pill as a small stack of faces, until they are read or cleared.
+     */
+    val unreadStack: Boolean = true,
     /** A button on the music card that opens the phone's sound output switcher. */
     val mediaOutputButton: Boolean = true,
     /** A volume bar on the music card while playing on a TV or speaker. */
@@ -338,6 +343,7 @@ object IslandSettingsStore {
             quickReply = p.getBoolean(Keys.QUICK_REPLY, d.quickReply),
             suggestedReplies = p.getBoolean(Keys.SUGGESTED_REPLIES, d.suggestedReplies),
             copyCodes = p.getBoolean(Keys.COPY_CODES, d.copyCodes),
+            unreadStack = p.getBoolean(Keys.UNREAD_STACK, d.unreadStack),
             mediaOutputButton = p.getBoolean(Keys.MEDIA_OUTPUT, d.mediaOutputButton),
             mediaCastVolume = p.getBoolean(Keys.MEDIA_CAST_VOLUME, d.mediaCastVolume),
             mediaExtraButtons = p.getBoolean(Keys.MEDIA_EXTRA_BUTTONS, d.mediaExtraButtons),
@@ -436,6 +442,7 @@ object IslandSettingsStore {
             .putBoolean(Keys.QUICK_REPLY, s.quickReply)
             .putBoolean(Keys.SUGGESTED_REPLIES, s.suggestedReplies)
             .putBoolean(Keys.COPY_CODES, s.copyCodes)
+            .putBoolean(Keys.UNREAD_STACK, s.unreadStack)
             .putBoolean(Keys.MEDIA_OUTPUT, s.mediaOutputButton)
             .putBoolean(Keys.MEDIA_CAST_VOLUME, s.mediaCastVolume)
             .putBoolean(Keys.MEDIA_EXTRA_BUTTONS, s.mediaExtraButtons)
@@ -501,6 +508,7 @@ object IslandSettingsStore {
         const val QUICK_REPLY = "quick_reply"
         const val SUGGESTED_REPLIES = "suggested_replies"
         const val COPY_CODES = "copy_codes"
+        const val UNREAD_STACK = "unread_stack"
         const val MEDIA_OUTPUT = "media_output"
         const val MEDIA_CAST_VOLUME = "media_cast_volume"
         const val MEDIA_EXTRA_BUTTONS = "media_extra_buttons"

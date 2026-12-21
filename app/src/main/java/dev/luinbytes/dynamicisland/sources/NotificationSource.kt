@@ -36,6 +36,7 @@ import dev.luinbytes.dynamicisland.core.IslandLifecycle
 import dev.luinbytes.dynamicisland.core.IslandPriority
 import dev.luinbytes.dynamicisland.core.IslandSettings
 import dev.luinbytes.dynamicisland.core.IslandSettingsStore
+import dev.luinbytes.dynamicisland.core.IslandSnapshot
 import dev.luinbytes.dynamicisland.core.IslandSource
 import dev.luinbytes.dynamicisland.core.IslandSourceKind
 import dev.luinbytes.dynamicisland.core.IslandStateEngine
@@ -53,11 +54,14 @@ import dev.luinbytes.dynamicisland.sources.notification.NotificationParts
 import dev.luinbytes.dynamicisland.sources.notification.OtpCode
 import dev.luinbytes.dynamicisland.sources.notification.PublishPacer
 import dev.luinbytes.dynamicisland.sources.notification.RankingFacts
+import dev.luinbytes.dynamicisland.sources.notification.UnreadStack
 import kotlin.math.ceil
 
 /**
  * Other apps' notifications as Island activities and pop ups: calls, navigation, downloads,
  * rides and deliveries, Live Updates and third-party timers, plus a short pop up for a message.
+ * A message whose pop up went by unread joins the unread stack, one more activity of this
+ * source, see [UnreadStack].
  *
  * Everything here lives in memory for exactly as long as its notification exists. Nothing is
  * written to disk or to the log, and when the listener goes away it all goes with it.
@@ -70,6 +74,9 @@ object NotificationSource : IslandAdapter {
     override val idPrefix = "notif"
 
     private const val SOURCE_PREFIX = "notif:"
+
+    /** The unread stack. No notification key is "unread": a key always holds the package and the user. */
+    private const val UNREAD_ID = SOURCE_PREFIX + "unread"
     private const val ALERT_PREFIX = "notif-alert:"
     private const val UPDATE_ALERT_PREFIX = "notif-update:"
     private const val MESSAGE_POP_UP_MS = 4_500L
@@ -187,6 +194,15 @@ object NotificationSource : IslandAdapter {
 
         /** Counts the times this was shown, so a photo asked for by an older showing is not used. */
         var appearance = 0
+
+        /** What the pop up on screen shows, for the unread stack. Let go with [parts]. */
+        var glance: IslandContent? = null
+
+        /**
+         * The user, or a press that reached its app, dealt with the pop up showing now: it was
+         * pulled open, opened, answered, pressed or sent away. It then does not join the unread stack.
+         */
+        var dealtWith = false
     }
 
     private val handler = Handler(Looper.getMainLooper())
@@ -200,6 +216,17 @@ object NotificationSource : IslandAdapter {
 
     private val records = HashMap<String, Record>()
     private val popUps = LinkedHashMap<String, PopUp>()
+
+    /** The messages whose pop ups went by unread, and what of them the Island shows now. */
+    private val unread = UnreadStack()
+    private var unreadShown: IslandContent? = null
+    private var unreadRevision = 0L
+    private var unreadSince = 0L
+    private var unreadQueued = false
+    private val publishUnreadLater = Runnable {
+        unreadQueued = false
+        publishUnread()
+    }
 
     /** Ends the watch on the Island that lets go of what a pop up held once it has left. */
     private var stopWatchingPopUps: (() -> Unit)? = null
@@ -249,7 +276,7 @@ object NotificationSource : IslandAdapter {
     override fun onListenerConnected(service: NotificationListenerService) {
         if (appContext == null) appContext = service.applicationContext
         this.service = service
-        if (stopWatchingPopUps == null) stopWatchingPopUps = IslandStateEngine.addListener { releaseGonePopUps() }
+        if (stopWatchingPopUps == null) stopWatchingPopUps = IslandStateEngine.addListener(::releaseGonePopUps)
         IslandLog.log("notif", "listener connected, reading what is posted")
         reconcile()
     }
@@ -259,6 +286,8 @@ object NotificationSource : IslandAdapter {
         IslandLog.log("notif", "listener disconnected, dropping activities=${records.size} popUps=${popUps.size}")
         records.keys.toList().forEach(::endActivity)
         popUps.keys.toList().forEach(::endPopUp)
+        unread.clear()
+        publishUnread()
         stopWatchingPopUps?.invoke()
         stopWatchingPopUps = null
         seen.clear()
@@ -339,6 +368,11 @@ object NotificationSource : IslandAdapter {
                 endPopUp(key)
             }
         }
+        // The lock screen rules of an unread row follow its channel, which may have changed.
+        for (row in unread.newestFirst) {
+            unread.update(row.key, facts = row.facts.withRanking(rankingForTest ?: NotificationExtractor.ranking(rankingMap, row.key)))
+        }
+        publishUnread()
     }
 
     override fun onSettingsChanged(previous: IslandSettings, current: IslandSettings) {
@@ -347,6 +381,7 @@ object NotificationSource : IslandAdapter {
             previous.notificationAlertsEnabled != current.notificationAlertsEnabled ||
             previous.alarmsEnabled != current.alarmsEnabled ||
             previous.recordingActivity != current.recordingActivity ||
+            previous.unreadStack != current.unreadStack ||
             previous.blockedPackages != current.blockedPackages ||
             previous.alwaysShowPackages != current.alwaysShowPackages
         if (relevant) reconcile()
@@ -399,6 +434,15 @@ object NotificationSource : IslandAdapter {
         for (sbn in active) process(sbn, rankingForTest ?: NotificationExtractor.ranking(ranking, sbn.key), fromSnapshot = true)
         // A post that says nothing new changes nobody's age, so the ages are looked at here too.
         records.values.toList().forEach(::reviewStaleness)
+        val keep = settings.unreadStack && settings.notificationAlertsEnabled
+        val dropped = if (keep) {
+            unread.removeIf { it.key !in activeKeys || settings.isBlocked(it.packageName) }
+        } else {
+            unread.clear()
+        }
+        if (dropped) IslandLog.log("notif", "unread stack let go of what is no longer posted or allowed, rows=${unread.size}")
+        // Also for the lock: what the lock screen hides is left out of the stack while it is locked.
+        publishUnread()
     }
 
     // endregion
@@ -419,6 +463,7 @@ object NotificationSource : IslandAdapter {
         val facts = extracted.facts
         val isNewPost = NotificationAdmission.isNewPost(seen[key], facts, fromSnapshot, extracted.alertSignature)
         remember(key, extracted.alertSignature)
+        if (key in unread) refreshUnread(extracted)
         popUps[key]?.let { known ->
             // Keep the tap target current even when the update itself is not announced. The
             // buttons already on screen keep the actions they were drawn from. Nothing of the
@@ -982,10 +1027,18 @@ object NotificationSource : IslandAdapter {
      * Builds the pop up from [extracted] and hands it to the Island. [inPlace] is for one that
      * is already there: it is replaced at once, keeping the photo it shows.
      */
-    private fun draw(entry: PopUp, extracted: ExtractedNotification, smartReplies: List<String>, inPlace: Boolean) {
+    private fun draw(
+        entry: PopUp,
+        extracted: ExtractedNotification,
+        smartReplies: List<String>,
+        inPlace: Boolean,
+        photoAtHand: Bitmap? = null,
+    ) {
         val facts = extracted.facts
         val key = facts.key
         val appearance = ++entry.appearance
+        // A new showing has been dealt with by nobody yet.
+        if (!inPlace) entry.dealtWith = false
         // The buttons on the pop up are pressed through these, so they are the ones just shown.
         entry.parts = extracted.parts
         entry.shownParts = extracted.parts
@@ -1031,6 +1084,7 @@ object NotificationSource : IslandAdapter {
             )
             if (taken) {
                 entry.raised = true
+                entry.glance = glance
                 // Let go meanwhile, where an older showing left while the photo was loading.
                 if (entry.parts == null) entry.parts = parts
                 if (entry.shownParts == null) entry.shownParts = parts
@@ -1042,6 +1096,11 @@ object NotificationSource : IslandAdapter {
         }
         val photo = parts.largeIcon.takeIf { facts.isConversation || facts.isMessagingStyle }
         val loader = iconLoader()
+        if (photoAtHand != null) {
+            loader?.cancel(alertId)
+            post(photoAtHand)
+            return
+        }
         if (photo == null || loader == null) {
             // A photo still loading for an earlier message of this conversation must not come
             // back later and put that message's words over this one.
@@ -1090,22 +1149,52 @@ object NotificationSource : IslandAdapter {
      * A tap that still has to find its notification afterwards, such as a button pressed on a
      * locked phone and sent once it is unlocked, asks the system for it again, see [postedParts].
      */
-    private fun releaseGonePopUps() {
+    private fun releaseGonePopUps(snapshot: IslandSnapshot) {
         if (popUps.isEmpty()) return
+        // Pulled open to its full text, it was read on the Island.
+        snapshot.alert?.takeIf { snapshot.alertOpened && it.id.startsWith(ALERT_PREFIX) }
+            ?.let { popUps[it.id.removePrefix(ALERT_PREFIX)]?.dealtWith = true }
         var up: Set<String>? = null
         for ((key, entry) in popUps) {
             if (!entry.raised) continue
             val live = up ?: IslandStateEngine.alerts.mapTo(HashSet()) { it.id }.also { up = it }
             if (ALERT_PREFIX + key in live) continue
             entry.raised = false
+            val glance = entry.glance
+            val joins = glance != null && joinsUnread(entry)
             release(entry)
-            IslandLog.log("notif", "pop up left the Island ${entry.packageName} ${IslandLog.keyHash(key)}, its buttons and answers let go")
+            IslandLog.log(
+                "notif",
+                "pop up left the Island ${entry.packageName} ${IslandLog.keyHash(key)}, its buttons and answers let go " +
+                    "dealtWith=${entry.dealtWith} joinsUnread=$joins",
+            )
+            if (joins) {
+                unread.add(key, entry.packageName, entry.facts, glance!!)
+                IslandLog.log("notif", "unread stack took ${entry.packageName} ${IslandLog.keyHash(key)} rows=${unread.size}")
+                // This runs inside the Island's own change: the stack goes up on the next turn.
+                if (!unreadQueued) {
+                    unreadQueued = true
+                    handler.post(publishUnreadLater)
+                }
+            }
         }
+    }
+
+    /**
+     * Whether the pop up of [entry], which has just left the Island, joins the unread stack: a
+     * message from someone, without a code, that nobody dealt with, with the stack switched on.
+     * A pop up its app or the phone took back never gets this far: its entry is gone first.
+     */
+    private fun joinsUnread(entry: PopUp): Boolean {
+        val settings = IslandSettingsStore.settings
+        return !entry.dealtWith && settings.unreadStack && settings.notificationAlertsEnabled &&
+            entry.shownParts?.otpCode == null && UnreadStack.isConversation(entry.facts)
     }
 
     private fun release(entry: PopUp) {
         entry.parts = null
         entry.shownParts = null
+        entry.glance = null
     }
 
     /**
@@ -1113,7 +1202,10 @@ object NotificationSource : IslandAdapter {
      * a tap on a pop up whose own copy was let go when it left the Island. Null when the
      * notification is gone or cannot be read.
      */
-    private fun postedParts(key: String): NotificationParts? {
+    private fun postedParts(key: String): NotificationParts? = postedNow(key)?.first?.parts
+
+    /** The notification [key] as it is posted right now, read whole, with its ranking. Null when it is gone. */
+    private fun postedNow(key: String): Pair<ExtractedNotification, RankingFacts>? {
         val sbn = try {
             postedForTest?.invoke(key) ?: service?.getActiveNotifications(arrayOf(key))?.firstOrNull { it?.key == key }
         } catch (_: RuntimeException) {
@@ -1124,7 +1216,8 @@ object NotificationSource : IslandAdapter {
         } catch (_: RuntimeException) {
             return null
         }
-        return NotificationExtractor.extract(sbn, ranking, findCode = IslandSettingsStore.settings.copyCodes)?.parts
+        val extracted = NotificationExtractor.extract(sbn, ranking, findCode = IslandSettingsStore.settings.copyCodes) ?: return null
+        return extracted to ranking
     }
 
     // endregion
@@ -1136,6 +1229,11 @@ object NotificationSource : IslandAdapter {
         endPopUp(key)
         seen.remove(key)
         loggedDecisions.remove(key)
+        // Read in its app, or cleared from the shade: it is not unread any more.
+        if (unread.remove(key)) {
+            IslandLog.log("notif", "unread stack let go of ${IslandLog.keyHash(key)}: its notification is gone, rows=${unread.size}")
+            publishUnread()
+        }
     }
 
     /** Notification keys are reused, so the activity is discarded outright, not tombstoned. */
@@ -1163,6 +1261,7 @@ object NotificationSource : IslandAdapter {
     // region Taps
 
     override fun performAction(sourceId: String, actionId: String): Boolean {
+        if (sourceId == UNREAD_ID) return performUnreadAction(actionId)
         val key = sourceId.removePrefix(SOURCE_PREFIX)
         val record = records[key] ?: return performPopUpAction(key, actionId)
         // Only a button that is on the card right now can be pressed.
@@ -1250,7 +1349,10 @@ object NotificationSource : IslandAdapter {
             }
         }
         val sent = IslandIntents.send(context, action.actionIntent)
-        if (sent) IslandStateEngine.dismissAlert(alertId)
+        if (sent) {
+            popUp.dealtWith = true
+            IslandStateEngine.dismissAlert(alertId)
+        }
         return pressed(popUp.packageName, key, actionId, parts, sent, popUp = true)
     }
 
@@ -1398,7 +1500,10 @@ object NotificationSource : IslandAdapter {
         val context = service ?: appContext ?: return after(false, "after unlock: no context")
         if (isLocked(context)) return after(false, "after unlock: still locked")
         val sent = IslandIntents.send(context, parts.actions.getOrNull(index)?.actionIntent)
-        if (sent && record == null) IslandStateEngine.dismissAlert(ALERT_PREFIX + key)
+        if (sent && record == null) {
+            popUp?.dealtWith = true
+            IslandStateEngine.dismissAlert(ALERT_PREFIX + key)
+        }
         return after(sent, "after unlock")
     }
 
@@ -1449,7 +1554,12 @@ object NotificationSource : IslandAdapter {
         } catch (_: RuntimeException) {
             false
         }
-        if (sent) IslandStateEngine.dismissAlert(alertId)
+        if (sent) {
+            popUp.dealtWith = true
+            IslandStateEngine.dismissAlert(alertId)
+            // Answered: it is not unread any more.
+            if (unread.remove(key)) publishUnread()
+        }
         return replied(popUp.packageName, key, fromChoice, sent)
     }
 
@@ -1525,9 +1635,10 @@ object NotificationSource : IslandAdapter {
         val key = sourceId.removePrefix(SOURCE_PREFIX)
         val record = records[key]
         val popUp = popUps[key]
-        val packageName = record?.packageName ?: popUp?.packageName ?: return false
-        val parts = record?.parts ?: popUp?.let { it.parts ?: postedParts(key) }
-        val flags = record?.facts?.flags ?: popUp?.facts?.flags ?: 0
+        val row = unread.row(key)
+        val packageName = record?.packageName ?: popUp?.packageName ?: row?.packageName ?: return false
+        val parts = record?.parts ?: popUp?.parts ?: if (popUp != null || row != null) postedParts(key) else null
+        val flags = record?.facts?.flags ?: popUp?.facts?.flags ?: row?.facts?.flags ?: 0
         val context = service ?: appContext ?: return false
 
         val opened = IslandIntents.send(context, parts?.contentIntent) || IslandIntents.launchPackage(context, packageName)
@@ -1537,10 +1648,153 @@ object NotificationSource : IslandAdapter {
                 "autoCancel=${flags and Notification.FLAG_AUTO_CANCEL != 0}",
         )
         if (opened) {
+            popUp?.dealtWith = true
             IslandStateEngine.dismissAlert(ALERT_PREFIX + key)
+            // Opened, from wherever: it is not unread any more.
+            if (unread.remove(key)) publishUnread()
             if (flags and Notification.FLAG_AUTO_CANCEL != 0) cancelAfterTap(key)
         }
         return opened
+    }
+
+    override fun dismissedByUser(sourceId: String, alertId: String) {
+        val key = sourceId.removePrefix(SOURCE_PREFIX)
+        if (alertId != ALERT_PREFIX + key) return
+        popUps[key]?.dealtWith = true
+    }
+
+    // endregion
+
+    // region Unread stack
+
+    /**
+     * Puts the unread stack on the Island as it should be now, or takes it away when it has no
+     * row left to show. On a locked phone a row whose notification the lock screen hides is
+     * left out until the phone is unlocked, and each row is marked private by the lock screen
+     * rules that hold now. Safe to call at any time: an unchanged stack is not published again.
+     */
+    private fun publishUnread() {
+        handler.removeCallbacks(publishUnreadLater)
+        unreadQueued = false
+        val lock = lockScreen
+        val content = unread.content(
+            shows = { !NotificationAdmission.hiddenWhileLocked(it.facts, lock) },
+            sensitive = { NotificationCards.isSensitive(it.facts, lock) },
+        )
+        if (content == unreadShown) return
+        val was = unreadShown
+        unreadShown = content
+        if (content == null) {
+            IslandLog.log("notif", "unread stack gone, rows=${unread.size} locked=${lock.locked}")
+            IslandStateEngine.discard(UNREAD_ID)
+            return
+        }
+        if (was == null) unreadSince = System.currentTimeMillis()
+        IslandLog.log("notif", "unread stack shows rows=${content.unread.size} of ${unread.size} locked=${lock.locked}")
+        IslandStateEngine.upsert(
+            IslandSource(
+                id = UNREAD_ID,
+                kind = IslandSourceKind.UNREAD,
+                lifecycle = IslandLifecycle.ACTIVE,
+                revision = ++unreadRevision,
+                publisherId = ownPackage().ifBlank { "unread" },
+                startedAtMillis = unreadSince,
+                updatedAtMillis = System.currentTimeMillis(),
+                content = content,
+            ),
+        )
+    }
+
+    /**
+     * The notification of an unread row was posted again: the row shows what it says now, in
+     * its place. A post with nothing left to say, such as a message taken back, takes the row
+     * away. The photo the row has stays unless the post brings none at all.
+     */
+    private fun refreshUnread(extracted: ExtractedNotification) {
+        val facts = extracted.facts
+        val row = unread.row(facts.key) ?: return
+        if (facts.alertTitle == null && facts.alertText == null) {
+            unread.remove(facts.key)
+            IslandLog.log("notif", "unread stack let go of ${IslandLog.keyHash(facts.key)}: nothing left to say, rows=${unread.size}")
+            publishUnread()
+            return
+        }
+        val photo = (row.content.icon as? IslandIcon.Image)?.bitmap?.takeIf { extracted.parts.largeIcon != null }
+        val content = NotificationCards.popUp(facts, extracted.parts, appLabel(facts.packageName, extracted.parts.appInfo), photo, lockScreen.copy(locked = false))
+        if (unread.update(facts.key, facts.withoutText(), content)) publishUnread()
+    }
+
+    /** Clear, Reply, or a tap on a row of the unread stack. Only what the stack on screen offers. */
+    private fun performUnreadAction(actionId: String): Boolean {
+        val shown = unreadShown ?: return unreadPressed(actionId, done = false, why = "no unread stack")
+        return when {
+            actionId == UnreadStack.ACTION_CLEAR -> {
+                if (shown.actions.none { it.id == actionId }) return unreadPressed(actionId, done = false, why = "not on the card")
+                unread.clear()
+                publishUnread()
+                unreadPressed(actionId, done = true)
+            }
+            actionId.startsWith(UnreadStack.REPLY_PREFIX) -> {
+                if (shown.actions.none { it.id == actionId }) return unreadPressed(actionId, done = false, why = "not on the card")
+                replyFromUnread(actionId.removePrefix(UnreadStack.REPLY_PREFIX))
+            }
+            shown.unread.any { it.id == actionId } -> openFromUnread(actionId)
+            else -> unreadPressed(actionId, done = false, why = "not on the card")
+        }
+    }
+
+    /**
+     * Opens the conversation of the row [rowId] in its app, and closes the card, which has done
+     * its job. On a locked phone the phone asks for the unlock first.
+     */
+    private fun openFromUnread(rowId: String): Boolean {
+        val row = unread.byId(rowId) ?: return unreadPressed(rowId, done = false, why = "no longer in the stack")
+        val context = service ?: appContext ?: return unreadPressed(rowId, done = false, why = "no context")
+        if (isLocked(context)) {
+            val asked = unlock("open unread ${IslandLog.keyHash(row.key)}") { openFromUnread(rowId) }
+            return unreadPressed(rowId, done = false, why = if (asked) "waits for unlock" else "needs the phone unlocked")
+        }
+        val opened = open(SOURCE_PREFIX + row.key)
+        if (opened) IslandStateEngine.collapse()
+        return unreadPressed(rowId, opened)
+    }
+
+    /**
+     * Brings the message of the row [rowId] back as its pop up, pulled open, for an answer: the
+     * same pop up, ready answers, Reply button and all, that it was when it arrived, and the one
+     * a press of its own Reply button opens the field on. Where it cannot be answered from here,
+     * because its app takes no answer or Reply from pop ups is off, the conversation opens in its
+     * app instead. It stays in the stack until it is answered.
+     */
+    private fun replyFromUnread(rowId: String): Boolean {
+        val row = unread.byId(rowId) ?: return unreadPressed(rowId, done = false, why = "no longer in the stack")
+        val context = service ?: appContext ?: return unreadPressed(rowId, done = false, why = "no context")
+        // Never drawn on a locked phone, so a press cannot come from one; it is refused all the same.
+        if (isLocked(context)) return unreadPressed(rowId, done = false, why = "the phone is locked")
+        val (extracted, ranking) = postedNow(row.key) ?: return unreadPressed(rowId, done = false, why = "its notification is gone")
+        if (!IslandSettingsStore.settings.quickReply || extracted.parts.reply == null) {
+            IslandLog.log("notif", "unread reply ${row.packageName} ${IslandLog.keyHash(row.key)} opens the app: quickReply=${IslandSettingsStore.settings.quickReply}")
+            return openFromUnread(rowId)
+        }
+        val key = row.key
+        val entry = popUps.remove(key) ?: PopUp(row.packageName, extracted.facts.withoutText())
+        popUps[key] = entry
+        evictOldPopUps(key)
+        entry.facts = extracted.facts.withoutText()
+        entry.lastShownAt = SystemClock.uptimeMillis()
+        // Asked for on an unlocked phone, so it carries its answers whenever it first arrived.
+        entry.arrivedLocked = false
+        IslandStateEngine.collapse()
+        draw(entry, extracted, ranking.smartReplies, inPlace = false, photoAtHand = (row.content.icon as? IslandIcon.Image)?.bitmap)
+        val alertId = ALERT_PREFIX + key
+        val opened = IslandStateEngine.openAlert(alertId)
+        return unreadPressed(rowId, done = IslandStateEngine.alerts.any { it.id == alertId }, why = "pulled open=$opened")
+    }
+
+    /** One line per press on the unread stack: which row by its ID, a number, and whether it did anything. */
+    private fun unreadPressed(actionId: String, done: Boolean, why: String? = null): Boolean {
+        IslandLog.log("notif", "unread $actionId done=$done" + (why?.let { " ($it)" } ?: ""))
+        return done
     }
 
     /**
