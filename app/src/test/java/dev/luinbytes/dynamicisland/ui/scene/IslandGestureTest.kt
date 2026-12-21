@@ -70,7 +70,7 @@ class IslandGestureTest {
     fun aHoldIsOnlyAGestureWhereItOpensSomething() {
         val nowhere = listOf(
             gesture(GestureSurface.CARD),
-            gesture(GestureSurface.RESTORE),
+            gesture(GestureSurface.REST),
             gesture(GestureSurface.POP_UP),
             gesture(GestureSurface.PILL, pullTravel = 0f),
             // A card never holds, whatever it is told.
@@ -91,7 +91,7 @@ class IslandGestureTest {
         assertEquals(DragKind.PUSH, card.drag!!.kind)
         assertEquals(swipeUp, card.onLift(0f, -100f, 0f, 0f))
 
-        val restore = gesture(GestureSurface.RESTORE)
+        val restore = gesture(GestureSurface.REST)
         assertFalse(restore.onHold())
         restore.onMove(0f, 40f)
         assertEquals(swipeDown, restore.onLift(0f, 40f, 0f, 0f))
@@ -219,7 +219,7 @@ class IslandGestureTest {
         assertFalse(slide.drag!!.armed)
 
         // The hidden Island arms 20 past the slop and is called off under 12 past it.
-        val restore = gesture(GestureSurface.RESTORE)
+        val restore = gesture(GestureSurface.REST)
         assertTrue(restore.onMove(0f, 28f).tick)
         assertFalse(restore.onMove(0f, 21f).tick)
         assertTrue(restore.drag!!.armed)
@@ -280,18 +280,18 @@ class IslandGestureTest {
 
     @Test
     fun theHiddenIslandComesBackOnAShortPullOrATap() {
-        val pull = gesture(GestureSurface.RESTORE)
+        val pull = gesture(GestureSurface.REST)
         assertFalse(pull.onMove(0f, 20f).tick)
         assertTrue(pull.onMove(0f, 28f).tick)
         assertEquals(swipeDown, pull.onLift(0f, 28f, 0f, 0f))
 
-        assertEquals(GestureEnd.Tap, gesture(GestureSurface.RESTORE).onLift(1f, 1f, 0f, 0f))
+        assertEquals(GestureEnd.Tap, gesture(GestureSurface.REST).onLift(1f, 1f, 0f, 0f))
 
         // Nothing else means anything there.
-        val up = gesture(GestureSurface.RESTORE)
+        val up = gesture(GestureSurface.REST)
         up.onMove(0f, -60f)
         assertEquals(GestureEnd.None, up.onLift(0f, -60f, 0f, -5_000f))
-        val sideways = gesture(GestureSurface.RESTORE)
+        val sideways = gesture(GestureSurface.REST)
         assertNull(sideways.onMove(-200f, 0f).swipe)
         assertEquals(GestureEnd.None, sideways.onLift(-200f, 0f, -5_000f, 0f))
     }

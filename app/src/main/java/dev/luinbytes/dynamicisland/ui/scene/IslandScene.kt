@@ -73,6 +73,7 @@ import dev.luinbytes.dynamicisland.core.IslandSnapshot
 import dev.luinbytes.dynamicisland.core.IslandSwipe
 import dev.luinbytes.dynamicisland.core.IslandTapAction
 import dev.luinbytes.dynamicisland.geometry.IslandLayout
+import dev.luinbytes.dynamicisland.geometry.IslandLayouts
 import dev.luinbytes.dynamicisland.geometry.IslandReach
 import dev.luinbytes.dynamicisland.geometry.IslandSizing
 import dev.luinbytes.dynamicisland.geometry.RectPx
@@ -258,7 +259,10 @@ private fun SceneRoot(
 ) {
     val stage = resolveStage(snapshot, target, locked)
     val showing = stage != null
-    val restoring = !showing && snapshot.idleBecauseHidden && target.visible
+    // At rest and still answering: the pill that stands in for what was swiped away, or the
+    // camera with a glance to pull open, drawn or not.
+    val resting = !showing && IslandLayouts.restsAnswering(snapshot, target, reach)
+    val restoring = resting && snapshot.idleBecauseHidden
     val goal = when {
         showing -> BodyGoal.of(target, presence = 1f)
         // Everything was swiped away: the resting pill stays up as the place to pull it back from.
@@ -313,18 +317,7 @@ private fun SceneRoot(
     val rules = GestureRules.of(LocalDensity.current.density)
     val model = when {
         stage != null -> gestureModel(stage, snapshot, target, home, reach, rules)
-        restoring -> GestureModel(
-            key = RESTORE_KEY,
-            context = GestureContext(GestureSurface.RESTORE),
-            opened = null,
-            closed = BodyShape.of(target),
-            leaving = false,
-            hitSlop = hitSlop(target.pill, rules, target.density),
-            // Nothing opens, so the body only stretches: room for the band under it.
-            reach = target.bounds.copy(bottom = target.bounds.bottom + rules.band),
-            target = target.pill,
-            bubbles = target.bubbles,
-        )
+        resting -> restModel(target, reach, rules)
         else -> null
     }
 
@@ -454,6 +447,8 @@ private fun SceneRoot(
                             // The camera area stands in for what the user swiped away: a pull
                             // down or a tap on it brings it back.
                             restoring -> Modifier.restoreSemantics(currentActions)
+                            // Nothing is live: a pull down on the camera opens the glance.
+                            resting -> Modifier.glanceSemantics(currentActions)
                             else -> Modifier
                         },
                     ),
@@ -484,8 +479,32 @@ private const val SLIM_PULSE_UP_MS = 140
 internal fun slimPulseKey(snapshot: IslandSnapshot, target: IslandLayout): String? =
     snapshot.alert?.id?.takeIf { target.isVertical && target.visible && snapshot.presentation == IslandPresentation.ALERT }
 
-/** The [GestureModel.key] of the resting pill that stands in for everything swiped away. */
-private const val RESTORE_KEY = "RESTORE"
+/** The [GestureModel.key] of the Island at rest, see [GestureSurface.REST]. */
+private const val REST_KEY = "REST"
+
+/**
+ * The Island at rest. A pull down either brings back what was hidden, with nothing to grow
+ * towards, or grows the body out of the camera into the glance; a hold does the same as that
+ * pull. Nothing closes or switches.
+ */
+private fun restModel(target: IslandLayout, reach: IslandReach, rules: GestureRules): GestureModel {
+    val density = target.density
+    val opened = reach.opened?.layout
+    val pullTravel = opened?.let { max(it.pill.bottom - target.pill.bottom, GestureRules.MIN_PULL_TRAVEL_DP * density) } ?: 0f
+    val bounds = opened?.bounds?.union(target.bounds) ?: target.bounds
+    return GestureModel(
+        key = REST_KEY,
+        context = GestureContext(GestureSurface.REST, pullTravel = pullTravel, holdOpens = opened != null),
+        opened = opened?.let(BodyShape::of),
+        closed = BodyShape.of(target),
+        leaving = false,
+        hitSlop = hitSlop(target.pill, rules, density),
+        // Room for what a pull opens, and for the band under it.
+        reach = bounds.copy(bottom = bounds.bottom + rules.band),
+        target = target.pill,
+        bubbles = target.bubbles,
+    )
+}
 
 /** How long what a drag was turning the body into stays up after the finger lifts, waiting for the real thing. */
 private const val PREVIEW_LINGER_MS = 500L
@@ -895,6 +914,19 @@ private class DragRoom {
         actions.onReach(null)
     }
 }
+
+/** The camera with nothing live: a screen reader finds the glance there, and opens it as a pull does. */
+private fun Modifier.glanceSemantics(actions: State<IslandSceneActions>): Modifier = semantics {
+    contentDescription = GLANCE_SPOKEN
+    role = Role.Button
+    onClick("Open the glance") {
+        actions.value.onSwipe(IslandSwipe.DOWN)
+        true
+    }
+}
+
+/** What a screen reader calls the camera with a glance to open. */
+internal const val GLANCE_SPOKEN = "Glance: date, next event and batteries"
 
 private fun Modifier.restoreSemantics(actions: State<IslandSceneActions>): Modifier = semantics {
     contentDescription = "Hidden by you"

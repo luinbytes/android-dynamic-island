@@ -106,6 +106,15 @@ object IslandLayouts {
         )
     }
 
+    /**
+     * True when the Island shows nothing and still answers a finger at the camera: the resting
+     * pill that stands in for what the user hid, or the camera with a glance to pull open
+     * ([IslandReach.opened] of an idle snapshot), whether a resting pill is drawn there or not.
+     */
+    fun restsAnswering(snapshot: IslandSnapshot, target: IslandLayout, reach: IslandReach): Boolean =
+        snapshot.presentation == IslandPresentation.IDLE && !target.pill.isEmpty &&
+            ((snapshot.idleBecauseHidden && target.visible) || reach.opened != null)
+
     /** Where the Island rests when nothing is shown; entrances grow out of this rectangle. */
     fun home(display: DisplaySpec, settings: IslandSettings): IslandLayout =
         IslandGeometry.layout(display, GeometryTuning.from(settings), LayoutRequest(IslandPresentation.IDLE))

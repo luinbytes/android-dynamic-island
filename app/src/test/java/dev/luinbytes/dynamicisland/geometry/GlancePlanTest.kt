@@ -2,9 +2,14 @@ package dev.luinbytes.dynamicisland.geometry
 
 import dev.luinbytes.dynamicisland.core.IslandGlance
 import dev.luinbytes.dynamicisland.core.IslandPresentation
+import dev.luinbytes.dynamicisland.core.IslandSelectionOrigin
+import dev.luinbytes.dynamicisland.core.IslandSettings
+import dev.luinbytes.dynamicisland.core.IslandSnapshot
+import dev.luinbytes.dynamicisland.core.IslandStateEngine
 import dev.luinbytes.dynamicisland.core.PRIVATE_EVENT_TITLE
 import dev.luinbytes.dynamicisland.core.forDisplay
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -84,5 +89,27 @@ class GlancePlanTest {
                 assertTrue("${display.name} covers the camera", layout.pill.left <= sensor.left && layout.pill.right >= sensor.right)
             }
         }
+    }
+
+    @Test
+    fun theCameraAnswersAtRestOnlyWithAGlanceToOpenOrSomethingHidden() {
+        val display = DevicePresets.centerHole
+        val settings = IslandSettings()
+        fun answers(snapshot: IslandSnapshot, with: IslandSettings = settings, on: DisplaySpec = display) =
+            IslandLayouts.restsAnswering(
+                snapshot,
+                IslandLayouts.target(snapshot, on, with),
+                IslandLayouts.reach(snapshot, on, with),
+            )
+        val empty = IslandSnapshot(
+            1L, IslandStateEngine.POLICY_VERSION, emptyMap(), emptyList(), null,
+            IslandSelectionOrigin.AUTOMATIC, IslandPresentation.IDLE, null, null, 0,
+        )
+        assertFalse("nothing to answer with", answers(empty))
+        val ready = empty.copy(glance = glance.source(1L))
+        assertTrue("no pill is drawn, and still the camera answers", answers(ready))
+        assertTrue(answers(ready, settings.copy(showIdlePill = true)))
+        assertFalse("the open glance is a card, not the camera", answers(ready.pulledOpen(locked = false)!!))
+        assertFalse("turned on its side the Island hides", answers(ready, on = DevicePresets.landscape(display)))
     }
 }

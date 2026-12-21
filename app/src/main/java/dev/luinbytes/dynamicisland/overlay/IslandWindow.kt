@@ -48,6 +48,7 @@ import dev.luinbytes.dynamicisland.geometry.GeometryTuning
 import dev.luinbytes.dynamicisland.geometry.IslandCards
 import dev.luinbytes.dynamicisland.geometry.IslandGeometry
 import dev.luinbytes.dynamicisland.geometry.IslandLayout
+import dev.luinbytes.dynamicisland.geometry.IslandLayouts
 import dev.luinbytes.dynamicisland.geometry.IslandReach
 import dev.luinbytes.dynamicisland.geometry.LayoutRequest
 import dev.luinbytes.dynamicisland.geometry.RectPx
@@ -307,11 +308,11 @@ internal class IslandWindow(
             previous.display.copy(sensorsInUse = next.display.sensorsInUse) != next.display
         val targetChanged = previous == null || displayChanged || previous.target != next.target
         val secure = next.settings.hideFromCapture
-        // Only something with a stage answers gestures, and the resting pill while it stands in for
-        // what the user hid; see the scene, which attaches none otherwise.
+        // Only something with a stage answers gestures, and the Island at rest while it still
+        // answers: the resting pill that stands in for what the user hid, or the camera with a
+        // glance to pull open. See the scene, which attaches none otherwise.
         val stage = resolveStage(next.snapshot, next.target, next.locked)
-        val touches = stage != null ||
-            (next.snapshot.idleBecauseHidden && next.target.visible && !next.target.pill.isEmpty)
+        val touches = stage != null || IslandLayouts.restsAnswering(next.snapshot, next.target, next.reach)
         // Only for a reply field that is really drawn, and never on a locked phone.
         val types = WindowFlags.takesFocus(typing = stage?.composing == true, locked = next.locked)
 
@@ -680,7 +681,8 @@ internal class IslandWindow(
 
     private fun setTouchRegion(frame: IslandFrame) {
         val region = Region()
-        if (frame.target.visible && touchable) {
+        // Touchable implies something answers there, drawn or not: see render.
+        if (touchable) {
             val target = frame.target
             val density = frame.display.density
             region.union(target.touchBody(density).toLocalRect())
