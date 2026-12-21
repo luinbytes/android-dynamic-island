@@ -97,6 +97,7 @@ enum class IslandGlyph {
     WIFI,
     BLUETOOTH,
     RECORD,
+    COPY,
 }
 
 /** What identifies an activity at a glance. */
