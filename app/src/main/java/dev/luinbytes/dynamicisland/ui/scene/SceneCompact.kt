@@ -54,6 +54,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.luinbytes.dynamicisland.core.IslandAccessory
 import dev.luinbytes.dynamicisland.core.IslandContent
+import dev.luinbytes.dynamicisland.core.IslandIcon
 import dev.luinbytes.dynamicisland.core.IslandProgress
 import dev.luinbytes.dynamicisland.core.IslandSnapshot
 import dev.luinbytes.dynamicisland.core.forDisplay
@@ -91,26 +92,63 @@ private fun hug(region: RectPx, layout: IslandLayout, leading: Boolean): Alignme
     }
 }
 
-/** Icon on one side of the camera, live detail on the other. */
+/**
+ * Icon on one side of the camera, live detail on the other, and after it the faces of the
+ * unread stack where there is one. Riding beside another activity, a tap on the faces is
+ * [onUnreadTap]; in the stack's own pill they are part of the pill.
+ */
 @Composable
-internal fun CompactContent(stage: Stage, origin: Offset) {
+internal fun CompactContent(stage: Stage, origin: Offset, onUnreadTap: (String) -> Unit = {}) {
     val content = stage.content
     val layout = stage.layout
     val accent = Color(content.accent)
     val still = LocalMotion.current.still
+    val label = IslandSizing.pillLabel(layout.mode, content)
+    val icon = @Composable {
+        Box {
+            CompactIcon(content, accent, IslandSizing.ICON_DP.dp)
+            // No bubble fits beside the pill on this display, so the pill says how many
+            // other activities are running.
+            if (stage.uncounted > 0) CountBadge(stage.uncounted, Modifier.align(Alignment.BottomEnd), small = true)
+        }
+    }
     // An activity that stopped updating is dimmed. Nothing is written about it: it may just be slow.
     Box(Modifier.fillMaxSize().resting(stage.stale, still)) {
-        FitBox(Modifier.placeAt(layout.leading, origin), hug(layout.leading, layout, leading = true)) {
-            Box {
-                CompactIcon(content, accent, IslandSizing.ICON_DP.dp)
-                // No bubble fits beside the pill on this display, so the pill says how many
-                // other activities are running.
-                if (stage.uncounted > 0) CountBadge(stage.uncounted, Modifier.align(Alignment.BottomEnd), small = true)
+        if (label == null) {
+            FitBox(Modifier.placeAt(layout.leading, origin), hug(layout.leading, layout, leading = true)) { icon() }
+        } else {
+            // As in a wing: a name that is too long is cut short, never shrunk.
+            Box(Modifier.placeAt(layout.leading, origin), contentAlignment = hug(layout.leading, layout, leading = true)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    icon()
+                    Spacer(Modifier.width(IslandSizing.WING_ICON_GAP_DP.dp))
+                    FadingText(label, SceneType.Compact, Modifier.weight(1f, fill = false), words = true)
+                }
             }
         }
-        if (content.accessory != IslandAccessory.None && !layout.trailing.isEmpty) {
+        val reading = content.accessory != IslandAccessory.None
+        if ((reading || stage.unread.isNotEmpty()) && !layout.trailing.isEmpty) {
             FitBox(Modifier.placeAt(layout.trailing, origin), hug(layout.trailing, layout, leading = false)) {
-                AccessoryView(content.accessory, accent, still = still)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (reading) AccessoryView(content.accessory, accent, still = still)
+                    if (stage.unread.isNotEmpty()) {
+                        if (reading) Spacer(Modifier.width(IslandSizing.FACES_GAP_DP.dp))
+                        val riding = stage.unreadId
+                        UnreadFaces(
+                            stage.unread,
+                            if (riding == null) {
+                                Modifier
+                            } else {
+                                Modifier.clickable(
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication = null,
+                                    role = Role.Button,
+                                    onClickLabel = "Show",
+                                ) { onUnreadTap(riding) }.semantics { contentDescription = unreadSpoken(stage.unread.size) }
+                            },
+                        )
+                    }
+                }
             }
         }
     }
@@ -178,7 +216,8 @@ internal const val SLIM_MARK_TAG = "slim-mark"
 /**
  * A pop up or card with one thing to say: the pill widens at row height, with what happened on
  * one side of the camera and the detail on the other. Nothing drops below the camera. The song
- * peek has the cover on the near side and the title over the artist on the far side.
+ * peek has the cover on the near side and the title over the artist on the far side, and a
+ * glance at a picture the picture, upright, with what happened to it on the far side.
  */
 @Composable
 internal fun WingContent(stage: Stage, origin: Offset, onAction: (String) -> Unit = {}) {
@@ -189,7 +228,12 @@ internal fun WingContent(stage: Stage, origin: Offset, onAction: (String) -> Uni
         // Not a FitBox: a name that is too long is cut short, never shrunk.
         Box(Modifier.placeAt(layout.leading, origin), contentAlignment = hug(layout.leading, layout, leading = true)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                IslandIconView(plan.icon, accent, IslandSizing.ICON_DP.dp)
+                val picture = (plan.icon as? IslandIcon.Image)?.takeIf { IslandCards.pictured(stage.content) }
+                if (picture != null) {
+                    BitmapImage(picture.bitmap, IslandSizing.ICON_DP.dp, RoundedCornerShape(4.dp), accent, aspect = IslandCards.PICTURE_ASPECT)
+                } else {
+                    IslandIconView(plan.icon, accent, IslandSizing.ICON_DP.dp)
+                }
                 if (plan.label.isNotBlank()) {
                     Spacer(Modifier.width(IslandSizing.WING_ICON_GAP_DP.dp))
                     FadingText(plan.label, SceneType.Compact, Modifier.weight(1f, fill = false), words = true)

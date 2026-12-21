@@ -35,10 +35,12 @@ import dev.luinbytes.dynamicisland.core.pendingKey
 import dev.luinbytes.dynamicisland.overlay.IslandKeepAliveService
 import dev.luinbytes.dynamicisland.overlay.IslandOverlay
 import dev.luinbytes.dynamicisland.overlay.UnlockActivity
+import dev.luinbytes.dynamicisland.sources.CalendarSource
 import dev.luinbytes.dynamicisland.sources.DeviceSource
 import dev.luinbytes.dynamicisland.sources.GlanceSource
 import dev.luinbytes.dynamicisland.sources.MediaSource
 import dev.luinbytes.dynamicisland.sources.NotificationSource
+import dev.luinbytes.dynamicisland.sources.ScreenshotSource
 import dev.luinbytes.dynamicisland.sources.TestActivitySource
 import dev.luinbytes.dynamicisland.sources.notification.NotificationCards
 import java.util.IdentityHashMap
@@ -120,10 +122,12 @@ object IslandRuntime {
         private set
 
     /**
-     * In start order. Island starts nothing of its own: everything shown is observed from the
-     * phone or from other apps. [TestActivitySource] is only the "Show a test activity" button.
+     * In start order. Everything shown is observed from the phone, its calendar or other apps,
+     * with two exceptions the user starts on the Home tab: [TestActivitySource], the "Show a test
+     * activity" button, and a Do Not Disturb for a set time, which [DeviceSource] counts down.
      */
-    val adapters: List<IslandAdapter> = listOf(MediaSource, DeviceSource, GlanceSource, NotificationSource, TestActivitySource)
+    val adapters: List<IslandAdapter> =
+        listOf(MediaSource, DeviceSource, NotificationSource, CalendarSource, GlanceSource, ScreenshotSource, TestActivitySource)
 
     var listenerConnected by mutableStateOf(false)
         private set
@@ -225,6 +229,15 @@ object IslandRuntime {
             entry.value.forEach(handler::removeCallbacks)
             iterator.remove()
         }
+    }
+
+    /**
+     * The user sent the pop up [alertId] away. Its owner, found through [sourceId], hears of it
+     * first, see [IslandSourceOwner.dismissedByUser]; then it goes.
+     */
+    fun dismissByUser(alertId: String, sourceId: String?): Boolean {
+        if (sourceId != null) guarded { ownerOf(sourceId)?.dismissedByUser(sourceId, alertId) }
+        return IslandStateEngine.dismissAlert(alertId)
     }
 
     /**

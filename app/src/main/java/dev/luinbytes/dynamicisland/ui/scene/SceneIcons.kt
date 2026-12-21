@@ -81,6 +81,7 @@ internal fun IslandIconView(icon: IslandIcon, accent: Color, size: Dp, modifier:
     }
 }
 
+/** [bitmap] cropped to fill [size], or to [aspect] times as wide as [size] is tall. */
 @Composable
 internal fun BitmapImage(
     bitmap: Bitmap,
@@ -88,6 +89,7 @@ internal fun BitmapImage(
     shape: Shape,
     fallbackTint: Color,
     modifier: Modifier = Modifier,
+    aspect: Float = 1f,
 ) {
     // Another app owns this bitmap and may recycle it under us; drawing it then would crash.
     val image = remember(bitmap) { if (bitmap.isRecycled) null else runCatching { bitmap.asImageBitmap() }.getOrNull() }
@@ -97,7 +99,7 @@ internal fun BitmapImage(
         Image(
             bitmap = image,
             contentDescription = null,
-            modifier = modifier.size(size).clip(shape),
+            modifier = modifier.size(width = size * aspect, height = size).clip(shape),
             contentScale = ContentScale.Crop,
         )
     }

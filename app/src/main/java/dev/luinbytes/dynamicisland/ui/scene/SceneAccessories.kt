@@ -227,7 +227,15 @@ internal fun AccessoryView(
         is IslandAccessory.Countdown -> CountdownText(accessory.endElapsedRealtime, style.copy(color = accent), modifier, still)
         is IslandAccessory.Stopwatch -> StopwatchText(accessory.startElapsedRealtime, style.copy(color = accent), modifier, still)
         is IslandAccessory.Frozen -> SceneText(accessory.text, style.copy(color = SceneColors.InkSecondary), modifier)
-        is IslandAccessory.Ring -> ProgressRing(accessory.progress, accent, 20.dp, modifier = modifier, still = still)
+        is IslandAccessory.Ring -> if (accessory.label == null) {
+            ProgressRing(accessory.progress, accent, 20.dp, modifier = modifier, still = still)
+        } else {
+            Row(modifier, verticalAlignment = Alignment.CenterVertically) {
+                ProgressRing(accessory.progress, accent, IslandSizing.LABELLED_RING_DP.dp, stroke = 2.dp, still = still)
+                Spacer(Modifier.width(IslandSizing.LABELLED_RING_GAP_DP.dp))
+                SceneText(accessory.label, style.copy(color = accent))
+            }
+        }
         is IslandAccessory.Waveform -> Waveform(accessory, accent, modifier)
         // A lock is not a state of the app, so it is small and grey, not in the app's colour.
         is IslandAccessory.Glyph -> if (accessory.glyph == IslandGlyph.LOCK) {

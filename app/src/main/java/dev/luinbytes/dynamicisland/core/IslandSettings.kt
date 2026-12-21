@@ -175,6 +175,11 @@ data class IslandSettings(
      * permission, asked for only when this is switched on. Off unless the user asks for it.
      */
     val accessoryBattery: Boolean = false,
+    /**
+     * The screenshot shelf: a screenshot just taken, with Share, Edit and Delete. Needs the
+     * photos permission, asked for only when this is switched on. Off until the user allows it.
+     */
+    val screenshotShelf: Boolean = false,
     val focusAlerts: Boolean = true,
     /** A running activity opens briefly when something important about it changes. */
     val alertingUpdates: Boolean = true,
@@ -189,6 +194,11 @@ data class IslandSettings(
     val suggestedReplies: Boolean = true,
     /** A message pop up that holds a one time code shows the code with a Copy button. */
     val copyCodes: Boolean = true,
+    /**
+     * Messages whose pop up went by without being opened, answered or swiped away stay on the
+     * far side of the pill as a small stack of faces, until they are read or cleared.
+     */
+    val unreadStack: Boolean = true,
     /** A button on the music card that opens the phone's sound output switcher. */
     val mediaOutputButton: Boolean = true,
     /** A volume bar on the music card while playing on a TV or speaker. */
@@ -203,6 +213,13 @@ data class IslandSettings(
     val connectivityAlerts: Boolean = false,
     /** Shows while Android's own screen recorder runs, with its Stop button. */
     val recordingActivity: Boolean = true,
+    /**
+     * The next calendar event, for the 15 minutes before it starts. Needs the Calendar
+     * permission, asked for only when this is switched on. Off until the user allows it.
+     */
+    val nextUp: Boolean = false,
+    /** Calendars the user left out of [nextUp], by the calendar provider's ID. Every other visible one counts. */
+    val nextUpSkippedCalendars: Set<Long> = emptySet(),
     /** Apps that may never appear in the Island. */
     val blockedPackages: Set<String> = emptySet(),
     /** Apps whose every ongoing notification is shown, beyond the automatic rules. */
@@ -340,12 +357,14 @@ object IslandSettingsStore {
             ringerAlerts = p.getBoolean(Keys.RINGER, d.ringerAlerts),
             audioDeviceAlerts = p.getBoolean(Keys.AUDIO_DEVICES, d.audioDeviceAlerts),
             accessoryBattery = p.getBoolean(Keys.ACCESSORY_BATTERY, d.accessoryBattery),
+            screenshotShelf = p.getBoolean(Keys.SCREENSHOT_SHELF, d.screenshotShelf),
             focusAlerts = p.getBoolean(Keys.FOCUS, d.focusAlerts),
             alertingUpdates = p.getBoolean(Keys.ALERTING_UPDATES, d.alertingUpdates),
             alarmsEnabled = p.getBoolean(Keys.ALARMS, d.alarmsEnabled),
             quickReply = p.getBoolean(Keys.QUICK_REPLY, d.quickReply),
             suggestedReplies = p.getBoolean(Keys.SUGGESTED_REPLIES, d.suggestedReplies),
             copyCodes = p.getBoolean(Keys.COPY_CODES, d.copyCodes),
+            unreadStack = p.getBoolean(Keys.UNREAD_STACK, d.unreadStack),
             mediaOutputButton = p.getBoolean(Keys.MEDIA_OUTPUT, d.mediaOutputButton),
             mediaCastVolume = p.getBoolean(Keys.MEDIA_CAST_VOLUME, d.mediaCastVolume),
             mediaExtraButtons = p.getBoolean(Keys.MEDIA_EXTRA_BUTTONS, d.mediaExtraButtons),
@@ -354,6 +373,8 @@ object IslandSettingsStore {
             batterySaverAlerts = p.getBoolean(Keys.BATTERY_SAVER, d.batterySaverAlerts),
             connectivityAlerts = p.getBoolean(Keys.CONNECTIVITY, d.connectivityAlerts),
             recordingActivity = p.getBoolean(Keys.RECORDING, d.recordingActivity),
+            nextUp = p.getBoolean(Keys.NEXT_UP, d.nextUp),
+            nextUpSkippedCalendars = p.getStringSet(Keys.NEXT_UP_SKIPPED, emptySet()).orEmpty().mapNotNull(String::toLongOrNull).toSet(),
             blockedPackages = p.getStringSet(Keys.BLOCKED, emptySet())?.toSet().orEmpty(),
             alwaysShowPackages = p.getStringSet(Keys.ALWAYS_SHOW, emptySet())?.toSet().orEmpty(),
         ).sanitized()
@@ -440,12 +461,14 @@ object IslandSettingsStore {
             .putBoolean(Keys.RINGER, s.ringerAlerts)
             .putBoolean(Keys.AUDIO_DEVICES, s.audioDeviceAlerts)
             .putBoolean(Keys.ACCESSORY_BATTERY, s.accessoryBattery)
+            .putBoolean(Keys.SCREENSHOT_SHELF, s.screenshotShelf)
             .putBoolean(Keys.FOCUS, s.focusAlerts)
             .putBoolean(Keys.ALERTING_UPDATES, s.alertingUpdates)
             .putBoolean(Keys.ALARMS, s.alarmsEnabled)
             .putBoolean(Keys.QUICK_REPLY, s.quickReply)
             .putBoolean(Keys.SUGGESTED_REPLIES, s.suggestedReplies)
             .putBoolean(Keys.COPY_CODES, s.copyCodes)
+            .putBoolean(Keys.UNREAD_STACK, s.unreadStack)
             .putBoolean(Keys.MEDIA_OUTPUT, s.mediaOutputButton)
             .putBoolean(Keys.MEDIA_CAST_VOLUME, s.mediaCastVolume)
             .putBoolean(Keys.MEDIA_EXTRA_BUTTONS, s.mediaExtraButtons)
@@ -454,6 +477,8 @@ object IslandSettingsStore {
             .putBoolean(Keys.BATTERY_SAVER, s.batterySaverAlerts)
             .putBoolean(Keys.CONNECTIVITY, s.connectivityAlerts)
             .putBoolean(Keys.RECORDING, s.recordingActivity)
+            .putBoolean(Keys.NEXT_UP, s.nextUp)
+            .putStringSet(Keys.NEXT_UP_SKIPPED, s.nextUpSkippedCalendars.map(Long::toString).toSet())
             .putStringSet(Keys.BLOCKED, s.blockedPackages)
             .putStringSet(Keys.ALWAYS_SHOW, s.alwaysShowPackages)
             .apply()
@@ -507,12 +532,14 @@ object IslandSettingsStore {
         const val RINGER = "ringer_alerts"
         const val AUDIO_DEVICES = "audio_device_alerts"
         const val ACCESSORY_BATTERY = "accessory_battery"
+        const val SCREENSHOT_SHELF = "screenshot_shelf"
         const val FOCUS = "focus_alerts"
         const val ALERTING_UPDATES = "alerting_updates"
         const val ALARMS = "clock_alarms"
         const val QUICK_REPLY = "quick_reply"
         const val SUGGESTED_REPLIES = "suggested_replies"
         const val COPY_CODES = "copy_codes"
+        const val UNREAD_STACK = "unread_stack"
         const val MEDIA_OUTPUT = "media_output"
         const val MEDIA_CAST_VOLUME = "media_cast_volume"
         const val MEDIA_EXTRA_BUTTONS = "media_extra_buttons"
@@ -521,6 +548,8 @@ object IslandSettingsStore {
         const val BATTERY_SAVER = "battery_saver_alerts"
         const val CONNECTIVITY = "connectivity_alerts"
         const val RECORDING = "recording_activity"
+        const val NEXT_UP = "next_up"
+        const val NEXT_UP_SKIPPED = "next_up_skipped_calendars"
         const val BLOCKED = "blocked_packages"
         const val ALWAYS_SHOW = "always_show_packages"
     }

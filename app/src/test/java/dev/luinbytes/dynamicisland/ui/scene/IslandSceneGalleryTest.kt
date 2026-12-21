@@ -17,6 +17,7 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performTouchInput
 import dev.luinbytes.dynamicisland.core.IslandAccessory
 import dev.luinbytes.dynamicisland.core.IslandAlert
+import dev.luinbytes.dynamicisland.core.IslandContent
 import dev.luinbytes.dynamicisland.core.IslandGlance
 import dev.luinbytes.dynamicisland.core.IslandMotion
 import dev.luinbytes.dynamicisland.core.IslandPresentation
@@ -26,6 +27,10 @@ import dev.luinbytes.dynamicisland.core.IslandSnapshot
 import dev.luinbytes.dynamicisland.geometry.DevicePresets
 import dev.luinbytes.dynamicisland.geometry.DisplaySpec
 import dev.luinbytes.dynamicisland.geometry.IslandLayouts
+import dev.luinbytes.dynamicisland.sources.calendar.CalendarEvent
+import dev.luinbytes.dynamicisland.sources.calendar.MeetingLink
+import dev.luinbytes.dynamicisland.sources.calendar.MeetingService
+import dev.luinbytes.dynamicisland.sources.calendar.NextUp
 import dev.luinbytes.dynamicisland.sources.media.SongPeek
 import org.junit.Assume.assumeTrue
 import org.junit.Rule
@@ -88,6 +93,44 @@ class IslandSceneGalleryTest {
             popUp("o7-headphones-battery", headset("Pixel Buds", 82)),
             popUp("o8-headphones-battery-full", headset("Pixel Buds Pro", 100)),
             popUp("o9-headphones-battery-long-name-large", headset("Bose QuietComfort Ultra Earbuds", 82), fontScale = 1.15f),
+        )
+    }
+
+    /** Design standup at 10:30, as Next up shows it 8 minutes before, or a minute after it started. */
+    private fun nextUp(
+        phase: NextUp.Phase = NextUp.Phase.SOON,
+        title: String = "Design standup",
+        link: Boolean = true,
+        place: String? = null,
+        sensitive: Boolean = false,
+    ): IslandContent {
+        val minute = 60_000L
+        val begin = 1_800_000_000_000L
+        val meet = MeetingLink("https://meet.google.com/abc-defg-hij", MeetingService.MEET).takeIf { link }
+        val event = CalendarEvent(7L, 1L, begin, begin + 15 * minute, title, place, meet)
+        val now = if (phase == NextUp.Phase.SOON) begin - 8 * minute else begin + minute
+        return NextUp.content(NextUp.Shown(event, phase), now, { "10:${30 + (it - begin) / minute}" }, sensitive)
+    }
+
+    /** The unread stack: its faces beside music and on their own, its card, and the lock screen. */
+    private fun unread(): List<Shot> {
+        val three = IslandSamples.unreadStack(photo = true)
+        val five = IslandSamples.unreadStack("Mia", "Jordan", "Sam", "Alex", "Robin", photo = true)
+        val one = IslandSamples.unreadStack("Mia")
+        val private = IslandSamples.unreadStack(private = true)
+        return listOf(
+            Shot("k0-unread-beside-music", IslandSamples.withUnread(three, beside = IslandSamples.media())),
+            Shot("k1-unread-beside-music-more", IslandSamples.withUnread(five, beside = IslandSamples.media())),
+            Shot("k2-unread-beside-timer", IslandSamples.withUnread(three, beside = IslandSamples.timer())),
+            Shot("k3-unread-own-pill", IslandSamples.withUnread(three)),
+            Shot("k4-unread-own-pill-one", IslandSamples.withUnread(one)),
+            Shot("k5-unread-card", IslandSamples.withUnread(five, expanded = true)),
+            Shot("k6-unread-card-one", IslandSamples.withUnread(one, expanded = true)),
+            Shot("k7-unread-locked-private", IslandSamples.withUnread(private, beside = IslandSamples.media()), locked = true),
+            Shot("k8-unread-locked-card", IslandSamples.withUnread(private, expanded = true), locked = true),
+            Shot("k9-unread-large-text-card", IslandSamples.withUnread(five, expanded = true), fontScale = 1.15f),
+            Shot("k10-unread-large-text-pill", IslandSamples.withUnread(five, beside = IslandSamples.media()), fontScale = 1.5f),
+            Shot("k11-unread-still", IslandSamples.withUnread(three, beside = IslandSamples.media()), IslandSettings(motion = IslandMotion.STILL)),
         )
     }
 
@@ -166,7 +209,33 @@ class IslandSceneGalleryTest {
             settings,
             fontScale = fontScale,
         )
+        val next = nextUp()
+        val nextPill = Cases.snapshot(IslandPresentation.COMPACT, listOf(next))
+        // Do Not Disturb that Island turned on at 14:00 for an hour, 18:30 in.
+        fun dnd(endsAt: String): dev.luinbytes.dynamicisland.core.IslandContent {
+            val wall = 1_800_000_000_000L
+            val session = dev.luinbytes.dynamicisland.sources.device.FocusSession(wall - 1_110_000L, wall + 2_490_000L, seenOn = true)
+            return dev.luinbytes.dynamicisland.sources.device.focusContent(session, endsAt, wall, android.os.SystemClock.elapsedRealtime())
+        }
+        val dndPill = Cases.snapshot(IslandPresentation.COMPACT, listOf(dnd("15:00")))
         return listOf(
+            pill("cal0-pill-soon", next),
+            pill("cal1-pill-now", nextUp(NextUp.Phase.NOW)),
+            card("cal2-card-join", next),
+            card("cal3-card-room-no-link", nextUp(link = false, place = "Room 4")),
+            pill("cal4-pill-long-title", nextUp(title = "Quarterly planning with the whole design team")),
+            Shot("cal5-pill-locked-private", Cases.snapshot(IslandPresentation.COMPACT, listOf(nextUp(sensitive = true))), locked = true),
+            card("cal6-card-locked-public", next, locked = true),
+            Shot("cal7-pill-still", nextPill, IslandSettings(motion = IslandMotion.STILL)),
+            Shot("cal8-bubble-beside-music", several(IslandSamples.media(), next)),
+            Shot("cal9-pill-beside-music", several(next, IslandSamples.media())),
+            Shot("cal10-card-large-text", Cases.snapshot(IslandPresentation.EXPANDED, listOf(next)), fontScale = 1.15f),
+            pill("dnd0-pill", dnd("15:00")),
+            card("dnd1-card", dnd("15:00")),
+            pill("dnd2-pill-12-hour", dnd("3:00 PM")),
+            Shot("dnd3-pill-large-text", dndPill, fontScale = 1.15f),
+            Shot("dnd4-pill-still", dndPill, IslandSettings(motion = dev.luinbytes.dynamicisland.core.IslandMotion.STILL)),
+            Shot("dnd5-beside-music", Cases.snapshot(IslandPresentation.MULTIPLE, listOf(IslandSamples.media(), dnd("15:00")))),
             card("b0-progress", IslandSamples.download()),
             card("b1-progress-actions", Cases.downloadWithActions),
             card("b2-progress-unknown", Cases.indeterminate),
@@ -387,7 +456,7 @@ class IslandSceneGalleryTest {
         val extraPresets = setOf("centerHole", "pixel9ProXl", "centerPill", "leftHole", "rightPill", "teardrop", "wideNotch", "tallNotch", "noCutout", "compactPhone", "foldableInner", "dualHoles")
         for ((key, preset) in presets) {
             if (only.isNotEmpty() && key !in only) continue
-            val shots = samples() + if (key in extraPresets) extras() + indicatorAndBattery() else emptyList()
+            val shots = samples() + if (key in extraPresets) extras() + indicatorAndBattery() + unread() else emptyList()
             for (next in shots) {
                 display = if (next.sensorsInUse) dev.luinbytes.dynamicisland.geometry.PrivacyDotTest.indicator(preset) else preset
                 shot = next
@@ -404,8 +473,47 @@ class IslandSceneGalleryTest {
         if (only.isEmpty() || "merge" in only) renderMerge(out)
         renderReply(out, only)
         renderBuds(out, only)
+        renderShelf(out, only)
         renderGlance(out, only)
         if (only.isEmpty() || "slim" in only) renderSlim(out)
+    }
+
+    /**
+     * The screenshot shelf: the picture and "Saved" beside the camera, pulled open with its
+     * buttons, locked, beside music, without a picture, and in calm motion.
+     * `-Pisland.gallery.only=shelf` renders just these.
+     */
+    private fun renderShelf(out: File, only: List<String>) {
+        val saved = dev.luinbytes.dynamicisland.sources.screenshot.Screenshot(42L, "image/png", 1_234_567L, 0L)
+        fun shelf(canDelete: Boolean = true, picture: Bitmap? = Cases.screenshot()) =
+            dev.luinbytes.dynamicisland.sources.screenshot.ScreenshotShelf.alert(saved, picture, canDelete)
+        val glance = Cases.snapshot(IslandPresentation.ALERT, emptyList(), alert = shelf())
+        val opened = glance.copy(alertOpened = true)
+        val music = Cases.snapshot(IslandPresentation.ALERT, listOf(IslandSamples.media()), alert = shelf())
+        val shots = listOf(
+            Shot("shelf0-glance", glance),
+            Shot("shelf1-opened", opened),
+            Shot("shelf2-opened-large-text", opened, fontScale = 1.15f),
+            Shot("shelf3-locked", glance, locked = true),
+            Shot("shelf4-beside-music", music),
+            Shot("shelf5-opened-no-delete", Cases.snapshot(IslandPresentation.ALERT, emptyList(), alert = shelf(canDelete = false)).copy(alertOpened = true)),
+            Shot("shelf6-no-picture", Cases.snapshot(IslandPresentation.ALERT, emptyList(), alert = shelf(picture = null))),
+            Shot("shelf7-glance-still", glance, IslandSettings(motion = dev.luinbytes.dynamicisland.core.IslandMotion.STILL)),
+            Shot("shelf8-opened-reduced", opened, IslandSettings(motion = dev.luinbytes.dynamicisland.core.IslandMotion.REDUCED)),
+            Shot("shelf9-glance-hugging", glance, IslandSettings(balancedSides = false)),
+        )
+        for (key in listOf("pixel9ProXl", "centerHole", "leftHole", "rightPill", "compactPhone", "wideNotch", "noCutout")) {
+            if (only.isNotEmpty() && key !in only && "shelf" !in only) continue
+            val preset = presets.getValue(key)
+            for (next in shots) {
+                display = preset
+                shot = next
+                generation++
+                compose.waitForIdle()
+                compose.mainClock.advanceTimeBy(2_400L)
+                capture(preset, File(out, "$key--${next.name}.png"))
+            }
+        }
     }
 
     /**

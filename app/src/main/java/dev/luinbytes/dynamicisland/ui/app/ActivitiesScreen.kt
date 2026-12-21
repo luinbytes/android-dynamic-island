@@ -117,6 +117,11 @@ fun ActivitiesScreen() {
             ThisPhoneSection(settings)
         }
 
+        item(key = "calendar") {
+            SectionTitle("Calendar")
+            NextUpSection(settings)
+        }
+
         val loaded = apps
         item(key = "apps-title") {
             SectionTitle(
@@ -221,6 +226,13 @@ private fun PopUpsAndActivitiesSection(settings: IslandSettings, accessNote: (@C
         enabled = settings.notificationAlertsEnabled,
     )
     SwitchRow(
+        "Keep unread messages",
+        settings.unreadStack,
+        { on -> update { it.copy(unreadStack = on) } },
+        description = "Messages you let pass without opening stay beside the pill as a small stack of faces. Pull down to read, reply or clear them.",
+        enabled = settings.notificationAlertsEnabled,
+    )
+    SwitchRow(
         "Calls",
         settings.callsEnabled,
         { on -> update { it.copy(callsEnabled = on) } },
@@ -290,6 +302,7 @@ private fun ThisPhoneSection(settings: IslandSettings) {
         description = "A pop up when an audio device connects or disconnects.",
     )
     AccessoryBatteryRow(settings)
+    ScreenshotShelfRow(settings)
     // From Android 15 on, Bedtime, Driving and other modes use the same switch. Android does
     // not say which one it was, so neither does the pop up.
     SwitchRow(

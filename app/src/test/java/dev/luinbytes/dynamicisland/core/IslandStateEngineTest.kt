@@ -92,6 +92,10 @@ class IslandStateEngineTest {
         }
         assertEquals(expected, s.presentation)
         if (s.selectedId == null) assertEquals(IslandSelectionOrigin.AUTOMATIC, s.selectionOrigin)
+        s.unreadId?.let { id ->
+            assertFalse("the unread stack riding beside the pill takes no slot", id in s.visibleIds)
+            assertEquals(IslandSourceKind.UNREAD, s.sourcesById[id]?.kind)
+        }
     }
 
     // region Revisions and lifecycle

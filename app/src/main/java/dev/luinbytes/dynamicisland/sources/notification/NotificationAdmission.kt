@@ -309,7 +309,8 @@ object NotificationAdmission {
         return !alertsOnce && previousSignature != signature
     }
 
-    private fun neverShown(facts: NotificationFacts, settings: IslandSettings, ownPackage: String): String? = when {
+    /** Why the Island never shows the notification [facts], locked or not, or null when it may. [facts] may be without text. */
+    fun neverShown(facts: NotificationFacts, settings: IslandSettings, ownPackage: String): String? = when {
         facts.packageName == ownPackage -> "Island's own notification"
         settings.isBlocked(facts.packageName) -> "you blocked this app"
         facts.isSuspended -> "app is paused"

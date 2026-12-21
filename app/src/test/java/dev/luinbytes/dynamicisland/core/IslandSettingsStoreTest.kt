@@ -50,6 +50,7 @@ class IslandSettingsStoreTest {
         assertTrue(settings.quickReply)
         assertTrue(settings.suggestedReplies)
         assertTrue(settings.copyCodes)
+        assertTrue(settings.unreadStack)
         assertTrue(settings.mediaOutputButton)
         assertTrue(settings.mediaCastVolume)
         assertTrue(settings.mediaExtraButtons)
@@ -73,6 +74,7 @@ class IslandSettingsStoreTest {
             quickReply = false,
             suggestedReplies = false,
             copyCodes = false,
+            unreadStack = false,
             mediaOutputButton = false,
             mediaCastVolume = false,
             mediaExtraButtons = false,
@@ -167,11 +169,25 @@ class IslandSettingsStoreTest {
         assertTrue(change, change.contains("quickReply true to false"))
         val all = IslandLog.describe(after)
         for (name in listOf(
-            "fullscreenMode=SHOW", "alertingUpdates=", "alarmsEnabled=", "quickReply=", "suggestedReplies=", "copyCodes=", "mediaOutputButton=",
+            "fullscreenMode=SHOW", "alertingUpdates=", "alarmsEnabled=", "quickReply=", "suggestedReplies=", "copyCodes=", "unreadStack=", "mediaOutputButton=",
             "mediaCastVolume=", "mediaExtraButtons=", "mediaSongPeek=", "pullDownGlance=", "airplaneAlerts=", "batterySaverAlerts=", "connectivityAlerts=", "recordingActivity=",
         )) {
             assertTrue("$name in $all", all.contains(name))
         }
+    }
+
+    @Test
+    fun nextUpIsOffUntilAskedForAndTheCalendarsLeftOutAreSavedAsACount() {
+        // It needs the Calendar permission, so nobody gets it without switching it on.
+        assertFalse(load().nextUp)
+        assertTrue(load().nextUpSkippedCalendars.isEmpty())
+
+        IslandSettingsStore.update { it.copy(nextUp = true, nextUpSkippedCalendars = setOf(3L, 12L)) }
+        val loaded = load()
+        assertTrue(loaded.nextUp)
+        assertEquals(setOf(3L, 12L), loaded.nextUpSkippedCalendars)
+        assertTrue(IslandLog.describeChange(IslandSettings(), loaded).contains("nextUpSkippedCalendars 0 calendars to 2 calendars"))
+        assertTrue(IslandLog.describe(loaded).contains("nextUpSkippedCalendars=2 calendars"))
     }
 
     @Test

@@ -565,6 +565,18 @@ internal object SceneGlyphs {
                 line(8f, 3f, 8f, 7f)
                 line(16f, 3f, 16f, 7f)
             }
+            // The corners of the screen being taken, around the screen.
+            IslandGlyph.SCREENSHOT -> b.stroke {
+                line(5f, 8f, 5f, 3.5f)
+                lineTo(9.5f, 3.5f)
+                line(14.5f, 3.5f, 19f, 3.5f)
+                lineTo(19f, 8f)
+                line(19f, 16f, 19f, 20.5f)
+                lineTo(14.5f, 20.5f)
+                line(9.5f, 20.5f, 5f, 20.5f)
+                lineTo(5f, 16f)
+                roundRect(9f, 8f, 15f, 16f, 1.6f)
+            }
 
             IslandGlyph.SMARTPHONE -> b.stroke {
                 roundRect(7f, 2f, 17f, 22f, 2f)
