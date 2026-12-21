@@ -1,6 +1,7 @@
 package dev.luinbytes.dynamicisland.sources.notification
 
 import android.app.Notification
+import android.graphics.Bitmap
 import dev.luinbytes.dynamicisland.core.IslandActionRole
 import dev.luinbytes.dynamicisland.core.IslandContent
 import dev.luinbytes.dynamicisland.core.IslandGlyph
@@ -12,7 +13,12 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
 class UnreadStackTest {
     private fun facts(key: String, category: String? = Notification.CATEGORY_MESSAGE) =
         NotificationFacts(key = key, packageName = "com.example.chat", category = category)
@@ -74,6 +80,25 @@ class UnreadStackTest {
         assertTrue("a name is never on a locked phone's button", reply.needsUnlock)
         assertEquals(UnreadStack.ACTION_CLEAR, content.actions[1].id)
         assertEquals(listOf(mia.id, stack.row("a")!!.id), content.unread.map { it.id })
+    }
+
+    @Test
+    fun itsPillLeadsWithTheLogoAndColourOfTheAppTheNewestShownConversationIsFrom() {
+        fun from(app: String, colour: Int, photo: Bitmap? = null): IslandContent {
+            val facts = facts(app).copy(packageName = app, title = "Dana", text = "reposted your post", color = colour)
+            return NotificationCards.popUp(facts, NotificationParts(), app, photo)
+        }
+        val stack = UnreadStack()
+        val photo = Bitmap.createBitmap(4, 4, Bitmap.Config.ARGB_8888)
+        stack.add("chat", "com.chat", facts("chat"), from("com.chat", 0xFF62DACF.toInt(), photo))
+        stack.add("x", "com.x", facts("x"), from("com.x", 0xFFFFB45C.toInt()))
+
+        assertEquals(IslandIcon.App("com.x"), stack.content()!!.icon)
+        assertEquals(0xFFFFB45C.toInt(), stack.content()!!.accent)
+        // Behind a sender's photo there is still an app.
+        val chat = stack.content(shows = { it.key == "chat" })!!
+        assertEquals(IslandIcon.App("com.chat"), chat.icon)
+        assertEquals(0xFF62DACF.toInt(), chat.accent)
     }
 
     @Test
