@@ -207,7 +207,7 @@ fun IslandScene(
     CompositionLocalProvider(
         LocalDensity provides density,
         LocalSceneTones provides tones,
-        LocalReduceMotion provides settings.reduceMotion,
+        LocalMotion provides settings.motion,
         // Leading and trailing are physical sides of the camera, not reading directions.
         LocalLayoutDirection provides LayoutDirection.Ltr,
     ) {
@@ -268,7 +268,7 @@ private fun SceneRoot(
     }
     val motion = remember { BodyMotion(BodyGoal.of(home, presence = if (home.visible) 1f else 0f)) }
     val guard = remember { TapGuard() }
-    val reduceMotion = settings.reduceMotion
+    val reduceMotion = settings.motion.calm
     val currentReduceMotion by rememberUpdatedState(reduceMotion)
     val currentOnSettled by rememberUpdatedState(onSettled)
     val overshootPx = with(LocalDensity.current) { 2.5.dp.toPx() }
@@ -371,7 +371,8 @@ private fun SceneRoot(
     SideEffect { if (stageAccent != null) lastAccent = stageAccent }
     val accent by animateColorAsState(stageAccent ?: lastAccent, tween(if (reduceMotion) 160 else 320), label = "accent")
     val glow by animateFloatAsState(
-        targetValue = if (showing && settings.accentGlow) 1f else 0f,
+        // A still Island has a plain hairline, whatever the glow switch says.
+        targetValue = if (showing && settings.accentGlow && !settings.motion.still) 1f else 0f,
         animationSpec = tween(if (reduceMotion) 160 else 280),
         label = "glow",
     )

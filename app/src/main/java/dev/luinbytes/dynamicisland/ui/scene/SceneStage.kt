@@ -178,6 +178,9 @@ private fun slimStage(snapshot: IslandSnapshot, target: IslandLayout, locked: Bo
 /** How much of its ink an activity keeps once its app has stopped updating it. */
 internal const val STALE_ALPHA = 0.5f
 
+/** How much of its ink the pill keeps on a still Island, so it reads as quiet. */
+internal const val STILL_ALPHA = 0.8f
+
 /** What a screen reader says about an activity whose app stopped updating it. Never drawn. */
 internal const val STALE_DESCRIPTION = "No update for a while"
 

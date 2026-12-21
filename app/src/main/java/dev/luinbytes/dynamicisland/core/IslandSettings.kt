@@ -62,6 +62,35 @@ enum class LandscapeMode {
 }
 
 /**
+ * How much the Island moves. The levels are in order: each one gives up everything the one
+ * before it gives up, and more, so "at least this calm" is a comparison.
+ */
+enum class IslandMotion {
+    /** Springs, blur, rolling digits and dancing bars. */
+    FULL,
+
+    /** Fades between states instead of stretching and bouncing. Bars rest, digits change in place. */
+    REDUCED,
+
+    /**
+     * Reduced, and nothing on the pill moves on its own, to save battery: no glow, clocks read to
+     * the minute ("5 min") and change once a minute, colours a little dimmer. An open card still
+     * counts the seconds, because it is drawn only while it is open.
+     */
+    STILL;
+
+    /** Fades instead of springs, no blur, no rolling, no bouncing bars. */
+    val calm: Boolean get() = this >= REDUCED
+
+    val still: Boolean get() = this == STILL
+
+    companion object {
+        /** What the older "Reduce motion" switch meant. */
+        fun fromOlderSwitch(reduce: Boolean): IslandMotion = if (reduce) REDUCED else FULL
+    }
+}
+
+/**
  * Every user preference. Immutable; change it through [IslandSettingsStore.update].
  * Defaults are what a new install gets.
  */
@@ -94,10 +123,16 @@ data class IslandSettings(
      * system theme. Has an effect from Android 12; older phones always get the neutral greys.
      */
     val matchPhoneColours: Boolean = true,
-    val reduceMotion: Boolean = false,
+    /**
+     * How much the Island moves, as the user chose it. A frame can be drawn calmer than this:
+     * see [frameSettings].
+     */
+    val motion: IslandMotion = IslandMotion.FULL,
+    /** The Island is still while Battery Saver is on, whatever [motion] says. */
+    val stillWithBatterySaver: Boolean = false,
     /**
      * A side bubble comes out of the pill like a drop, and goes back the same way. Android 13
-     * and newer; older phones and Reduce motion always get the plain scale in.
+     * and newer; older phones and calm motion (Reduced or Still) always get the plain scale in.
      */
     val liquidMerge: Boolean = true,
 
@@ -274,7 +309,8 @@ object IslandSettingsStore {
             balancedSides = p.getBoolean(Keys.BALANCED_SIDES, d.balancedSides),
             accentGlow = p.getBoolean(Keys.GLOW, d.accentGlow),
             matchPhoneColours = p.getBoolean(Keys.MATCH_PHONE_COLOURS, d.matchPhoneColours),
-            reduceMotion = p.getBoolean(Keys.REDUCE_MOTION, d.reduceMotion),
+            motion = motion(p, d.motion),
+            stillWithBatterySaver = p.getBoolean(Keys.STILL_WITH_BATTERY_SAVER, d.stillWithBatterySaver),
             liquidMerge = p.getBoolean(Keys.LIQUID_MERGE, d.liquidMerge),
             tapAction = enumOr(p.getString(Keys.TAP_ACTION, null), d.tapAction),
             haptics = p.getBoolean(Keys.HAPTICS, d.haptics),
@@ -343,6 +379,20 @@ object IslandSettingsStore {
         return mode
     }
 
+    /**
+     * The motion choice. An install from before it has only the "Reduce motion" switch stored:
+     * on becomes Reduced and off becomes Full.
+     */
+    private fun motion(p: SharedPreferences, fallback: IslandMotion): IslandMotion {
+        if (p.contains(Keys.MOTION)) return enumOr(p.getString(Keys.MOTION, null), fallback)
+        if (!p.contains(Keys.REDUCE_MOTION)) return fallback
+        val motion = IslandMotion.fromOlderSwitch(p.getBoolean(Keys.REDUCE_MOTION, false))
+        IslandLog.log("settings", "motion choice taken from the older switch: $motion")
+        // Saved at once, so the older switch is read this one time only.
+        p.edit().putString(Keys.MOTION, motion.name).apply()
+        return motion
+    }
+
     private fun write(p: SharedPreferences, s: IslandSettings) {
         p.edit()
             .putBoolean(Keys.ENABLED, s.enabled)
@@ -357,7 +407,8 @@ object IslandSettingsStore {
             .putBoolean(Keys.BALANCED_SIDES, s.balancedSides)
             .putBoolean(Keys.GLOW, s.accentGlow)
             .putBoolean(Keys.MATCH_PHONE_COLOURS, s.matchPhoneColours)
-            .putBoolean(Keys.REDUCE_MOTION, s.reduceMotion)
+            .putString(Keys.MOTION, s.motion.name)
+            .putBoolean(Keys.STILL_WITH_BATTERY_SAVER, s.stillWithBatterySaver)
             .putBoolean(Keys.LIQUID_MERGE, s.liquidMerge)
             .putString(Keys.TAP_ACTION, s.tapAction.name)
             .putBoolean(Keys.HAPTICS, s.haptics)
@@ -416,7 +467,10 @@ object IslandSettingsStore {
         const val LIQUID_MERGE = "liquid_merge"
         const val GLOW = "subtle_glow"
         const val MATCH_PHONE_COLOURS = "match_phone_colours"
+        // The on or off switch from before the motion choice. Read once, never written again.
         const val REDUCE_MOTION = "reduce_motion"
+        const val MOTION = "motion"
+        const val STILL_WITH_BATTERY_SAVER = "still_with_battery_saver"
         const val TAP_ACTION = "tap_action"
         const val HAPTICS = "haptics"
         const val AUTO_COLLAPSE = "auto_collapse_seconds"
