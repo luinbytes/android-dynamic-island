@@ -6,6 +6,7 @@ import android.app.Notification
 import android.app.PendingIntent
 import android.app.RemoteInput
 import android.content.Intent
+import android.graphics.Bitmap
 import android.os.Process
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
@@ -113,6 +114,7 @@ class NotificationSourceUnreadTest {
         visibility: Int = Notification.VISIBILITY_PUBLIC,
         category: String? = Notification.CATEGORY_MESSAGE,
         reply: Boolean = false,
+        photo: Bitmap? = null,
     ): Notification = Notification.Builder(app, "messages")
         .setSmallIcon(android.R.drawable.ic_dialog_info)
         .setContentTitle(name)
@@ -121,6 +123,7 @@ class NotificationSourceUnreadTest {
         .setVisibility(visibility)
         .setContentIntent(screen("conversation:$name"))
         .apply { if (reply) addAction(replyAction()) }
+        .apply { if (photo != null) setLargeIcon(photo) }
         .build()
 
     private var postTime = 1_000L
@@ -239,6 +242,21 @@ class NotificationSourceUnreadTest {
     }
 
     @Test
+    fun aCodeThatArrivesOnAnUnreadRowTakesTheRowAway() {
+        IslandSettingsStore.setForTest(IslandSettings(haptics = false, copyCodes = true))
+        missed(message(name = "Priya Raman"), id = 1)
+        missed(message(name = "Jordan"), id = 2)
+
+        post(message(name = "Priya Raman", text = "G-482913 is your Google verification code."), id = 1)
+        engine.snapshot.alert?.let { letItPass() }
+
+        assertEquals(listOf("Jordan"), names())
+        lockNow()
+        val shown = stack()!!.forDisplay(locked = true).unread.map { it.content.subtitle.orEmpty() }
+        assertFalse(shown.toString(), shown.any { it.contains("482913") })
+    }
+
+    @Test
     fun withItsSwitchOffNothingStaysAndTurningItOffClearsTheStack() {
         IslandSettingsStore.setForTest(IslandSettings(haptics = false, unreadStack = false))
         missed()
@@ -340,6 +358,34 @@ class NotificationSourceUnreadTest {
 
         assertTrue(IslandInteractor.action(stackId, stack()!!.actions.first().id))
 
+        assertTrue(engine.snapshot.alertOpened)
+        assertTrue(engine.snapshot.composing)
+    }
+
+    @Test
+    fun replyOnARowWithNoPhotoYetOpensTheMessageAndItsFieldAtOnce() {
+        IslandInteractor.canTypeForTest = true
+        NotificationSource.rankingForTest = RankingFacts(importance = 4, isConversation = true)
+        val key = missed(message(reply = true))
+        // The conversation gains its photo too soon after the pop up for another, so the row has none.
+        post(message(reply = true, photo = Bitmap.createBitmap(8, 8, Bitmap.Config.ARGB_8888)))
+        assertFalse(stack()!!.unread.single().content.icon is IslandIcon.Image)
+        engine.select(stackId)
+        engine.setExpanded(stackId, true)
+
+        assertTrue(IslandInteractor.action(stackId, stack()!!.actions.first().id))
+
+        assertEquals("notif:$key", engine.snapshot.alert?.sourceId)
+        assertTrue(engine.snapshot.alertOpened)
+        assertTrue(engine.snapshot.composing)
+
+        // The photo goes on once it has loaded, and the message stays open with its field.
+        val deadline = System.currentTimeMillis() + 5_000L
+        while (engine.snapshot.alertContent?.icon !is IslandIcon.Image && System.currentTimeMillis() < deadline) {
+            Thread.sleep(10L)
+            pass(10L)
+        }
+        assertTrue(log(), engine.snapshot.alertContent?.icon is IslandIcon.Image)
         assertTrue(engine.snapshot.alertOpened)
         assertTrue(engine.snapshot.composing)
     }
