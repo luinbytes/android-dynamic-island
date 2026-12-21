@@ -379,6 +379,7 @@ internal class MediaSourceAdapter(
             album = metadata.text(MediaMetadata.METADATA_KEY_ALBUM),
             displaySubtitle = metadata.text(MediaMetadata.METADATA_KEY_DISPLAY_SUBTITLE),
             displayDescription = metadata.text(MediaMetadata.METADATA_KEY_DISPLAY_DESCRIPTION),
+            mediaId = metadata.text(MediaMetadata.METADATA_KEY_MEDIA_ID),
             durationMs = metadata.long(MediaMetadata.METADATA_KEY_DURATION),
             artworkUri = metadata.text(MediaMetadata.METADATA_KEY_DISPLAY_ICON_URI)
                 ?: metadata.text(MediaMetadata.METADATA_KEY_ART_URI)
@@ -608,6 +609,8 @@ internal data class MediaSessionFacts(
     val album: String?,
     val displaySubtitle: String?,
     val displayDescription: String?,
+    /** The player's own name for the item. Compared only, to tell one track from the next. */
+    val mediaId: String? = null,
     val durationMs: Long?,
     /** URI published by the session; this adapter does not dereference it. */
     val artworkUri: String?,

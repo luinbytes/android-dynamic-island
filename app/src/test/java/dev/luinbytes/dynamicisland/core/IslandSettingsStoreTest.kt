@@ -53,6 +53,7 @@ class IslandSettingsStoreTest {
         assertTrue(settings.mediaOutputButton)
         assertTrue(settings.mediaCastVolume)
         assertTrue(settings.mediaExtraButtons)
+        assertTrue(settings.mediaSongPeek)
         assertTrue(settings.airplaneAlerts)
         assertTrue(settings.batterySaverAlerts)
         assertTrue(settings.recordingActivity)
@@ -74,6 +75,7 @@ class IslandSettingsStoreTest {
             mediaOutputButton = false,
             mediaCastVolume = false,
             mediaExtraButtons = false,
+            mediaSongPeek = false,
             airplaneAlerts = false,
             batterySaverAlerts = false,
             connectivityAlerts = true,
@@ -164,7 +166,7 @@ class IslandSettingsStoreTest {
         val all = IslandLog.describe(after)
         for (name in listOf(
             "fullscreenMode=SHOW", "alertingUpdates=", "alarmsEnabled=", "quickReply=", "suggestedReplies=", "copyCodes=", "mediaOutputButton=",
-            "mediaCastVolume=", "mediaExtraButtons=", "airplaneAlerts=", "batterySaverAlerts=", "connectivityAlerts=", "recordingActivity=",
+            "mediaCastVolume=", "mediaExtraButtons=", "mediaSongPeek=", "airplaneAlerts=", "batterySaverAlerts=", "connectivityAlerts=", "recordingActivity=",
         )) {
             assertTrue("$name in $all", all.contains(name))
         }
