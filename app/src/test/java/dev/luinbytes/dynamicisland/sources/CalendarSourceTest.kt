@@ -4,6 +4,7 @@ import android.Manifest
 import android.app.Application
 import android.content.ContentProvider
 import android.content.ContentValues
+import android.content.Intent
 import android.database.Cursor
 import android.database.MatrixCursor
 import android.net.Uri
@@ -12,6 +13,7 @@ import android.os.SystemClock
 import android.provider.CalendarContract
 import android.provider.CalendarContract.Instances
 import android.provider.Settings
+import android.text.format.DateFormat
 import dev.luinbytes.dynamicisland.core.IslandAccessory
 import dev.luinbytes.dynamicisland.core.IslandLog
 import dev.luinbytes.dynamicisland.core.IslandSettings
@@ -20,6 +22,8 @@ import dev.luinbytes.dynamicisland.core.IslandSource
 import dev.luinbytes.dynamicisland.core.IslandStateEngine
 import dev.luinbytes.dynamicisland.sources.calendar.NextUp
 import java.time.Duration
+import java.util.Date
+import java.util.TimeZone
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -45,6 +49,10 @@ class CalendarSourceTest {
     /** The wall clock the source reads. It moves with the main looper's clock, as on a phone that is awake. */
     private val start = 1_800_000_000_000L
     private var looperAtStart = 0L
+
+    /** How far the wall clock was set, by hand or by the network. The main looper's clock does not move with it. */
+    private var clockSet = 0L
+    private val zone: TimeZone = TimeZone.getDefault()
     private val begin = start + 8 * minute
 
     private val standup = mapOf<String, Any?>(
@@ -99,7 +107,7 @@ class CalendarSourceTest {
         Robolectric.setupContentProvider(FakeCalendar::class.java, CalendarContract.AUTHORITY)
         CalendarSource.resetForTest()
         looperAtStart = SystemClock.uptimeMillis()
-        CalendarSource.clockForTest = { start + SystemClock.uptimeMillis() - looperAtStart }
+        CalendarSource.clockForTest = { start + clockSet + SystemClock.uptimeMillis() - looperAtStart }
         IslandSettingsStore.setForTest(IslandSettings(nextUp = true))
     }
 
@@ -108,6 +116,7 @@ class CalendarSourceTest {
         CalendarSource.resetForTest()
         engine.reset()
         IslandSettingsStore.setForTest(IslandSettings())
+        TimeZone.setDefault(zone)
     }
 
     private fun allow() = shadowOf(app).grantPermissions(Manifest.permission.READ_CALENDAR)
@@ -117,6 +126,12 @@ class CalendarSourceTest {
     private fun label(): String? = (shown()?.content?.accessory as? IslandAccessory.Label)?.text
 
     private fun pass(ms: Long) = shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(ms))
+
+    /** Runs what the main thread has been handed, and nothing timed for later. */
+    private fun idle() = shadowOf(Looper.getMainLooper()).idle()
+
+    /** When [begin] is, as the phone writes a time of day in its time zone now. */
+    private fun startsAt(): String = DateFormat.getTimeFormat(app).format(Date(begin))
 
     @Test
     fun withoutTheSwitchOrThePermissionTheCalendarIsNotEvenRead() {
@@ -177,6 +192,36 @@ class CalendarSourceTest {
 
         pass(30 * 60 * minute)
         assertEquals("8 min", label())
+    }
+
+    @Test
+    fun aClockSetForwardShowsWhatIsDueThenAtOnce() {
+        val later = begin + 30 * 60 * minute
+        FakeCalendar.rows += standup + mapOf(Instances.BEGIN to later, Instances.END to later + 15 * minute)
+        allow()
+        CalendarSource.start(app)
+        idle()
+        assertNull(shown())
+
+        clockSet = 30 * 60 * minute
+        app.sendBroadcast(Intent(Intent.ACTION_TIME_CHANGED))
+        idle()
+        assertEquals("8 min", label())
+    }
+
+    @Test
+    fun aNewTimeZoneShowsTheStartInItsTimeAtOnce() {
+        TimeZone.setDefault(TimeZone.getTimeZone("UTC"))
+        FakeCalendar.rows += standup
+        allow()
+        CalendarSource.start(app)
+        idle()
+        assertTrue(shown()!!.content.subtitle!!.startsWith(startsAt()))
+
+        TimeZone.setDefault(TimeZone.getTimeZone("Asia/Kolkata"))
+        app.sendBroadcast(Intent(Intent.ACTION_TIMEZONE_CHANGED))
+        idle()
+        assertTrue(shown()!!.content.subtitle!!.startsWith(startsAt()))
     }
 
     @Test
