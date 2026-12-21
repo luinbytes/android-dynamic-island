@@ -30,6 +30,7 @@ import dev.luinbytes.dynamicisland.core.IslandStateEngine
 import dev.luinbytes.dynamicisland.geometry.IslandGeometry
 import dev.luinbytes.dynamicisland.overlay.IslandKeepAliveService
 import dev.luinbytes.dynamicisland.overlay.IslandOverlay
+import dev.luinbytes.dynamicisland.sources.ScreenshotSource
 
 private fun versionName(context: Context): String = try {
     context.packageManager.getPackageInfo(context.packageName, 0).versionName.orEmpty()
@@ -117,6 +118,7 @@ fun SetupScreen() {
                 button = if (calendarInSettings) "Review" else "Allow",
                 onClick = if (calendarInSettings) actions::openAppInfo else askCalendar,
             )
+            PhotosAccessRow(access.photos, settings.screenshotShelf)
             AccessRow(
                 title = "Battery optimisation",
                 detail = "If the Island vanishes after a while, find Island in this list and choose not to optimise it.",
@@ -235,6 +237,30 @@ private val PrivacyFacts = listOf(
 )
 
 private fun onOff(on: Boolean) = if (on) "On" else "Off"
+
+/**
+ * Seeing the phone's photos, for the screenshot shelf only. Asked for here or from the shelf's
+ * switch, never at setup, and granting it from here switches the shelf on. Not offered before
+ * Android 10, where the shelf does not work.
+ */
+@Composable
+private fun PhotosAccessRow(permitted: Boolean, shelfOn: Boolean) {
+    if (!ScreenshotSource.supported) return
+    val actions = LocalAccessActions.current
+    // Once turned down, Android shows its prompt no more: the Settings app is the way left.
+    var refused by rememberSaveable { mutableStateOf(false) }
+    val ask = rememberPhotosAsk(onRefused = { refused = true })
+    val inSettings = permitted || refused
+    AccessRow(
+        title = "Photos",
+        detail = "Optional. Lets the screenshot shelf on the Activities tab show a screenshot you just took. " +
+            "Choose to allow all photos: Island looks only at new screenshots, and never changes or sends a picture.",
+        state = onOff(permitted),
+        ok = permitted.takeIf { it || shelfOn },
+        button = if (inSettings) "Review" else "Allow",
+        onClick = if (inSettings) actions::openAppInfo else ask,
+    )
+}
 
 /**
  * One Android permission: what it is for, where it stands, and the way to change it.

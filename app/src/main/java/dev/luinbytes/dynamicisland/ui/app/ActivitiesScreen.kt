@@ -295,6 +295,7 @@ private fun ThisPhoneSection(settings: IslandSettings) {
         description = "A pop up when an audio device connects or disconnects.",
     )
     AccessoryBatteryRow(settings)
+    ScreenshotShelfRow(settings)
     // From Android 15 on, Bedtime, Driving and other modes use the same switch. Android does
     // not say which one it was, so neither does the pop up.
     SwitchRow(
