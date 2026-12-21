@@ -221,6 +221,13 @@ private fun PopUpsAndActivitiesSection(settings: IslandSettings, accessNote: (@C
         enabled = settings.notificationAlertsEnabled,
     )
     SwitchRow(
+        "Keep unread messages",
+        settings.unreadStack,
+        { on -> update { it.copy(unreadStack = on) } },
+        description = "Messages you let pass without opening stay beside the pill as a small stack of faces. Pull down to read, reply or clear them.",
+        enabled = settings.notificationAlertsEnabled,
+    )
+    SwitchRow(
         "Calls",
         settings.callsEnabled,
         { on -> update { it.copy(callsEnabled = on) } },

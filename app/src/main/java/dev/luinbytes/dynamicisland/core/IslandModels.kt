@@ -13,6 +13,12 @@ enum class IslandSourceKind {
     LIVE_UPDATE,
     SYSTEM,
     OTHER,
+
+    /**
+     * The unread stack: messages whose pop ups went by unopened. Beside another activity it
+     * rides on the far side of that activity's pill instead of taking a place of its own.
+     */
+    UNREAD,
 }
 
 /** Source lifecycle is independent of whether the source currently has a visible Island slot. */
@@ -349,6 +355,9 @@ enum class IslandTemplate {
     PROGRESS,
     STATUS,
     MESSAGE,
+
+    /** The unread stack: one row per conversation, see [IslandContent.unread]. */
+    UNREAD,
 }
 
 enum class IslandHaptic {
@@ -391,7 +400,19 @@ data class IslandContent(
     val level: IslandLevel? = null,
     /** Set when the open pop up can be answered from the Island. Never set on a locked phone. */
     val reply: IslandReply? = null,
+    /** The conversations of the unread stack, most recent first. Empty for everything else. */
+    val unread: List<IslandUnread> = emptyList(),
 )
+
+/**
+ * One conversation in the unread stack: a message whose pop up went by without being opened,
+ * answered or swiped away. [content] is what that pop up showed, so a row is exactly as private
+ * as the pop up was, and the lock screen takes from it what it takes from the pop up, see
+ * [forDisplay].
+ *
+ * @param id what a tap on the row sends to the stack's owner as an action: it opens the conversation
+ */
+data class IslandUnread(val id: String, val content: IslandContent)
 
 /**
  * One activity or session. `id` is the stable identity of that activity, not of its publisher.
@@ -430,6 +451,9 @@ object IslandPriority {
     const val STALE = 15
     const val SYSTEM = 10
 
+    /** Below everything: the unread stack is a reminder, and rides beside whatever is live. */
+    const val UNREAD = 5
+
     fun forKind(kind: IslandSourceKind): Int = when (kind) {
         IslandSourceKind.CALL -> CALL
         IslandSourceKind.NAVIGATION -> NAVIGATION
@@ -439,6 +463,7 @@ object IslandPriority {
         IslandSourceKind.PROGRESS -> PROGRESS
         IslandSourceKind.OTHER -> OTHER
         IslandSourceKind.SYSTEM -> SYSTEM
+        IslandSourceKind.UNREAD -> UNREAD
     }
 }
 
@@ -505,8 +530,24 @@ data class IslandSnapshot(
      * state and goes when the pop up goes. See [IslandStateEngine.beginReply].
      */
     val composing: Boolean = false,
+    /**
+     * The unread stack while it rides on the far side of the pill, beside the activity there.
+     * Null when there is no stack, and when the stack has the pill to itself.
+     */
+    val unreadId: String? = null,
 ) {
     val selected: IslandSource? get() = selectedId?.let(sourcesById::get)
+
+    /**
+     * The unread stack whose faces the pill draws on its far side: riding beside the activity
+     * in the pill, or in a pill of its own. Null for a card, a pop up and an empty Island.
+     */
+    val unreadStack: IslandSource?
+        get() = when (presentation) {
+            IslandPresentation.COMPACT, IslandPresentation.MULTIPLE ->
+                (unreadId?.let(sourcesById::get) ?: selected)?.takeIf { it.kind == IslandSourceKind.UNREAD }
+            else -> null
+        }
 
     /** True while the press of [actionId] on [sourceId] is waiting for the other app. */
     fun isPending(sourceId: String, actionId: String): Boolean =
@@ -597,6 +638,13 @@ interface IslandSourceOwner {
      * changed it. Returns false when the answer could not be handed over.
      */
     fun reply(sourceId: String, actionId: String, text: String, fromChoice: Boolean): Boolean = false
+
+    /**
+     * The user sent away the pop up [alertId], which names [sourceId] as its own: a swipe, a tap
+     * that opens it, a touch outside one that was pulled open. Called just before it goes, so
+     * the owner can tell it from a pop up that went by unread.
+     */
+    fun dismissedByUser(sourceId: String, alertId: String) {}
 }
 
 /** Colours shared by adapters so the same kind of activity always looks the same. */

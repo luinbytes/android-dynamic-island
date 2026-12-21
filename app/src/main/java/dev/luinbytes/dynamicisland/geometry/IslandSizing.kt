@@ -118,6 +118,31 @@ object IslandSizing {
     const val MIN_REGION_DP = 20f
     const val ATTACHED_RADIUS_DP = 20f
 
+    /** How many faces of the unread stack a pill shows, and how many rows its card lists. */
+    const val UNREAD_SHOWN = 3
+
+    /** Each face after the first of the unread stack on a pill: the rest of it hides under the next. */
+    const val FACE_STEP_DP = 13f
+
+    /** Between the last face and the count of the conversations that got no face. */
+    const val FACE_COUNT_GAP_DP = 3f
+
+    /** Between an activity's own reading and the unread faces riding after it. */
+    const val FACES_GAP_DP = 6f
+
+    /**
+     * Width of the unread stack's faces on a pill: up to [UNREAD_SHOWN] overlapping circles of
+     * [ICON_DP], then "+N" for the rest. Zero for none.
+     */
+    fun unreadFacesDp(count: Int, fontScale: Float = 1f): Float {
+        if (count <= 0) return 0f
+        val faces = count.coerceAtMost(UNREAD_SHOWN)
+        val stack = ICON_DP + (faces - 1) * FACE_STEP_DP
+        val more = count - faces
+        if (more <= 0) return stack
+        return stack + FACE_COUNT_GAP_DP + textWidthDp("+$more", COMPACT_SP, fontScale, medium = true) + 1f
+    }
+
     /** The widest trailing element a pill carries. Longer text is scaled down to fit. */
     const val MAX_ACCESSORY_DP = 96f
 
@@ -279,6 +304,10 @@ object IslandSizing {
         return if (width <= MAX_BUBBLE_CAPSULE_DP) width else 0f
     }
 
+    /** The far side of a pill: its own reading, then the unread faces, with a gap where there are both. */
+    fun compactTrailingDp(readingDp: Float, facesDp: Float): Float =
+        if (readingDp > 0f && facesDp > 0f) readingDp + FACES_GAP_DP + facesDp else readingDp + facesDp
+
     /** Width of a widened pill's leading side: the icon and the name beside it. */
     fun wingLeadingDp(label: String, fontScale: Float = 1f): Float {
         if (label.isBlank()) return ICON_DP
@@ -329,6 +358,8 @@ object IslandSizing {
      * [bubbleCapsuleWidthDp]. Zero for a circle.
      * @param composing true while the reply field of a pulled open pop up is open. See [IslandCards.plan].
      * @param minutes true when the pill's clock reads to the minute, on a still Island. Cards keep the seconds.
+     * @param unreadFaces how many conversations of the unread stack the pill carries on its far
+     * side, after its own reading. See [unreadFacesDp].
      */
     fun request(
         mode: IslandPresentation,
@@ -345,12 +376,16 @@ object IslandSizing {
         firstBubbleWidthDp: Float = 0f,
         composing: Boolean = false,
         minutes: Boolean = false,
+        unreadFaces: Int = 0,
     ): LayoutRequest = when (mode) {
         IslandPresentation.IDLE -> LayoutRequest(mode)
         IslandPresentation.COMPACT, IslandPresentation.MULTIPLE -> LayoutRequest(
             mode = mode,
             leadingDp = ICON_DP,
-            trailingDp = content?.let { accessoryWidthDp(it.accessory, fontScale, nowElapsedRealtime, minutes) } ?: 0f,
+            trailingDp = compactTrailingDp(
+                content?.let { accessoryWidthDp(it.accessory, fontScale, nowElapsedRealtime, minutes) } ?: 0f,
+                unreadFacesDp(unreadFaces, fontScale),
+            ),
             bubbleCount = bubbleCount.coerceIn(0, 2),
             firstBubbleWidthDp = if (bubbleCount > 0) firstBubbleWidthDp else 0f,
         )

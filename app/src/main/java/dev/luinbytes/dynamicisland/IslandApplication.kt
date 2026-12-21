@@ -228,6 +228,15 @@ object IslandRuntime {
     }
 
     /**
+     * The user sent the pop up [alertId] away. Its owner, found through [sourceId], hears of it
+     * first, see [IslandSourceOwner.dismissedByUser]; then it goes.
+     */
+    fun dismissByUser(alertId: String, sourceId: String?): Boolean {
+        if (sourceId != null) guarded { ownerOf(sourceId)?.dismissedByUser(sourceId, alertId) }
+        return IslandStateEngine.dismissAlert(alertId)
+    }
+
+    /**
      * Opens a source's destination. The owner validates the ID itself, because an alert can point
      * at something that is not an activity, such as the notification behind a pop up.
      */
