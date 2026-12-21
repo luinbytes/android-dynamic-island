@@ -124,6 +124,15 @@ object IslandSizing {
     /** Each face after the first of the unread stack on a pill: the rest of it hides under the next. */
     const val FACE_STEP_DP = 13f
 
+    /** An app's logo standing in for a face without a photo, as a share of the face. */
+    const val FACE_LOGO = 0.65f
+
+    /** The black disc on the edge of a photo that holds its app's logo, as a share of the face. */
+    const val FACE_BADGE = 0.6f
+
+    /** The logo on that disc, as a share of the disc. */
+    const val BADGE_LOGO = 0.75f
+
     /** Between the last face and the count of the conversations that got no face. */
     const val FACE_COUNT_GAP_DP = 3f
 

@@ -136,7 +136,9 @@ internal fun CompactContent(stage: Stage, origin: Offset, onUnreadTap: (String) 
                         val riding = stage.unreadId
                         UnreadFaces(
                             stage.unread,
-                            if (riding == null) {
+                            // The stack's own pill leads with a logo already, which is enough for one app.
+                            logos = riding != null || !fromOneApp(stage.unread),
+                            modifier = if (riding == null) {
                                 Modifier
                             } else {
                                 Modifier.clickable(

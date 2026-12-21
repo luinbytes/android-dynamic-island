@@ -4,11 +4,9 @@ import android.app.Notification
 import dev.luinbytes.dynamicisland.core.IslandAction
 import dev.luinbytes.dynamicisland.core.IslandActionRole
 import dev.luinbytes.dynamicisland.core.IslandContent
-import dev.luinbytes.dynamicisland.core.IslandGlyph
-import dev.luinbytes.dynamicisland.core.IslandIcon
-import dev.luinbytes.dynamicisland.core.IslandPalette
 import dev.luinbytes.dynamicisland.core.IslandTemplate
 import dev.luinbytes.dynamicisland.core.IslandUnread
+import dev.luinbytes.dynamicisland.core.iconWithoutPicture
 
 /**
  * The conversations whose message pop up went by unread: not opened, not answered and not
@@ -72,8 +70,9 @@ internal class UnreadStack(private val limit: Int = MAX_ROWS) {
     }
 
     /**
-     * The stack as the Island shows it: a pill of faces and a card that lists the
-     * conversations, with Reply to the most recent and Clear. Only the rows [shows] lets
+     * The stack as the Island shows it: a pill of faces, led by the logo of the app the most
+     * recent is from, and a card that lists the conversations, with Reply to the most recent
+     * and Clear. Only the rows [shows] lets
      * through are in it, each marked private as [sensitive] says. Null when none is left.
      */
     fun content(shows: (Row) -> Boolean = { true }, sensitive: (Row) -> Boolean = { it.content.sensitive }): IslandContent? {
@@ -81,8 +80,8 @@ internal class UnreadStack(private val limit: Int = MAX_ROWS) {
         val first = shown.firstOrNull() ?: return null
         return IslandContent(
             template = IslandTemplate.UNREAD,
-            icon = IslandIcon.Glyph(IslandGlyph.MESSAGE),
-            accent = IslandPalette.INFO,
+            icon = first.content.iconWithoutPicture,
+            accent = first.content.accent,
             title = "${shown.size} unread",
             actions = listOf(
                 // It names someone, so it is left off a locked phone, where nothing is answered anyway.

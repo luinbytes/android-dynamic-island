@@ -6,6 +6,13 @@ const val PRIVATE_TITLE = "Notification"
 /** What the glance calls an event whose title may not show, as in "Event at 10:30". */
 const val PRIVATE_EVENT_TITLE = "Event"
 
+/** The icon, or its app's logo where the icon is a picture such as the sender's photo. */
+val IslandContent.iconWithoutPicture: IslandIcon
+    get() = when {
+        icon !is IslandIcon.Image -> icon
+        else -> details?.appIcon?.takeUnless { it is IslandIcon.Image } ?: IslandIcon.Glyph(IslandGlyph.APP)
+    }
+
 /**
  * What may be shown on a locked device: who it is from, and nothing about what it says. The
  * result is small enough that the Island draws it as a widened pill instead of a card. A call
@@ -22,10 +29,7 @@ fun IslandContent.redactedForLock(): IslandContent = copy(
     actions = if (template == IslandTemplate.CALL) actions.filterNot { it.needsUnlock } else emptyList(),
     progress = null,
     // A contact photo or a picture preview is as private as the text.
-    icon = when {
-        icon !is IslandIcon.Image -> icon
-        else -> details?.appIcon?.takeUnless { it is IslandIcon.Image } ?: IslandIcon.Glyph(IslandGlyph.APP)
-    },
+    icon = iconWithoutPicture,
     accessory = when (accessory) {
         is IslandAccessory.Waveform, is IslandAccessory.Glyph -> accessory
         else -> IslandAccessory.None

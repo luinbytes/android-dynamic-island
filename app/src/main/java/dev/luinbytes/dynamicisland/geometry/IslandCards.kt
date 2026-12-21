@@ -875,7 +875,8 @@ object IslandCards {
 
     private fun headerIcon(content: IslandContent): IslandIcon =
         content.details?.appIcon?.takeUnless { it is IslandIcon.Image }
-            ?: content.icon.takeUnless { it is IslandIcon.Image }
+            // The unread stack's card can list several apps, and each row carries its own logo.
+            ?: content.icon.takeUnless { it is IslandIcon.Image || content.template == IslandTemplate.UNREAD }
             ?: IslandIcon.Glyph(
                 when (content.template) {
                     IslandTemplate.MEDIA -> IslandGlyph.MUSIC
