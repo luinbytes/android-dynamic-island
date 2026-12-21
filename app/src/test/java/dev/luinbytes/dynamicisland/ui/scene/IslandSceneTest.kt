@@ -5,6 +5,7 @@ import android.graphics.drawable.Icon
 import android.os.Looper
 import androidx.test.core.app.ApplicationProvider
 import dev.luinbytes.dynamicisland.R
+import dev.luinbytes.dynamicisland.core.IslandMotion
 import dev.luinbytes.dynamicisland.core.IslandIcon
 import org.robolectric.Shadows.shadowOf
 import androidx.compose.runtime.getValue
@@ -102,7 +103,7 @@ class IslandSceneTest {
 
     @Test
     fun calmMotionAndLargeTextStillSettleOnce() {
-        settings = IslandSettings(reduceMotion = true, showIdlePill = true)
+        settings = IslandSettings(motion = IslandMotion.REDUCED, showIdlePill = true)
         fontScale = 2f
         start(IslandSamples.snapshot(SampleState.IDLE), DevicePresets.tallNotch)
         // Start from idle, visit every other state, and end back at idle.
@@ -830,7 +831,7 @@ class IslandSceneTest {
         snapshot = Cases.snapshot(IslandPresentation.MULTIPLE, listOf(IslandSamples.media(now), IslandSamples.download()))
         rest()
         assertEquals(bubbleSizes().single().height, bubbleSizes().single().width)
-        settings = settings.copy(reduceMotion = true)
+        settings = settings.copy(motion = IslandMotion.REDUCED)
         snapshot = running
         rest(400L)
         assertTrue(bubbleSizes().single().let { it.width > it.height })

@@ -31,6 +31,7 @@ import dev.luinbytes.dynamicisland.core.IslandGlyph
 import dev.luinbytes.dynamicisland.core.IslandProgress
 import dev.luinbytes.dynamicisland.geometry.IslandCards
 import dev.luinbytes.dynamicisland.geometry.IslandSizing
+import dev.luinbytes.dynamicisland.geometry.MinuteClock
 import kotlinx.coroutines.delay
 import kotlin.math.PI
 import kotlin.math.max
@@ -61,6 +62,33 @@ internal fun rememberStopwatchSeconds(startElapsedRealtime: Long): State<Long> {
             val ms = elapsed()
             value = ms / 1000L
             delay(1000L - ms % 1000L)
+        }
+    }
+}
+
+/** Time left until [endElapsedRealtime] as [MinuteClock.left] says it, changing once a minute. */
+@Composable
+internal fun rememberMinutesLeft(endElapsedRealtime: Long): State<String> {
+    fun remaining() = endElapsedRealtime - SystemClock.elapsedRealtime()
+    return produceState(initialValue = MinuteClock.left(remaining()), endElapsedRealtime) {
+        while (true) {
+            val ms = remaining()
+            value = MinuteClock.left(ms)
+            if (ms <= 0L) break
+            delay(MinuteClock.leftHoldsMs(ms))
+        }
+    }
+}
+
+/** Time since [startElapsedRealtime] as [MinuteClock.since] says it, changing once a minute. */
+@Composable
+internal fun rememberMinutesSince(startElapsedRealtime: Long): State<String> {
+    fun elapsed() = SystemClock.elapsedRealtime() - startElapsedRealtime
+    return produceState(initialValue = MinuteClock.since(elapsed()), startElapsedRealtime) {
+        while (true) {
+            val ms = elapsed()
+            value = MinuteClock.since(ms)
+            delay(MinuteClock.sinceHoldsMs(ms))
         }
     }
 }
@@ -99,10 +127,13 @@ private fun IslandProgress.fractionAt(now: Long): Float? = when (this) {
     }
 }
 
-/** A 0..1 fraction for any progress, kept moving for the time-based kinds. Null when unknown. */
+/**
+ * A 0..1 fraction for any progress, kept moving for the time-based kinds. Null when unknown.
+ * With [minutes] a time-based one moves once a minute, a countdown in step with its [MinuteClock].
+ */
 @Composable
-internal fun rememberLiveFraction(progress: IslandProgress): State<Float?> =
-    produceState(initialValue = progress.fractionAt(SystemClock.elapsedRealtime()), progress) {
+internal fun rememberLiveFraction(progress: IslandProgress, minutes: Boolean = false): State<Float?> =
+    produceState(initialValue = progress.fractionAt(SystemClock.elapsedRealtime()), progress, minutes) {
         value = progress.fractionAt(SystemClock.elapsedRealtime())
         val span = when (progress) {
             is IslandProgress.Timed -> progress.endElapsedRealtime - progress.startElapsedRealtime
@@ -112,23 +143,42 @@ internal fun rememberLiveFraction(progress: IslandProgress): State<Float?> =
         if (span <= 0L) return@produceState
         val step = (span / 400L).coerceIn(50L, 1000L)
         while (true) {
-            delay(step)
+            delay(
+                when {
+                    !minutes -> step
+                    progress is IslandProgress.Timed ->
+                        MinuteClock.leftHoldsMs(progress.endElapsedRealtime - SystemClock.elapsedRealtime()).coerceAtLeast(1L)
+                    else -> MinuteClock.MINUTE_MS
+                },
+            )
             val next = progress.fractionAt(SystemClock.elapsedRealtime())
             value = next
             if (progress is IslandProgress.Timed && next == 0f) break
         }
     }
 
+/** A countdown that rolls each second, or with [minutes] reads "5 min" and changes once a minute. */
 @Composable
-internal fun CountdownText(endElapsedRealtime: Long, style: TextStyle, modifier: Modifier = Modifier) {
-    val seconds by rememberCountdownSeconds(endElapsedRealtime)
-    RollingText(formatClock(seconds), style, modifier)
+internal fun CountdownText(endElapsedRealtime: Long, style: TextStyle, modifier: Modifier = Modifier, minutes: Boolean = false) {
+    if (minutes) {
+        val text by rememberMinutesLeft(endElapsedRealtime)
+        SceneText(text, style, modifier)
+    } else {
+        val seconds by rememberCountdownSeconds(endElapsedRealtime)
+        RollingText(formatClock(seconds), style, modifier)
+    }
 }
 
+/** A stopwatch that rolls each second, or with [minutes] reads "5 min" and changes once a minute. */
 @Composable
-internal fun StopwatchText(startElapsedRealtime: Long, style: TextStyle, modifier: Modifier = Modifier) {
-    val seconds by rememberStopwatchSeconds(startElapsedRealtime)
-    RollingText(formatClock(seconds), style, modifier)
+internal fun StopwatchText(startElapsedRealtime: Long, style: TextStyle, modifier: Modifier = Modifier, minutes: Boolean = false) {
+    if (minutes) {
+        val text by rememberMinutesSince(startElapsedRealtime)
+        SceneText(text, style, modifier)
+    } else {
+        val seconds by rememberStopwatchSeconds(startElapsedRealtime)
+        RollingText(formatClock(seconds), style, modifier)
+    }
 }
 
 /** How long ago a message came, kept up to date while it is on screen. */
@@ -148,13 +198,18 @@ internal fun AgoText(postedAtMillis: Long, style: TextStyle, modifier: Modifier 
 internal fun isPercent(text: String): Boolean =
     text.length in 2..4 && text.last() == '%' && text.dropLast(1).all { it in '0'..'9' }
 
-/** The small trailing element, at its natural size. Callers scale it to fit their slot. */
+/**
+ * The small trailing element, at its natural size. Callers scale it to fit their slot.
+ *
+ * @param still true on the pill of a still Island: clocks read to the minute and nothing moves on its own.
+ */
 @Composable
 internal fun AccessoryView(
     accessory: IslandAccessory,
     accent: Color,
     modifier: Modifier = Modifier,
     style: TextStyle = SceneType.Compact,
+    still: Boolean = false,
 ) {
     when (accessory) {
         IslandAccessory.None -> Unit
@@ -164,10 +219,10 @@ internal fun AccessoryView(
         } else {
             SceneText(accessory.text, style.copy(color = accent), modifier)
         }
-        is IslandAccessory.Countdown -> CountdownText(accessory.endElapsedRealtime, style.copy(color = accent), modifier)
-        is IslandAccessory.Stopwatch -> StopwatchText(accessory.startElapsedRealtime, style.copy(color = accent), modifier)
+        is IslandAccessory.Countdown -> CountdownText(accessory.endElapsedRealtime, style.copy(color = accent), modifier, still)
+        is IslandAccessory.Stopwatch -> StopwatchText(accessory.startElapsedRealtime, style.copy(color = accent), modifier, still)
         is IslandAccessory.Frozen -> SceneText(accessory.text, style.copy(color = SceneColors.InkSecondary), modifier)
-        is IslandAccessory.Ring -> ProgressRing(accessory.progress, accent, 20.dp, modifier = modifier)
+        is IslandAccessory.Ring -> ProgressRing(accessory.progress, accent, 20.dp, modifier = modifier, still = still)
         is IslandAccessory.Waveform -> Waveform(accessory, accent, modifier)
         // A lock is not a state of the app, so it is small and grey, not in the app's colour.
         is IslandAccessory.Glyph -> if (accessory.glyph == IslandGlyph.LOCK) {
@@ -190,17 +245,20 @@ internal fun ProgressRing(
     startAngle: Float = -90f,
     /** How far round a full ring goes. Less than 360 leaves the ring open, as a gauge. */
     sweep: Float = 360f,
+    /** On the pill of a still Island: a time-based ring moves once a minute and an unknown amount stands still. */
+    still: Boolean = false,
 ) {
-    val live by rememberLiveFraction(progress)
+    val live by rememberLiveFraction(progress, minutes = still)
     val fraction = live
-    val reduceMotion = LocalReduceMotion.current
+    val reduceMotion = LocalMotion.current.calm
     val shown = remember { Animatable(fraction ?: 0f) }
     LaunchedEffect(fraction, reduceMotion) {
         if (fraction != null) shown.animateTo(fraction, if (reduceMotion) tween(160) else spring(stiffness = 200f))
     }
     val spin = remember { mutableFloatStateOf(0f) }
-    if (fraction == null) {
+    if (fraction == null && !still) {
         // An unknown amount still has to look alive, so this keeps turning even with calm motion.
+        // Only the pill of a still Island lets it rest, as a short arc at the top.
         LaunchedEffect(Unit) {
             val start = withFrameNanos { it }
             while (true) withFrameNanos { spin.floatValue = ((it - start) / 1_000_000L % 1100L) / 1100f * 360f }
@@ -273,7 +331,7 @@ internal fun waveLevel(i: Int, beat: Float, seed: Int, busy: Boolean): Float {
     return (0.58f + 0.3f * a + 0.12f * b).coerceIn(WAVE_MIN, WAVE_MAX)
 }
 
-/** The height of bar [i] while nothing moves: paused, or with reduced motion. */
+/** The height of bar [i] while nothing moves: paused, or with calm motion. */
 internal fun waveRest(i: Int): Float = BAR_REST[((i % BARS) + BARS) % BARS]
 
 /**
@@ -288,7 +346,7 @@ internal fun Waveform(
     width: Dp = 23.dp,
     height: Dp = 18.dp,
 ) {
-    val reduceMotion = LocalReduceMotion.current
+    val reduceMotion = LocalMotion.current.calm
     val beat = remember { mutableFloatStateOf(0f) }
     val busy = wave.busy && !wave.animating
     val alive = wave.animating || busy

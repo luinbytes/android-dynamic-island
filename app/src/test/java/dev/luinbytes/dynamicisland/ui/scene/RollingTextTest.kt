@@ -23,6 +23,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import dev.luinbytes.dynamicisland.core.IslandMotion
 import dev.luinbytes.dynamicisland.core.IslandAccessory
 import dev.luinbytes.dynamicisland.core.IslandPresentation
 import dev.luinbytes.dynamicisland.core.IslandSettings
@@ -63,7 +64,7 @@ class RollingTextTest {
         compose.mainClock.autoAdvance = false
         text = initial
         compose.setContent {
-            CompositionLocalProvider(LocalReduceMotion provides calm, LocalDensity provides Density(2f, fontScale)) {
+            CompositionLocalProvider(LocalMotion provides if (calm) IslandMotion.REDUCED else IslandMotion.FULL, LocalDensity provides Density(2f, fontScale)) {
                 key(generation) {
                     val style = if (hero) SceneType.Hero else SceneType.Compact
                     Column(Modifier.fillMaxSize().background(Color.Black).padding(20.dp)) {
@@ -266,10 +267,10 @@ class RollingTextTest {
         compose.setContent {
             key(generation) { SceneFrame(DevicePresets.centerHole, snapshot, settings, RecordingActions(), backdrop = false) }
         }
-        val own = IslandSettings(reduceMotion = false)
-        val (rolling, rolled) = pillAfterAStep(frameSettings(own, systemReduced = false))
+        val own = IslandSettings(motion = IslandMotion.FULL)
+        val (rolling, rolled) = pillAfterAStep(frameSettings(own, systemReduced = false, powerSave = false))
         assertFalse("with animations on, the percentage is still rolling", rolling.contentEquals(rolled))
-        val (calmDuring, calmAfter) = pillAfterAStep(frameSettings(own, systemReduced = true))
+        val (calmDuring, calmAfter) = pillAfterAStep(frameSettings(own, systemReduced = true, powerSave = false))
         assertTrue("with animations removed it has simply changed", calmDuring.contentEquals(calmAfter))
         assertTrue("and it ends on the same picture either way", rolled.contentEquals(calmAfter))
     }

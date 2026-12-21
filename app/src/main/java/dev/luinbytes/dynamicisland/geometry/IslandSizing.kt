@@ -182,29 +182,48 @@ object IslandSizing {
         return textWidthDp(text, COMPACT_SP, fontScale, medium = true) + 1f
     }
 
+    /** Width of a [MinuteClock] reading of up to [minutes], or of "00 min" when that is not known. */
+    private fun minuteClockWidthDp(minutes: Long?, fontScale: Float): Float {
+        val text = when {
+            minutes == null -> "00 min"
+            minutes < 10L -> "0 min"
+            minutes < 60L -> "00 min"
+            minutes < 600L -> "0 h 00 min"
+            else -> "00 h 00 min"
+        }
+        return textWidthDp(text, COMPACT_SP, fontScale, medium = true) + 1f
+    }
+
     /**
      * Width of the compact trailing element.
      *
      * @param nowElapsedRealtime lets a clock take only the room its current reading needs.
+     * @param minutes true where a clock reads to the minute, as on the pill of a still Island: see [MinuteClock].
      */
     fun accessoryWidthDp(
         accessory: IslandAccessory,
         fontScale: Float = 1f,
         nowElapsedRealtime: Long? = null,
+        minutes: Boolean = false,
     ): Float = when (accessory) {
         IslandAccessory.None -> 0f
         is IslandAccessory.Label ->
             (textWidthDp(accessory.text, COMPACT_SP, fontScale, medium = true) + 1f).coerceIn(14f, MAX_ACCESSORY_DP)
         // A countdown only ever gets shorter, so what fits now fits until it ends.
-        is IslandAccessory.Countdown -> clockWidthDp(
-            nowElapsedRealtime?.let { (accessory.endElapsedRealtime - it + 999L) / 1000L },
-            fontScale,
-        )
+        is IslandAccessory.Countdown -> if (minutes) {
+            minuteClockWidthDp(nowElapsedRealtime?.let { MinuteClock.minutesLeft(accessory.endElapsedRealtime - it) }, fontScale)
+        } else {
+            clockWidthDp(nowElapsedRealtime?.let { (accessory.endElapsedRealtime - it + 999L) / 1000L }, fontScale)
+        }
         // A stopwatch grows, so it gets room for ten minutes from the start.
-        is IslandAccessory.Stopwatch -> clockWidthDp(
-            nowElapsedRealtime?.let { max(600L, (it - accessory.startElapsedRealtime) / 1000L + 60L) },
-            fontScale,
-        )
+        is IslandAccessory.Stopwatch -> if (minutes) {
+            minuteClockWidthDp(
+                nowElapsedRealtime?.let { max(10L, MinuteClock.minutesSince(it - accessory.startElapsedRealtime) + 1L) },
+                fontScale,
+            )
+        } else {
+            clockWidthDp(nowElapsedRealtime?.let { max(600L, (it - accessory.startElapsedRealtime) / 1000L + 60L) }, fontScale)
+        }
         is IslandAccessory.Frozen ->
             (textWidthDp(accessory.text, COMPACT_SP, fontScale, medium = true) + 1f).coerceIn(MIN_REGION_DP, MAX_ACCESSORY_DP)
         is IslandAccessory.Ring -> ICON_DP
@@ -221,6 +240,7 @@ object IslandSizing {
         accessory: IslandAccessory,
         fontScale: Float = 1f,
         nowElapsedRealtime: Long? = null,
+        minutes: Boolean = false,
     ): Float {
         val spelled = when (accessory) {
             is IslandAccessory.Countdown, is IslandAccessory.Stopwatch -> true
@@ -230,7 +250,7 @@ object IslandSizing {
         }
         if (!spelled) return 0f
         val width = END_PAD_DP + BUBBLE_ICON_DP + BUBBLE_TEXT_GAP_DP +
-            accessoryWidthDp(accessory, fontScale, nowElapsedRealtime) + END_PAD_DP
+            accessoryWidthDp(accessory, fontScale, nowElapsedRealtime, minutes) + END_PAD_DP
         return if (width <= MAX_BUBBLE_CAPSULE_DP) width else 0f
     }
 
@@ -264,6 +284,7 @@ object IslandSizing {
      * @param firstBubbleWidthDp how wide the first bubble would like to be, from
      * [bubbleCapsuleWidthDp]. Zero for a circle.
      * @param composing true while the reply field of a pulled open pop up is open. See [IslandCards.plan].
+     * @param minutes true when the pill's clock reads to the minute, on a still Island. Cards keep the seconds.
      */
     fun request(
         mode: IslandPresentation,
@@ -279,12 +300,13 @@ object IslandSizing {
         measure: TextWidth = TextWidth.Estimate,
         firstBubbleWidthDp: Float = 0f,
         composing: Boolean = false,
+        minutes: Boolean = false,
     ): LayoutRequest = when (mode) {
         IslandPresentation.IDLE -> LayoutRequest(mode)
         IslandPresentation.COMPACT, IslandPresentation.MULTIPLE -> LayoutRequest(
             mode = mode,
             leadingDp = ICON_DP,
-            trailingDp = content?.let { accessoryWidthDp(it.accessory, fontScale, nowElapsedRealtime) } ?: 0f,
+            trailingDp = content?.let { accessoryWidthDp(it.accessory, fontScale, nowElapsedRealtime, minutes) } ?: 0f,
             bubbleCount = bubbleCount.coerceIn(0, 2),
             firstBubbleWidthDp = if (bubbleCount > 0) firstBubbleWidthDp else 0f,
         )
