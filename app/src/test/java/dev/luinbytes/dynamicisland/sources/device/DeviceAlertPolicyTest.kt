@@ -281,6 +281,25 @@ class DeviceAlertPolicyTest {
     }
 
     @Test
+    fun whatIslandTurnsOnItselfIsNotNewsButItsEndIsNamed() {
+        val modes = DeviceAlertPolicy(modesEra = true)
+        read(focus = FocusLevel.OFF, to = modes)
+        // The countdown in the pill says it is on, so the pop up does not.
+        modes.islandSwitchesFocus(clock)
+        assertTrue(read(focus = FocusLevel.PRIORITY, advanceMs = 300L, to = modes).isEmpty())
+        // When it is Island's own that ends, Island knows it was Do Not Disturb, not some mode.
+        modes.islandSwitchesFocus(clock)
+        val ended = read(focus = FocusLevel.OFF, advanceMs = 300L, to = modes).single()
+        assertEquals("Do Not Disturb", ended.title)
+        assertEquals("Off", ended.subtitle)
+        // Whatever the user does next is theirs again: a mode, said as usual.
+        assertEquals("Modes", read(focus = FocusLevel.PRIORITY, advanceMs = 300L, to = modes).single().title)
+        // And a request Android never carried out does not swallow a change long after it.
+        modes.islandSwitchesFocus(clock)
+        assertEquals("Modes", read(focus = FocusLevel.OFF, to = modes).single().title)
+    }
+
+    @Test
     fun ringerEchoOfALevelToLevelChangeIsNotASecondAlert() {
         read(ringer = RingerMode.SILENT, focus = FocusLevel.PRIORITY)
         // Total silence to off, with the ringer following in its own broadcast a moment later.

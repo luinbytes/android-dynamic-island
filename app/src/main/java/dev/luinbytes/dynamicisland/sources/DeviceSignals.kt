@@ -600,6 +600,37 @@ internal class DeviceSignals(
         }
     }
 
+    /** Whether the user lets Island turn Do Not Disturb on and off. */
+    val doNotDisturbAccess: Boolean
+        get() = try {
+            notificationManager.isNotificationPolicyAccessGranted
+        } catch (_: RuntimeException) {
+            false
+        }
+
+    /**
+     * Turns Do Not Disturb on, letting through whoever the user's own settings let through, or
+     * off. From Android 15 on this is a mode of Island's own beside the user's, and off ends only
+     * that one. Before Android 15 there is a single Do Not Disturb, so the caller only ever turns
+     * on one that was off. False without Do Not Disturb access.
+     *
+     * The answer arrives like any other change, with Android's broadcast. It is also read back
+     * once the caller has returned, in case the broadcast is late or never comes.
+     */
+    fun setDoNotDisturb(on: Boolean): Boolean {
+        try {
+            if (!notificationManager.isNotificationPolicyAccessGranted) return false
+            notificationManager.setInterruptionFilter(
+                if (on) NotificationManager.INTERRUPTION_FILTER_PRIORITY else NotificationManager.INTERRUPTION_FILTER_ALL,
+            )
+        } catch (_: RuntimeException) {
+            // Access was taken back a moment ago, or the notification service is restarting.
+            return false
+        }
+        mainHandler.post { if (started) updateSoundModes() }
+        return true
+    }
+
     /** The latest facts, for a listener that was only told that something changed. */
     val snapshot: DeviceSignalSnapshot get() = current
 

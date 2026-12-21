@@ -12,6 +12,12 @@
         disconnects a device. Android 12 and newer; the older Bluetooth permission is not taken.
     -->
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
+    <!--
+        Lists Island under Do Not Disturb access. Used only for "Do Not Disturb" on the Home tab:
+        Island turns it on for the time chosen there and off again at the end. Android also gives
+        this access to every app with notification access.
+    -->
+    <uses-permission android:name="android.permission.ACCESS_NOTIFICATION_POLICY" />
 
     <queries>
         <intent>
@@ -85,6 +91,11 @@
                 android:name="android.accessibilityservice"
                 android:resource="@xml/island_accessibility_service" />
         </service>
+
+        <!-- The alarm at the end of a Do Not Disturb Island turned on. Only that alarm sends it. -->
+        <receiver
+            android:name=".sources.device.FocusEndReceiver"
+            android:exported="false" />
 
         <service
             android:name=".overlay.IslandKeepAliveService"
