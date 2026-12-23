@@ -103,6 +103,9 @@ object MediaSource : IslandAdapter {
         /** When the session stopped playing; null while it plays. */
         var quietSince: Long? = null
 
+        /** Whether it has played since it last had nothing to play. A player opened on an old song has not. */
+        var played = false
+
         /** The cover the cached accent was sampled from, compared by identity. */
         var accentArtwork: Bitmap? = null
         var accent: Int = IslandPalette.MEDIA
@@ -335,10 +338,16 @@ object MediaSource : IslandAdapter {
             if (!phase.shown) {
                 note(track, facts, phase, "not shown: nothing playing")
                 track.quietSince = null
+                track.played = false
                 withdraw(track)
                 continue
             }
             IslandAppRegistry.record(facts.packageName)
+            if (phase.active) track.played = true
+            if (!track.played) {
+                note(track, facts, phase, "not shown: paused and has not played")
+                continue
+            }
 
             val quietSince = if (phase.active) {
                 null

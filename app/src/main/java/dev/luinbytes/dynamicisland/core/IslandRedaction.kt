@@ -6,10 +6,11 @@ const val PRIVATE_TITLE = "Notification"
 /** What the glance calls an event whose title may not show, as in "Event at 10:30". */
 const val PRIVATE_EVENT_TITLE = "Event"
 
-/** The icon, or its app's logo where the icon is a picture such as the sender's photo. */
+/** The icon, or where it is a picture such as the sender's photo, a phone for a call and the app's logo for the rest. */
 val IslandContent.iconWithoutPicture: IslandIcon
     get() = when {
         icon !is IslandIcon.Image -> icon
+        template == IslandTemplate.CALL -> IslandIcon.Glyph(IslandGlyph.PHONE)
         else -> details?.appIcon?.takeUnless { it is IslandIcon.Image } ?: IslandIcon.Glyph(IslandGlyph.APP)
     }
 
