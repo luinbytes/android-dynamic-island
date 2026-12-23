@@ -1,12 +1,19 @@
 package dev.luinbytes.dynamicisland.core
 
+import android.app.Application
+import android.graphics.Bitmap
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
 /** What a locked phone may show and offer. [forDisplay] is the one place that decides. */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35], application = Application::class)
 class IslandRedactionTest {
     private val open = IslandAction("open", "Open")
     private val needsUnlock = IslandAction("settings", "Settings", needsUnlock = true)
@@ -55,6 +62,17 @@ class IslandRedactionTest {
         assertNull(shown.level)
         assertNull(shown.reply)
         assertEquals(shown, everything.redactedForLock())
+    }
+
+    @Test
+    fun aLockedCallTradesTheCallersPhotoForThePhone() {
+        val photo = IslandIcon.Image(Bitmap.createBitmap(4, 4, Bitmap.Config.ARGB_8888), circular = true)
+        val call = message.copy(template = IslandTemplate.CALL, icon = photo)
+
+        assertEquals(IslandIcon.Glyph(IslandGlyph.PHONE), call.forDisplay(locked = true).icon)
+        assertEquals(photo, call.forDisplay(locked = false).icon)
+        // Only a call is a phone: any other photo with no logo to fall back on is just an app.
+        assertEquals(IslandIcon.Glyph(IslandGlyph.APP), message.copy(icon = photo).forDisplay(locked = true).icon)
     }
 
     @Test
