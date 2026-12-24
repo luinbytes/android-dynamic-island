@@ -165,3 +165,7 @@ Adapters report facts to the engine. The engine publishes one immutable snapshot
 - [Product decisions](docs/product/01-product-decisions.md): the choices this app makes where the research left them open, and why.
 - [Reference specification](REFERENCE_SPEC.md): the research into the iPhone behaviour and Android's platform limits.
 - [Agent workspace](agents/README.md): handoffs and working notes.
+
+<p align="center">
+  <a href="https://luinbytes.dev"><img src=".github/luinbytes-88x31.gif" width="88" height="31" alt="luinbytes.dev"></a>
+</p>
