@@ -86,6 +86,24 @@ class StatusBarPlanTest {
     }
 
     @Test
+    fun theClockAndTheBatteryStayClearOfThePrivacyDot() {
+        val bar = 48f * phone.density
+        val strip = 40f * phone.density
+        for (left in listOf(false, true)) {
+            val bounds = if (left) RectPx(0f, 0f, strip, bar) else RectPx(phone.widthPx - strip, 0f, phone.widthPx.toFloat(), bar)
+            val inUse = phone.copy(privacyIndicator = bounds, sensorsInUse = true)
+            val dot = IslandGeometry.privacyDot(inUse)!!
+            for (activity in listOf(false, true)) for (bubbles in 0..(if (activity) 2 else 0)) for (offset in listOf(-60, 0, 60)) {
+                val layout = layout(busy, activity, bubbles, tuning = GeometryTuning(showIdlePill = true, offsetXDp = offset), on = inUse)
+                val status = layout.status ?: continue
+                for (part in status.capsules.ifEmpty { listOf(status.startRect, status.endRect) }.filterNot(RectPx::isEmpty)) {
+                    assertTrue("left=$left activity=$activity bubbles=$bubbles offset=$offset: $part, $dot", part.right <= dot.left || part.left >= dot.right)
+                }
+            }
+        }
+    }
+
+    @Test
     fun nothingOverlapsOnAnyPhone() {
         for (display in DevicePresets.all) for (activity in listOf(false, true)) for (bubbles in 0..(if (activity) 2 else 0)) for (balanced in listOf(true, false)) {
             val layout = layout(busy, activity, bubbles, tuning = GeometryTuning(showIdlePill = true, balancedSides = balanced), on = display)

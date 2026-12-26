@@ -758,9 +758,10 @@ object IslandGeometry {
      * larger than [PRIVACY_DOT_MAX_DP].
      *
      * Android draws the dot itself, above everything, the Island included. Nothing here draws
-     * one and nothing hides one. The only use of this square is that the live detail in the
+     * one and nothing hides one. This square is used so that the live detail in the
      * camera row of a card ends [PRIVACY_DOT_CLEAR_DP] before it, so the dot never lands on text.
-     * Pills, wings, bubbles, the card itself and every row under its header stay where they are.
+     * The phone's status bar in or beside the pill keeps as clear of it.
+     * Wings, bubbles, the card itself and every row under its header stay where they are.
      */
     fun privacyDot(display: DisplaySpec): RectPx? {
         if (!display.sensorsInUse) return null
@@ -791,6 +792,19 @@ object IslandGeometry {
             value.copy(left = max(value.left, keepOut.right))
         }
         return if (cut.width >= IslandSizing.MIN_REGION_DP * display.density) cut else value
+    }
+
+    /** The width the status bar may use: the screen inside its margin, and short of [privacyDot]. */
+    private fun clearOfDot(display: DisplaySpec): Span {
+        val margin = IslandSizing.SCREEN_MARGIN_DP * display.density
+        val screen = Span(margin, display.widthPx - margin)
+        val dot = privacyDot(display) ?: return screen
+        val clear = PRIVACY_DOT_CLEAR_DP * display.density
+        return if (dot.centerX >= display.widthPx / 2f) {
+            Span(margin, min(screen.right, dot.left - clear))
+        } else {
+            Span(max(margin, dot.right + clear), screen.right)
+        }
     }
 
     /** How the camera row of a card is shared out. */
@@ -1116,11 +1130,14 @@ object IslandGeometry {
         val innerLeft = sensor?.left ?: centre
         val innerRight = sensor?.right ?: centre
         val share = display.widthPx * IslandSizing.STATUS_REST_SHARE
+        // Where the content may go, before the fine adjustment moves the pill.
+        val free = clearOfDot(display).let { Span(it.left - tuning.offsetXDp * d, it.right - tuning.offsetXDp * d) }
         fun slot(left: Float, widthDp: Float) = RectPx(left, pill.top, left + widthDp * d, pill.bottom)
 
         if (cutout.side != CutoutSide.CENTER) {
             val fromLeft = cutout.side == CutoutSide.LEFT
-            val room = min(share, span.width) - (if (fromLeft) innerRight - pill.left else pill.right - innerLeft) - pad
+            val beside = if (fromLeft) innerRight - pill.left else pill.right - innerLeft
+            val room = min(min(share, span.width) - beside - pad, if (fromLeft) free.right - innerRight else innerLeft - free.left)
             val end = offers.ends.firstOrNull { gap + it.widthDp * d <= room }
             val left = room - (end?.let { gap + it.widthDp * d } ?: 0f)
             val start = offers.starts.firstOrNull { gap + it.widthDp * d <= left }
@@ -1135,8 +1152,8 @@ object IslandGeometry {
 
         // A notch wider than the pill's share still gets a clock and a battery beside it.
         val half = max(share / 2f, (sensor?.width ?: 0f) / 2f + IslandSizing.STATUS_MIN_SIDE_DP * d)
-        val leftLimit = max(span.left, centre - half)
-        val rightLimit = min(span.right, centre + half)
+        val leftLimit = maxOf(span.left, centre - half, free.left - pad)
+        val rightLimit = minOf(span.right, centre + half, free.right + pad)
         val start = offers.starts.firstOrNull { innerLeft - gap - it.widthDp * d - pad >= leftLimit }
         val end = offers.ends.firstOrNull { innerRight + gap + it.widthDp * d + pad <= rightLimit }
         if (start == null && end == null) return pill to null
@@ -1149,9 +1166,9 @@ object IslandGeometry {
         }
         return RectPx(left, pill.top, right, pill.bottom) to StatusSlots(
             start,
-            start?.let { slot(left + pad, it.widthDp) } ?: RectPx.Zero,
+            start?.let { slot(max(left + pad, free.left), it.widthDp) } ?: RectPx.Zero,
             end,
-            end?.let { slot(right - pad - it.widthDp * d, it.widthDp) } ?: RectPx.Zero,
+            end?.let { slot(min(right - pad, free.right) - it.widthDp * d, it.widthDp) } ?: RectPx.Zero,
         )
     }
 
@@ -1172,7 +1189,7 @@ object IslandGeometry {
         val d = display.density
         val gap = IslandSizing.BUBBLE_GAP_DP * d
         val pad = IslandSizing.STATUS_CAPSULE_PAD_DP * d
-        val margin = IslandSizing.SCREEN_MARGIN_DP * d
+        val free = clearOfDot(display)
         val height = min(if (cutout.attachedToTop) pill.height - 4f * d else pill.height, IslandSizing.MAX_PILL_HEIGHT_DP * d)
         val group = bubbles.fold(pill, RectPx::union)
         val share = display.widthPx * IslandSizing.STATUS_BESIDE_SHARE
@@ -1182,8 +1199,8 @@ object IslandGeometry {
         fun slot(left: Float, widthDp: Float) =
             RectPx(left + pad, pill.centerY - height / 2f, left + pad + widthDp * d, pill.centerY + height / 2f)
 
-        val roomLeft = group.left - margin
-        val roomRight = display.widthPx - margin - group.right
+        val roomLeft = group.left - free.left
+        val roomRight = free.right - group.right
         val start: StatusStart?
         val end: StatusEnd?
         val startRect: RectPx
