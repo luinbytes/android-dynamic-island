@@ -144,9 +144,9 @@ The comparison with the iPhone's Island in December 2026 raised the things below
 
 **An offer to move playback to a speaker that is near.** The phone's own output switcher does this. An ordinary app has no signal that a speaker is near without scanning permissions, and cannot move another app's playback.
 
-**No connection and SIM alerts.** The status bar keeps showing them. Knowing the network state needs a permission Island deliberately does not hold, and SIM state needs the Phone permission, which reaches far further than a pop up is worth.
+**No connection and SIM alerts.** The status bar keeps showing them, the phone's or Island's own. Island holds the network state permission only to draw the Wi-Fi, VPN and signal icons of its own status bar, and does not listen while that is off. SIM state needs the Phone permission, which reaches far further than a pop up is worth.
 
-**A hotspot pop up or activity.** Hotspot keeps its status bar icon. The documented way to follow it needs the same network state permission, and the number of connected devices, which is what makes the iPhone version useful, is reserved for the system. If the phone posts an ongoing hotspot notification, Island treats it like any other.
+**A hotspot pop up or activity.** Hotspot keeps its status bar icon on the phone's own bar; Island's own bar has none. The number of connected devices, which is what makes the iPhone version useful, is reserved for the system. If the phone posts an ongoing hotspot notification, Island treats it like any other.
 
 **Confirmations the system keeps to itself.** Unlocking and fingerprint or face checks, tap to pay, satellite, car keys and finding devices give other apps no signal. An "unlocked" flourish after every unlock would be decoration pretending to be system state. A receipt or an alert from such an app still appears as an ordinary pop up when the app posts a notification.
 
