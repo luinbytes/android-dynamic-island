@@ -38,6 +38,7 @@ import dev.luinbytes.dynamicisland.geometry.IslandGeometry
 import dev.luinbytes.dynamicisland.geometry.IslandLayout
 import dev.luinbytes.dynamicisland.geometry.IslandLayouts
 import dev.luinbytes.dynamicisland.geometry.RectPx
+import dev.luinbytes.dynamicisland.statusbar.StatusBarReplacement
 import kotlin.math.roundToInt
 
 /** What the overlay is doing right now, for the app's status and diagnostics screens. */
@@ -83,6 +84,7 @@ data class OverlayStatus(
  * | Accessibility service connects | Windows on the overlay host are removed first, then re-added on the service. Never two Island windows. |
  * | Accessibility service unbinds or dies | Its windows died with it: references are dropped, and the pass falls back to the overlay layer when that permission exists, saying so in the status. |
  * | Layer setting switched | Same as the two rows above: remove from the old host, then add on the new one. |
+ * | "Replace the status bar" is on | After the pass, [StatusBarReplacement] fits its own window around what the pass decided. |
  * | Any window call throws | The window is discarded and the status says so; the next event tries again. |
  *
  * The hosts and windows held here are the application context, or an accessibility service whose
@@ -130,6 +132,7 @@ object IslandOverlay {
     private val passRunnable = Runnable {
         passPosted = false
         pass()
+        syncStatusBar()
     }
 
     /** The layout the scene last reported as settled, checked against the live target before acting. */
@@ -319,6 +322,24 @@ object IslandOverlay {
             "Hidden while the screen is locked"
         fullscreenPlan(settings).blocked -> "Hidden in fullscreen"
         else -> null
+    }
+
+    /** Lets Island's own status bar follow what the pass that just ran decided. */
+    private fun syncStatusBar() {
+        val context = appContext ?: return
+        val display = lastDisplay ?: return
+        StatusBarReplacement.sync(
+            context,
+            StatusBarReplacement.Pass(
+                host = if (OverlayPermission.isGranted(context)) overlayHost(context) else null,
+                enabled = IslandSettingsStore.settings.enabled,
+                screenOn = IslandRuntime.screenOn,
+                locked = IslandRuntime.deviceLocked,
+                barHidden = probe?.statusBarHidden == true,
+                display = display,
+                island = lastTarget,
+            ),
+        )
     }
 
     /** What the "In fullscreen apps" setting asks for with the status bar as the probe has it now. */
@@ -715,7 +736,7 @@ object IslandOverlay {
     // region Helpers
 
     private fun needsProbe(settings: IslandSettings): Boolean =
-        ProbeRule.needsProbe(settings.fullscreenMode, Build.VERSION.SDK_INT)
+        settings.replaceStatusBar || ProbeRule.needsProbe(settings.fullscreenMode, Build.VERSION.SDK_INT)
 
     /** Where the probe goes while the Island is on [island]: see [ProbeRule.probeLayer]. */
     private fun probeHost(context: Context, island: WindowHost): WindowHost {

@@ -27,6 +27,8 @@ android {
 
     buildFeatures {
         compose = true
+        // The two interfaces between the app and the helper Shizuku runs for it.
+        aidl = true
     }
 
     compileOptions {
@@ -58,6 +60,10 @@ dependencies {
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.animation:animation")
     implementation("androidx.compose.foundation:foundation")
+
+    // Hides the phone's own status bar icons, which only the shell may do. Used when the user asks for it.
+    implementation("dev.rikka.shizuku:api:13.1.5")
+    implementation("dev.rikka.shizuku:provider:13.1.5")
 
     testImplementation("junit:junit:4.13.2")
     testImplementation(composeBom)

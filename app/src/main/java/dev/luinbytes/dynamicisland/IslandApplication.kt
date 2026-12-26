@@ -43,6 +43,7 @@ import dev.luinbytes.dynamicisland.sources.NotificationSource
 import dev.luinbytes.dynamicisland.sources.ScreenshotSource
 import dev.luinbytes.dynamicisland.sources.TestActivitySource
 import dev.luinbytes.dynamicisland.sources.notification.NotificationCards
+import dev.luinbytes.dynamicisland.statusbar.StatusBarReplacement
 import java.util.IdentityHashMap
 
 class IslandApplication : Application() {
@@ -167,6 +168,7 @@ object IslandRuntime {
         SystemMotion.onChange = { IslandOverlay.sync() }
         guarded { SystemMotion.start(appContext) }
         IslandOverlay.initialize(appContext)
+        guarded { StatusBarReplacement.start(appContext) { IslandOverlay.sync() } }
         adapters.forEach { adapter -> guarded { adapter.start(appContext) } }
         IslandKeepAliveService.sync(appContext)
         IslandOverlay.sync()
@@ -442,6 +444,7 @@ object IslandRuntime {
     fun onListenerConnection(connected: Boolean, service: NotificationListenerService?) {
         IslandLog.log("listener", "notification listener connected=$connected service=${service != null}")
         listenerConnected = connected
+        guarded { StatusBarReplacement.onListener(service.takeIf { connected }) }
         adapters.forEach { adapter ->
             guarded {
                 if (connected && service != null) adapter.onListenerConnected(service) else adapter.onListenerDisconnected()
@@ -461,7 +464,7 @@ object IslandRuntime {
 
     fun diagnostics(): List<DiagnosticLine> = adapters.flatMap { adapter ->
         guarded { adapter.diagnostics() }.orEmpty()
-    }
+    } + StatusBarReplacement.diagnostics()
 
     private fun refreshLockState(screenOff: Boolean) {
         val power = appContext.getSystemService(PowerManager::class.java)

@@ -154,6 +154,11 @@ data class IslandSettings(
     val fullscreenMode: FullscreenMode = FullscreenMode.IMPORTANT,
     /** Accessibility layer only. */
     val showOnLockScreen: Boolean = true,
+    /**
+     * Island draws the clock, notification icons, battery and the rest of the status bar around
+     * itself, in place of the phone's. Needs Shizuku, so off until the user asks for it.
+     */
+    val replaceStatusBar: Boolean = false,
     /** Keeps the Island out of screenshots and screen recordings. */
     val hideFromCapture: Boolean = false,
     /** Runs a foreground service so aggressive battery managers do not stop the Island. */
@@ -344,6 +349,7 @@ object IslandSettingsStore {
             landscapeMode = landscapeMode(p, d.landscapeMode),
             fullscreenMode = fullscreenMode(p, d.fullscreenMode),
             showOnLockScreen = p.getBoolean(Keys.LOCK_SCREEN, d.showOnLockScreen),
+            replaceStatusBar = p.getBoolean(Keys.REPLACE_STATUS_BAR, d.replaceStatusBar),
             hideFromCapture = p.getBoolean(Keys.HIDE_CAPTURE, d.hideFromCapture),
             persistentService = p.getBoolean(Keys.PERSISTENT, d.persistentService),
             mediaEnabled = p.getBoolean(Keys.MEDIA, d.mediaEnabled),
@@ -448,6 +454,7 @@ object IslandSettingsStore {
             .putString(Keys.LANDSCAPE_MODE, s.landscapeMode.name)
             .putString(Keys.FULLSCREEN_MODE, s.fullscreenMode.name)
             .putBoolean(Keys.LOCK_SCREEN, s.showOnLockScreen)
+            .putBoolean(Keys.REPLACE_STATUS_BAR, s.replaceStatusBar)
             .putBoolean(Keys.HIDE_CAPTURE, s.hideFromCapture)
             .putBoolean(Keys.PERSISTENT, s.persistentService)
             .putBoolean(Keys.MEDIA, s.mediaEnabled)
@@ -519,6 +526,7 @@ object IslandSettingsStore {
         const val HIDE_FULLSCREEN = "hide_in_fullscreen"
         const val FULLSCREEN_MODE = "fullscreen_mode"
         const val LOCK_SCREEN = "show_on_lock_screen"
+        const val REPLACE_STATUS_BAR = "replace_status_bar"
         const val HIDE_CAPTURE = "hide_from_capture"
         const val PERSISTENT = "persistent_service"
         const val MEDIA = "media"

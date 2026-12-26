@@ -436,6 +436,7 @@ private fun LazyListScope.controls(
         val systemLayer = settings.layer == IslandLayer.ACCESSIBILITY
         // Follows DisplaySpec.isLandscape: a screen 600 dp or more on its short side never counts.
         val phone = minOf(thisDisplay.widthPx, thisDisplay.heightPx) / thisDisplay.density < 600f
+        StatusBarSection(settings)
         SectionTitle("When it shows")
         val turned = remember(thisDisplay) { sideways(thisDisplay) }
         val slimFits = remember(turned, settings) {

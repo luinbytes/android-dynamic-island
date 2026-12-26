@@ -1,0 +1,208 @@
+package dev.luinbytes.dynamicisland.statusbar
+
+import android.content.ComponentName
+import android.content.Context
+import android.content.ServiceConnection
+import android.content.pm.PackageManager
+import android.os.Handler
+import android.os.IBinder
+import android.os.Looper
+import android.os.RemoteException
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import dev.luinbytes.dynamicisland.core.IslandLog
+import rikka.shizuku.Shizuku
+import java.util.concurrent.Executors
+
+/** Whether Shizuku will do something for Island right now. */
+enum class ShizukuState { NOT_RUNNING, NOT_ALLOWED, READY }
+
+/**
+ * The app's end of [StatusBarControlService]: follows Shizuku coming and going, and asks for the
+ * phone's status bar to be hidden or given back. Main thread only; calls to the service leave
+ * from a thread of their own, in order.
+ */
+internal object StatusBarControl {
+    private const val PERMISSION_REQUEST = 7301
+    private const val REBIND_MS = 2_000L
+    private const val MAX_REBINDS = 3
+
+    private val handler = Handler(Looper.getMainLooper())
+    private val calls = Executors.newSingleThreadExecutor { Thread(it, "status-bar-control").apply { isDaemon = true } }
+
+    /** Observable by Compose. */
+    var shizuku by mutableStateOf(ShizukuState.NOT_RUNNING)
+        private set
+
+    /** Why the last attempt to hide the phone's bar failed, or null. Observable by Compose. */
+    var failure by mutableStateOf<String?>(null)
+        private set
+
+    /** True once Android has confirmed that the phone's own clock and icons are hidden. */
+    var hidden = false
+        private set
+
+    /** What the app on screen asks for. Light icons until it is known. */
+    var darkIcons = false
+        private set
+
+    private var onChange: () -> Unit = {}
+    private var onPermission: ((Boolean) -> Unit)? = null
+    private var args: Shizuku.UserServiceArgs? = null
+    private var service: IStatusBarControl? = null
+    private var binding = false
+    private var rebinds = 0
+    private var wanted = false
+
+    /** Counts requests, so the answer to an older one is not taken for the newest. */
+    private var request = 0
+
+    private val rebind = Runnable { if (wanted && service == null) bind() }
+
+    private val colours = object : IStatusBarColourListener.Stub() {
+        override fun onDarkIcons(dark: Boolean) {
+            handler.post {
+                if (darkIcons == dark) return@post
+                darkIcons = dark
+                onChange()
+            }
+        }
+    }
+
+    private val connection = object : ServiceConnection {
+        override fun onServiceConnected(name: ComponentName, binder: IBinder?) {
+            binding = false
+            service = binder?.takeIf { it.isBinderAlive }?.let(IStatusBarControl.Stub::asInterface)
+            IslandLog.log("statusbar", "control service connected=${service != null}")
+            if (service != null && wanted) send()
+        }
+
+        override fun onServiceDisconnected(name: ComponentName) {
+            binding = false
+            service = null
+            IslandLog.log("statusbar", "control service gone, wanted=$wanted, the phone's own bar is back")
+            markHidden(false)
+            if (wanted && rebinds++ < MAX_REBINDS) handler.postDelayed(rebind, REBIND_MS)
+        }
+    }
+
+    fun start(context: Context, onChange: () -> Unit) {
+        this.onChange = onChange
+        args = Shizuku.UserServiceArgs(ComponentName(context, StatusBarControlService::class.java))
+            .daemon(false)
+            .tag("status-bar")
+            .processNameSuffix("statusbar")
+            .version(1)
+        Shizuku.addBinderReceivedListenerSticky(::refresh, handler)
+        Shizuku.addBinderDeadListener(::refresh, handler)
+        Shizuku.addRequestPermissionResultListener({ code, result ->
+            if (code == PERMISSION_REQUEST) {
+                refresh()
+                onPermission?.invoke(result == PackageManager.PERMISSION_GRANTED)
+                onPermission = null
+            }
+        }, handler)
+    }
+
+    /** Looks again whether Shizuku runs and lets Island in. */
+    fun refresh() {
+        val next = try {
+            when {
+                !Shizuku.pingBinder() -> ShizukuState.NOT_RUNNING
+                Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED -> ShizukuState.READY
+                else -> ShizukuState.NOT_ALLOWED
+            }
+        } catch (_: RuntimeException) {
+            ShizukuState.NOT_RUNNING
+        }
+        if (next == shizuku) return
+        IslandLog.log("statusbar", "shizuku $shizuku to $next")
+        shizuku = next
+        rebinds = 0
+        onChange()
+    }
+
+    /** Shows Shizuku's own prompt. [answered] hears the answer, false also when it could not be asked. */
+    fun requestPermission(answered: (Boolean) -> Unit) {
+        onPermission = answered
+        try {
+            Shizuku.requestPermission(PERMISSION_REQUEST)
+        } catch (error: RuntimeException) {
+            IslandLog.log("statusbar", "shizuku could not be asked: ${error.javaClass.simpleName}")
+            onPermission = null
+            answered(false)
+        }
+    }
+
+    /** True when the phone's bar can be hidden: a running service outlives Shizuku itself stopping. */
+    val available: Boolean get() = service != null || shizuku == ShizukuState.READY
+
+    /** Asks for the phone's bar to be hidden or given back. [hidden] says when it is. */
+    fun setHidden(hide: Boolean) {
+        if (hide == wanted) return
+        wanted = hide
+        rebinds = 0
+        if (!hide) hidden = false
+        if (service != null) send() else if (hide) bind()
+    }
+
+    /** The feature is off: the phone gets its bar back and the service ends. */
+    fun release() {
+        setHidden(false)
+        failure = null
+        handler.removeCallbacks(rebind)
+        val args = args ?: return
+        if (service == null && !binding) return
+        service = null
+        binding = false
+        // After the restore above, which is already queued on the same thread.
+        calls.execute {
+            try {
+                Shizuku.unbindUserService(args, connection, true)
+            } catch (_: RuntimeException) {
+                // Shizuku is gone. The service has given the bar back and ends with the app.
+            }
+        }
+    }
+
+    private fun bind() {
+        val args = args ?: return
+        if (binding || shizuku != ShizukuState.READY) return
+        binding = true
+        try {
+            Shizuku.bindUserService(args, connection)
+        } catch (error: RuntimeException) {
+            binding = false
+            failure = "Shizuku did not start the helper"
+            IslandLog.log("statusbar", "bind FAILED: ${IslandLog.failure(error)}")
+        }
+    }
+
+    private fun send() {
+        val service = service ?: return
+        val hide = wanted
+        val id = ++request
+        calls.execute {
+            val error = try {
+                if (hide) service.hide(colours) else service.restore()
+            } catch (error: RemoteException) {
+                error.toString()
+            } catch (error: RuntimeException) {
+                error.toString()
+            }
+            handler.post {
+                IslandLog.log("statusbar", "${if (hide) "hide" else "restore"} ${error?.let { "FAILED: $it" } ?: "ok"}")
+                if (id != request) return@post
+                failure = error
+                markHidden(hide && error == null)
+            }
+        }
+    }
+
+    private fun markHidden(value: Boolean) {
+        if (hidden == value) return
+        hidden = value
+        onChange()
+    }
+}
