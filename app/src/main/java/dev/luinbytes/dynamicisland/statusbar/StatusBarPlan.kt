@@ -1,14 +1,12 @@
 package dev.luinbytes.dynamicisland.statusbar
 
-import dev.luinbytes.dynamicisland.geometry.RectPx
-import kotlin.math.max
-import kotlin.math.min
+import dev.luinbytes.dynamicisland.geometry.IslandSizing
 
 /**
- * What can stand right of the Island, in drawing order. [rank] says who stays when there is not
- * room for all: the lowest number stays longest.
+ * The phone's state right of the camera, in drawing order. [rank] says who stays when
+ * there is not room for all: the lowest number stays longest.
  */
-internal enum class BarItem(val rank: Int) {
+enum class BarItem(val rank: Int) {
     ALARM(8),
     DO_NOT_DISTURB(6),
     BLUETOOTH(7),
@@ -21,87 +19,81 @@ internal enum class BarItem(val rank: Int) {
     BATTERY(0),
 }
 
-/** A stretch of the status bar that nothing else occupies, in display pixels. */
-internal data class BarZone(val left: Float, val right: Float) {
-    val width: Float get() = max(0f, right - left)
-}
+/** What shows left of the camera: the clock, then [faces] overlapping app icons, then "+[more]". */
+data class StatusStart(val faces: Int, val more: Int, val widthDp: Float)
 
-/** What is drawn left of the Island: the clock, then [icons] notification icons, then a dot for the rest. */
-internal data class LeftPlan(val clock: Boolean, val icons: Int, val dot: Boolean)
+/** What shows right of the camera. */
+data class StatusEnd(val items: List<BarItem>, val widthDp: Float)
 
-/** Where the status bar's own content goes, around whatever the Island is doing. No Android types. */
+/** What the Island could carry on its two sides, the fullest first. The layout takes the first of each that fits. */
+data class StatusRequest(val starts: List<StatusStart>, val ends: List<StatusEnd>)
+
+/** Which parts of the status bar the Island carries, and how wide they are. No Android types. */
 internal object StatusBarPlan {
+    const val FACE_DP = 19f
+
+    /** Each app icon after the first: the rest of it lies over the one before. */
+    const val FACE_STEP_DP = 12f
+    const val CLOCK_GAP_DP = 6f
+    const val MORE_GAP_DP = 3f
+    const val ITEM_GAP_DP = 5f
+    const val GLYPH_DP = 15f
+    const val SIGNAL_DP = 16f
+    const val WIFI_DP = 17f
+    const val BATTERY_DP = 24f
+    const val BOLT_DP = 7f
+
+    private val BESIDE_ACTIVITY = setOf(BarItem.BATTERY, BarItem.AIRPLANE, BarItem.WIFI, BarItem.NETWORK)
+
+    /** The most app icons at rest. More apps than this give the last place to the count. */
+    private const val RESTING_FACES = 3
+
     /**
-     * The free stretch on each side of [obstacles]: the Island with its bubbles, and the camera.
-     * [dot] is Android's camera and microphone dot at one end of the bar, which that side stops
-     * short of. With the camera in a corner, or nothing in the way, the free part is shared out between
-     * the two sides.
+     * Beside an [activity] there is the clock, one app, the connection and the battery, so the
+     * capsules stay small. At rest they hold everything there is room for, or only the
+     * clock and the battery when no app has a notification.
      */
-    fun zones(
-        widthPx: Float,
-        barHeightPx: Float,
-        padPx: Float,
-        gapPx: Float,
-        obstacles: List<RectPx>,
-        dot: RectPx? = null,
-    ): Pair<BarZone, BarZone> {
-        val dotAtEnd = dot != null && dot.centerX > widthPx / 2f
-        val start = if (dot != null && !dotAtEnd) max(padPx, dot.right + gapPx) else padPx
-        val end = if (dot != null && dotAtEnd) min(widthPx - padPx, dot.left - gapPx) else widthPx - padPx
-        val inBar = obstacles.filter { !it.isEmpty && it.top < barHeightPx && it.bottom > 0f }
-        if (inBar.isEmpty()) return split(start, end, gapPx)
-        val left = BarZone(start, inBar.minOf { it.left } - gapPx)
-        val right = BarZone(inBar.maxOf { it.right } + gapPx, end)
-        return when {
-            left.width < widthPx * CORNER && right.width > widthPx / 2f -> split(max(start, right.left), end, gapPx)
-            right.width < widthPx * CORNER && left.width > widthPx / 2f -> split(start, min(end, left.right), gapPx)
-            else -> left to right
+    fun request(facts: BarFacts, activity: Boolean, fontScale: Float): StatusRequest {
+        val count = facts.apps.size
+        val most = when {
+            activity -> minOf(count, 1)
+            count <= RESTING_FACES -> count
+            else -> RESTING_FACES - 1
         }
-    }
-
-    private fun split(start: Float, end: Float, gapPx: Float): Pair<BarZone, BarZone> {
-        val middle = (start + end) / 2f
-        return BarZone(start, middle - gapPx / 2f) to BarZone(middle + gapPx / 2f, end)
-    }
-
-    /** The clock first, then as many of [count] icons as fit, giving one up for the dot when some do not. */
-    fun left(zone: BarZone, clockPx: Float, iconPx: Float, gapPx: Float, dotPx: Float, count: Int): LeftPlan {
-        if (clockPx > zone.width) return LeftPlan(clock = false, icons = 0, dot = false)
-        val room = zone.width - clockPx
-        val all = count * (gapPx + iconPx)
-        if (all <= room) return LeftPlan(clock = true, icons = count, dot = false)
-        val forIcons = room - gapPx - dotPx
-        if (forIcons < 0f) return LeftPlan(clock = true, icons = 0, dot = false)
-        return LeftPlan(clock = true, icons = (forIcons / (gapPx + iconPx)).toInt(), dot = true)
-    }
-
-    /** The left edge of every item that fits in [zone], packed against its right end. */
-    fun right(zone: BarZone, widths: Map<BarItem, Float>, gapPx: Float): Map<BarItem, Float> {
-        val kept = mutableSetOf<BarItem>()
-        var used = 0f
-        for (item in widths.keys.sortedBy(BarItem::rank)) {
-            val next = used + widths.getValue(item) + if (kept.isEmpty()) 0f else gapPx
-            // Stops at the first that does not fit, so a small unimportant icon never outlives a bigger important one.
-            if (next > zone.width) break
-            kept += item
-            used = next
+        val starts = (most downTo 0).map { start(facts.time, it, if (it == 0) 0 else count - it, fontScale) }
+        val ranked = facts.items.sortedBy(BarItem::rank)
+        val wanted = when {
+            activity -> ranked.filter { it in BESIDE_ACTIVITY }.take(2)
+            count == 0 -> ranked.filter { it == BarItem.BATTERY }
+            else -> ranked
         }
-        var x = zone.right
-        val placed = LinkedHashMap<BarItem, Float>()
-        for (item in BarItem.entries.reversed()) {
-            if (item !in kept) continue
-            x -= widths.getValue(item)
-            placed[item] = x
-            x -= gapPx
+        val ends = (wanted.size downTo 1).map { size ->
+            val items = wanted.take(size).sorted()
+            StatusEnd(items, items.map { widthDp(it, facts, fontScale) }.sum() + (size - 1) * ITEM_GAP_DP)
         }
-        return placed
+        return StatusRequest(starts, ends)
     }
 
-    /** A side this much narrower than the screen has the camera in its corner. */
-    private const val CORNER = 0.15f
+    private fun start(time: String, faces: Int, more: Int, fontScale: Float): StatusStart {
+        var width = text(time, fontScale)
+        if (faces > 0) width += CLOCK_GAP_DP + FACE_DP + (faces - 1) * FACE_STEP_DP
+        if (more > 0) width += MORE_GAP_DP + text("+$more", fontScale)
+        return StatusStart(faces, more, width)
+    }
+
+    fun widthDp(item: BarItem, facts: BarFacts, fontScale: Float): Float = when (item) {
+        BarItem.NETWORK -> text(facts.network, fontScale)
+        BarItem.SIGNAL -> SIGNAL_DP
+        BarItem.WIFI -> WIFI_DP
+        BarItem.BATTERY -> BATTERY_DP + if (facts.battery?.charging == true) BOLT_DP else 0f
+        else -> GLYPH_DP
+    }
+
+    private fun text(value: String, fontScale: Float) =
+        IslandSizing.textWidthDp(value, IslandSizing.COMPACT_SP, fontScale, medium = true) + 1f
 }
 
-/** When Island's own bar takes the place of the phone's. */
+/** When the pill takes over from the phone's status bar. */
 internal object StatusBarRule {
     /**
      * Only on an unlocked, upright phone. The lock screen has a status bar of its own that the

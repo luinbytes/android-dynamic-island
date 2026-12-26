@@ -52,6 +52,7 @@ import dev.luinbytes.dynamicisland.geometry.IslandLayouts
 import dev.luinbytes.dynamicisland.geometry.IslandReach
 import dev.luinbytes.dynamicisland.geometry.LayoutRequest
 import dev.luinbytes.dynamicisland.geometry.RectPx
+import dev.luinbytes.dynamicisland.statusbar.BarFacts
 import dev.luinbytes.dynamicisland.ui.scene.GestureRules
 import dev.luinbytes.dynamicisland.ui.scene.slimHitSlop
 import dev.luinbytes.dynamicisland.ui.scene.IslandScene
@@ -71,6 +72,8 @@ internal data class IslandFrame(
     val locked: Boolean,
     /** Where a drag can take the Island from [target]. */
     val reach: IslandReach = IslandReach.None,
+    /** What the ends of the pill say where [target] carries the phone's status bar. */
+    val status: BarFacts? = null,
 )
 
 internal enum class RenderResult {
@@ -294,6 +297,7 @@ internal class IslandWindow(
                 reach = current.frame.reach,
                 touchOrigin = { liveOrigin },
                 onSettled = onSceneSettled,
+                status = current.frame.status,
             )
         }
     }
@@ -376,7 +380,7 @@ internal class IslandWindow(
             settled = false
             // A body that took no touches where it was has nothing to keep covered on its way out.
             leaving = previous?.target?.takeIf { !displayChanged && wasTouchable && it.visible }
-            if (previous != null && !displayChanged && next.target.bubbles.size < previous.target.bubbles.size) {
+            if (previous != null && !displayChanged && next.target.detached < previous.target.detached) {
                 settleNotBefore = SystemClock.uptimeMillis() + BUBBLE_EXIT_MS
             }
         }

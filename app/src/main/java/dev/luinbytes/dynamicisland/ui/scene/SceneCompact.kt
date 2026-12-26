@@ -37,6 +37,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.nativeCanvas
@@ -335,6 +336,18 @@ internal fun BubbleLayer(
     }
 }
 
+/** A black stadium with its hairline kept inside it. */
+internal fun DrawScope.capsule(keyline: Float) {
+    drawRoundRect(Color.Black, cornerRadius = CornerRadius(size.height / 2f))
+    drawRoundRect(
+        SceneColors.Keyline,
+        topLeft = Offset(keyline / 2f, keyline / 2f),
+        size = Size(size.width - keyline, size.height - keyline),
+        cornerRadius = CornerRadius((size.height - keyline) / 2f),
+        style = Stroke(keyline),
+    )
+}
+
 @Composable
 private fun Bubble(data: BubbleData?, origin: Offset, pillCenterX: Float, liquid: LiquidBody?, onTap: (String) -> Unit) {
     // Keep the last thing shown so the shape can still be drawn while it shrinks away.
@@ -418,15 +431,7 @@ private fun Bubble(data: BubbleData?, origin: Offset, pillCenterX: Float, liquid
                     drawCircle(Color.Black)
                     drawCircle(SceneColors.Keyline, radius = size.minDimension / 2f - keyline / 2f, style = Stroke(keyline))
                 } else {
-                    // A stadium, with the hairline kept inside it like the circle's.
-                    drawRoundRect(Color.Black, cornerRadius = CornerRadius(size.height / 2f))
-                    drawRoundRect(
-                        SceneColors.Keyline,
-                        topLeft = Offset(keyline / 2f, keyline / 2f),
-                        size = Size(size.width - keyline, size.height - keyline),
-                        cornerRadius = CornerRadius((size.height - keyline) / 2f),
-                        style = Stroke(keyline),
-                    )
+                    capsule(keyline)
                 }
             }
             .then(
@@ -485,7 +490,7 @@ internal const val LIQUID_JOINT_TAG = "liquid-joint"
  * takes no touches and is gone the moment the bubble is free. See [LiquidMerge].
  */
 @Composable
-private fun LiquidJoint(liquid: LiquidBody, bubble: () -> RectPx, rowHeight: () -> Float, scale: () -> Float, origin: Offset) {
+internal fun LiquidJoint(liquid: LiquidBody, bubble: () -> RectPx, rowHeight: () -> Float, scale: () -> Float, origin: Offset) {
     val density = LocalDensity.current.density
     val paint = remember { arrayOfNulls<Any>(1) }
     Box(

@@ -48,6 +48,19 @@ object IslandSizing {
     /** A bubble spells out a label of at most this many characters. Android's own status chip has the same rule. */
     const val BUBBLE_LABEL_MAX_CHARS = 6
     const val SCREEN_MARGIN_DP = 4f
+
+    /** Black at the round ends of a pill that carries the status bar, outside its text. */
+    const val STATUS_PAD_DP = 13f
+
+    /** The same in a status bar capsule beside the pill. */
+    const val STATUS_CAPSULE_PAD_DP = 11f
+
+    /** The most of the screen's width such a pill takes, and a pill with a status bar capsule on each side. */
+    const val STATUS_REST_SHARE = 0.64f
+    const val STATUS_BESIDE_SHARE = 0.76f
+
+    /** What each side of a wide notch may still take for the clock and the battery. */
+    const val STATUS_MIN_SIDE_DP = 72f
     const val CARD_MARGIN_DP = 10f
     const val CARD_MAX_WIDTH_DP = 400f
 

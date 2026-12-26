@@ -30,8 +30,8 @@ class StatusBarFactsTest {
     }
 
     @Test
-    fun oneIconForEachAppInTheOrderOfTheShade() {
-        val shown = BarNotifications.shown(
+    fun eachAppOnceInTheOrderOfTheShade() {
+        val shown = BarNotifications.apps(
             listOf(
                 BarNotification("a1", "chat", importance = 4),
                 BarNotification("b1", "mail", importance = 2),
@@ -41,7 +41,14 @@ class StatusBarFactsTest {
                 BarNotification("e1", "music", importance = 2, media = true),
             ),
         )
-        assertEquals(listOf("a1", "b1"), shown.map(BarNotification::key))
+        assertEquals(listOf("chat", "mail"), shown)
+    }
+
+    @Test
+    fun anAppTheIslandAlreadyShowsIsLeftOut() {
+        val facts = BarFacts(apps = listOf("chat", "music", "mail"))
+        assertEquals(listOf("chat", "mail"), facts.without(setOf("music", "maps")).apps)
+        assertEquals(facts, facts.without(setOf("maps")))
     }
 
     @Test
@@ -55,9 +62,8 @@ class StatusBarFactsTest {
 
     @Test
     fun theSettingAsksForOneThingAtATime() {
-        assertEquals(StatusBarNeed.OVERLAY, statusBarNeed(overlay = false, ShizukuState.NOT_RUNNING))
-        assertEquals(StatusBarNeed.SHIZUKU_RUNNING, statusBarNeed(overlay = true, ShizukuState.NOT_RUNNING))
-        assertEquals(StatusBarNeed.SHIZUKU_ALLOWED, statusBarNeed(overlay = true, ShizukuState.NOT_ALLOWED))
-        assertEquals(StatusBarNeed.NOTHING, statusBarNeed(overlay = true, ShizukuState.READY))
+        assertEquals(StatusBarNeed.SHIZUKU_RUNNING, statusBarNeed(ShizukuState.NOT_RUNNING))
+        assertEquals(StatusBarNeed.SHIZUKU_ALLOWED, statusBarNeed(ShizukuState.NOT_ALLOWED))
+        assertEquals(StatusBarNeed.NOTHING, statusBarNeed(ShizukuState.READY))
     }
 }

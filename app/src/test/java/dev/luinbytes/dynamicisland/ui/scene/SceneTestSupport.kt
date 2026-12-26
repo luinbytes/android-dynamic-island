@@ -56,6 +56,7 @@ import dev.luinbytes.dynamicisland.geometry.IslandGeometry
 import dev.luinbytes.dynamicisland.geometry.IslandLayout
 import dev.luinbytes.dynamicisland.geometry.IslandLayouts
 import dev.luinbytes.dynamicisland.geometry.RectPx
+import dev.luinbytes.dynamicisland.statusbar.BarFacts
 import org.junit.rules.ExternalResource
 import org.junit.rules.RuleChain
 import org.robolectric.Shadows.shadowOf
@@ -143,13 +144,14 @@ internal fun SceneFrame(
     locked: Boolean = false,
     backdrop: Boolean = true,
     fontScale: Float = 1f,
+    status: BarFacts? = null,
     onSettled: (IslandLayout) -> Unit = {},
 ) = CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale)) {
     // The display reports the text scale, as the probe does on a phone, so the layout is sized for it.
     val scaled = display.copy(fontScale = fontScale)
-    val target = IslandLayouts.target(snapshot, scaled, settings, locked)
-    val home = IslandLayouts.home(scaled, settings)
-    val reach = IslandLayouts.reach(snapshot, scaled, settings, locked)
+    val target = IslandLayouts.target(snapshot, scaled, settings, locked, status = status)
+    val home = IslandLayouts.home(scaled, settings, status)
+    val reach = IslandLayouts.reach(snapshot, scaled, settings, locked, status = status)
     Box(
         Modifier
             .size(leftAreaWidth(display).dp, topAreaHeight(display).dp)
@@ -164,7 +166,7 @@ internal fun SceneFrame(
                 )
             },
     ) {
-        IslandScene(snapshot, target, home, settings, Offset.Zero, locked, actions, reach = reach, onSettled = onSettled)
+        IslandScene(snapshot, target, home, settings, Offset.Zero, locked, actions, reach = reach, onSettled = onSettled, status = status)
         if (backdrop) {
             val sensor = IslandGeometry.classify(display, settings.placement).sensor ?: IslandGeometry.sideCutout(display)?.sensor
             Canvas(Modifier.fillMaxSize()) {

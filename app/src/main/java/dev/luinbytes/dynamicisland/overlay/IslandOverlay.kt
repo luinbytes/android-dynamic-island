@@ -38,6 +38,7 @@ import dev.luinbytes.dynamicisland.geometry.IslandGeometry
 import dev.luinbytes.dynamicisland.geometry.IslandLayout
 import dev.luinbytes.dynamicisland.geometry.IslandLayouts
 import dev.luinbytes.dynamicisland.geometry.RectPx
+import dev.luinbytes.dynamicisland.statusbar.BarFacts
 import dev.luinbytes.dynamicisland.statusbar.StatusBarReplacement
 import kotlin.math.roundToInt
 
@@ -84,7 +85,7 @@ data class OverlayStatus(
  * | Accessibility service connects | Windows on the overlay host are removed first, then re-added on the service. Never two Island windows. |
  * | Accessibility service unbinds or dies | Its windows died with it: references are dropped, and the pass falls back to the overlay layer when that permission exists, saying so in the status. |
  * | Layer setting switched | Same as the two rows above: remove from the old host, then add on the new one. |
- * | "Replace the status bar" is on | After the pass, [StatusBarReplacement] fits its own window around what the pass decided. |
+ * | "Replace the status bar" is on | [StatusBarReplacement] hides the phone's own icons, and once they are gone the pill is laid out with the clock, notifications and battery at its ends. |
  * | Any window call throws | The window is discarded and the status says so; the next event tries again. |
  *
  * The hosts and windows held here are the application context, or an accessibility service whose
@@ -132,7 +133,6 @@ object IslandOverlay {
     private val passRunnable = Runnable {
         passPosted = false
         pass()
-        syncStatusBar()
     }
 
     /** The layout the scene last reported as settled, checked against the live target before acting. */
@@ -324,23 +324,15 @@ object IslandOverlay {
         else -> null
     }
 
-    /** Lets Island's own status bar follow what the pass that just ran decided. */
-    private fun syncStatusBar() {
-        val context = appContext ?: return
-        val display = lastDisplay ?: return
-        StatusBarReplacement.sync(
-            context,
-            StatusBarReplacement.Pass(
-                host = if (OverlayPermission.isGranted(context)) overlayHost(context) else null,
-                enabled = IslandSettingsStore.settings.enabled,
-                screenOn = IslandRuntime.screenOn,
-                locked = IslandRuntime.deviceLocked,
-                barHidden = probe?.statusBarHidden == true,
-                display = display,
-                island = lastTarget,
-            ),
-        )
-    }
+    /** What the pill carries of the phone's status bar, or null while the phone's own shows. */
+    private fun statusBar(context: Context, display: DisplaySpec, drawable: Boolean): BarFacts? = StatusBarReplacement.sync(
+        context,
+        drawable = drawable,
+        screenOn = IslandRuntime.screenOn,
+        locked = IslandRuntime.deviceLocked,
+        landscape = display.isLandscape,
+        barHidden = probe?.statusBarHidden == true,
+    )
 
     /** What the "In fullscreen apps" setting asks for with the status bar as the probe has it now. */
     private fun fullscreenPlan(settings: IslandSettings): ProbeRule.FullscreenPlan =
@@ -458,6 +450,7 @@ object IslandOverlay {
         applyFloor(floor)
         if (blocked != null || host == null) {
             lastTarget = null
+            statusBar(context, display, drawable = false)
             outcome("blocked", blocked.orEmpty(), null)
             removeWindow()
             publish(false, blocked.orEmpty(), geometry)
@@ -470,10 +463,14 @@ object IslandOverlay {
         // Over a fullscreen app only what is important is drawn, so no resting pill: with
         // nothing to show the target is the invisible home and the window goes.
         val quiet = floor > 0 && snapshot.presentation == IslandPresentation.IDLE
+        val status = statusBar(context, display, drawable = true)?.without(IslandLayouts.shownPackages(snapshot))
+        // Where the body rests with nothing to show, which is no longer the bare camera.
+        val rest = if (status == null) home else IslandLayouts.home(display, settings, status)
+        lastHome = rest
         val target = if (quiet) {
             IslandLayouts.home(display, settings.copy(showIdlePill = false))
         } else {
-            IslandLayouts.target(snapshot, display, drawn, locked)
+            IslandLayouts.target(snapshot, display, drawn, locked, status = status)
         }
         val idleReason = when {
             landscapeHides(display, settings) -> landscapeReason(settings)
@@ -483,7 +480,7 @@ object IslandOverlay {
         }
         lastTarget = target
 
-        val reach = IslandLayouts.reach(snapshot, display, drawn, locked)
+        val reach = IslandLayouts.reach(snapshot, display, drawn, locked, status = status)
         var current = window
         if (current == null) {
             // Nothing drawn and nothing to answer means no window at all, not an empty one. With
@@ -497,9 +494,10 @@ object IslandOverlay {
             window = current
         }
 
-        when (current.render(IslandFrame(snapshot, drawn, display, target, home, locked, reach))) {
+        when (current.render(IslandFrame(snapshot, drawn, display, target, rest, locked, reach, status))) {
             RenderResult.FAILED -> {
                 outcome("render failed", "window call refused", target)
+                StatusBarReplacement.onDrawingRefused()
                 removeWindow()
                 publish(false, "Android would not let Island show. Turn Island off and on again", geometry)
                 return

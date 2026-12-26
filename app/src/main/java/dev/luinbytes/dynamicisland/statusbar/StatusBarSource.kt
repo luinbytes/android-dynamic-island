@@ -12,9 +12,6 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
-import android.graphics.Bitmap
-import android.graphics.Canvas
-import android.graphics.drawable.Icon
 import android.media.AudioManager
 import android.net.ConnectivityManager
 import android.net.Network
@@ -35,17 +32,15 @@ import android.telephony.TelephonyCallback
 import android.telephony.TelephonyDisplayInfo
 import android.telephony.TelephonyManager
 import android.text.format.DateFormat
-import android.util.LruCache
 import androidx.annotation.RequiresApi
 import dev.luinbytes.dynamicisland.core.IslandLog
 import dev.luinbytes.dynamicisland.sources.device.AccessoryBattery
 import java.util.Date
-import java.util.concurrent.Executors
 
 /**
- * Follows everything the status bar shows, only while Island draws the bar. Main thread only.
+ * Follows everything the status bar shows, only while the pill carries it. Main thread only.
  *
- * Of a notification it keeps the app, its importance and its small icon, in memory and only for
+ * Of a notification it keeps the app and its importance, in memory and only for
  * as long as the notification exists. Of a network it keeps the kind and the strength, never a
  * name.
  */
@@ -53,13 +48,11 @@ import java.util.concurrent.Executors
 @SuppressLint("StaticFieldLeak")
 internal object StatusBarSource {
     private const val MAX_LEVEL = 4
-    private const val ICON_CACHE = 48
 
     /** Sent when mobile data moves to the other SIM. The platform has no public name for it. */
     private const val DATA_SIM_CHANGED = "android.intent.action.ACTION_DEFAULT_DATA_SUBSCRIPTION_CHANGED"
 
     private val handler = Handler(Looper.getMainLooper())
-    private val iconLoader = Executors.newSingleThreadExecutor { Thread(it, "status-bar-icons").apply { isDaemon = true } }
 
     var facts = BarFacts()
         private set
@@ -96,8 +89,6 @@ internal object StatusBarSource {
         guarded("vpn") { connectivity?.unregisterNetworkCallback(vpnCallback) }
         stopMobile()
         notifications.clear()
-        iconCache.evictAll()
-        iconRequest++
         wifiNetworks.clear()
         vpnNetworks.clear()
         facts = BarFacts()
@@ -300,39 +291,32 @@ internal object StatusBarSource {
 
     // endregion
 
-    // region Notification icons
-
-    private class Held(val notification: BarNotification, val icon: Icon)
+    // region Apps with notifications
 
     private var listener: NotificationListenerService? = null
-    private val notifications = LinkedHashMap<String, Held>()
-    private val iconCache = LruCache<String, Bitmap>(ICON_CACHE)
-    private var iconRequest = 0
+    private val notifications = LinkedHashMap<String, BarNotification>()
 
     fun onListener(service: NotificationListenerService?) {
         listener = service
         notifications.clear()
-        if (service != null) loadNotifications() else publishIcons(null)
+        if (service != null) loadNotifications() else publishApps(null)
     }
 
     fun onPosted(sbn: StatusBarNotification, ranking: NotificationListenerService.RankingMap?) {
         if (context == null) return
         hold(sbn, ranking)
-        publishIcons(ranking)
+        publishApps(ranking)
     }
 
     fun onRemoved(key: String, ranking: NotificationListenerService.RankingMap?) {
-        if (notifications.remove(key) != null) publishIcons(ranking)
+        if (notifications.remove(key) != null) publishApps(ranking)
     }
 
     /** Importance, order and Do Not Disturb can change with no new post. */
     fun onRanking(ranking: NotificationListenerService.RankingMap) {
         if (context == null) return
-        notifications.entries.forEach { entry ->
-            val held = entry.value
-            entry.setValue(Held(ranked(held.notification, ranking), held.icon))
-        }
-        publishIcons(ranking)
+        notifications.entries.forEach { it.setValue(ranked(it.value, ranking)) }
+        publishApps(ranking)
     }
 
     private fun loadNotifications() {
@@ -341,21 +325,20 @@ internal object StatusBarSource {
         guarded("notifications") {
             val ranking = service.currentRanking
             service.activeNotifications.orEmpty().forEach { hold(it, ranking) }
-            publishIcons(ranking)
+            publishApps(ranking)
         }
     }
 
     private fun hold(sbn: StatusBarNotification, ranking: NotificationListenerService.RankingMap?) {
-        val icon = sbn.notification.smallIcon ?: return
         // The notification that keeps Island running says nothing the Island does not.
         if (sbn.packageName == context?.packageName) return
         val base = BarNotification(
             key = sbn.key,
-            app = "${sbn.packageName}/${sbn.user.hashCode()}",
+            app = sbn.packageName,
             importance = NotificationManager.IMPORTANCE_DEFAULT,
             media = sbn.notification.extras.containsKey(Notification.EXTRA_MEDIA_SESSION),
         )
-        notifications[sbn.key] = Held(ranked(base, ranking), icon)
+        notifications[sbn.key] = ranked(base, ranking)
     }
 
     private fun ranked(notification: BarNotification, map: NotificationListenerService.RankingMap?): BarNotification {
@@ -367,35 +350,11 @@ internal object StatusBarSource {
         )
     }
 
-    /** Works out which icons show and loads them away from the main thread: they are other apps' resources. */
-    private fun publishIcons(ranking: NotificationListenerService.RankingMap?) {
-        val context = context ?: return
+    private fun publishApps(ranking: NotificationListenerService.RankingMap?) {
         val order = ranking?.orderedKeys.orEmpty().withIndex().associate { (index, key) -> key to index }
-        val ranked = notifications.values.map(Held::notification).sortedBy { order[it.key] ?: Int.MAX_VALUE }
-        val icons = BarNotifications.shown(ranked).map { notifications.getValue(it.key).icon }
-        val size = (ICON_DP * context.resources.displayMetrics.density).toInt().coerceAtLeast(1)
-        val id = ++iconRequest
-        iconLoader.execute {
-            val bitmaps = icons.mapNotNull { load(context, it, size) }
-            handler.post { if (id == iconRequest) update { it.copy(icons = bitmaps) } }
-        }
+        val apps = BarNotifications.apps(notifications.values.sortedBy { order[it.key] ?: Int.MAX_VALUE })
+        update { it.copy(apps = apps) }
     }
-
-    private fun load(context: Context, icon: Icon, size: Int): Bitmap? = try {
-        val id = if (icon.type == Icon.TYPE_RESOURCE) "${icon.resPackage}:${icon.resId}:$size" else null
-        id?.let(iconCache::get) ?: icon.loadDrawable(context)?.let { drawable ->
-            Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888).also { bitmap ->
-                drawable.setBounds(0, 0, size, size)
-                drawable.draw(Canvas(bitmap))
-                if (id != null) iconCache.put(id, bitmap)
-            }
-        }
-    } catch (_: RuntimeException) {
-        null
-    }
-
-    /** As the phone's own bar draws them. */
-    const val ICON_DP = 15f
 
     // endregion
 }
