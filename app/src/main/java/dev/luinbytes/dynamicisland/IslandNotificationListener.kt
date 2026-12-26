@@ -12,10 +12,12 @@ import android.provider.Settings
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import dev.luinbytes.dynamicisland.sources.NotificationSource
+import dev.luinbytes.dynamicisland.statusbar.StatusBarReplacement
 
 /**
  * The app's window onto other apps' notifications. It only observes: it never marks anything as
- * seen and never cancels or snoozes on its own. Everything it hears goes to [NotificationSource].
+ * seen and never cancels or snoozes on its own. Everything it hears goes to [NotificationSource],
+ * and to [StatusBarReplacement] for the icons on Island's own status bar.
  */
 class IslandNotificationListener : NotificationListenerService() {
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -44,17 +46,32 @@ class IslandNotificationListener : NotificationListenerService() {
 
     override fun onNotificationPosted(sbn: StatusBarNotification?, rankingMap: RankingMap?) {
         if (sbn == null) return
-        onMain { if (connected) NotificationSource.onNotificationPosted(sbn, rankingMap) }
+        onMain {
+            if (connected) {
+                NotificationSource.onNotificationPosted(sbn, rankingMap)
+                StatusBarReplacement.onPosted(sbn, rankingMap)
+            }
+        }
     }
 
     override fun onNotificationRemoved(sbn: StatusBarNotification?, rankingMap: RankingMap?, reason: Int) {
         if (sbn == null) return
-        onMain { if (connected) NotificationSource.onNotificationRemoved(sbn, rankingMap, reason) }
+        onMain {
+            if (connected) {
+                NotificationSource.onNotificationRemoved(sbn, rankingMap, reason)
+                StatusBarReplacement.onRemoved(sbn, rankingMap)
+            }
+        }
     }
 
     override fun onNotificationRankingUpdate(rankingMap: RankingMap?) {
         if (rankingMap == null) return
-        onMain { if (connected) NotificationSource.onNotificationRankingUpdate(rankingMap) }
+        onMain {
+            if (connected) {
+                NotificationSource.onNotificationRankingUpdate(rankingMap)
+                StatusBarReplacement.onRanking(rankingMap)
+            }
+        }
     }
 
     private fun disconnect() {

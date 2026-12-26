@@ -61,6 +61,8 @@ class IslandSettingsStoreTest {
         assertTrue(settings.recordingActivity)
         // The weakest of the phone's own pop ups waits to be asked for.
         assertFalse(settings.connectivityAlerts)
+        // It takes the phone's own icons away and needs Shizuku.
+        assertFalse(settings.replaceStatusBar)
     }
 
     @Test
@@ -84,6 +86,7 @@ class IslandSettingsStoreTest {
             batterySaverAlerts = false,
             connectivityAlerts = true,
             recordingActivity = false,
+            replaceStatusBar = true,
         )
         IslandSettingsStore.update { changed }
 
