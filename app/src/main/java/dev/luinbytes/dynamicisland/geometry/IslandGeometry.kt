@@ -4,6 +4,9 @@ import dev.luinbytes.dynamicisland.core.IslandPlacement
 import dev.luinbytes.dynamicisland.core.IslandPresentation
 import dev.luinbytes.dynamicisland.core.IslandSettings
 import dev.luinbytes.dynamicisland.core.LandscapeMode
+import dev.luinbytes.dynamicisland.statusbar.StatusEnd
+import dev.luinbytes.dynamicisland.statusbar.StatusRequest
+import dev.luinbytes.dynamicisland.statusbar.StatusStart
 import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.max
@@ -170,6 +173,11 @@ data class LayoutRequest(
      * for a circle. It is granted only where it costs nothing: see [IslandGeometry.layout].
      */
     val firstBubbleWidthDp: Float = 0f,
+    /**
+     * The phone's status bar for the Island to carry, or null while the phone shows its own: at
+     * the two ends of the resting pill, or in capsules of its own beside an activity.
+     */
+    val status: StatusRequest? = null,
 ) {
     /**
      * A card or pop up with nothing to put under the camera row. It is laid out as a pill that
@@ -212,12 +220,34 @@ data class IslandLayout(
     /** The text scale the heights were worked out for. The renderer draws its text at this scale. */
     val fontScale: Float = 1f,
     val orientation: IslandOrientation = IslandOrientation.HORIZONTAL,
+    /** The phone's status bar in or beside the pill. Null when the Island carries none. */
+    val status: StatusSlots? = null,
 ) {
     /** True for the slim upright capsule beside a side camera. */
     val isVertical: Boolean get() = orientation == IslandOrientation.VERTICAL
 
+    /** How many shapes stand beside the pill. */
+    val detached: Int get() = bubbles.size + status?.capsules.orEmpty().size
+
     /** Everything that can receive a touch or be drawn, for sizing the window. */
-    val bounds: RectPx get() = bubbles.fold(pill) { acc, bubble -> acc.union(bubble) }
+    val bounds: RectPx get() = (bubbles + status?.capsules.orEmpty()).fold(pill, RectPx::union)
+}
+
+/**
+ * What the Island carries of the phone's status bar, and where. A part without room is null.
+ * The rectangles hold the content; what is black around it is the pill, or with [padPx] a
+ * capsule of its own that reaches that much further out on both sides.
+ */
+data class StatusSlots(
+    val start: StatusStart?,
+    val startRect: RectPx,
+    val end: StatusEnd?,
+    val endRect: RectPx,
+    val padPx: Float? = null,
+) {
+    /** The capsules beside the pill, empty while the pill itself carries the status bar. */
+    val capsules: List<RectPx>
+        get() = if (padPx == null) emptyList() else listOf(startRect, endRect).filterNot(RectPx::isEmpty).map { it.inset(-padPx, 0f) }
 }
 
 /** The subset of settings that changes geometry. */
@@ -580,6 +610,7 @@ object IslandGeometry {
             shiftX: Boolean = true,
             clearOf: RectPx? = sensor,
             valueClearOfDot: Boolean = false,
+            status: StatusSlots? = null,
         ): IslandLayout {
             // The fine adjustment exists for displays that misreport their cutout, so it applies
             // even when a sensor was found. Cards stay centred and only follow it vertically.
@@ -591,6 +622,7 @@ object IslandGeometry {
             // A body joined to the edge reads as part of the notch, so it keeps a notch-like corner
             // instead of ballooning into a half circle.
             val natural = if (attached) IslandSizing.ATTACHED_RADIUS_DP * d else shifted.height / 2f
+            val beside = bubbles(display, cutout, shifted, bubbleCount, request.firstBubbleWidthDp)
             var bottomRadius = min(radius ?: natural, shifted.height / 2f)
             if (!attached && clearOf != null) {
                 bottomRadius = radiusClearOf(clearOf, shifted, bottomRadius, d)
@@ -607,16 +639,22 @@ object IslandGeometry {
                 body = body.offset(ddx, ddy),
                 // Placed against the body's final position, so a nudged body cannot push a bubble
                 // off the screen.
-                bubbles = bubbles(display, cutout, shifted, bubbleCount, request.firstBubbleWidthDp),
+                bubbles = beside,
                 cutout = cutout,
                 density = d,
                 fontScale = IslandSizing.fontScale(display.fontScale),
+                status = when {
+                    status != null -> status.copy(startRect = status.startRect.offset(ddx, ddy), endRect = status.endRect.offset(ddx, ddy))
+                    request.mode == IslandPresentation.COMPACT || request.mode == IslandPresentation.MULTIPLE -> statusBeside(display, cutout, shifted, beside, request.status)
+                    else -> null
+                },
             )
         }
 
         if (request.mode == IslandPresentation.IDLE) {
             val pill = idlePill(display, cutout, tuning, span, rowTop, rowHeight)
-            return finish(pill, visible = tuning.showIdlePill)
+            val (body, status) = restingWith(request.status, pill, display, cutout, tuning, span)
+            return finish(body, visible = tuning.showIdlePill, status = status)
         }
         if (request.mode == IslandPresentation.COMPACT || request.mode == IslandPresentation.MULTIPLE || request.isWing) {
             // A row too short for what a wing carries grows: evenly around a floating row, and
@@ -1055,6 +1093,120 @@ object IslandGeometry {
         /** Corner radius, or null for a full capsule. */
         val radius: Float? = null,
     )
+
+    /**
+     * The resting [pill] widened at both ends for the phone's status bar. Each end takes the
+     * fullest offer that keeps the pill within its share of the screen, so it never becomes a
+     * bar across the display. Beside a camera in a corner both ends go on the one free side.
+     */
+    private fun restingWith(
+        offers: StatusRequest?,
+        pill: RectPx,
+        display: DisplaySpec,
+        cutout: CutoutInfo,
+        tuning: GeometryTuning,
+        span: Span,
+    ): Pair<RectPx, StatusSlots?> {
+        if (offers == null) return pill to null
+        val d = display.density
+        val pad = IslandSizing.STATUS_PAD_DP * d
+        val gap = IslandSizing.CONTENT_GAP_DP * d
+        val sensor = cutout.sensor
+        val centre = sensor?.centerX ?: pill.centerX
+        val innerLeft = sensor?.left ?: centre
+        val innerRight = sensor?.right ?: centre
+        val share = display.widthPx * IslandSizing.STATUS_REST_SHARE
+        fun slot(left: Float, widthDp: Float) = RectPx(left, pill.top, left + widthDp * d, pill.bottom)
+
+        if (cutout.side != CutoutSide.CENTER) {
+            val fromLeft = cutout.side == CutoutSide.LEFT
+            val room = min(share, span.width) - (if (fromLeft) innerRight - pill.left else pill.right - innerLeft) - pad
+            val end = offers.ends.firstOrNull { gap + it.widthDp * d <= room }
+            val left = room - (end?.let { gap + it.widthDp * d } ?: 0f)
+            val start = offers.starts.firstOrNull { gap + it.widthDp * d <= left }
+            if (start == null && end == null) return pill to null
+            val used = listOfNotNull(start?.widthDp, end?.widthDp).map { gap + it * d }.sum()
+            val from = if (fromLeft) innerRight + gap else innerLeft - used
+            val startRect = start?.let { slot(from, it.widthDp) } ?: RectPx.Zero
+            val endRect = end?.let { slot(if (start == null) from else startRect.right + gap, it.widthDp) } ?: RectPx.Zero
+            val body = if (fromLeft) pill.copy(right = innerRight + used + pad) else pill.copy(left = innerLeft - used - pad)
+            return body to StatusSlots(start, startRect, end, endRect)
+        }
+
+        // A notch wider than the pill's share still gets a clock and a battery beside it.
+        val half = max(share / 2f, (sensor?.width ?: 0f) / 2f + IslandSizing.STATUS_MIN_SIDE_DP * d)
+        val leftLimit = max(span.left, centre - half)
+        val rightLimit = min(span.right, centre + half)
+        val start = offers.starts.firstOrNull { innerLeft - gap - it.widthDp * d - pad >= leftLimit }
+        val end = offers.ends.firstOrNull { innerRight + gap + it.widthDp * d + pad <= rightLimit }
+        if (start == null && end == null) return pill to null
+        var left = start?.let { innerLeft - gap - it.widthDp * d - pad } ?: pill.left
+        var right = end?.let { innerRight + gap + it.widthDp * d + pad } ?: pill.right
+        if (tuning.balancedSides) {
+            val even = max(centre - left, right - centre)
+            left = max(span.left, centre - even)
+            right = min(span.right, centre + even)
+        }
+        return RectPx(left, pill.top, right, pill.bottom) to StatusSlots(
+            start,
+            start?.let { slot(left + pad, it.widthDp) } ?: RectPx.Zero,
+            end,
+            end?.let { slot(right - pad - it.widthDp * d, it.widthDp) } ?: RectPx.Zero,
+        )
+    }
+
+    /**
+     * The phone's status bar in two capsules outside the [pill] of an activity and its [bubbles]:
+     * the clock on the left and the battery on the right, or both on the free side of a camera in
+     * a corner. Each takes the fullest offer within the group's share of the screen. Past that
+     * share only the least one is left, as long as the screen has room for it.
+     */
+    private fun statusBeside(
+        display: DisplaySpec,
+        cutout: CutoutInfo,
+        pill: RectPx,
+        bubbles: List<RectPx>,
+        offers: StatusRequest?,
+    ): StatusSlots? {
+        if (offers == null) return null
+        val d = display.density
+        val gap = IslandSizing.BUBBLE_GAP_DP * d
+        val pad = IslandSizing.STATUS_CAPSULE_PAD_DP * d
+        val margin = IslandSizing.SCREEN_MARGIN_DP * d
+        val height = min(if (cutout.attachedToTop) pill.height - 4f * d else pill.height, IslandSizing.MAX_PILL_HEIGHT_DP * d)
+        val group = bubbles.fold(pill, RectPx::union)
+        val share = display.widthPx * IslandSizing.STATUS_BESIDE_SHARE
+        fun taken(widthDp: Float) = gap + widthDp * d + 2f * pad
+        fun <T> List<T>.pick(within: Float, room: Float, width: (T) -> Float): T? =
+            firstOrNull { taken(width(it)) <= min(within, room) } ?: lastOrNull()?.takeIf { taken(width(it)) <= room }
+        fun slot(left: Float, widthDp: Float) =
+            RectPx(left + pad, pill.centerY - height / 2f, left + pad + widthDp * d, pill.centerY + height / 2f)
+
+        val roomLeft = group.left - margin
+        val roomRight = display.widthPx - margin - group.right
+        val start: StatusStart?
+        val end: StatusEnd?
+        val startRect: RectPx
+        val endRect: RectPx
+        if (cutout.side == CutoutSide.CENTER) {
+            val half = share / 2f
+            start = offers.starts.pick(half - (pill.centerX - group.left), roomLeft) { it.widthDp }
+            end = offers.ends.pick(half - (group.right - pill.centerX), roomRight) { it.widthDp }
+            startRect = start?.let { slot(group.left - taken(it.widthDp), it.widthDp) } ?: RectPx.Zero
+            endRect = end?.let { slot(group.right + gap, it.widthDp) } ?: RectPx.Zero
+        } else {
+            val onRight = cutout.side == CutoutSide.LEFT
+            val room = if (onRight) roomRight else roomLeft
+            end = offers.ends.pick(share - group.width, room) { it.widthDp }
+            val used = end?.let { taken(it.widthDp) } ?: 0f
+            start = offers.starts.pick(share - group.width - used, room - used) { it.widthDp }
+            val both = used + (start?.let { taken(it.widthDp) } ?: 0f)
+            val from = if (onRight) group.right + gap else group.left - both
+            startRect = start?.let { slot(from, it.widthDp) } ?: RectPx.Zero
+            endRect = end?.let { slot(if (start == null) from else from + taken(start.widthDp), it.widthDp) } ?: RectPx.Zero
+        }
+        return if (start == null && end == null) null else StatusSlots(start, startRect, end, endRect, pad)
+    }
 
     /**
      * Shrinks the two content widths to share [available], never taking either below [floor]

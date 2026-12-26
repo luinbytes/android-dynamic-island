@@ -4,6 +4,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.ServiceConnection
 import android.content.pm.PackageManager
+import android.os.Binder
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
@@ -43,10 +44,6 @@ internal object StatusBarControl {
     var hidden = false
         private set
 
-    /** What the app on screen asks for. Light icons until it is known. */
-    var darkIcons = false
-        private set
-
     private var onChange: () -> Unit = {}
     private var onPermission: ((Boolean) -> Unit)? = null
     private var args: Shizuku.UserServiceArgs? = null
@@ -60,15 +57,8 @@ internal object StatusBarControl {
 
     private val rebind = Runnable { if (wanted && service == null) bind() }
 
-    private val colours = object : IStatusBarColourListener.Stub() {
-        override fun onDarkIcons(dark: Boolean) {
-            handler.post {
-                if (darkIcons == dark) return@post
-                darkIcons = dark
-                onChange()
-            }
-        }
-    }
+    /** The helper gives the phone its bar back when this goes, which is when the app does. */
+    private val owner = Binder()
 
     private val connection = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName, binder: IBinder?) {
@@ -93,7 +83,7 @@ internal object StatusBarControl {
             .daemon(false)
             .tag("status-bar")
             .processNameSuffix("statusbar")
-            .version(1)
+            .version(2)
         Shizuku.addBinderReceivedListenerSticky(::refresh, handler)
         Shizuku.addBinderDeadListener(::refresh, handler)
         Shizuku.addRequestPermissionResultListener({ code, result ->
@@ -185,7 +175,7 @@ internal object StatusBarControl {
         val id = ++request
         calls.execute {
             val error = try {
-                if (hide) service.hide(colours) else service.restore()
+                if (hide) service.hide(owner) else service.restore()
             } catch (error: RemoteException) {
                 error.toString()
             } catch (error: RuntimeException) {

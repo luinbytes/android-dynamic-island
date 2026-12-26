@@ -2,10 +2,14 @@ package dev.luinbytes.dynamicisland.geometry
 
 import android.os.SystemClock
 import dev.luinbytes.dynamicisland.core.IslandContent
+import dev.luinbytes.dynamicisland.core.IslandIcon
 import dev.luinbytes.dynamicisland.core.IslandPresentation
 import dev.luinbytes.dynamicisland.core.IslandSettings
 import dev.luinbytes.dynamicisland.core.IslandSnapshot
 import dev.luinbytes.dynamicisland.core.forDisplay
+import dev.luinbytes.dynamicisland.core.iconWithoutPicture
+import dev.luinbytes.dynamicisland.statusbar.BarFacts
+import dev.luinbytes.dynamicisland.statusbar.StatusBarPlan
 
 /** Resolves a snapshot to the layout the renderer should animate towards. */
 object IslandLayouts {
@@ -23,6 +27,7 @@ object IslandLayouts {
     /**
      * @param locked whether the device is locked. Pass the same value the scene is given: a
      * redacted card is a different size from the full one.
+     * @param status the phone's status bar for the Island to carry, or null while the phone shows its own. Cards and pop ups do without it.
      */
     fun target(
         snapshot: IslandSnapshot,
@@ -30,10 +35,12 @@ object IslandLayouts {
         settings: IslandSettings,
         locked: Boolean = false,
         nowElapsedRealtime: Long = SystemClock.elapsedRealtime(),
+        status: BarFacts? = null,
     ): IslandLayout {
         val tuning = GeometryTuning.from(settings).let { tuning ->
-            // With everything swiped away the resting pill stays up as the place to pull it back from.
-            if (snapshot.idleBecauseHidden) tuning.copy(showIdlePill = true) else tuning
+            // With everything swiped away the resting pill stays up as the place to pull it back
+            // from, and with the phone's status bar on it there is always something to show.
+            if (snapshot.idleBecauseHidden || status != null) tuning.copy(showIdlePill = true) else tuning
         }
         // Beside a side camera there is one shape, whatever is showing: no card and no pop up.
         if (snapshot.presentation != IslandPresentation.IDLE && IslandGeometry.isSlim(display, tuning)) {
@@ -63,7 +70,7 @@ object IslandLayouts {
             minutes = minutes,
             unreadFaces = snapshot.unreadStack?.content?.unread?.size ?: 0,
         )
-        return IslandGeometry.layout(display, tuning, request)
+        return IslandGeometry.layout(display, tuning, request.carrying(status, display))
     }
 
     /**
@@ -95,11 +102,12 @@ object IslandLayouts {
         settings: IslandSettings,
         locked: Boolean = false,
         nowElapsedRealtime: Long = SystemClock.elapsedRealtime(),
+        status: BarFacts? = null,
     ): IslandReach {
         // The slim capsule answers a tap only: a drag leads nowhere, so there is nowhere to preview.
         if (IslandGeometry.isSlim(display, GeometryTuning.from(settings))) return IslandReach.None
         fun preview(of: IslandSnapshot?): IslandPreview? = of
-            ?.let { IslandPreview(it, target(it, display, settings, locked, nowElapsedRealtime)) }
+            ?.let { IslandPreview(it, target(it, display, settings, locked, nowElapsedRealtime, status)) }
             ?.takeIf { it.layout.visible && !it.layout.pill.isEmpty }
         return IslandReach(
             opened = preview(snapshot.pulledOpen(locked)),
@@ -117,8 +125,29 @@ object IslandLayouts {
             ((snapshot.idleBecauseHidden && target.visible) || reach.opened != null)
 
     /** Where the Island rests when nothing is shown; entrances grow out of this rectangle. */
-    fun home(display: DisplaySpec, settings: IslandSettings): IslandLayout =
-        IslandGeometry.layout(display, GeometryTuning.from(settings), LayoutRequest(IslandPresentation.IDLE))
+    fun home(display: DisplaySpec, settings: IslandSettings, status: BarFacts? = null): IslandLayout {
+        val tuning = GeometryTuning.from(settings).let { if (status != null) it.copy(showIdlePill = true) else it }
+        return IslandGeometry.layout(display, tuning, LayoutRequest(IslandPresentation.IDLE).carrying(status, display))
+    }
+
+    private fun LayoutRequest.carrying(status: BarFacts?, display: DisplaySpec): LayoutRequest = when {
+        status == null -> this
+        mode == IslandPresentation.IDLE -> copy(status = StatusBarPlan.request(status, activity = false, display.fontScale))
+        mode == IslandPresentation.COMPACT || mode == IslandPresentation.MULTIPLE ->
+            copy(status = StatusBarPlan.request(status, activity = true, display.fontScale))
+        else -> this
+    }
+
+    /** The apps whose activity or unread messages the Island shows, so the pill does not show them twice. */
+    fun shownPackages(snapshot: IslandSnapshot): Set<String> = buildSet {
+        val ids = listOfNotNull(snapshot.selected?.id) + snapshot.bubbleIds
+        for (id in ids) snapshot.sourcesById[id]?.let { add(it.publisherId) }
+        for (row in snapshot.unreadStack?.content?.unread.orEmpty()) when (val icon = row.content.iconWithoutPicture) {
+            is IslandIcon.App -> add(icon.packageName)
+            is IslandIcon.Platform -> add(icon.packageName)
+            else -> Unit
+        }
+    }
 }
 
 /** A snapshot the Island is not showing yet, with the layout it would have. */

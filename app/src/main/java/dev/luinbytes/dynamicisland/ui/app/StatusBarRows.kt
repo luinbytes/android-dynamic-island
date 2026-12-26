@@ -21,12 +21,11 @@ import dev.luinbytes.dynamicisland.statusbar.StatusBarReplacement
 private const val SHIZUKU = "moe.shizuku.privileged.api"
 
 /** What stands between the switch and Island's own status bar, the first thing to fix first. */
-internal enum class StatusBarNeed { NOTHING, OVERLAY, SHIZUKU_RUNNING, SHIZUKU_ALLOWED }
+internal enum class StatusBarNeed { NOTHING, SHIZUKU_RUNNING, SHIZUKU_ALLOWED }
 
-internal fun statusBarNeed(overlay: Boolean, shizuku: ShizukuState): StatusBarNeed = when {
-    !overlay -> StatusBarNeed.OVERLAY
-    shizuku == ShizukuState.NOT_RUNNING -> StatusBarNeed.SHIZUKU_RUNNING
-    shizuku == ShizukuState.NOT_ALLOWED -> StatusBarNeed.SHIZUKU_ALLOWED
+internal fun statusBarNeed(shizuku: ShizukuState): StatusBarNeed = when (shizuku) {
+    ShizukuState.NOT_RUNNING -> StatusBarNeed.SHIZUKU_RUNNING
+    ShizukuState.NOT_ALLOWED -> StatusBarNeed.SHIZUKU_ALLOWED
     else -> StatusBarNeed.NOTHING
 }
 
@@ -36,8 +35,7 @@ internal fun StatusBarSection(settings: IslandSettings) {
     val context = LocalContext.current
     val actions = LocalAccessActions.current
     val notify = LocalNotify.current
-    val access = AppAccess.state
-    val need = statusBarNeed(access.overlay, StatusBarControl.shizuku)
+    val need = statusBarNeed(StatusBarControl.shizuku)
     var bluetoothRefused by rememberSaveable { mutableStateOf(false) }
     val askBluetooth = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         AppAccess.refresh(context)
@@ -59,17 +57,14 @@ internal fun StatusBarSection(settings: IslandSettings) {
             if (wanted && need == StatusBarNeed.SHIZUKU_ALLOWED) askShizuku(set) else set()
         },
         description = if (StatusBarReplacement.supported) {
-            "Island draws the clock and notification icons on its left, and battery, signal and the rest on its right, " +
-                "and they make room when it grows. Needs Shizuku. The lock screen, landscape and fullscreen apps keep the phone's own bar."
+            "The pill holds your clock and notifications on its left and signal and battery on its right. " +
+                "While something is live they sit in a bubble on each side of it. Needs Shizuku. The lock screen, landscape and fullscreen apps keep the phone's own bar."
         } else {
             "Needs Android 12 or newer."
         },
         enabled = StatusBarReplacement.supported,
         footer = when {
             !on || !StatusBarReplacement.supported -> null
-            need == StatusBarNeed.OVERLAY -> {
-                { InlineNote("Allow display over other apps", onClick = actions::openOverlay) }
-            }
             need == StatusBarNeed.SHIZUKU_RUNNING -> {
                 { InlineNote("Shizuku is not running, so the phone's own bar shows. Open Shizuku and start it", onClick = { openShizuku(context, notify) }) }
             }

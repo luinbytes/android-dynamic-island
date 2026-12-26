@@ -77,6 +77,7 @@ import dev.luinbytes.dynamicisland.geometry.IslandLayouts
 import dev.luinbytes.dynamicisland.geometry.IslandReach
 import dev.luinbytes.dynamicisland.geometry.IslandSizing
 import dev.luinbytes.dynamicisland.geometry.RectPx
+import dev.luinbytes.dynamicisland.statusbar.BarFacts
 import kotlinx.coroutines.delay
 import kotlin.math.max
 import kotlin.math.roundToInt
@@ -170,6 +171,7 @@ private val GLOW_ALPHAS = floatArrayOf(0.035f, 0.045f, 0.06f, 0.08f)
  * @param touchOrigin the display position of the host window for the touch being delivered right
  * now. A window that is being moved can be a frame ahead of or behind [origin]; a host that moves
  * its window under a finger passes this so a drag is measured on the display, not in the window.
+ * @param status what the phone's status bar says, shown where [target] has [IslandLayout.status].
  */
 @Composable
 fun IslandScene(
@@ -184,6 +186,7 @@ fun IslandScene(
     reach: IslandReach = IslandReach.None,
     touchOrigin: (() -> Offset)? = null,
     onSettled: (IslandLayout) -> Unit = {},
+    status: BarFacts? = null,
 ) {
     val ambient = LocalDensity.current
     // The layout is in display pixels at the display's density. Using that same density inside
@@ -212,7 +215,7 @@ fun IslandScene(
         // Leading and trailing are physical sides of the camera, not reading directions.
         LocalLayoutDirection provides LayoutDirection.Ltr,
     ) {
-        SceneRoot(snapshot, target, home, settings, origin, locked, actions, modifier, reach, touchOrigin, onSettled)
+        SceneRoot(snapshot, target, home, settings, origin, locked, actions, modifier, reach, touchOrigin, onSettled, status)
     }
 }
 
@@ -256,6 +259,7 @@ private fun SceneRoot(
     reach: IslandReach,
     touchOrigin: (() -> Offset)?,
     onSettled: (IslandLayout) -> Unit,
+    status: BarFacts?,
 ) {
     val stage = resolveStage(snapshot, target, locked)
     val showing = stage != null
@@ -313,6 +317,7 @@ private fun SceneRoot(
         else -> null
     }
     val shownStage = ahead?.let { resolveStage(it.snapshot, it.layout, locked) } ?: stage
+    val shownStatus = (ahead?.layout ?: target).takeIf { it.visible }?.status
 
     val rules = GestureRules.of(LocalDensity.current.density)
     val model = when {
@@ -454,17 +459,20 @@ private fun SceneRoot(
                     ),
             )
             StageHost(shownStage, origin, reduceMotion, currentStage, currentActions, guard)
+            StatusEnds(shownStatus?.takeIf { it.padPx == null }, status, origin)
         }
         // Where the phone can draw it, a bubble comes out of the body like a drop and goes back the same way.
         val liquid = remember(motion) { LiquidBody({ motion.shape() }, { motion.presence }) }
+        val merging = liquid.takeIf { LiquidMerge.wanted(settings.liquidMerge, reduceMotion) }
         BubbleLayer(
             snapshot,
             target,
             origin,
             showing,
             locked,
-            liquid.takeIf { LiquidMerge.wanted(settings.liquidMerge, reduceMotion) },
+            merging,
         ) { id -> currentActions.value.onBubbleTap(id) }
+        StatusCapsules(shownStatus?.takeIf { it.padPx != null }, status, target.pill.centerX, origin, merging)
     }
 }
 

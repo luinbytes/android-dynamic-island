@@ -1,81 +1,116 @@
 package dev.luinbytes.dynamicisland.statusbar
 
+import dev.luinbytes.dynamicisland.core.IslandPresentation
+import dev.luinbytes.dynamicisland.geometry.DevicePresets
+import dev.luinbytes.dynamicisland.geometry.DisplaySpec
+import dev.luinbytes.dynamicisland.geometry.GeometryTuning
+import dev.luinbytes.dynamicisland.geometry.IslandGeometry
+import dev.luinbytes.dynamicisland.geometry.IslandLayout
+import dev.luinbytes.dynamicisland.geometry.LayoutRequest
 import dev.luinbytes.dynamicisland.geometry.RectPx
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class StatusBarPlanTest {
-    private fun zones(vararg obstacles: RectPx, dot: RectPx? = null) =
-        StatusBarPlan.zones(1000f, 100f, padPx = 50f, gapPx = 10f, obstacles.toList(), dot)
+    private val phone = DevicePresets.pixel9ProXl
+    private val quiet = BarFacts(time = "22:41", battery = BarBattery(30, charging = true), signal = 4, network = "5G+", bluetooth = true, ringer = BarRinger.VIBRATE)
+    private val busy = quiet.copy(apps = listOf("a", "b", "c", "d"))
 
-    private val camera = RectPx(470f, 20f, 530f, 80f)
+    private fun layout(facts: BarFacts, activity: Boolean, bubbles: Int = 0, trailingDp: Float = 23f, tuning: GeometryTuning = GeometryTuning(showIdlePill = true), on: DisplaySpec = phone): IslandLayout {
+        val mode = if (!activity) IslandPresentation.IDLE else if (bubbles > 0) IslandPresentation.MULTIPLE else IslandPresentation.COMPACT
+        return IslandGeometry.layout(on, tuning, LayoutRequest(mode, trailingDp = trailingDp, bubbleCount = bubbles, status = StatusBarPlan.request(facts, activity, 1f)))
+    }
 
-    @Test
-    fun bothSidesEndAtTheIsland() {
-        assertEquals(BarZone(50f, 460f) to BarZone(540f, 950f), zones(camera))
-        assertEquals(BarZone(50f, 290f) to BarZone(710f, 950f), zones(camera, RectPx(300f, 10f, 700f, 90f)))
+    private fun assertSound(name: String, layout: IslandLayout, widthPx: Int) {
+        val status = layout.status ?: return
+        val inPill = status.capsules.isEmpty()
+        val parts = if (inPill) listOf(status.startRect, status.endRect).filterNot(RectPx::isEmpty) else status.capsules + layout.bubbles + layout.pill
+        if (inPill) for (part in parts) {
+            assertTrue("$name: $part in ${layout.pill}", part.left >= layout.pill.left && part.right <= layout.pill.right)
+            layout.sensor?.let { assertFalse("$name: $part on the camera $it", part.intersects(it)) }
+        }
+        for ((a, one) in parts.withIndex()) for (two in parts.drop(a + 1)) assertFalse("$name: $one over $two", one.intersects(two))
+        assertTrue("$name: ${layout.bounds} on screen", layout.bounds.left >= 0f && layout.bounds.right <= widthPx)
+        layout.sensor?.let { assertTrue("$name covers the camera", it.left >= layout.pill.left && it.right <= layout.pill.right) }
     }
 
     @Test
-    fun bubblesTakeRoomToo() = assertEquals(640f, zones(camera, RectPx(560f, 10f, 630f, 90f)).second.left)
-
-    @Test
-    fun whatHangsBelowTheBarTakesNone() = assertEquals(zones(camera), zones(camera, RectPx(100f, 120f, 900f, 400f)))
-
-    @Test
-    fun aCardAcrossTheScreenLeavesNothing() {
-        val (left, right) = zones(RectPx(20f, 10f, 980f, 500f))
-        assertEquals(0f, left.width)
-        assertEquals(0f, right.width)
+    fun withNothingToShowThePillIsJustTheClockAndTheBattery() {
+        val layout = layout(quiet, activity = false)
+        assertEquals(0, layout.status!!.start!!.faces)
+        assertEquals(listOf(BarItem.BATTERY), layout.status!!.end!!.items)
+        assertTrue("small: ${layout.pill.width / phone.widthPx}", layout.pill.width < phone.widthPx * 0.45f)
     }
 
     @Test
-    fun aCornerCameraLeavesRoomForBothSides() {
-        for (corner in listOf(RectPx(40f, 20f, 100f, 80f), RectPx(900f, 20f, 960f, 80f))) {
-            val (left, right) = zones(corner)
-            assertTrue(left.width > 350f && right.width > 350f)
-            assertFalse(listOf(left, right).any { it.left < corner.right && corner.left < it.right })
+    fun withNotificationsItHoldsTheStackAndTheRestOfTheBarButNeverTheWholeWidth() {
+        val layout = layout(busy, activity = false)
+        assertEquals(2, layout.status!!.start!!.faces)
+        assertEquals(2, layout.status!!.start!!.more)
+        assertTrue(layout.status!!.end!!.items.containsAll(listOf(BarItem.NETWORK, BarItem.SIGNAL, BarItem.BATTERY)))
+        assertTrue(layout.pill.width <= phone.widthPx * 0.65f)
+    }
+
+    @Test
+    fun besideAnActivityItMovesToACapsuleOnEachSideAndLeavesThePillAlone() {
+        val music = layout(busy, activity = true)
+        val plain = IslandGeometry.layout(phone, GeometryTuning(showIdlePill = true), LayoutRequest(IslandPresentation.COMPACT, trailingDp = 23f))
+        assertEquals(plain.pill, music.pill)
+        val (clock, battery) = music.status!!.capsules
+        assertTrue(clock.right < music.pill.left && battery.left > music.pill.right)
+        assertEquals(1, music.status!!.start!!.faces)
+        assertEquals(3, music.status!!.start!!.more)
+        assertEquals(listOf(BarItem.NETWORK, BarItem.BATTERY), music.status!!.end!!.items)
+        assertTrue("${music.bounds.width / phone.widthPx}", music.bounds.width <= phone.widthPx * 0.76f)
+    }
+
+    @Test
+    fun bubblesStayNextToThePillAndTheClockAndBatteryStayOutsideThem() {
+        val two = layout(busy, activity = true, bubbles = 2)
+        assertEquals(2, two.bubbles.size)
+        val (clock, battery) = two.status!!.capsules
+        assertTrue(two.bubbles.all { it.left > clock.right && it.right < battery.left })
+        assertEquals(0, two.status!!.start!!.faces)
+        assertEquals(listOf(BarItem.BATTERY), two.status!!.end!!.items)
+    }
+
+    @Test
+    fun aWideReadingCostsTheAppAndTheNetworkButNotTheClockOrTheBattery() {
+        val long = layout(busy, activity = true, trailingDp = 72f)
+        assertEquals(0, long.status!!.start!!.faces)
+        assertTrue(BarItem.BATTERY in long.status!!.end!!.items)
+    }
+
+    @Test
+    fun nothingOverlapsOnAnyPhone() {
+        for (display in DevicePresets.all) for (activity in listOf(false, true)) for (bubbles in 0..(if (activity) 2 else 0)) for (balanced in listOf(true, false)) {
+            val layout = layout(busy, activity, bubbles, tuning = GeometryTuning(showIdlePill = true, balancedSides = balanced), on = display)
+            assertSound("$display activity=$activity bubbles=$bubbles balanced=$balanced", layout, display.widthPx)
+            if (!display.isLandscape && !activity) assertNotNull("$display has a clock", layout.status?.start)
         }
     }
 
     @Test
-    fun thePrivacyDotIsNeverDrawnOver() {
-        val dot = RectPx(930f, 40f, 950f, 60f)
-        assertEquals(BarZone(50f, 460f) to BarZone(540f, 920f), zones(camera, dot = dot))
+    fun cardsAndPopUpsDoWithoutIt() = assertNull(
+        IslandGeometry.layout(phone, GeometryTuning(), LayoutRequest(IslandPresentation.EXPANDED, bodyHeightDp = 80f, status = StatusBarPlan.request(busy, true, 1f))).status,
+    )
+
+    @Test
+    fun theLeastImportantIconsGoFirst() {
+        val offers = StatusBarPlan.request(busy, activity = false, fontScale = 1f).ends
+        assertEquals(busy.items, offers.first().items.toSet())
+        assertEquals(listOf(BarItem.BATTERY), offers.last().items)
+        assertFalse(BarItem.BLUETOOTH in offers[1].items)
     }
 
     @Test
-    fun iconsThatDoNotFitBecomeADot() {
-        fun left(width: Float, count: Int) = StatusBarPlan.left(BarZone(0f, width), clockPx = 100f, iconPx = 30f, gapPx = 10f, dotPx = 8f, count)
-        assertEquals(LeftPlan(clock = true, icons = 3, dot = false), left(220f, 3))
-        assertEquals(LeftPlan(clock = true, icons = 2, dot = true), left(220f, 4))
-        assertEquals(LeftPlan(clock = true, icons = 0, dot = true), left(120f, 4))
-        assertEquals(LeftPlan(clock = true, icons = 0, dot = false), left(105f, 4))
-        assertEquals(LeftPlan(clock = false, icons = 0, dot = false), left(90f, 4))
-    }
-
-    @Test
-    fun theBatteryStaysLongest() {
-        val widths = mapOf(BarItem.BLUETOOTH to 30f, BarItem.NETWORK to 40f, BarItem.SIGNAL to 30f, BarItem.BATTERY to 50f)
-        fun kept(width: Float) = StatusBarPlan.right(BarZone(500f, 500f + width), widths, gapPx = 5f)
-        assertEquals(mapOf(BarItem.BATTERY to 615f, BarItem.SIGNAL to 580f, BarItem.NETWORK to 535f, BarItem.BLUETOOTH to 500f), kept(165f))
-        assertEquals(setOf(BarItem.BATTERY, BarItem.SIGNAL, BarItem.NETWORK), kept(164f).keys)
-        assertEquals(setOf(BarItem.BATTERY), kept(60f).keys)
-        assertTrue(kept(40f).isEmpty())
-    }
-
-    @Test
-    fun thePhonesOwnBarStaysOnTheLockScreenSidewaysAndInFullscreen() {
-        fun replaces(
-            on: Boolean = true,
-            available: Boolean = true,
-            screenOn: Boolean = true,
-            locked: Boolean = false,
-            landscape: Boolean = false,
-            barHidden: Boolean = false,
-        ) = StatusBarRule.replaces(on, available, screenOn, locked, landscape, barHidden)
+    fun onlyAnUnlockedUprightPhoneWhoseBarIsShowing() {
+        fun replaces(on: Boolean = true, available: Boolean = true, screenOn: Boolean = true, locked: Boolean = false, landscape: Boolean = false, barHidden: Boolean = false) =
+            StatusBarRule.replaces(on, available, screenOn, locked, landscape, barHidden)
         assertTrue(replaces())
         assertFalse(replaces(on = false))
         assertFalse(replaces(available = false))
