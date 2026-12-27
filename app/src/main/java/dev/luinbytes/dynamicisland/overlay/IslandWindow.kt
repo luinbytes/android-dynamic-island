@@ -691,6 +691,8 @@ internal class IslandWindow(
             val density = frame.display.density
             region.union(target.touchBody(density).toLocalRect())
             target.bubbles.forEach { region.union(it.toLocalRect()) }
+            // The status bar's capsules beside an activity answer taps of their own.
+            target.status?.capsules.orEmpty().forEach { region.union(it.toLocalRect()) }
             // Until the body has arrived, where it is coming from is still on screen.
             leaving?.let { region.union(it.touchBody(density).toLocalRect()) }
             // Wherever the finger that is down can take the body.

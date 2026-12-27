@@ -379,6 +379,8 @@ class NotificationSourceShadeTest {
 
         assertEquals(listOf("Island"), lockedRows())
         assertFalse("Secret" in card().toString())
+        assertFalse("nor cleared unread", card().unread.single().clearable)
+        assertTrue("nothing for Clear all", card().actions.isEmpty())
     }
 
     @Test

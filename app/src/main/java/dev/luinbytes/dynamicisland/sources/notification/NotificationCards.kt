@@ -138,14 +138,18 @@ object NotificationCards {
     }
 
     /**
-     * Whether the phone's own lock screen hides what this notification says: the user chose to
-     * hide sensitive content, or chose it for this notification's channel, or it carries a one
-     * time code. An app's own "private" is Android's default and hides nothing there.
+     * Whether the phone's own lock screen hides what this notification says: it carries a one
+     * time code, the user chose to hide this notification's channel there, or chose to hide
+     * sensitive content and the app did not mark it public. An app's own "private" is Android's
+     * default and hides nothing where the phone shows all content.
+     *
+     * What has its words hidden is not cleared from a locked phone either, as on Android's lock
+     * screen: nobody clears a message they were not let to read.
      */
     fun hiddenOnLockScreen(facts: NotificationFacts, parts: NotificationParts, lockScreen: LockScreenFacts): Boolean =
         parts.otpCode != null ||
-            lockScreen.hidesPrivateContent ||
-            facts.lockscreenVisibilityOverride == Notification.VISIBILITY_PRIVATE
+            facts.lockscreenVisibilityOverride == Notification.VISIBILITY_PRIVATE ||
+            (lockScreen.hidesPrivateContent && facts.effectiveVisibility != Notification.VISIBILITY_PUBLIC)
 
     private fun copyButton(label: String, glyph: IslandGlyph) =
         IslandAction(ACTION_COPY_CODE, label, glyph, IslandActionRole.PRIMARY, needsUnlock = true)

@@ -1995,7 +1995,7 @@ object NotificationSource : IslandAdapter {
                 group = sbn.groupKey,
                 summary = facts.isGroupSummary,
                 postedAt = sbn.postTime,
-                clearable = NotificationAdmission.mayClear(facts, lock),
+                clearable = facts.isClearable && !(lock.locked && NotificationCards.hiddenOnLockScreen(facts, extracted.parts, lock)),
                 private = NotificationCards.isSensitive(facts, extracted.parts, lock),
                 content = NotificationCards.listed(facts, extracted.parts, label, photoFor(shade, extracted), lock),
             )

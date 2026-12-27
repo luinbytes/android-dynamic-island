@@ -116,15 +116,19 @@ class NotificationAdmissionTest {
     }
 
     @Test
-    fun whatTheLockScreenHidesTheWordsOfIsNotClearedFromIt() {
+    fun theLockScreenHidesTheWordsOfWhatTheUserOrACodeMakesPrivate() {
         val private = facts()
         val public = private.copy(visibility = Notification.VISIBILITY_PUBLIC)
-        val hides = LockScreenFacts(locked = true, allowPrivateContent = false)
-        assertFalse(NotificationAdmission.mayClear(private, hides))
-        assertTrue(NotificationAdmission.mayClear(public, hides))
-        assertTrue(NotificationAdmission.mayClear(private, LockScreenFacts(locked = true)))
-        assertTrue(NotificationAdmission.mayClear(private, hides.copy(locked = false)))
-        assertFalse(NotificationAdmission.mayClear(ongoing(), LockScreenFacts()))
+        val parts = NotificationParts()
+        val shows = LockScreenFacts(locked = true)
+        val hides = shows.copy(allowPrivateContent = false)
+        assertTrue(NotificationCards.hiddenOnLockScreen(private, parts, hides))
+        assertFalse(NotificationCards.hiddenOnLockScreen(public, parts, hides))
+        assertFalse("private is only Android's default", NotificationCards.hiddenOnLockScreen(private, parts, shows))
+        assertTrue(
+            "the user's choice for the channel",
+            NotificationCards.hiddenOnLockScreen(public.copy(lockscreenVisibilityOverride = Notification.VISIBILITY_PRIVATE), parts, shows),
+        )
     }
 
     @Test
