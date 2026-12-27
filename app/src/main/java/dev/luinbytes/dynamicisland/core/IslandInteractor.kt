@@ -21,22 +21,19 @@ enum class IslandSwipe { LEFT, RIGHT, UP, DOWN }
  * | Swipe sideways | Next or previous; hide when it is the only one | Next or previous, still open | Dismiss | | |
  * | Touch outside | | Collapse | Dismiss, once pulled open to its full text | | |
  *
- * On the resting pill that carries the phone's status bar every touch is the Island's, locked or
- * not:
+ * On the phone's status bar, the resting pill with a bubble on each side, every touch is the
+ * Island's, locked or not:
  *
  * | Gesture | Unlocked | Phone locked |
  * |---|---|---|
- * | Any touch that starts on the clock's side (tap, pull, swipe, hold), see [tapClock] | The notifications, or the status card when there are none | The same, with what the lock screen lists; one that lock screen hides the words of names its app alone |
- * | Any touch that starts on the battery's side | Bring back what was hidden, or open the status card | The same, less the switches that need the unlock |
+ * | Any touch (tap, pull, swipe, hold) that starts on the clock's bubble or the app icons' side of the pill, see [tapClock] | The notifications, or the status card when there are none | The same, with what the lock screen lists; one that lock screen hides the words of names its app alone |
+ * | Any touch that starts on the battery's bubble, see [tapStatus], or the rest of the pill | Bring back what was hidden, or open the status card | The same, less the switches that need the unlock |
  * | Tap on a notification | Open it | Unlock, then open |
  * | Swipe on a notification, Clear all | Clear | Clear, less what the lock screen hides the words of |
  * | The arrow on a notification | All of it | All of it, less its answers and what needs the unlock; a private one unlocks first |
  *
- * None opens the phone's own shade, which a pull beside the pill does.
- *
- * While something is live the clock and the battery sit in a capsule on each side of its pill. A
- * tap on one opens the same card as its end of the resting pill, see [tapClock] and [tapStatus],
- * over the activity, whose pill is back when the card closes.
+ * None opens the phone's own shade, which a pull beside the bubbles does. While something is live
+ * the two bubbles open the same cards over it, and its pill is back when the card closes.
  *
  * The glance ([IslandSnapshot.glance]) is an open card like any other once it is open: a tap
  * opens the Island app, a swipe up or a touch outside closes it. So are the notifications
@@ -129,7 +126,7 @@ object IslandInteractor {
         return hold(id, panel.id)
     }
 
-    /** A tap on the clock's side of the status bar: the phone's notifications, or what [tapStatus] opens when there are none. */
+    /** A touch on the clock or the app icons of the status bar: the phone's notifications, or what [tapStatus] opens when there are none. */
     fun tapClock() {
         val snapshot = IslandStateEngine.snapshot
         if (!stillUnderFinger("tap on the clock", snapshot)) return
@@ -142,7 +139,7 @@ object IslandInteractor {
         }
     }
 
-    /** A tap on the battery's side of the status bar: what a pull opens at rest, and beside an activity the status card. */
+    /** A touch on the battery's bubble of the status bar: what a pull opens at rest, and beside an activity the status card. */
     fun tapStatus() {
         val snapshot = IslandStateEngine.snapshot
         if (!stillUnderFinger("tap on the status", snapshot)) return

@@ -65,38 +65,18 @@ class SoftPaddingTest {
     }
 
     @Test
-    fun theClockOrTheBatterySitsAtTheEndOfTheRestingPillAsWithTheSidesBalanced() {
-        val gap = IslandSizing.CONTENT_GAP_DP * d
-        val pad = IslandSizing.STATUS_PAD_DP * d
-        val shortClock = bar.copy(apps = listOf("a"))
-        val shortBattery = bar.copy(apps = listOf("a", "b", "c", "d"), signal = null, network = "", bluetooth = false)
-        for ((clockIsShort, facts) in listOf(true to shortClock, false to shortBattery)) {
-            val soft = resting(facts)
-            val hard = resting(facts, off.copy(balancedSides = true))
-            val sensor = soft.sensor!!
-            for (layout in listOf(soft, hard)) {
-                assertEquals("the clock is at the pill's end", layout.pill.left + pad, layout.status!!.startRect.left, 0.5f)
-                assertEquals("so is the battery", layout.pill.right - pad, layout.status!!.endRect.right, 0.5f)
-            }
-            val left = sensor.width / 2f + gap + soft.status!!.startRect.width + pad
-            val right = sensor.width / 2f + gap + soft.status!!.endRect.width + pad
-            assertEquals("the case is what it says", clockIsShort, left < right)
-            assertEquals(if (clockIsShort) (left + right) / 2f else left, soft.sides().first, 0.5f)
-            assertEquals(if (clockIsShort) right else (left + right) / 2f, soft.sides().second, 0.5f)
-            if (clockIsShort) {
-                assertEquals("the long side stays against the camera", sensor.right + gap, soft.status!!.endRect.left, 0.5f)
-                assertTrue("further out balanced", hard.status!!.startRect.left < soft.status!!.startRect.left)
-            } else {
-                assertEquals("the long side stays against the camera", sensor.left - gap, soft.status!!.startRect.right, 0.5f)
-                assertTrue("further out balanced", hard.status!!.endRect.left > soft.status!!.endRect.left)
-            }
-            assertEquals("touches still part at the camera", sensor.centerX, soft.middle, 0.5f)
-        }
+    fun atRestThePillStaysAsNarrowAsItsAppIconsBetweenTheTwoBubbles() {
+        val rest = resting(bar.copy(apps = listOf("a", "b")))
+        val (clock, battery) = rest.status!!.capsules
+        val gap = IslandSizing.BUBBLE_GAP_DP * d
+        assertEquals("nothing grew towards the battery", rest.pill.right + gap, battery.left, 0.5f)
+        assertEquals(rest.pill.left - gap, clock.right, 0.5f)
+        assertEquals("the lens keeps the same black after it as above it", rest.sensor!!.top - rest.pill.top, rest.pill.right - rest.sensor!!.right, 0.5f)
     }
 
     @Test
     fun theWidestPillStopsTheGrowth() {
-        val most = phone.widthPx * IslandSizing.STATUS_REST_SHARE
+        val most = phone.widthPx * IslandSizing.SOFT_PAD_MAX_SHARE
         val clamped = compact(leadingDp = 20f, trailingDp = 165f)
         val room = most - clamped.contentSides().toList().sum()
         assertTrue("half the difference would be too wide, and there is some room", room > 0f && room < 72.5f * d)
@@ -150,7 +130,7 @@ class SoftPaddingTest {
             val dot = IslandGeometry.privacyDot(inUse)!!
             for (facts in listOf(bar, bar.copy(apps = listOf("a")), bar.copy(apps = listOf("a", "b", "c", "d"), signal = null, network = "", bluetooth = false))) {
                 val status = resting(facts, off.copy(offsetXDp = offset), inUse).status ?: continue
-                for (part in listOf(status.startRect, status.endRect).filterNot(RectPx::isEmpty)) {
+                for (part in status.capsules) {
                     assertTrue("left=$left offset=$offset: $part, $dot", part.right <= dot.left || part.left >= dot.right)
                 }
             }
@@ -170,10 +150,7 @@ class SoftPaddingTest {
             val sensor = layout.sensor ?: continue
             if (layout.cutout.side != CutoutSide.CENTER) continue
             val where = GeometryFixtures.describe(display, tuning, request)
-            val inPill = layout.status?.takeIf { it.padPx == null }
-            val left = inPill?.startRect ?: layout.leading
-            val right = inPill?.endRect ?: layout.trailing
-            for (part in listOf(left, right).filterNot(RectPx::isEmpty)) {
+            for (part in listOf(layout.leading, layout.trailing).filterNot(RectPx::isEmpty)) {
                 assertTrue("$where: $part outside ${layout.pill}", part.left >= layout.pill.left - 0.5f && part.right <= layout.pill.right + 0.5f)
                 if (tuning.offsetXDp == 0) assertFalse("$where: $part over the camera", part.inset(0.5f, 0.5f).intersects(sensor))
             }
@@ -190,7 +167,7 @@ class SoftPaddingTest {
             if (extra <= 0.5f) continue
             grown++
             assertTrue("$where: grew by $extra", extra <= abs(layout.leading.width - layout.trailing.width) / 2f + 0.5f)
-            val most = max(display.widthPx * IslandSizing.STATUS_REST_SHARE, sensor.width + 2f * IslandSizing.STATUS_MIN_SIDE_DP * display.density)
+            val most = max(display.widthPx * IslandSizing.SOFT_PAD_MAX_SHARE, sensor.width + 2f * IslandSizing.SOFT_PAD_MIN_SIDE_DP * display.density)
             assertTrue("$where: ${layout.pill.width} is wider than $most", layout.pill.width <= most + 0.5f)
         }
         assertTrue("hardly any pill grew: $grown", grown > 1000)

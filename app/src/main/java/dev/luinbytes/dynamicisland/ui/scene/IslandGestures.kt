@@ -1,7 +1,10 @@
 package dev.luinbytes.dynamicisland.ui.scene
 
+import androidx.compose.ui.geometry.Offset
 import dev.luinbytes.dynamicisland.core.IslandSwipe
+import dev.luinbytes.dynamicisland.geometry.IslandLayout
 import dev.luinbytes.dynamicisland.geometry.RectPx
+import dev.luinbytes.dynamicisland.geometry.StatusSlots
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
@@ -26,9 +29,10 @@ internal enum class GestureSurface {
     REST,
 
     /**
-     * The resting pill that carries the phone's status bar. A tap, a pull down and a swipe
-     * sideways are each complete without the body following the finger, and each opens the
-     * Island, as a hold does. None opens the phone's own shade.
+     * The phone's status bar: the resting pill that carries it, and the bubbles of the clock and
+     * the battery beside any pill. A tap, a pull down and a swipe sideways are each complete
+     * without the body following the finger, and each opens the Island, as a hold does. None
+     * opens the phone's own shade.
      */
     STATUS_BAR,
 
@@ -384,6 +388,32 @@ internal class IslandGesture(private val rules: GestureRules, private val contex
     private fun isTap(dx: Float, dy: Float): Boolean = abs(dx) < rules.swipeX && abs(dy) < rules.swipeY
 
     private fun horizontal(dx: Float) = if (dx < 0f) IslandSwipe.LEFT else IslandSwipe.RIGHT
+}
+
+/** The two bubbles of the status bar beside the pill. */
+internal enum class StatusBubble { CLOCK, BATTERY }
+
+/** The bubble at ([x], [y]), or null. A bubble is as short as the pill and answers as far above and below: [slopY]. */
+internal fun StatusSlots.bubbleAt(x: Float, y: Float, slopY: Float): StatusBubble? = when {
+    startCapsule?.inset(0f, -slopY)?.contains(x, y) == true -> StatusBubble.CLOCK
+    endCapsule?.inset(0f, -slopY)?.contains(x, y) == true -> StatusBubble.BATTERY
+    else -> null
+}
+
+/**
+ * How far past its edges the body answers a touch. A pill is small and sits against the top edge,
+ * so its target reaches [GestureRules.HIT_SLOP_DP] past it and is at least
+ * [GestureRules.MIN_TARGET_DP] tall. The host keeps the same margin around a resting Island inside
+ * its window, so the slop is never a place where a touch is swallowed without an answer.
+ *
+ * Between a pill and the bubbles of the status bar the gap is narrower than that, and a touch in
+ * it belongs to what is underneath: such a pill answers up to its sides and no further. So does a card.
+ */
+internal fun IslandLayout.touchSlop(): Offset {
+    // The slim capsule is narrow where a pill is short: the same slop, turned.
+    if (isVertical) return slimHitSlop(pill, density)
+    val slop = if (body.isEmpty) GestureRules.HIT_SLOP_DP * density else 0f
+    return Offset(if (status == null) slop else 0f, max(slop, (GestureRules.MIN_TARGET_DP * density - pill.height) / 2f))
 }
 
 /** Where a finger landed inside the scene. */

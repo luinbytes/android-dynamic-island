@@ -6,13 +6,10 @@ import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
@@ -51,42 +48,41 @@ import androidx.compose.ui.unit.dp
 import dev.luinbytes.dynamicisland.core.IslandIcon
 import dev.luinbytes.dynamicisland.geometry.RectPx
 import dev.luinbytes.dynamicisland.geometry.StatusSlots
+import dev.luinbytes.dynamicisland.statusbar.AppStack
 import dev.luinbytes.dynamicisland.statusbar.BarBattery
 import dev.luinbytes.dynamicisland.statusbar.BarFacts
 import dev.luinbytes.dynamicisland.statusbar.BarItem
 import dev.luinbytes.dynamicisland.statusbar.BarRinger
 import dev.luinbytes.dynamicisland.statusbar.BatteryShape
 import dev.luinbytes.dynamicisland.statusbar.StatusBarPlan
-import dev.luinbytes.dynamicisland.statusbar.StatusEnd
-import dev.luinbytes.dynamicisland.statusbar.StatusStart
 
-/** How long the ends take to come and go when a card or a pop up takes the pill. */
+/** How long the app icons take to come and go when a card or a pop up takes the pill. */
 private const val STATUS_FADE_MS = 160
 private const val OPEN_NOTIFICATIONS = "Open notifications"
 
 /**
- * The phone's status bar at the two ends of the resting pill: the clock and the apps with notifications
- * at the near end, signal, battery and the rest at the far end. Null [slots] fade it away.
- *
- * @param onClock what a screen reader's press on the near end does, and [onStatus] one on the far
- * end. A finger's is read with every other touch on the pill.
+ * The apps with notifications in the resting pill, in the slot [at] beside the camera. A null
+ * [stack] fades them away. A screen reader hears of them from the clock's bubble.
  */
 @Composable
-internal fun StatusEnds(slots: StatusSlots?, facts: BarFacts?, origin: Offset, onClock: () -> Unit, onStatus: () -> Unit) {
-    var last by remember { mutableStateOf<Pair<StatusSlots, BarFacts>?>(null) }
-    val now = if (slots != null && facts != null) slots to facts else null
+internal fun RestingApps(stack: AppStack?, at: RectPx, facts: BarFacts?, origin: Offset) {
+    var last by remember { mutableStateOf<Triple<AppStack, RectPx, BarFacts>?>(null) }
+    val now = if (stack != null && facts != null) Triple(stack, at, facts) else null
     SideEffect { if (now != null) last = now }
-    val alpha by animateFloatAsState(if (now != null) 1f else 0f, tween(STATUS_FADE_MS), label = "status")
-    val (shown, says) = now ?: last?.takeIf { alpha > 0f } ?: return
-    Box(Modifier.fillMaxSize().graphicsLayer { this.alpha = alpha }) {
-        shown.start?.let { StartRow(it, says, Modifier.placeAt(shown.startRect, origin), onClock) }
-        shown.end?.let { EndRow(it, says, Modifier.placeAt(shown.endRect, origin), onStatus) }
+    val alpha by animateFloatAsState(if (now != null) 1f else 0f, tween(STATUS_FADE_MS), label = "resting apps")
+    val (shown, slot, says) = now ?: last?.takeIf { alpha > 0f } ?: return
+    Box(Modifier.placeAt(slot, origin).graphicsLayer { this.alpha = alpha }.clearAndSetSemantics {}, Alignment.Center) {
+        Row(verticalAlignment = Alignment.CenterVertically) { Apps(shown, says) }
     }
 }
 
 /**
- * The same beside the pill of an activity, each half in a black capsule that comes out of the
- * pill and goes back into it the way a bubble does. A tap on one opens the card of its end.
+ * The phone's status bar beside the pill, at rest or with an activity in it: the clock in one
+ * black capsule, the connection and the battery in the other. Each comes out of the pill and goes
+ * back into it the way a bubble does.
+ *
+ * @param onClock what a screen reader's press on the clock does, and [onStatus] one on the
+ * battery. A finger's is read by islandGestures.
  */
 @Composable
 internal fun StatusCapsules(
@@ -99,30 +95,36 @@ internal fun StatusCapsules(
     onStatus: () -> Unit,
 ) {
     val opens = if (facts?.apps.isNullOrEmpty()) OPEN_STATUS_CARD else OPEN_NOTIFICATIONS
-    val pad = slots?.padPx ?: 0f
-    val start = slots?.start
-    val end = slots?.end
-    StatusCapsule(slots?.startRect?.takeIf { start != null && facts != null }?.inset(-pad, 0f), start to facts, pillCenterX, origin, liquid, opens, onClock) { (of, says) ->
-        if (of != null && says != null) StartRow(of, says)
+    StatusCapsule(slots?.startCapsule, slots?.start, facts, pillCenterX, origin, liquid, ::startSpoken, opens, onClock) { start, says ->
+        SceneText(says.time, SceneType.Compact)
+        start.apps?.let {
+            Spacer(Modifier.width(StatusBarPlan.CLOCK_GAP_DP.dp))
+            Apps(it, says)
+        }
     }
-    StatusCapsule(slots?.endRect?.takeIf { end != null && facts != null }?.inset(-pad, 0f), end to facts, pillCenterX, origin, liquid, OPEN_STATUS_CARD, onStatus) { (of, says) ->
-        if (of != null && says != null) EndRow(of, says)
+    StatusCapsule(slots?.endCapsule, slots?.end, facts, pillCenterX, origin, liquid, ::endSpoken, OPEN_STATUS_CARD, onStatus) { end, says ->
+        end.items.forEachIndexed { index, item ->
+            if (index > 0) Spacer(Modifier.width(StatusBarPlan.ITEM_GAP_DP.dp))
+            StatusItem(item, says)
+        }
     }
 }
 
 @Composable
-private fun <T> StatusCapsule(
+private fun <T : Any> StatusCapsule(
     rect: RectPx?,
-    says: T,
+    part: T?,
+    facts: BarFacts?,
     pillCenterX: Float,
     origin: Offset,
     liquid: LiquidBody?,
+    spoken: (BarFacts) -> String,
     opens: String,
-    onTap: () -> Unit,
-    content: @Composable (T) -> Unit,
+    onPress: () -> Unit,
+    content: @Composable RowScope.(T, BarFacts) -> Unit,
 ) {
-    var last by remember { mutableStateOf<Pair<RectPx, T>?>(null) }
-    val now = rect?.let { it to says }
+    var last by remember { mutableStateOf<Triple<RectPx, T, BarFacts>?>(null) }
+    val now = if (rect != null && part != null && facts != null) Triple(rect, part, facts) else null
     SideEffect { if (now != null) last = now }
     val calm = LocalMotion.current.calm
     val scale by animateFloatAsState(
@@ -131,7 +133,7 @@ private fun <T> StatusCapsule(
         label = "status capsule",
     )
     val gone by remember { derivedStateOf { scale <= 0.001f } }
-    val (at, shown) = now ?: last?.takeIf { !gone } ?: return
+    val (at, shown, says) = now ?: last?.takeIf { !gone } ?: return
     val slide: AnimationSpec<Float> = if (calm) snap() else spring(dampingRatio = 0.86f, stiffness = 520f)
     val left by animateFloatAsState(at.left, slide, label = "status left")
     val width by animateFloatAsState(at.width, slide, label = "status width")
@@ -142,14 +144,15 @@ private fun <T> StatusCapsule(
     Box(
         Modifier
             .placeAt(drawn(), origin)
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                enabled = now != null,
-                onClickLabel = opens,
-                role = Role.Button,
-                onClick = onTap,
-            )
+            .clearAndSetSemantics {
+                contentDescription = spoken(says)
+                if (now == null) return@clearAndSetSemantics
+                role = Role.Button
+                onClick(opens) {
+                    onPress()
+                    true
+                }
+            }
             .graphicsLayer {
                 val s = scale.coerceAtLeast(0f)
                 scaleX = s
@@ -160,7 +163,7 @@ private fun <T> StatusCapsule(
             }
             .drawBehind { capsule(keyline) },
         Alignment.Center,
-    ) { content(shown) }
+    ) { Row(verticalAlignment = Alignment.CenterVertically) { content(shown, says) } }
     if (liquid != null && joining) {
         LiquidJoint(
             liquid = liquid,
@@ -172,47 +175,14 @@ private fun <T> StatusCapsule(
     }
 }
 
+/** The app icons and the count of the apps that got none. */
 @Composable
-private fun StartRow(start: StatusStart, facts: BarFacts, modifier: Modifier = Modifier, onClick: (() -> Unit)? = null) = Row(
-    modifier.clearAndSetSemantics {
-        contentDescription = startSpoken(facts)
-        if (onClick != null && facts.apps.isNotEmpty()) {
-            role = Role.Button
-            onClick(OPEN_NOTIFICATIONS) {
-                onClick()
-                true
-            }
-        }
-    },
-    verticalAlignment = Alignment.CenterVertically,
-) {
-    SceneText(facts.time, SceneType.Compact)
-    if (start.faces > 0) {
-        Spacer(Modifier.width(StatusBarPlan.CLOCK_GAP_DP.dp))
-        AppFaces(facts.apps.take(start.faces))
-    }
-    if (start.more > 0) {
+private fun RowScope.Apps(stack: AppStack, facts: BarFacts) {
+    AppFaces(facts.apps.take(stack.faces))
+    if (stack.more > 0) {
         Spacer(Modifier.width(StatusBarPlan.MORE_GAP_DP.dp))
-        SceneText("+${start.more}", SceneType.Compact.copy(color = SceneColors.InkSecondary))
+        SceneText("+${stack.more}", SceneType.Compact.copy(color = SceneColors.InkSecondary))
     }
-}
-
-@Composable
-private fun EndRow(end: StatusEnd, facts: BarFacts, modifier: Modifier = Modifier, onClick: (() -> Unit)? = null) = Row(
-    modifier.clearAndSetSemantics {
-        contentDescription = endSpoken(facts)
-        if (onClick != null) {
-            role = Role.Button
-            onClick(OPEN_STATUS_CARD) {
-                onClick()
-                true
-            }
-        }
-    },
-    horizontalArrangement = Arrangement.spacedBy(StatusBarPlan.ITEM_GAP_DP.dp, Alignment.End),
-    verticalAlignment = Alignment.CenterVertically,
-) {
-    for (item in end.items) StatusItem(item, facts)
 }
 
 private fun startSpoken(facts: BarFacts): String {

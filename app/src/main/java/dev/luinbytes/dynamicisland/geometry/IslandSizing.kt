@@ -49,24 +49,32 @@ object IslandSizing {
     const val BUBBLE_LABEL_MAX_CHARS = 6
     const val SCREEN_MARGIN_DP = 4f
 
-    /** Black at the round ends of a pill that carries the status bar, outside its text. */
-    const val STATUS_PAD_DP = 13f
-
-    /** The same in a status bar capsule beside the pill. */
+    /** Black at the round ends of a status bar capsule beside the pill, outside its text. */
     const val STATUS_CAPSULE_PAD_DP = 11f
 
-    /** The most of the screen's width such a pill takes, and a pill with a status bar capsule on each side. */
-    const val STATUS_REST_SHARE = 0.64f
+    /** The least of it, where the clock or the battery would not fit beside a wide notch otherwise. */
+    const val STATUS_CAPSULE_MIN_PAD_DP = 4f
+
+    /**
+     * The most of the screen's width the Island takes with a status bar capsule on each side, at
+     * rest and beside an activity. At rest the bare pill is wide for what it holds, and the
+     * capsules carry more.
+     */
+    const val STATUS_REST_SHARE = 0.84f
     const val STATUS_BESIDE_SHARE = 0.76f
 
-    /** What each side of a wide notch may still take for the clock and the battery. */
-    const val STATUS_MIN_SIDE_DP = 72f
+    /** What each side of a wide notch may still take, the gap included: Wi-Fi and the battery fit. */
+    const val STATUS_NOTCH_SIDE_DP = 80f
 
     /** With "Balanced sides" off, the share of the difference between a pill's two sides that its shorter side gains. */
     const val SOFT_PAD_SHARE = 0.5f
 
     /** Sides that differ by less than this read as even and are left alone. As much as [CONTENT_GAP_DP]. */
     const val SOFT_PAD_MIN_DIFFERENCE_DP = CONTENT_GAP_DP
+
+    /** Soft padding makes no pill wider than this share of the screen, or than this much either side of a wide notch. */
+    const val SOFT_PAD_MAX_SHARE = 0.64f
+    const val SOFT_PAD_MIN_SIDE_DP = 72f
     const val CARD_MARGIN_DP = 10f
     const val CARD_MAX_WIDTH_DP = 400f
 

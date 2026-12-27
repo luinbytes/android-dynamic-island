@@ -98,8 +98,8 @@ internal fun StatusBarSection(settings: IslandSettings) {
             if (wanted && need == StatusBarNeed.SHIZUKU_ALLOWED) askShizuku(set) else set()
         },
         description = if (StatusBarReplacement.supported) {
-            "The pill holds your clock and notifications on its left and signal and battery on its right. " +
-                "While something is live they sit in a bubble on each side of it. Needs Shizuku. Landscape and fullscreen apps keep the phone's own bar, and so does the lock screen unless Island shows there."
+            "Your clock sits in a bubble left of the camera and your connection and battery in one on its right, with your notifications between them. " +
+                "Needs Shizuku. Landscape and fullscreen apps keep the phone's own bar, and so does the lock screen unless Island shows there."
         } else {
             "Needs Android 12 or newer."
         },
@@ -156,7 +156,7 @@ private fun StatusBarChoices(settings: IslandSettings) {
         Setting.NOTIFICATION_ICONS.title,
         settings.statusBarApps,
         { wanted -> update { it.copy(statusBarApps = wanted) } },
-        description = "The apps with notifications, beside the clock.",
+        description = "The apps with notifications, beside the camera or, while something is live, the clock.",
     )
     SwitchRow(
         Setting.CLOCK_SECONDS.title,

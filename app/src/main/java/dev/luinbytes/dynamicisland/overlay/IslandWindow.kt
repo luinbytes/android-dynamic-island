@@ -57,10 +57,9 @@ import dev.luinbytes.dynamicisland.ui.scene.GestureRules
 import dev.luinbytes.dynamicisland.ui.scene.IslandScene
 import dev.luinbytes.dynamicisland.ui.scene.IslandSceneActions
 import dev.luinbytes.dynamicisland.ui.scene.resolveStage
-import dev.luinbytes.dynamicisland.ui.scene.slimHitSlop
+import dev.luinbytes.dynamicisland.ui.scene.touchSlop
 import kotlin.math.ceil
 import kotlin.math.floor
-import kotlin.math.max
 
 /** Everything one render of the scene needs, captured in a single pass so it is consistent. */
 internal data class IslandFrame(
@@ -72,7 +71,7 @@ internal data class IslandFrame(
     val locked: Boolean,
     /** Where a drag can take the Island from [target]. */
     val reach: IslandReach = IslandReach.None,
-    /** What the ends of the pill say where [target] carries the phone's status bar. */
+    /** What the bubbles beside the pill say where [target] carries the phone's status bar. */
     val status: BarFacts? = null,
 )
 
@@ -121,7 +120,8 @@ internal enum class RenderResult {
  * there as outside ([IslandSceneActions.onOutside]) and it closes an open card exactly as a touch
  * past the window does. It still cannot reach the app underneath; that is the price of a window
  * with room for the glow. The envelope's region is the pill grown by the same slop, or the card
- * with no margin at all. Either way a touch that starts further out never reaches this window,
+ * with no margin at all. Beside the bubbles of the status bar the pill's slop goes up and down
+ * only, and so does theirs, so on the envelope the gaps are not the Island's. Either way a touch that starts further out never reaches this window,
  * and a drag from the status bar beside the Island still opens the notification shade.
  *
  * ## On its side
@@ -688,13 +688,12 @@ internal class IslandWindow(
         // Touchable implies something answers there, drawn or not: see render.
         if (touchable) {
             val target = frame.target
-            val density = frame.display.density
-            region.union(target.touchBody(density).toLocalRect())
+            region.union(target.touchBody().toLocalRect())
             target.bubbles.forEach { region.union(it.toLocalRect()) }
-            // The status bar's capsules beside an activity answer taps of their own.
-            target.status?.capsules.orEmpty().forEach { region.union(it.toLocalRect()) }
+            // The status bar's bubbles answer touches of their own, as far up and down as the pill.
+            target.status?.capsules.orEmpty().forEach { region.union(it.inset(0f, -target.touchSlop().y).toLocalRect()) }
             // Until the body has arrived, where it is coming from is still on screen.
-            leaving?.let { region.union(it.touchBody(density).toLocalRect()) }
+            leaving?.let { region.union(it.touchBody().toLocalRect()) }
             // Wherever the finger that is down can take the body.
             reachBounds?.let { region.union(it.toLocalRect()) }
         }
@@ -717,13 +716,7 @@ internal class IslandWindow(
             "touchRegion=${touchRegion?.let { if (it.isEmpty) "empty" else it.bounds.toShortString() } ?: "not used"}"
 
     /** The body with its touch slop: a pill, a wing and the resting pill answer a little past their edge; a card does not. */
-    private fun IslandLayout.touchBody(density: Float): RectPx {
-        // The slim capsule is narrow where a pill is short: the same slop, turned.
-        if (isVertical) return slimHitSlop(pill, density).let { pill.inset(-it.x, -it.y) }
-        val slop = if (body.isEmpty) GestureRules.HIT_SLOP_DP * density else 0f
-        val tall = max(slop, (GestureRules.MIN_TARGET_DP * density - pill.height) / 2f)
-        return pill.inset(-slop, -tall)
-    }
+    private fun IslandLayout.touchBody(): RectPx = touchSlop().let { pill.inset(-it.x, -it.y) }
 
     private fun RectPx.toLocalRect() = Rect(
         floor(left).toInt() - rect.left,

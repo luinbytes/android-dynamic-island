@@ -77,6 +77,7 @@ import dev.luinbytes.dynamicisland.geometry.IslandLayouts
 import dev.luinbytes.dynamicisland.geometry.IslandReach
 import dev.luinbytes.dynamicisland.geometry.IslandSizing
 import dev.luinbytes.dynamicisland.geometry.RectPx
+import dev.luinbytes.dynamicisland.geometry.StatusSlots
 import dev.luinbytes.dynamicisland.statusbar.BarFacts
 import kotlinx.coroutines.delay
 import kotlin.math.max
@@ -88,12 +89,12 @@ interface IslandSceneActions {
     fun onLongPress()
     fun onBubbleTap(sourceId: String)
 
-    /** A tap on the clock's side of the phone's status bar, on the resting pill or beside one. */
+    /** A touch on the clock's bubble of the phone's status bar, or on the app icons in the resting pill. */
     fun onClockTap() {
         onSwipe(IslandSwipe.DOWN)
     }
 
-    /** The same on the battery's side. */
+    /** The same on the battery's bubble. */
     fun onStatusTap() {
         onSwipe(IslandSwipe.DOWN)
     }
@@ -256,9 +257,11 @@ private class GestureModel(
     val reach: RectPx,
     /** Where the body comes to rest. It can still be on its way there when a finger lands. */
     val target: RectPx,
-    /** The bubbles and the capsules of the status bar beside the body, which answer their own taps. */
+    /** The bubbles beside the body, which answer their own taps. */
     val bubbles: List<RectPx>,
-    /** What parts the clock's side from the battery's: [IslandLayout.middle]. */
+    /** The clock and the battery beside the body, each a [GestureSurface.STATUS_BAR] of its own. */
+    val status: StatusSlots? = null,
+    /** What parts the app icons' side of the resting pill from the other: [IslandLayout.middle]. */
     val middle: Float = target.centerX,
 )
 
@@ -481,13 +484,7 @@ private fun SceneRoot(
                     ),
             )
             StageHost(shownStage, origin, reduceMotion, currentStage, currentActions, guard)
-            StatusEnds(
-                shownStatus?.takeIf { it.padPx == null },
-                status,
-                origin,
-                onClock = { currentActions.value.onClockTap() },
-                onStatus = { currentActions.value.onStatusTap() },
-            )
+            RestingApps(shownStatus?.stack, target.leading, status, origin)
         }
         // Where the phone can draw it, a bubble comes out of the body like a drop and goes back the same way.
         val liquid = remember(motion) { LiquidBody({ motion.shape() }, { motion.presence }) }
@@ -501,7 +498,7 @@ private fun SceneRoot(
             merging,
         ) { id -> currentActions.value.onBubbleTap(id) }
         StatusCapsules(
-            shownStatus?.takeIf { it.padPx != null },
+            shownStatus,
             status,
             target.pill.centerX,
             origin,
@@ -543,27 +540,17 @@ private fun restModel(target: IslandLayout, reach: IslandReach, rules: GestureRu
         opened = opened?.let(BodyShape::of),
         closed = BodyShape.of(target),
         leaving = false,
-        hitSlop = hitSlop(target.pill, rules, density),
+        hitSlop = target.touchSlop(),
         // Room for what a pull opens, and for the band under it.
         reach = bounds.copy(bottom = bounds.bottom + rules.band),
         target = target.pill,
         bubbles = target.bubbles,
+        status = target.status,
     )
 }
 
 /** How long what a drag was turning the body into stays up after the finger lifts, waiting for the real thing. */
 private const val PREVIEW_LINGER_MS = 500L
-
-/**
- * A pill is small and sits against the top edge, so its touch target reaches
- * [GestureRules.HIT_SLOP_DP] past it and is at least [GestureRules.MIN_TARGET_DP] tall. The host
- * keeps the same margin around a resting Island inside its window, so the slop is never a place
- * where a touch is swallowed without an answer.
- */
-private fun hitSlop(pill: RectPx, rules: GestureRules, density: Float): Offset {
-    val slop = GestureRules.HIT_SLOP_DP * density
-    return Offset(slop, max(slop, (GestureRules.MIN_TARGET_DP * density - pill.height) / 2f))
-}
 
 /**
  * The slim capsule is narrow and tall, so its touch target reaches [GestureRules.HIT_SLOP_DP]
@@ -591,7 +578,7 @@ private fun gestureModel(
             opened = null,
             closed = BodyShape.of(target),
             leaving = false,
-            hitSlop = slimHitSlop(target.pill, density),
+            hitSlop = target.touchSlop(),
             reach = target.bounds,
             target = target.pill,
             bubbles = emptyList(),
@@ -622,11 +609,12 @@ private fun gestureModel(
         opened = opened?.let(BodyShape::of),
         closed = BodyShape.of(closed),
         leaving = reach.closed == null,
-        hitSlop = if (card) Offset.Zero else hitSlop(target.pill, rules, density),
+        hitSlop = if (card) Offset.Zero else target.touchSlop(),
         reach = bounds.let { if (surface == GestureSurface.POP_UP) it.inset(-rules.maxSlide, 0f) else it }
             .let { it.copy(bottom = it.bottom + rules.band) },
         target = target.pill,
-        bubbles = target.bubbles + target.status?.capsules.orEmpty(),
+        bubbles = target.bubbles,
+        status = target.status,
     )
 }
 
@@ -783,15 +771,17 @@ private fun Modifier.islandGestures(
         val touched = model.value ?: return@awaitEachGesture
         val downAt = down.position + origin.value()
         val from = motion.shape()
+        val bubble = touched.status?.bubbleAt(downAt.x, downAt.y, touched.hitSlop.y)
         val place = touchPlace(downAt.x, downAt.y, from.rect, touched.target, touched.bubbles, touched.hitSlop.x, touched.hitSlop.y)
-        if (place != TouchPlace.BODY) {
+        if (bubble == null && place != TouchPlace.BODY) {
             IslandLog.log("gesture", "touch landed $place at ${downAt.x.toInt()},${downAt.y.toInt()}, not the body's")
             if (place == TouchPlace.OUTSIDE) actions.value.onOutside()
             return@awaitEachGesture
         }
         // Something above, a button or the seek bar, has taken the press for itself.
         val owned = !down.isConsumed
-        val gesture = IslandGesture(rules, touched.context)
+        val context = if (bubble == null) touched.context else GestureContext(GestureSurface.STATUS_BAR, holdOpens = true)
+        val gesture = IslandGesture(rules, context)
         val velocity = VelocityTracker().apply { addPosition(down.uptimeMillis, downAt) }
         val holdAt = down.uptimeMillis + viewConfiguration.longPressTimeoutMillis
         var lastUptime = down.uptimeMillis
@@ -809,9 +799,9 @@ private fun Modifier.islandGestures(
         }
         IslandLog.log(
             "gesture",
-            "start on ${touched.context.surface} at ${downAt.x.toInt()},${downAt.y.toInt()} ownedByBody=$owned " +
-                "pullTravel=${touched.context.pullTravel.toInt()} pushTravel=${touched.context.pushTravel.toInt()} " +
-                "lone=${touched.context.loneActivity} holdOpens=${touched.context.holdOpens}",
+            "start on ${context.surface}${bubble?.let { " bubble=$it" }.orEmpty()} at ${downAt.x.toInt()},${downAt.y.toInt()} ownedByBody=$owned " +
+                "pullTravel=${context.pullTravel.toInt()} pushTravel=${context.pushTravel.toInt()} " +
+                "lone=${context.loneActivity} holdOpens=${context.holdOpens}",
         )
         // Room for the drag is asked for as the finger lands, before it can have moved the body.
         // A press on a button only asks once it turns into a drag after all.
@@ -820,11 +810,16 @@ private fun Modifier.islandGestures(
             reaching = true
             room.ask(actions.value, from.rect.union(touched.reach))
         }
-        val tapOnly = touched.context.surface == GestureSurface.SLIM
-        pressed.value = owned
-        val onBar = touched.context.surface == GestureSurface.STATUS_BAR
-        // Every touch that starts left of the camera is for the clock's card, whichever way it goes on.
-        val clockSide = onBar && downAt.x < touched.middle
+        val tapOnly = context.surface == GestureSurface.SLIM
+        pressed.value = owned && bubble == null
+        val onBar = context.surface == GestureSurface.STATUS_BAR
+        // Every touch that starts on a bubble or on the app icons' side of the resting pill opens
+        // that one's card, whichever way it goes on. Null anywhere else.
+        val opensCard: (() -> Unit)? = when {
+            bubble == StatusBubble.CLOCK || (bubble == null && onBar && downAt.x < touched.middle) -> ({ actions.value.onClockTap() })
+            bubble == StatusBubble.BATTERY -> ({ actions.value.onStatusTap() })
+            else -> null
+        }
         // What is never dragged needs no room.
         if (owned && !tapOnly && !onBar) reach()
         try {
@@ -846,8 +841,8 @@ private fun Modifier.islandGestures(
                     ending = if (held) "commit: touch and hold" else "hold timed out, not a hold here"
                     logEnd()
                     if (held) {
-                        if (touched.opened != null) guard.onExpanding(SystemClock.uptimeMillis())
-                        if (clockSide) actions.value.onClockTap() else actions.value.onLongPress()
+                        if (bubble == null && touched.opened != null) guard.onExpanding(SystemClock.uptimeMillis())
+                        if (opensCard != null) opensCard() else actions.value.onLongPress()
                     }
                     break
                 }
@@ -861,7 +856,7 @@ private fun Modifier.islandGestures(
                     val pulled = gesture.wasPull(at.x, at.y)
                     gesture.onCancel()
                     ending = "${if (pulled) "commit: pull" else "cancel"}, the system took the touch, dx=${at.x.toInt()} dy=${at.y.toInt()}"
-                    if (pulled) { if (clockSide) actions.value.onClockTap() else actions.value.onSwipe(IslandSwipe.DOWN) }
+                    if (pulled) { if (opensCard != null) opensCard() else actions.value.onSwipe(IslandSwipe.DOWN) }
                     break
                 }
                 // The seek bar took the drag, or a button took the tap.
@@ -902,7 +897,7 @@ private fun Modifier.islandGestures(
                             // The slim capsule has nothing to expand into: its tap opens the app.
                             when {
                                 tapOnly -> actions.value.onOpen()
-                                clockSide -> actions.value.onClockTap()
+                                opensCard != null -> opensCard()
                                 // A tap on the rest of the status bar asks for the same as a pull: the Island opens.
                                 onBar -> actions.value.onSwipe(IslandSwipe.DOWN)
                                 else -> actions.value.onTap()
@@ -912,10 +907,10 @@ private fun Modifier.islandGestures(
                             change.consume()
                             // A swipe the host drops changes nothing: no goal is on its way,
                             // so the body is not left waiting for one behind a preview.
-                            // The side of the status bar the finger came down on says which card: its clock's or its battery's.
-                            committed = if (clockSide) false.also { actions.value.onClockTap() } else actions.value.onSwipe(end.direction)
-                            if (clockSide) {
-                                IslandLog.log("gesture", "swipe ${end.direction} on the clock's side opens the notifications")
+                            // The part of the status bar the finger came down on says which card.
+                            committed = if (opensCard != null) false.also { opensCard() } else actions.value.onSwipe(end.direction)
+                            if (opensCard != null) {
+                                IslandLog.log("gesture", "swipe ${end.direction} on ${bubble ?: "the app icons"} opens its card")
                             } else if (!committed) {
                                 IslandLog.log("gesture", "swipe ${end.direction} dropped by the host, springing back")
                             } else if (end.direction == IslandSwipe.DOWN && touched.opened != null) {
@@ -947,7 +942,7 @@ private fun Modifier.islandGestures(
                     logEnd()
                     if (owned) {
                         change.consume()
-                        if (clockSide) actions.value.onClockTap() else actions.value.onSwipe(step.swipe)
+                        if (opensCard != null) opensCard() else actions.value.onSwipe(step.swipe)
                     }
                     break
                 }
@@ -995,7 +990,7 @@ private fun Modifier.glanceSemantics(actions: State<IslandSceneActions>): Modifi
 /** What a screen reader calls the camera with a glance to open. */
 internal const val GLANCE_SPOKEN = "Glance: date, next event and batteries"
 
-/** The resting pill as the phone's status bar. Its two ends say what they show. */
+/** The resting pill as the phone's status bar. The two bubbles beside it say what they show. */
 private fun Modifier.statusBarSemantics(card: Boolean, actions: State<IslandSceneActions>): Modifier = semantics {
     contentDescription = STATUS_BAR_SPOKEN
     role = Role.Button

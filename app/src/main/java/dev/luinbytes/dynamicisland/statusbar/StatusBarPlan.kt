@@ -28,14 +28,20 @@ enum class BarItem(val rank: Int, /** What the settings call it, or null when th
     }
 }
 
-/** What shows left of the camera: the clock, then [faces] overlapping app icons, then "+[more]". */
-data class StatusStart(val faces: Int, val more: Int, val widthDp: Float)
+/** The apps with notifications: [faces] overlapping icons, then "+[more]". */
+data class AppStack(val faces: Int, val more: Int, val widthDp: Float)
 
-/** What shows right of the camera. */
+/** The bubble of the clock. Beside an activity it carries the [apps] as well. */
+data class StatusStart(val apps: AppStack?, val widthDp: Float)
+
+/** The bubble of the connection and the battery. */
 data class StatusEnd(val items: List<BarItem>, val widthDp: Float)
 
-/** What the Island could carry on its two sides, the fullest first. The layout takes the first of each that fits. */
-data class StatusRequest(val starts: List<StatusStart>, val ends: List<StatusEnd>)
+/**
+ * What the Island could carry of the status bar, the fullest first. The layout takes the first of
+ * each that fits. [stacks] are for the pill between the two bubbles, which is free at rest.
+ */
+data class StatusRequest(val starts: List<StatusStart>, val ends: List<StatusEnd>, val stacks: List<AppStack> = emptyList())
 
 /** Which parts of the status bar the Island carries, and how wide they are. No Android types. */
 internal object StatusBarPlan {
@@ -59,9 +65,9 @@ internal object StatusBarPlan {
     private const val RESTING_FACES = 3
 
     /**
-     * Beside an [activity] there is the clock, one app, the connection and the battery, so the
-     * capsules stay small. At rest they hold everything there is room for, whether or not an
-     * app has a notification: the connection is the phone's state, not the apps'.
+     * Beside an [activity] there is the clock with one app, the connection and the battery, so
+     * the bubbles stay small. At rest the clock has its bubble to itself, the apps go around the
+     * camera, and the other bubble holds everything there is room for.
      */
     fun request(facts: BarFacts, activity: Boolean, fontScale: Float): StatusRequest {
         val count = facts.apps.size
@@ -71,22 +77,24 @@ internal object StatusBarPlan {
             count <= RESTING_FACES -> count
             else -> RESTING_FACES - 1
         }
-        val starts = (most downTo 0).map { start(facts.time, it, if (it == 0) 0 else count - it, fontScale) }
+        val stacks = (most downTo 1).map { stack(it, count - it, fontScale) }
+        val clock = text(facts.time, fontScale)
+        val alone = StatusStart(null, clock)
+        val starts = if (activity) stacks.map { StatusStart(it, clock + CLOCK_GAP_DP + it.widthDp) } + alone else listOf(alone)
         val ranked = facts.items.sortedBy(BarItem::rank)
         val wanted = if (activity) ranked.filter { it in BESIDE_ACTIVITY }.take(2) else ranked
         val ends = (wanted.size downTo 1).map { size ->
             val items = wanted.take(size).sorted()
             StatusEnd(items, items.map { widthDp(it, facts, fontScale) }.sum() + (size - 1) * ITEM_GAP_DP)
         }
-        return StatusRequest(starts, ends)
+        return StatusRequest(starts, ends, if (activity) emptyList() else stacks)
     }
 
-    private fun start(time: String, faces: Int, more: Int, fontScale: Float): StatusStart {
-        var width = text(time, fontScale)
-        if (faces > 0) width += CLOCK_GAP_DP + FACE_DP + (faces - 1) * FACE_STEP_DP
-        if (more > 0) width += MORE_GAP_DP + text("+$more", fontScale)
-        return StatusStart(faces, more, width)
-    }
+    private fun stack(faces: Int, more: Int, fontScale: Float) = AppStack(
+        faces,
+        more,
+        FACE_DP + (faces - 1) * FACE_STEP_DP + if (more > 0) MORE_GAP_DP + text("+$more", fontScale) else 0f,
+    )
 
     fun widthDp(item: BarItem, facts: BarFacts, fontScale: Float): Float = when (item) {
         BarItem.NETWORK -> text(facts.network, fontScale)
