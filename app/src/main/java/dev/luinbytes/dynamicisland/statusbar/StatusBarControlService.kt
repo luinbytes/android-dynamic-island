@@ -11,7 +11,7 @@ import kotlin.system.exitProcess
 
 /**
  * Runs in a process of its own that Shizuku starts with shell rights, never in the app. It does
- * the one thing an app may not: hide the clock and icons of the phone's status bar.
+ * what an app may not: hide the clock and icons of the phone's status bar, and pull down the shade.
  *
  * Android ties the hiding to [token], an object of this process, and undoes it by itself when
  * the process is gone. This process ends with the app that asked ([owner]), so a crash, an
@@ -46,6 +46,14 @@ internal class StatusBarControlService : IStatusBarControl.Stub() {
         disable(NOTHING)
     }
 
+    override fun openNotifications(): String? = attempt {
+        statusBar { service -> getMethod("expandNotificationsPanel").invoke(service) }
+    }
+
+    override fun openQuickSettings(): String? = attempt {
+        statusBar { service -> getMethod("expandSettingsPanel", String::class.java).invoke(service, null) }
+    }
+
     private inline fun attempt(block: () -> Unit): String? = try {
         block()
         null
@@ -59,12 +67,15 @@ internal class StatusBarControlService : IStatusBarControl.Stub() {
         error.toString()
     }
 
-    private fun disable(what: Int) {
+    private fun disable(what: Int) = statusBar { service ->
+        getMethod("disable", Int::class.javaPrimitiveType, IBinder::class.java, String::class.java)
+            .invoke(service, what, token, "com.android.shell")
+    }
+
+    private inline fun statusBar(call: Class<*>.(service: Any?) -> Unit) {
         val stub = Class.forName("com.android.internal.statusbar.IStatusBarService\$Stub")
-        val statusBar = stub.getMethod("asInterface", IBinder::class.java).invoke(null, systemService("statusbar"))
-        Class.forName("com.android.internal.statusbar.IStatusBarService")
-            .getMethod("disable", Int::class.javaPrimitiveType, IBinder::class.java, String::class.java)
-            .invoke(statusBar, what, token, "com.android.shell")
+        val service = stub.getMethod("asInterface", IBinder::class.java).invoke(null, systemService("statusbar"))
+        Class.forName("com.android.internal.statusbar.IStatusBarService").call(service)
     }
 
     private fun systemService(name: String): IBinder =

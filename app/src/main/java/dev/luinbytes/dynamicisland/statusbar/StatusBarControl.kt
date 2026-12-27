@@ -13,6 +13,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import dev.luinbytes.dynamicisland.core.IslandLog
+import dev.luinbytes.dynamicisland.core.IslandPanel
 import rikka.shizuku.Shizuku
 import java.util.concurrent.Executors
 
@@ -83,7 +84,7 @@ internal object StatusBarControl {
             .daemon(false)
             .tag("status-bar")
             .processNameSuffix("statusbar")
-            .version(2)
+            .version(3)
         Shizuku.addBinderReceivedListenerSticky(::refresh, handler)
         Shizuku.addBinderDeadListener(::refresh, handler)
         Shizuku.addRequestPermissionResultListener({ code, result ->
@@ -153,6 +154,21 @@ internal object StatusBarControl {
             } catch (_: RuntimeException) {
                 // Shizuku is gone. The service has given the bar back and ends with the app.
             }
+        }
+    }
+
+    /** Opens the phone's own notifications or Quick Settings. */
+    fun openPanel(panel: IslandPanel) {
+        val service = service ?: return
+        calls.execute {
+            val error = try {
+                if (panel == IslandPanel.NOTIFICATIONS) service.openNotifications() else service.openQuickSettings()
+            } catch (error: RemoteException) {
+                error.toString()
+            } catch (error: RuntimeException) {
+                error.toString()
+            }
+            handler.post { IslandLog.log("statusbar", "open $panel ${error?.let { "FAILED: $it" } ?: "ok"}") }
         }
     }
 

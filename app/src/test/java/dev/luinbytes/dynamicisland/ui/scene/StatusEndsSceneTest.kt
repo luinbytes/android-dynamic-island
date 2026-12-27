@@ -17,15 +17,23 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.test.TouchInjectionScope
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipe
 import androidx.compose.ui.unit.dp
+import dev.luinbytes.dynamicisland.core.IslandGlance
 import dev.luinbytes.dynamicisland.core.IslandSettings
 import dev.luinbytes.dynamicisland.core.IslandSnapshot
 import dev.luinbytes.dynamicisland.geometry.DevicePresets
 import dev.luinbytes.dynamicisland.statusbar.BarBattery
 import dev.luinbytes.dynamicisland.statusbar.BarFacts
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Rule
@@ -76,6 +84,33 @@ class StatusEndsSceneTest {
         rest()
         compose.onNodeWithContentDescription(start).assertExists()
         compose.onNodeWithContentDescription("Battery 30%, charging").assertExists()
+    }
+
+    @Test
+    fun theRestingPillAnswersAsAStatusBar() {
+        val actions = RecordingActions()
+        val glance = IslandGlance(date = "Sun 27 Dec", batteries = listOf(IslandGlance.Battery(IslandGlance.Device.PHONE, 48)))
+        val snapshot = IslandSamples.snapshot(SampleState.IDLE).copy(glance = glance.source(1L))
+        compose.mainClock.autoAdvance = false
+        compose.setContent { SceneFrame(display, snapshot, IslandSettings(), actions, backdrop = false, status = busy) }
+        fun gesture(touch: TouchInjectionScope.() -> Unit): List<String> {
+            compose.waitForIdle()
+            compose.mainClock.advanceTimeBy(2_000L)
+            actions.events.clear()
+            compose.onRoot().performTouchInput(touch)
+            compose.mainClock.advanceTimeBy(100L)
+            return actions.events.toList()
+        }
+        val clock = Offset(480f, 100f)
+        val battery = Offset(900f, 100f)
+        assertEquals(listOf("panel:NOTIFICATIONS"), gesture { click(clock) })
+        assertEquals(listOf("panel:QUICK_SETTINGS"), gesture { click(battery) })
+        assertEquals("before the finger lifts", listOf("panel:NOTIFICATIONS"), gesture { down(battery); moveBy(Offset(0f, 70f)) })
+        assertEquals(emptyList<String>(), gesture { up() })
+        assertEquals(listOf("swipe:LEFT"), gesture { swipe(battery, clock, durationMillis = 100L) })
+        assertEquals("a push up is nothing", emptyList<String>(), gesture { swipe(clock, clock.copy(y = 5f), durationMillis = 100L) })
+        assertEquals("a pull that Android takes away", listOf("panel:NOTIFICATIONS"), gesture { down(clock); moveBy(Offset(0f, 40f)); cancel() })
+        assertEquals("a touch that Android takes away", emptyList<String>(), gesture { down(clock); cancel() })
     }
 
     /** For looking at. Run with `-Pisland.gallery` and open `build/island-status-bar/pills.png`. */

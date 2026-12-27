@@ -26,6 +26,13 @@ internal enum class GestureSurface {
     REST,
 
     /**
+     * The resting pill that carries the phone's status bar. A tap, a pull down and a swipe
+     * sideways are each complete without the body following the finger: what they open is the
+     * phone's own shade, or a card once the finger has said so. A hold opens the glance.
+     */
+    STATUS_BAR,
+
+    /**
      * The slim upright capsule beside a side camera. It answers a tap and nothing else: it sits
      * in the strip where a sideways drag is the phone's own Back gesture, so no drag, swipe or
      * hold on it is ever the Island's.
@@ -210,6 +217,8 @@ internal sealed interface GestureEnd {
  *   follow the finger at [GestureRules.slop], and the sideways flick of a finger leaving the
  *   glass after that little must not dismiss it.
  * - Anything else springs back and does nothing.
+ * - On [GestureSurface.STATUS_BAR] a pull past [GestureRules.swipeY] and a sideways swipe past
+ *   [GestureRules.swipeX] are complete with the finger still down, and a push up is nothing.
  * - On [GestureSurface.SLIM] nothing is ever dragged, swiped or held: a lift inside the tap area
  *   is a tap, and every other touch is nothing.
  * - A touch the system takes away ([onCancel]) never completes anything, however far it had got.
@@ -229,7 +238,8 @@ internal class IslandGesture(private val rules: GestureRules, private val contex
     /** True while staying down long enough would still be a touch and hold. */
     val canHold: Boolean
         get() = !over && axis == Axis.UNDECIDED && withinTap && context.holdOpens &&
-            (context.surface == GestureSurface.PILL || context.surface == GestureSurface.POP_UP || context.surface == GestureSurface.REST)
+            (context.surface == GestureSurface.PILL || context.surface == GestureSurface.POP_UP || context.surface == GestureSurface.REST ||
+                context.surface == GestureSurface.STATUS_BAR)
     // GestureSurface.SLIM is in neither list, so a hold on it is nothing whatever the context says.
 
     private val canPull: Boolean
@@ -249,6 +259,15 @@ internal class IslandGesture(private val rules: GestureRules, private val contex
             if (!isTap(dx, dy)) withinTap = false
             val surface = context.surface
             val sideways = abs(dx) > abs(dy)
+            if (surface == GestureSurface.STATUS_BAR) {
+                val swipe = when {
+                    sideways && abs(dx) >= rules.swipeX -> horizontal(dx)
+                    !sideways && dy >= rules.swipeY -> IslandSwipe.DOWN
+                    else -> return GestureStep()
+                }
+                over = true
+                return GestureStep(swipe = swipe)
+            }
             when {
                 surface == GestureSurface.POP_UP && sideways && abs(dx) >= rules.slop -> axis = Axis.SLIDE
                 surface != GestureSurface.POP_UP && surface != GestureSurface.REST && sideways && abs(dx) >= switchTravel() -> {
@@ -276,6 +295,14 @@ internal class IslandGesture(private val rules: GestureRules, private val contex
         over = true
         return true
     }
+
+    /**
+     * True when a touch on the status bar that Android takes away at ([dx], [dy]) was already a
+     * pull down. Android may read the top of the screen itself, and what it does with a pull
+     * there is what this one asks for.
+     */
+    fun wasPull(dx: Float, dy: Float): Boolean =
+        !over && context.surface == GestureSurface.STATUS_BAR && dy >= rules.slop && dy > abs(dx)
 
     /** The touch was taken away: screen off, a system gesture, the window gone. Nothing happens. */
     fun onCancel() {

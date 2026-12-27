@@ -40,6 +40,7 @@ import dev.luinbytes.dynamicisland.core.IslandGlyph
 import dev.luinbytes.dynamicisland.core.IslandIcon
 import dev.luinbytes.dynamicisland.core.IslandLifecycle
 import dev.luinbytes.dynamicisland.core.IslandPalette
+import dev.luinbytes.dynamicisland.core.IslandPanel
 import dev.luinbytes.dynamicisland.core.IslandPresentation
 import dev.luinbytes.dynamicisland.core.IslandProgress
 import dev.luinbytes.dynamicisland.core.IslandSegmentedProgress
@@ -82,6 +83,7 @@ internal class RecordingActions : IslandSceneActions {
     val events = ArrayList<String>()
     override fun onTap() { events += "tap"; order += "tap" }
     override fun onLongPress() { events += "longPress"; order += "longPress" }
+    override fun onPanel(panel: IslandPanel) { events += "panel:$panel" }
     override fun onBubbleTap(sourceId: String) { events += "bubble:$sourceId" }
     /** False plays a host that drops swipes: what the finger landed on is gone by the time they arrive. */
     var takesSwipes = true

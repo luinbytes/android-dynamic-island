@@ -70,6 +70,7 @@ import androidx.compose.ui.unit.dp
 import dev.luinbytes.dynamicisland.core.IslandPresentation
 import dev.luinbytes.dynamicisland.core.IslandSettings
 import dev.luinbytes.dynamicisland.core.IslandSnapshot
+import dev.luinbytes.dynamicisland.core.IslandPanel
 import dev.luinbytes.dynamicisland.core.IslandSwipe
 import dev.luinbytes.dynamicisland.core.IslandTapAction
 import dev.luinbytes.dynamicisland.geometry.IslandLayout
@@ -87,6 +88,9 @@ interface IslandSceneActions {
     fun onTap()
     fun onLongPress()
     fun onBubbleTap(sourceId: String)
+
+    /** The resting pill carries the phone's status bar and was asked for a part of the phone's shade. */
+    fun onPanel(panel: IslandPanel) {}
 
     /**
      * A swipe that is complete. Down and up arrive when the finger lifts after a drag the body
@@ -241,6 +245,8 @@ private class GestureModel(
     val target: RectPx,
     /** The bubbles beside the body, which answer their own taps. */
     val bubbles: List<RectPx>,
+    /** Between the two ends of a resting pill that carries the phone's status bar. */
+    val middle: Float = target.centerX,
 )
 
 /** What the body showed at the last composition, to tell a card that has just opened from one that was there. */
@@ -267,6 +273,7 @@ private fun SceneRoot(
     // camera with a glance to pull open, drawn or not.
     val resting = !showing && IslandLayouts.restsAnswering(snapshot, target, reach)
     val restoring = resting && snapshot.idleBecauseHidden
+    val bar = resting && target.status != null
     val goal = when {
         showing -> BodyGoal.of(target, presence = 1f)
         // Everything was swiped away: the resting pill stays up as the place to pull it back from.
@@ -322,7 +329,7 @@ private fun SceneRoot(
     val rules = GestureRules.of(LocalDensity.current.density)
     val model = when {
         stage != null -> gestureModel(stage, snapshot, target, home, reach, rules)
-        resting -> restModel(target, reach, rules)
+        resting -> restModel(target, reach, rules, bar)
         else -> null
     }
 
@@ -347,7 +354,7 @@ private fun SceneRoot(
         }
     }
     val pressScale by animateFloatAsState(
-        targetValue = if (pressed.value && showing) 0.97f else 1f,
+        targetValue = if (pressed.value && (showing || bar)) 0.97f else 1f,
         animationSpec = if (reduceMotion) tween(120) else spring(dampingRatio = 0.55f, stiffness = 600f),
         label = "press",
     )
@@ -449,6 +456,7 @@ private fun SceneRoot(
                             stage != null -> Modifier
                                 .islandSemantics(stage, snapshot, settings, reach.opened != null, currentActions)
                                 .focusable()
+                            bar -> Modifier.statusBarSemantics(reach.opened != null, currentActions)
                             // The camera area stands in for what the user swiped away: a pull
                             // down or a tap on it brings it back.
                             restoring -> Modifier.restoreSemantics(currentActions)
@@ -495,14 +503,16 @@ private const val REST_KEY = "REST"
  * towards, or grows the body out of the camera into the glance; a hold does the same as that
  * pull. Nothing closes or switches.
  */
-private fun restModel(target: IslandLayout, reach: IslandReach, rules: GestureRules): GestureModel {
+private fun restModel(target: IslandLayout, reach: IslandReach, rules: GestureRules, bar: Boolean): GestureModel {
     val density = target.density
     val opened = reach.opened?.layout
     val pullTravel = opened?.let { max(it.pill.bottom - target.pill.bottom, GestureRules.MIN_PULL_TRAVEL_DP * density) } ?: 0f
     val bounds = opened?.bounds?.union(target.bounds) ?: target.bounds
+    val ends = target.status?.takeIf { it.start != null && it.end != null }
     return GestureModel(
+        middle = ends?.let { (it.startRect.right + it.endRect.left) / 2f } ?: target.pill.centerX,
         key = REST_KEY,
-        context = GestureContext(GestureSurface.REST, pullTravel = pullTravel, holdOpens = opened != null),
+        context = GestureContext(if (bar) GestureSurface.STATUS_BAR else GestureSurface.REST, pullTravel = pullTravel, holdOpens = opened != null),
         opened = opened?.let(BodyShape::of),
         closed = BodyShape.of(target),
         leaving = false,
@@ -783,8 +793,9 @@ private fun Modifier.islandGestures(
         }
         val tapOnly = touched.context.surface == GestureSurface.SLIM
         pressed.value = owned
-        // A capsule that only takes taps is never dragged, so it needs no room.
-        if (owned && !tapOnly) reach()
+        val onBar = touched.context.surface == GestureSurface.STATUS_BAR
+        // What is never dragged needs no room.
+        if (owned && !tapOnly && !onBar) reach()
         try {
             while (true) {
                 val event = if (owned && gesture.canHold) {
@@ -812,6 +823,14 @@ private fun Modifier.islandGestures(
                 val change = event.changes.firstOrNull { it.id == down.id }
                 if (change == null) {
                     ending = "cancel: the finger left the event stream"
+                    break
+                }
+                if (onBar && change.isConsumed) {
+                    val at = change.position + origin.value() - downAt
+                    val pulled = gesture.wasPull(at.x, at.y)
+                    gesture.onCancel()
+                    ending = "${if (pulled) "commit: pull" else "cancel"}, the system took the touch, dx=${at.x.toInt()} dy=${at.y.toInt()}"
+                    if (pulled) actions.value.onPanel(IslandPanel.NOTIFICATIONS)
                     break
                 }
                 // The seek bar took the drag, or a button took the tap.
@@ -850,7 +869,13 @@ private fun Modifier.islandGestures(
                         GestureEnd.Tap -> if (allowed) {
                             change.consume()
                             // The slim capsule has nothing to expand into: its tap opens the app.
-                            if (tapOnly) actions.value.onOpen() else actions.value.onTap()
+                            when {
+                                tapOnly -> actions.value.onOpen()
+                                onBar -> actions.value.onPanel(
+                                    if (downAt.x < touched.middle) IslandPanel.NOTIFICATIONS else IslandPanel.QUICK_SETTINGS,
+                                )
+                                else -> actions.value.onTap()
+                            }
                         }
                         is GestureEnd.Swipe -> {
                             change.consume()
@@ -888,7 +913,11 @@ private fun Modifier.islandGestures(
                     logEnd()
                     if (owned) {
                         change.consume()
-                        actions.value.onSwipe(step.swipe)
+                        if (onBar && step.swipe == IslandSwipe.DOWN) {
+                            actions.value.onPanel(IslandPanel.NOTIFICATIONS)
+                        } else {
+                            actions.value.onSwipe(step.swipe)
+                        }
                     }
                     break
                 }
@@ -935,6 +964,30 @@ private fun Modifier.glanceSemantics(actions: State<IslandSceneActions>): Modifi
 
 /** What a screen reader calls the camera with a glance to open. */
 internal const val GLANCE_SPOKEN = "Glance: date, next event and batteries"
+
+/** The resting pill as the phone's status bar. Its two ends say what they show. */
+private fun Modifier.statusBarSemantics(glance: Boolean, actions: State<IslandSceneActions>): Modifier = semantics {
+    contentDescription = STATUS_BAR_SPOKEN
+    role = Role.Button
+    onClick("Open notifications") {
+        actions.value.onPanel(IslandPanel.NOTIFICATIONS)
+        true
+    }
+    if (glance) {
+        onLongClick("Open the glance") {
+            actions.value.onLongPress()
+            true
+        }
+    }
+    customActions = listOf(
+        CustomAccessibilityAction("Open Quick Settings") {
+            actions.value.onPanel(IslandPanel.QUICK_SETTINGS)
+            true
+        },
+    )
+}
+
+internal const val STATUS_BAR_SPOKEN = "Status bar"
 
 private fun Modifier.restoreSemantics(actions: State<IslandSceneActions>): Modifier = semantics {
     contentDescription = "Hidden by you"
