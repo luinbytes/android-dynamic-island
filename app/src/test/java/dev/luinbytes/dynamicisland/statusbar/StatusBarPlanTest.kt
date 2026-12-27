@@ -83,29 +83,8 @@ class StatusBarPlanTest {
             assertEquals("touches part at the camera", camera.centerX, layout.middle, 0.5f)
             val left = camera.centerX - layout.pill.left
             val right = layout.pill.right - camera.centerX
-            if (balanced) assertEquals("$count apps: even sides", left, right, 0.5f) else assertTrue("$count apps: no wider than it needs", right < left)
+            assertTrue("$count apps balanced=$balanced: it ends at the camera", right < left)
         }
-    }
-
-    @Test
-    fun balancedSidesTakeIconsOffTheStackBeforeTheyGiveWay() {
-        val connected = BarFacts(time = "22:41", battery = BarBattery(93), signal = 4, network = "5G", bluetooth = true, hotspot = true, apps = apps(4))
-        fun rest(widthDp: Int) = layout(
-            connected,
-            activity = false,
-            on = phone.copy(widthPx = (widthDp * 3f).toInt(), cutouts = emptyList(), cutoutPathBounds = null).let {
-                val lens = RectPx(it.widthPx / 2f - 46f, 54f, it.widthPx / 2f + 46f, 146f)
-                it.copy(cutouts = listOf(lens), cutoutPathBounds = lens)
-            },
-        )
-        fun IslandLayout.even() = kotlin.math.abs(pill.centerX - sensor!!.centerX) < 0.5f
-        val wide = rest(448)
-        assertTrue(wide.even() && wide.status!!.stack!!.faces == 2)
-        val narrower = rest(430)
-        assertTrue("one icon less, still even", narrower.even() && narrower.status!!.stack!!.faces == 1)
-        val narrow = rest(280)
-        assertTrue("no room for even sides", !narrow.even() && narrow.status!!.stack!!.faces == 1)
-        for (layout in listOf(wide, narrower)) assertEquals(listOf(BarItem.BLUETOOTH, BarItem.HOTSPOT, BarItem.NETWORK, BarItem.SIGNAL, BarItem.BATTERY), layout.status!!.end!!.items)
     }
 
     @Test

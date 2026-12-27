@@ -1173,8 +1173,8 @@ object IslandGeometry {
      *
      * The two bubbles are chosen around the bare pill, so they hold the same whether or not an
      * app has a notification. The pill then takes the fullest stack that leaves them as they are.
-     * With [GeometryTuning.balancedSides] the stack gives up icons before the pill gives up its
-     * even sides, and where not even one icon fits evenly the pill hugs what it holds.
+     * The pill hugs the icons and ends at the camera, whatever [GeometryTuning.balancedSides]
+     * says: evened out, it would carry an empty half between the camera and the status bubble.
      */
     private fun resting(
         display: DisplaySpec,
@@ -1188,12 +1188,12 @@ object IslandGeometry {
         val bare = finish(pill, RectPx.Zero, request.status, null)
         val beside = bare.status ?: return bare
         val same = StatusRequest(listOfNotNull(beside.start), listOfNotNull(beside.end))
-        for (balanced in if (tuning.balancedSides) listOf(true, false) else listOf(false)) for (stack in request.status?.stacks.orEmpty()) {
+        for (stack in request.status?.stacks.orEmpty()) {
             val row = compactRow(
                 display,
                 cutout,
                 // The width setting stretches an activity. Icons that lie over each other have one width.
-                tuning.copy(widthScale = 1f, balancedSides = balanced),
+                tuning.copy(widthScale = 1f, balancedSides = false),
                 LayoutRequest(IslandPresentation.COMPACT, leadingDp = stack.widthDp, trailingDp = 0f),
                 span,
                 pill.top,
