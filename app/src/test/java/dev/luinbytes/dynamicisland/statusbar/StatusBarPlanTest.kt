@@ -131,6 +131,16 @@ class StatusBarPlanTest {
     }
 
     @Test
+    fun besideACornerCameraTheIconsGiveWayToTheClock() {
+        val crowded = quiet.copy(wifi = 3, doNotDisturb = true, alarmAt = 1L, vpn = true, hotspot = true, dataSaver = true)
+        for (display in DevicePresets.all.filterNot(DisplaySpec::isLandscape)) for (facts in listOf(crowded, crowded.copy(apps = listOf("a", "b")))) {
+            val status = layout(facts, activity = false, on = display).status
+            assertNotNull("$display apps=${facts.apps.size}: the clock shows", status?.start)
+            assertNotNull("$display apps=${facts.apps.size}: the battery shows", status?.end)
+        }
+    }
+
+    @Test
     fun cardsAndPopUpsDoWithoutIt() = assertNull(
         IslandGeometry.layout(phone, GeometryTuning(), LayoutRequest(IslandPresentation.EXPANDED, bodyHeightDp = 80f, status = StatusBarPlan.request(busy, true, 1f))).status,
     )
