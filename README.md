@@ -44,8 +44,8 @@ Up to three activities show at once: one in the pill and the others as small bub
 | Swipe sideways | Switch activity, or hide the only one. A pop up goes away |
 | Swipe up | Close the card, hide the activity, or dismiss the pop up |
 | Tap outside | Close the card |
-| Tap the clock's side of the resting pill, when it carries the status bar | Open your notifications on the Island |
-| Tap its battery's side, or pull down, hold or swipe it sideways | Open the status card |
+| Tap, pull, swipe or hold from the clock's side of the resting pill, when it carries the status bar | Open your notifications on the Island |
+| Tap, pull, swipe or hold from its battery's side | Open the status card |
 | Tap the clock or the battery beside the pill of something live | Open the same card, over the activity |
 | Pull down on the camera, or touch and hold it, with nothing live | Open the glance: the date, your next event and your batteries |
 

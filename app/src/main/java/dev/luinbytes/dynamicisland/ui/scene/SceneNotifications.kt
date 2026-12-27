@@ -1,6 +1,6 @@
 package dev.luinbytes.dynamicisland.ui.scene
 
-import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
@@ -31,13 +31,16 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.graphicsLayer
@@ -58,6 +61,7 @@ import dev.luinbytes.dynamicisland.geometry.IslandCards
 import dev.luinbytes.dynamicisland.geometry.IslandSizing
 import kotlin.math.abs
 import kotlin.math.sign
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -100,6 +104,8 @@ internal fun NotificationList(content: IslandContent, shown: Int, onAction: (Str
                 Modifier
                     .fillMaxWidth()
                     .height(rowHeight * shown + gap * (shown - 1))
+                    // A row on its way out leaves under the card's edge, not across the screen.
+                    .clipToBounds()
                     .verticalScroll(scroll, enabled = rows.size > shown),
                 verticalArrangement = Arrangement.spacedBy(gap),
             ) {
@@ -133,31 +139,41 @@ private fun MoreBelow(rows: List<IslandUnread>, shown: Int, scroll: ScrollState,
 @Composable
 private fun NotificationRow(row: IslandUnread, height: Dp, onAction: (String) -> Unit) {
     val act by rememberUpdatedState(onAction)
-    val slide = remember { Animatable(0f) }
+    // Plain state and not an Animatable: the finger's steps are taken as they come. Steps that
+    // were launched one by one arrived after the finger had lifted and stopped the row's way
+    // out, so it stayed where it was let go and nothing was cleared.
+    var slide by remember { mutableFloatStateOf(0f) }
     var width by remember { mutableIntStateOf(1) }
-    val scope = rememberCoroutineScope()
     val clearSpeed = with(LocalDensity.current) { ClearSpeed.toPx() }
+    // The row settles in a scope of its own: whatever ends the drag, it never stays where it was let go.
+    val scope = rememberCoroutineScope()
+    var settling by remember { mutableStateOf<Job?>(null) }
     Row(
         Modifier
             .fillMaxWidth()
             .height(height)
             .onSizeChanged { width = it.width.coerceAtLeast(1) }
             .draggable(
-                state = rememberDraggableState { by -> scope.launch { slide.snapTo(slide.value + if (row.clearable) by else by * STUCK) } },
+                state = rememberDraggableState { by -> slide += if (row.clearable) by else by * STUCK },
                 orientation = Orientation.Horizontal,
+                onDragStarted = { settling?.cancel() },
                 onDragStopped = { speed ->
-                    val flung = abs(speed) > clearSpeed && sign(speed) == sign(slide.value)
-                    if (row.clearable && (flung || abs(slide.value) > width * CLEAR_FRACTION)) {
-                        slide.animateTo(width * sign(slide.value), tween(140))
-                        act(row.clearId)
-                        delay(CLEAR_WAIT_MS)
+                    val flung = abs(speed) > clearSpeed && sign(speed) == sign(slide)
+                    val clears = row.clearable && (flung || abs(slide) > width * CLEAR_FRACTION)
+                    // Asked for first, so that nothing that ends the way out can lose it.
+                    if (clears) act(row.clearId)
+                    settling = scope.launch {
+                        if (clears) {
+                            animate(slide, width * sign(slide), animationSpec = tween(140)) { value, _ -> slide = value }
+                            delay(CLEAR_WAIT_MS)
+                        }
+                        animate(slide, 0f, animationSpec = spring(stiffness = 500f)) { value, _ -> slide = value }
                     }
-                    slide.animateTo(0f, spring(stiffness = 500f))
                 },
             )
             .graphicsLayer {
-                translationX = slide.value
-                alpha = (1f - abs(slide.value) / width).coerceIn(0f, 1f)
+                translationX = slide
+                alpha = (1f - abs(slide) / width).coerceIn(0f, 1f)
             },
         verticalAlignment = Alignment.CenterVertically,
     ) {
