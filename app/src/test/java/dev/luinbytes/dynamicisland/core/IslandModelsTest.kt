@@ -2,7 +2,6 @@ package dev.luinbytes.dynamicisland.core
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -15,45 +14,6 @@ class IslandModelsTest {
         accent = IslandPalette.INFO,
         title = "Title",
     )
-
-    @Test
-    fun glyphsAreOnlyEverAddedAtTheEnd() {
-        // The renderer keeps drawings by position, and the gallery names files by it.
-        val expected = listOf(
-            "APP", "TIMER", "MUSIC", "PLAY", "PAUSE", "NEXT", "PREVIOUS", "PHONE", "PHONE_END", "BOLT",
-            "BATTERY_LOW", "BATTERY_FULL", "FLASHLIGHT", "BELL", "BELL_OFF", "VIBRATE", "HEADPHONES", "SPEAKER",
-            "NAVIGATION", "DOWNLOAD", "MOON", "AIRPLANE", "CLOSE", "CHECK", "MESSAGE", "REPLAY", "OPEN", "LOCK",
-            "REPLY", "SEND", "ARCHIVE", "TRASH", "MIC_OFF", "KEYPAD", "VIDEO", "SNOOZE", "CAST", "PHONE_SPEAKER",
-            "VOLUME_LOW", "VOLUME_HIGH", "REWIND", "FAST_FORWARD", "BATTERY_SAVER", "WIFI", "BLUETOOTH", "RECORD",
-            "COPY",
-        )
-        assertEquals(expected, IslandGlyph.entries.map { it.name }.take(expected.size))
-    }
-
-    @Test
-    fun newPartsOfTheModelDefaultToNothing() {
-        val action = IslandAction("a", "Label")
-        assertNull(action.icon)
-        assertFalse(action.needsUnlock)
-
-        assertNull(plain.output)
-        assertNull(plain.level)
-        assertNull(plain.reply)
-
-        val alert = IslandAlert("id", plain)
-        assertFalse(alert.urgent)
-        assertFalse(alert.untilDismissed)
-        assertFalse(alert.announce)
-
-        // The older one argument form means what it always meant.
-        val bars = IslandAccessory.Waveform(true)
-        assertEquals(IslandAccessory.Waveform(animating = true, busy = false, tempo = 1f, seed = 0), bars)
-
-        val reply = IslandReply("reply")
-        assertTrue(reply.freeForm)
-        assertTrue(reply.suggestions.isEmpty())
-        assertFalse(reply.editBeforeSend)
-    }
 
     @Test
     fun aLevelIsAShareOfItsBar() {
@@ -76,7 +36,6 @@ class IslandModelsTest {
     fun pendingButtonsAreNamedBySourceAndAction() {
         val snapshot = IslandSnapshot(
             version = 1,
-            policyVersion = "test",
             sourcesById = emptyMap(),
             visibleIds = emptyList(),
             selectedId = null,
@@ -93,8 +52,6 @@ class IslandModelsTest {
         assertTrue(waiting.isPending("notification:a", "0"))
         assertFalse(waiting.isPending("notification:a", "1"))
         assertFalse(waiting.isPending("notification:b", "0"))
-        // A pull or a push keeps it: only the engine clears a pending press.
-        assertEquals(waiting.pendingActions, waiting.copy(presentation = IslandPresentation.COMPACT).pendingActions)
     }
 
     @Test

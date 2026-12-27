@@ -5,7 +5,6 @@ import dev.luinbytes.dynamicisland.core.IslandPresentation
 import dev.luinbytes.dynamicisland.core.IslandSelectionOrigin
 import dev.luinbytes.dynamicisland.core.IslandSettings
 import dev.luinbytes.dynamicisland.core.IslandSnapshot
-import dev.luinbytes.dynamicisland.core.IslandStateEngine
 import dev.luinbytes.dynamicisland.core.PRIVATE_EVENT_TITLE
 import dev.luinbytes.dynamicisland.core.forDisplay
 import org.junit.Assert.assertEquals
@@ -67,7 +66,7 @@ class GlancePlanTest {
 
     @Test
     fun onEveryDisplayItCoversTheCameraAndIsNarrowerThanACard() {
-        for (display in GeometryFixtures.portraitPresets) {
+        for (display in DevicePresets.all) {
             val tuning = GeometryTuning()
             val content = glance.source(1L).content
             val request = IslandSizing.request(
@@ -102,7 +101,7 @@ class GlancePlanTest {
                 IslandLayouts.reach(snapshot, on, with),
             )
         val empty = IslandSnapshot(
-            1L, IslandStateEngine.POLICY_VERSION, emptyMap(), emptyList(), null,
+            1L, emptyMap(), emptyList(), null,
             IslandSelectionOrigin.AUTOMATIC, IslandPresentation.IDLE, null, null, 0,
         )
         assertFalse("nothing to answer with", answers(empty))

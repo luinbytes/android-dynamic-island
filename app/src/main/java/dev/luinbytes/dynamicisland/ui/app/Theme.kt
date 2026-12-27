@@ -1,8 +1,6 @@
 package dev.luinbytes.dynamicisland.ui.app
 
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Shapes
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.LocalContentColor
@@ -14,7 +12,6 @@ import kotlin.math.min
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
 /**
@@ -46,15 +43,6 @@ object Type {
     val Body = TextStyle(fontSize = 16.sp, lineHeight = 24.sp, fontWeight = FontWeight.Normal)
     val Small = TextStyle(fontSize = 14.sp, lineHeight = 20.sp, fontWeight = FontWeight.Normal)
     val Label = TextStyle(fontSize = 15.sp, lineHeight = 20.sp, fontWeight = FontWeight.SemiBold)
-
-    /** Countdowns: light, large and tabular so digits do not shift as they change. */
-    val Numerals = TextStyle(
-        fontSize = 52.sp,
-        lineHeight = 56.sp,
-        fontWeight = FontWeight.Light,
-        letterSpacing = (-1.5).sp,
-        fontFeatureSettings = "tnum",
-    )
 }
 
 private val Scheme = darkColorScheme(
@@ -81,26 +69,14 @@ private val Scheme = darkColorScheme(
 )
 
 private val AppTypography = Typography(
-    displaySmall = Type.Display,
-    headlineMedium = Type.Headline,
-    titleLarge = Type.Section,
-    titleMedium = Type.Row,
     bodyLarge = Type.Body,
     bodyMedium = Type.Small,
     labelLarge = Type.Label,
 )
 
-private val AppShapes = Shapes(
-    extraSmall = RoundedCornerShape(10.dp),
-    small = RoundedCornerShape(14.dp),
-    medium = RoundedCornerShape(20.dp),
-    large = RoundedCornerShape(28.dp),
-    extraLarge = RoundedCornerShape(34.dp),
-)
-
 @Composable
 fun IslandTheme(content: @Composable () -> Unit) {
-    MaterialTheme(colorScheme = Scheme, typography = AppTypography, shapes = AppShapes) {
+    MaterialTheme(colorScheme = Scheme, typography = AppTypography) {
         CompositionLocalProvider(LocalContentColor provides Ink.Text, content = content)
     }
 }

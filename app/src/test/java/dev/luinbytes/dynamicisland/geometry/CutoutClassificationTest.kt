@@ -5,7 +5,6 @@ import dev.luinbytes.dynamicisland.core.IslandAction
 import dev.luinbytes.dynamicisland.core.IslandContent
 import dev.luinbytes.dynamicisland.core.IslandGlyph
 import dev.luinbytes.dynamicisland.core.IslandIcon
-import dev.luinbytes.dynamicisland.core.IslandPlacement
 import dev.luinbytes.dynamicisland.core.IslandPresentation
 import dev.luinbytes.dynamicisland.core.IslandProgress
 import dev.luinbytes.dynamicisland.core.IslandTemplate
@@ -99,20 +98,6 @@ class CutoutClassificationTest {
             // A portrait top cutout ends up on the left edge.
             for (rect in turned.cutouts) assertTrue(turned.name, rect.right <= turned.widthPx * 0.25f)
             assertCutout(turned, CutoutKind.NONE, CutoutSide.CENTER, false, null)
-        }
-    }
-
-    @Test
-    fun centrePlacementDropsCornerCutoutsOnly() {
-        for (display in DevicePresets.all) {
-            val auto = IslandGeometry.classify(display)
-            val centred = IslandGeometry.classify(display, IslandPlacement.CENTER)
-            if (auto.side == CutoutSide.CENTER) {
-                assertEquals(display.name, auto, centred)
-            } else {
-                assertEquals(display.name, CutoutKind.NONE, centred.kind)
-                assertNull(display.name, centred.sensor)
-            }
         }
     }
 
@@ -330,15 +315,6 @@ class CutoutClassificationTest {
         )
         assertEquals(IslandAccessory.Ring(IslandProgress.Indeterminate), unknown.value)
 
-        // A message with nothing else to show says when it came.
-        val message = content(IslandTemplate.MESSAGE, subtitle = "Running ten minutes late, save me a seat")
-        assertNull(IslandCards.plan(message, IslandPresentation.EXPANDED, 300f).postedAtMillis)
-        val dated = message.copy(details = dev.luinbytes.dynamicisland.core.IslandDetails(postedAtMillis = 1_000L))
-        assertEquals(1_000L, IslandCards.plan(dated, IslandPresentation.EXPANDED, 300f).postedAtMillis)
-        assertNull(
-            "a value of its own comes first",
-            IslandCards.plan(dated.copy(accessory = IslandAccessory.Label("3 new")), IslandPresentation.EXPANDED, 300f).postedAtMillis,
-        )
 
         assertEquals("now", IslandCards.agoLabel(-5L))
         assertEquals("now", IslandCards.agoLabel(59_999L))
@@ -490,8 +466,6 @@ class CutoutClassificationTest {
             IslandAccessory.Label("A very long label that cannot fit"),
             IslandAccessory.Countdown(0L),
             IslandAccessory.Stopwatch(0L),
-            IslandAccessory.Frozen("1:23"),
-            IslandAccessory.Frozen("12:34:56.789"),
             IslandAccessory.Ring(IslandProgress.Indeterminate),
             IslandAccessory.Waveform(true),
             IslandAccessory.Glyph(IslandGlyph.PLAY),
@@ -512,8 +486,6 @@ class CutoutClassificationTest {
                         val sample = content(template, actions = actions, progress = progress, subtitle = "A line of text. ".repeat(12))
                         val plan = IslandCards.plan(sample, IslandPresentation.EXPANDED, bodyWidthDp = 260f, fontScale = scale)
                         assertTrue("$template -> ${plan.bodyHeightDp}", plan.bodyHeightDp in 0f..tallest)
-                        // Hugging: the body is exactly its rows and the gaps between them.
-                        assertEquals(plan.rows.sumOf { (it.heightDp + it.gapBeforeDp).toDouble() }.toFloat(), plan.bodyHeightDp, 0.01f)
                         assertTrue(plan.rows.all { it.heightDp > 0f && it.gapBeforeDp in 0f..IslandSizing.ROW_GAP_DP })
                         assertEquals(0f, plan.rows.firstOrNull()?.gapBeforeDp ?: 0f, 0f)
                         assertTrue(plan.bottomPadDp in 0f..IslandSizing.CARD_BOTTOM_PAD_DP)

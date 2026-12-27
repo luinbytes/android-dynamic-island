@@ -5,7 +5,6 @@ import android.content.ContentUris
 import android.content.Context
 import android.content.pm.PackageManager
 import android.database.Cursor
-import android.provider.CalendarContract
 import android.provider.CalendarContract.Attendees
 import android.provider.CalendarContract.Calendars
 import android.provider.CalendarContract.Events
@@ -21,9 +20,6 @@ data class CalendarChoice(val id: Long, val name: String, val account: String?)
  * Calendar permission, and a provider that fails is logged by the kind of failure alone.
  */
 object CalendarProvider {
-    /** The whole calendar provider. Everything under it says when an event or a calendar changes. */
-    val changes = CalendarContract.CONTENT_URI
-
     fun permitted(context: Context): Boolean =
         context.checkSelfPermission(Manifest.permission.READ_CALENDAR) == PackageManager.PERMISSION_GRANTED
 

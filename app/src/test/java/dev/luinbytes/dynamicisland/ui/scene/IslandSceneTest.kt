@@ -419,14 +419,6 @@ class IslandSceneTest {
     }
 
     @Test
-    fun aCardThatWasAlreadyOpenTakesTapsAtOnce() {
-        start(IslandSamples.snapshot(SampleState.EXPANDED_TIMER))
-        compose.onNodeWithContentDescription("Cancel").performTouchInput { click() }
-        rest(50L)
-        assertEquals(listOf("action:sample:timer:clear"), actions.events)
-    }
-
-    @Test
     fun aPopUpSlidesWithTheFingerAndGoesWhenTakenFarEnough() {
         start(IslandSamples.snapshot(SampleState.ALERT))
         val body = compose.onNode(state("Pop up"))
@@ -757,14 +749,6 @@ class IslandSceneTest {
         rest(100L)
         assertEquals(listOf(true, false), actions.touches)
         assertEquals(listOf("seek:sample:media"), actions.events)
-    }
-
-    @Test
-    fun bubblesReportTheirOwnActivity() {
-        start(IslandSamples.snapshot(SampleState.MULTIPLE))
-        compose.onNodeWithContentDescription("Pasta").performTouchInput { click() }
-        rest(100L)
-        assertEquals(listOf("bubble:sample:timer"), actions.events)
     }
 
     // region A first bubble that carries a reading

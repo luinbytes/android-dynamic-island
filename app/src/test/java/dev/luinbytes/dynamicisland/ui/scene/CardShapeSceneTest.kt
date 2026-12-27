@@ -65,11 +65,10 @@ class CardShapeSceneTest {
     private val testPopUp: IslandSnapshot
         get() = Cases.snapshot(IslandPresentation.ALERT, emptyList(), alert = IslandSamples.testPopUp())
 
-    private fun start(initial: IslandSnapshot, on: DisplaySpec, with: IslandSettings = IslandSettings()) {
+    private fun start(initial: IslandSnapshot, on: DisplaySpec) {
         compose.mainClock.autoAdvance = false
         display = on
         snapshot = initial
-        settings = with
         compose.setContent {
             key(generation) { SceneFrame(display, snapshot, settings, RecordingActions(), backdrop = false) }
         }
@@ -84,9 +83,9 @@ class CardShapeSceneTest {
         rest()
     }
 
-    private fun rest(millis: Long = 2_400L) {
+    private fun rest() {
         compose.waitForIdle()
-        compose.mainClock.advanceTimeBy(millis)
+        compose.mainClock.advanceTimeBy(2_400L)
     }
 
     private fun capture(): Bitmap {
@@ -618,7 +617,6 @@ class CardShapeSceneTest {
         val long = "Quarterly planning review and budget"
         val late = long.indexOf("budget") + 2
         assertEquals("Quarterly planning review and\u2026", trimToWord(long, 0, late, MIN_TITLE_KEPT))
-        assertTrue(MIN_TITLE_KEPT > MIN_LINE_KEPT)
     }
 
     @Test
@@ -631,11 +629,11 @@ class CardShapeSceneTest {
 
     @Test
     fun aRowOfButtonsIsEqualWhereEveryLabelFitsItsShare() {
-        assertEquals(PillRowShare.Equal, pillRowShare(listOf(40f, 44f, 50f), 300f, gapDp = 8f, padDp = 12f))
+        assertEquals(PillRowShare.Equal, pillRowShare(listOf(40f, 44f, 50f), 300f))
         // One button, no width yet, or no row: nothing to share.
-        assertEquals(PillRowShare.Equal, pillRowShare(listOf(400f), 300f, gapDp = 8f, padDp = 12f))
-        assertEquals(PillRowShare.Equal, pillRowShare(listOf(40f, 400f), Float.MAX_VALUE, gapDp = 8f, padDp = 12f))
-        assertEquals(PillRowShare.Equal, pillRowShare(listOf(40f, 400f), 0f, gapDp = 8f, padDp = 12f))
+        assertEquals(PillRowShare.Equal, pillRowShare(listOf(400f), 300f))
+        assertEquals(PillRowShare.Equal, pillRowShare(listOf(40f, 400f), Float.MAX_VALUE))
+        assertEquals(PillRowShare.Equal, pillRowShare(listOf(40f, 400f), 0f))
     }
 
     @Test
@@ -645,7 +643,7 @@ class CardShapeSceneTest {
         val width = 296f
         val gap = 8f
         val pad = 12f
-        val share = pillRowShare(labels, width, gap, pad)
+        val share = pillRowShare(labels, width)
         val weights = requireNotNull(share.weights)
         assertEquals("the type stays its size while the row has room", 1f, share.textScale, 0f)
         val room = width - 2 * gap
@@ -665,7 +663,7 @@ class CardShapeSceneTest {
         val pad = 12f
         // A little too wide: the type shrinks just enough and every label is whole.
         val labels = listOf(70f, 70f, 110f)
-        val share = pillRowShare(labels, 320f, gap, pad)
+        val share = pillRowShare(labels, 320f)
         assertTrue(share.textScale < 1f && share.textScale >= PILL_TEXT_MIN_SCALE)
         val weights = requireNotNull(share.weights)
         assertEquals(320f - 2 * gap, weights.sum(), 0.01f)
@@ -673,7 +671,7 @@ class CardShapeSceneTest {
             assertTrue("label $index is whole", weights[index] >= label * share.textScale + 2 * pad)
         }
         // Far too wide: never below the floor, and the row is still exactly filled.
-        val wide = pillRowShare(listOf(160f, 160f, 160f), 320f, gap, pad)
+        val wide = pillRowShare(listOf(160f, 160f, 160f), 320f)
         assertEquals(PILL_TEXT_MIN_SCALE, wide.textScale, 0f)
         assertEquals(12f / 14f, PILL_TEXT_MIN_SCALE, 0f)
         assertEquals(320f - 2 * gap, requireNotNull(wide.weights).sum(), 0.01f)

@@ -91,14 +91,12 @@ class IslandTypedReplyTest {
     private fun message(
         id: String = "alert",
         freeForm: Boolean = true,
-        urgent: Boolean = false,
         reply: Boolean = true,
         suggestions: List<String> = emptyList(),
     ) = IslandAlert(
         id,
         content(id),
         sourceId = "case:chat",
-        urgent = urgent,
         detail = content("$id in full").copy(
             actions = listOf(IslandAction("action:0", "Reply"), IslandAction("action:1", "Mark as read")),
             reply = IslandReply("action:0", freeForm = freeForm, suggestions = suggestions).takeIf { reply },
@@ -170,7 +168,7 @@ class IslandTypedReplyTest {
         assertFalse(engine.isComposing)
 
         typing()
-        engine.clearAlerts()
+        engine.dismissAlerts { true }
         assertFalse(engine.isComposing)
 
         typing()
@@ -403,7 +401,6 @@ class IslandTypedReplyTest {
 
     @Test
     fun anEmptyFieldLeftAloneClosesAfterTwentySeconds() {
-        assertEquals(20_000L, IslandRuntime.replyIdleMs(hasText = false))
         typing()
         pass(19_000L)
         assertTrue(snapshot.composing)
@@ -415,7 +412,6 @@ class IslandTypedReplyTest {
 
     @Test
     fun aFieldWithTextIsGivenAMinuteBetweenKeys() {
-        assertEquals(60_000L, IslandRuntime.replyIdleMs(hasText = true))
         typing()
         pass(15_000L)
         IslandInteractor.typing(true)

@@ -89,7 +89,7 @@ class IslandUnlockTest {
     )
 
     private fun start(id: String) = engine.upsert(
-        IslandSource(id, IslandSourceKind.OTHER, IslandLifecycle.ACTIVE, 1L, "test", 0L, 0L, content(id)),
+        IslandSource(id, IslandSourceKind.OTHER, IslandLifecycle.ACTIVE, 1L, "test", 0L, content(id)),
     )
 
     private fun popUp(id: String, sourceId: String?, reply: IslandReply? = null) = engine.postAlert(
@@ -253,7 +253,7 @@ class IslandUnlockTest {
     fun aButtonThatWaitsForTheUnlockIsNeitherPressedNorLeftWaitingForItsApp() {
         engine.upsert(
             IslandSource(
-                "case:a", IslandSourceKind.OTHER, IslandLifecycle.ACTIVE, 1L, "test", 0L, 0L,
+                "case:a", IslandSourceKind.OTHER, IslandLifecycle.ACTIVE, 1L, "test", 0L,
                 content("case:a").copy(actions = listOf(IslandAction("action:0", "Pay"))),
             ),
         )

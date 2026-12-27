@@ -35,14 +35,13 @@ class ScreenReaderSceneTest {
     val chain: RuleChain = compose.registered()
 
     private var snapshot by mutableStateOf(IslandSamples.snapshot(SampleState.IDLE))
-    private var settings by mutableStateOf(IslandSettings())
     private var locked by mutableStateOf(false)
 
     private fun start(initial: IslandSnapshot) {
         compose.mainClock.autoAdvance = false
         snapshot = initial
         compose.setContent {
-            SceneFrame(DevicePresets.centerHole, snapshot, settings, RecordingActions(), locked, backdrop = false)
+            SceneFrame(DevicePresets.centerHole, snapshot, IslandSettings(), RecordingActions(), locked, backdrop = false)
         }
         rest()
     }

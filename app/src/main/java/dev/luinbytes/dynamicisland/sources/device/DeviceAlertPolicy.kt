@@ -240,7 +240,6 @@ internal class DeviceAlertPolicy(private val modesEra: Boolean = false) {
     fun onSettle(toggles: DeviceAlertToggles, nowMs: Long): DeviceAlertSpec? {
         val since = connectPendingAt ?: return null
         connectPendingAt = null
-        if (powered != true) return null
         if (!toggles.charging) return suppressed(ID_POWER, "charging alerts are off")
         IslandLog.log("device", "power settled after ${nowMs - since} ms charging=$charging")
         // No status at all is not a reason to say "Not charging": the plug is in.
@@ -368,7 +367,6 @@ internal class DeviceAlertPolicy(private val modesEra: Boolean = false) {
         nowMs: Long,
         popUpShowing: Boolean = false,
     ): DeviceAlertSpec? {
-        if (percent !in 0..100) return suppressed(ID_AUDIO, "accessory battery level out of range")
         if (!toggles.audio) return suppressed(ID_AUDIO, "accessory battery: audio alerts are off")
         val connect = lastConnect
         if (connect == null || !sameDevice(connect.name, name)) {
@@ -424,7 +422,6 @@ internal class DeviceAlertPolicy(private val modesEra: Boolean = false) {
         if (!now) {
             fullAnnounced = false
             connectPendingAt = null
-            charging = reading.charging
             return null
         }
         val justConnected = !before
@@ -448,10 +445,8 @@ internal class DeviceAlertPolicy(private val modesEra: Boolean = false) {
                     accent = IslandPalette.CHARGE,
                 )
             }
-            connectPendingAt != null && (full || reading.charging == true) -> {
+            connectPendingAt != null && reading.charging == true -> {
                 connectPendingAt = null
-                // Full and already said so in this connection: nothing new to say.
-                if (full) return null
                 if (!toggles.charging) return suppressed(ID_POWER, "charging alerts are off")
                 powerSaid = true
                 chargingSpec(level)

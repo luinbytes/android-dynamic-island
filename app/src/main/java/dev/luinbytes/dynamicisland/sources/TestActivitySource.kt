@@ -58,7 +58,6 @@ object TestActivitySource : IslandAdapter {
                 revision = revision,
                 publisherId = PUBLISHER,
                 startedAtMillis = now,
-                updatedAtMillis = now,
                 content = IslandSamples.testActivity(now),
             ),
         )

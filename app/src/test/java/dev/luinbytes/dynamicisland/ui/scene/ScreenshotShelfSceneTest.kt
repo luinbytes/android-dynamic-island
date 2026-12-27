@@ -40,7 +40,6 @@ class ScreenshotShelfSceneTest {
     fun theGlanceIsThePictureAndSavedBesideTheCameraWithNothingToPress() {
         for (display in DevicePresets.all) {
             val layout = IslandLayouts.target(glance(), display, IslandSettings())
-            if (!layout.visible) continue
             val stage = resolveStage(glance(), layout, locked = false)!!
             val where = display.name
             assertTrue(where, stage.isWing)

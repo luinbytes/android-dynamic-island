@@ -46,7 +46,7 @@ class IslandGlanceTest {
 
     private fun start(id: String) = engine.upsert(
         IslandSource(
-            id, IslandSourceKind.OTHER, IslandLifecycle.ACTIVE, 1L, "test", 0L, 0L,
+            id, IslandSourceKind.OTHER, IslandLifecycle.ACTIVE, 1L, "test", 0L,
             IslandContent(IslandTemplate.STATUS, IslandIcon.Glyph(IslandGlyph.APP), IslandPalette.WHITE, id),
         ),
     )
@@ -143,7 +143,7 @@ class IslandGlanceTest {
         popUp("alert:a")
         assertFalse(snapshot.glanceOpen)
         assertEquals(IslandPresentation.ALERT, snapshot.presentation)
-        engine.clearAlerts()
+        engine.dismissAlerts { true }
         assertEquals("it does not come back by itself", IslandPresentation.IDLE, snapshot.presentation)
     }
 
@@ -311,7 +311,7 @@ class IslandGlanceTest {
         assertTrue("and stay as they change", engine.setNotifications(card.copy(revision = 2L)))
         popUp("alert:a")
         assertEquals(IslandPresentation.ALERT, snapshot.presentation)
-        engine.clearAlerts()
+        engine.dismissAlerts { true }
         assertEquals("a pop up gives them back", "notif:all", snapshot.expandedSourceId)
         start("case:new")
         assertFalse(engine.notificationsOpen)

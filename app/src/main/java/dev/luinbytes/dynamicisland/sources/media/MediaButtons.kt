@@ -35,11 +35,8 @@ internal object MediaButtons {
      */
     const val CUSTOM_PREFIX = "custom:"
 
-    /** The most buttons the row ever holds: five 48 dp targets fit the narrowest card. */
-    const val MAX = 5
-
     /**
-     * The row from left to right.
+     * The row from left to right, five at most: five 48 dp targets fit the narrowest card.
      *
      * 1. Middle: play or pause, when the player offers it.
      * 2. Left of it: Previous. Without one, the player's next own button, unless it asked for

@@ -46,11 +46,11 @@ class MediaOutputPartsTest {
     private fun facts(type: Int?, control: Int?, max: Int?, volume: Int?) = MediaSessionFacts(
         token = MediaSession(ApplicationProvider.getApplicationContext<Application>(), "test").sessionToken,
         packageName = "com.example.player",
-        title = null, displayTitle = null, artist = null, album = null, displaySubtitle = null, displayDescription = null,
+        title = null, displayTitle = null, artist = null, album = null, displaySubtitle = null,
         durationMs = null, artworkUri = null, artwork = null, hasSessionActivity = false, playbackState = null,
         playbackPositionMs = null, playbackSpeed = null, playbackPositionUpdatedAtRealtimeMs = null,
         playbackType = type, playbackActions = emptySet(), customActions = emptyList(),
-        volumeControl = control, volumeMax = max, volume = volume, revision = 1L,
+        volumeControl = control, volumeMax = max, volume = volume,
     )
 
     @Test

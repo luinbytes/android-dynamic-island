@@ -64,7 +64,6 @@ import dev.luinbytes.dynamicisland.geometry.IslandLayout
 import dev.luinbytes.dynamicisland.geometry.IslandSizing
 import dev.luinbytes.dynamicisland.geometry.RectPx
 import kotlin.math.max
-import kotlin.math.min
 import kotlin.math.roundToInt
 
 /** The icon that stands for an activity when there is only room for one small thing. */
@@ -294,7 +293,7 @@ private class BubbleData(
 internal fun bubbleReading(accessory: IslandAccessory, rect: RectPx, density: Float): IslandAccessory? {
     if (rect.width <= rect.height + density) return null
     return when (accessory) {
-        is IslandAccessory.Countdown, is IslandAccessory.Stopwatch, is IslandAccessory.Frozen, is IslandAccessory.Label -> accessory
+        is IslandAccessory.Countdown, is IslandAccessory.Stopwatch, is IslandAccessory.Label -> accessory
         else -> null
     }
 }
@@ -458,9 +457,6 @@ private fun Bubble(data: BubbleData?, origin: Offset, pillCenterX: Float, liquid
             val reading = shown.reading
             if (reading != null) {
                 BubbleReading(shown, reading, accent, reduceMotion, still)
-                // A capsule is only handed out where every activity has a bubble, so it carries no
-                // count. Should one arrive all the same, it sits in the bottom end like a circle's.
-                if (shown.badge > 0) CountBadge(shown.badge, Modifier.align(Alignment.BottomEnd))
             } else {
                 BubbleGlyph(shown, accent, sizeDp, still)
             }
@@ -593,8 +589,6 @@ private fun BubbleReading(data: BubbleData, reading: IslandAccessory, accent: Co
                     val seconds by rememberStopwatchSeconds(reading.startElapsedRealtime)
                     SceneText(formatClock(seconds), style)
                 }
-                // A clock that is not running is grey, as it is in the pill.
-                is IslandAccessory.Frozen -> SceneText(reading.text, style.copy(color = SceneColors.InkSecondary))
                 is IslandAccessory.Label -> SceneText(reading.text, style)
                 else -> Unit
             }

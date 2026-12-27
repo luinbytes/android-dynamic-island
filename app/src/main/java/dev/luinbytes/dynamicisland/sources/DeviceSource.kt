@@ -695,7 +695,6 @@ object DeviceSource : IslandAdapter {
                 revision = next.revision,
                 publisherId = PUBLISHER,
                 startedAtMillis = next.startedAt,
-                updatedAtMillis = now,
                 content = content,
             ),
         )

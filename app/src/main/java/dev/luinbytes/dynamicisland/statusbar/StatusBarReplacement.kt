@@ -1,6 +1,5 @@
 package dev.luinbytes.dynamicisland.statusbar
 
-import android.annotation.SuppressLint
 import android.content.Context
 import android.os.Build
 import android.os.Handler
@@ -19,7 +18,6 @@ import dev.luinbytes.dynamicisland.sources.notification.LockScreenFacts
  * The pill carries them only after Android confirms that the phone's are hidden, and lets go of
  * them in the same pass that asks for the phone's back, so there are never two. Main thread only.
  */
-@SuppressLint("StaticFieldLeak")
 internal object StatusBarReplacement {
     /** Android 12 is the first that tells an app the mobile network's kind. */
     val supported: Boolean get() = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S

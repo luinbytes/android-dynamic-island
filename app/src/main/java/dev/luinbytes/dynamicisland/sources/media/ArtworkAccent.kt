@@ -50,7 +50,7 @@ internal object ArtworkAccent {
 
         // A few stray coloured pixels on a grey cover are noise, not a theme.
         if (total < pixels.size * 0.004f) return null
-        val best = weight.indices.maxByOrNull { weight[it] } ?: return null
+        val best = weight.indices.maxBy { weight[it] }
         if (weight[best] <= 0f) return null
 
         var hue = Math.toDegrees(Math.atan2(hueY[best].toDouble(), hueX[best].toDouble())).toFloat()
@@ -61,7 +61,6 @@ internal object ArtworkAccent {
 
     private fun hueOf(r: Float, g: Float, b: Float, hi: Float, lo: Float): Float {
         val delta = hi - lo
-        if (delta <= 0f) return 0f
         val raw = when (hi) {
             r -> ((g - b) / delta) % 6f
             g -> (b - r) / delta + 2f

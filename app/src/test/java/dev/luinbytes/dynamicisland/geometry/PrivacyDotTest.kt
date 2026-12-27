@@ -29,7 +29,7 @@ class PrivacyDotTest {
     private fun IslandPresentation.isCard() = this == IslandPresentation.EXPANDED || this == IslandPresentation.ALERT
 
     private val displays: List<DisplaySpec> =
-        GeometryFixtures.portraitPresets + GeometryFixtures.landscapePresets + GeometryFixtures.randomDisplays(150)
+        DevicePresets.all + DevicePresets.all.map(DevicePresets::landscape) + GeometryFixtures.randomDisplays(150)
 
     @Test
     fun thereIsNoDotWhileNothingIsInUseOrThePhoneDoesNotSayWhereItGoes() {

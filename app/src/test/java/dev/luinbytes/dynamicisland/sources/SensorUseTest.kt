@@ -5,7 +5,6 @@ import android.media.AudioManager
 import android.media.MediaRecorder
 import android.os.Looper
 import dev.luinbytes.dynamicisland.core.IslandLog
-import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -36,11 +35,6 @@ class SensorUseTest {
         val configs = sources.mapIndexed { index, source -> audio.createActiveRecordingConfiguration(index + 1, source, "some.app") }
         audio.setActiveRecordingConfigurations(configs, true)
         shadowOf(Looper.getMainLooper()).idle()
-    }
-
-    @After
-    fun tearDown() {
-        signals.stop()
     }
 
     @Test

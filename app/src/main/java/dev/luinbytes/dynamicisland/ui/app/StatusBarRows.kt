@@ -53,22 +53,13 @@ import dev.luinbytes.dynamicisland.ui.scene.BatteryMark
 
 private const val SHIZUKU = "moe.shizuku.privileged.api"
 
-/** What stands between the switch and Island's own status bar, the first thing to fix first. */
-internal enum class StatusBarNeed { NOTHING, SHIZUKU_RUNNING, SHIZUKU_ALLOWED }
-
-internal fun statusBarNeed(shizuku: ShizukuState): StatusBarNeed = when (shizuku) {
-    ShizukuState.NOT_RUNNING -> StatusBarNeed.SHIZUKU_RUNNING
-    ShizukuState.NOT_ALLOWED -> StatusBarNeed.SHIZUKU_ALLOWED
-    else -> StatusBarNeed.NOTHING
-}
-
 /** "Replace the status bar" and whatever it still needs. */
 @Composable
 internal fun StatusBarSection(settings: IslandSettings) {
     val context = LocalContext.current
     val actions = LocalAccessActions.current
     val notify = LocalNotify.current
-    val need = statusBarNeed(StatusBarControl.shizuku)
+    val shizuku = StatusBarControl.shizuku
     // Compose cannot watch a permission, so these are read again after each refresh.
     val mayUseNearby = remember(AppAccess.generation) { AccessoryBattery.permitted(context) }
     val mayNameNetworks = remember(AppAccess.generation) { PanelPhone.mayNameNetworks(context) }
@@ -95,7 +86,7 @@ internal fun StatusBarSection(settings: IslandSettings) {
         on,
         { wanted ->
             val set = { IslandSettingsStore.update { it.copy(replaceStatusBar = wanted) } }
-            if (wanted && need == StatusBarNeed.SHIZUKU_ALLOWED) askShizuku(set) else set()
+            if (wanted && shizuku == ShizukuState.NOT_ALLOWED) askShizuku(set) else set()
         },
         description = if (StatusBarReplacement.supported) {
             "Your clock sits in a bubble left of the camera and your connection and battery in one on its right, with your notifications between them. " +
@@ -106,10 +97,10 @@ internal fun StatusBarSection(settings: IslandSettings) {
         enabled = StatusBarReplacement.supported,
         footer = when {
             !on || !StatusBarReplacement.supported -> null
-            need == StatusBarNeed.SHIZUKU_RUNNING -> {
+            shizuku == ShizukuState.NOT_RUNNING -> {
                 { InlineNote("Shizuku is not running, so the phone's own bar shows. Open Shizuku and start it", onClick = { openShizuku(context, notify) }) }
             }
-            need == StatusBarNeed.SHIZUKU_ALLOWED -> {
+            shizuku == ShizukuState.NOT_ALLOWED -> {
                 { InlineNote("Allow Island in Shizuku", onClick = { askShizuku {} }) }
             }
             StatusBarControl.failure != null -> {

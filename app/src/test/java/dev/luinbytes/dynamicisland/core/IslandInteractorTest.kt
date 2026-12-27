@@ -46,7 +46,7 @@ class IslandInteractorTest {
     )
 
     private fun start(id: String, kind: IslandSourceKind = IslandSourceKind.OTHER) = engine.upsert(
-        IslandSource(id, kind, IslandLifecycle.ACTIVE, 1L, "test", 0L, 0L, content(id)),
+        IslandSource(id, kind, IslandLifecycle.ACTIVE, 1L, "test", 0L, content(id)),
     )
 
     private fun popUp(id: String, sourceId: String? = null, more: Boolean = false) = engine.postAlert(
@@ -114,7 +114,7 @@ class IslandInteractorTest {
     @Test
     fun sidewaysOnAPillWalksEveryActivityOfAnAppThoughTheyShareOnePlace() {
         fun notification(key: String, app: String, startedAt: Long) = engine.upsert(
-            IslandSource("notif:$key", IslandSourceKind.PROGRESS, IslandLifecycle.ACTIVE, 1L, app, startedAt, startedAt, content(key)),
+            IslandSource("notif:$key", IslandSourceKind.PROGRESS, IslandLifecycle.ACTIVE, 1L, app, startedAt, content(key)),
         )
         notification("a1", "com.a", 1L)
         notification("a2", "com.a", 2L)
@@ -438,7 +438,7 @@ class IslandInteractorTest {
         start("case:music", IslandSourceKind.MEDIA)
         IslandInteractor.touch(true)
         // A new track, and a second activity that turns the lone pill into a pill with a bubble.
-        engine.upsert(IslandSource("case:music", IslandSourceKind.MEDIA, IslandLifecycle.ACTIVE, 2L, "test", 0L, 0L, content("next")))
+        engine.upsert(IslandSource("case:music", IslandSourceKind.MEDIA, IslandLifecycle.ACTIVE, 2L, "test", 0L, content("next")))
         start("case:other")
         assertEquals(IslandPresentation.MULTIPLE, snapshot.presentation)
         IslandInteractor.tap()
@@ -503,7 +503,7 @@ class IslandInteractorTest {
 
     private fun withButton(id: String, label: String = "Pause", revision: Long = 1L, enabled: Boolean = true) = engine.upsert(
         IslandSource(
-            id, IslandSourceKind.OTHER, IslandLifecycle.ACTIVE, revision, "test", 0L, 0L,
+            id, IslandSourceKind.OTHER, IslandLifecycle.ACTIVE, revision, "test", 0L,
             content(id).copy(actions = listOf(IslandAction("action:0", label, enabled = enabled), IslandAction("action:1", "Cancel"))),
         ),
     )

@@ -250,9 +250,6 @@ sealed interface IslandAccessory {
     /** Counts up from a monotonic start, for calls and stopwatches. */
     data class Stopwatch(val startElapsedRealtime: Long) : IslandAccessory
 
-    /** A time that is not moving, such as a paused timer. */
-    data class Frozen(val text: String) : IslandAccessory
-
     /**
      * @param label a few words after the ring on the pill, such as "until 15:00". A card leaves
      * them out and shows the ring alone: its text says the same thing in full.
@@ -577,7 +574,6 @@ data class IslandGlance(
         revision = revision,
         publisherId = PUBLISHER,
         startedAtMillis = 0L,
-        updatedAtMillis = 0L,
         content = IslandContent(
             template = IslandTemplate.STATUS,
             icon = IslandIcon.Glyph(IslandGlyph.CALENDAR),
@@ -608,14 +604,10 @@ data class IslandSource(
     val revision: Long,
     val publisherId: String,
     val startedAtMillis: Long,
-    val updatedAtMillis: Long,
     val content: IslandContent,
     /** Higher wins the main slot. See [IslandPriority]. */
     val priority: Int = IslandPriority.forKind(kind),
-) {
-    val title: String get() = content.title
-    val detail: String? get() = content.subtitle
-}
+)
 
 /** Versioned cross-source ordering. One place, so a new source type cannot invent its own rank. */
 object IslandPriority {
@@ -693,7 +685,6 @@ data class IslandAlert(
  */
 data class IslandSnapshot(
     val version: Long,
-    val policyVersion: String,
     val sourcesById: Map<String, IslandSource>,
     val visibleIds: List<String>,
     val selectedId: String?,

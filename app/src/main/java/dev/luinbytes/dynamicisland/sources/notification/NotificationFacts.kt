@@ -41,7 +41,6 @@ data class NotificationFacts(
     val showChronometer: Boolean = false,
     val chronometerCountDown: Boolean = false,
     val whenMillis: Long = 0L,
-    val showWhen: Boolean = false,
     val isGroupSummary: Boolean = false,
     val hasMediaSession: Boolean = false,
     /** What the posting app declared. Use [effectiveVisibility] to decide what may be shown. */
@@ -249,7 +248,6 @@ data class ReplyFacts(
     val choiceCount: Int = 0,
     val allowGenerated: Boolean = true,
     val editBeforeSend: Boolean = false,
-    val semantic: Int = NotificationButton.SEMANTIC_NONE,
     val contextual: Boolean = false,
 )
 
@@ -275,9 +273,6 @@ data class LockScreenFacts(
     /** Off when the lock screen leaves out silent notifications. Asked only where notifications are listed. */
     val showSilent: Boolean = true,
 ) {
-    /** The user chose to hide sensitive content, so every card is redacted on the lock screen. */
-    val hidesPrivateContent: Boolean get() = !allowPrivateContent
-
     /** These choices as the device's admins narrow them, see [DevicePolicyManager.getKeyguardDisabledFeatures]. */
     fun under(keyguardDisabled: Int): LockScreenFacts = copy(
         showNotifications = showNotifications && keyguardDisabled and DevicePolicyManager.KEYGUARD_DISABLE_SECURE_NOTIFICATIONS == 0,

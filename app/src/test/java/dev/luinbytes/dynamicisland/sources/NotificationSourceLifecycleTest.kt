@@ -91,7 +91,7 @@ class NotificationSourceLifecycleTest {
     }
 
     private fun remove(pkg: String, notification: Notification, id: Int = 1) =
-        NotificationSource.onNotificationRemoved(sbn(pkg, notification, id), null, 0)
+        NotificationSource.onNotificationRemoved(sbn(pkg, notification, id), 0)
 
     private fun source(id: String): IslandSource? = engine.snapshot.sourcesById[id]
 
@@ -416,7 +416,7 @@ class NotificationSourceLifecycleTest {
     fun aFullPopUpMemoryNeverLeavesAPopUpThatATapCannotReach() {
         // More conversations than are remembered, each with its notification still posted.
         for (n in 1..32) post(rides, chat("message $n"), id = n)
-        engine.clearAlerts()
+        engine.dismissAlerts { true }
         pass(5_000L)
         // The oldest one pops up again and is on screen when one more conversation arrives.
         post(rides, chat("again"), id = 1)

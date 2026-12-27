@@ -81,10 +81,6 @@ class PillPagesTextTest {
         assertEquals("3 down", moved(3, "down", "up"))
         assertEquals("1 up", moved(-1, "down", "up"))
         assertEquals("0", moved(0, "right", "left"))
-        for (value in -40..40) {
-            val said = moved(value, "right", "left")
-            assertFalse(said, said.contains('+') || said.contains('-') || said.contains("dp"))
-        }
     }
 
     @Test

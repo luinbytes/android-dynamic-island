@@ -26,7 +26,6 @@ import dev.luinbytes.dynamicisland.core.IslandSelectionOrigin
 import dev.luinbytes.dynamicisland.core.IslandSnapshot
 import dev.luinbytes.dynamicisland.core.IslandSource
 import dev.luinbytes.dynamicisland.core.IslandSourceKind
-import dev.luinbytes.dynamicisland.core.IslandStateEngine
 import dev.luinbytes.dynamicisland.core.IslandTemplate
 import dev.luinbytes.dynamicisland.sources.DeviceSource
 import dev.luinbytes.dynamicisland.sources.mediaOutputParts
@@ -445,9 +444,8 @@ object IslandSamples {
         vararg suggestions: String = arrayOf("On my way", "Sounds good"),
         hint: String? = "Text message",
         editFirst: Boolean = false,
-        text: String = "Running ten minutes late, save me a seat",
     ): IslandAlert {
-        val base = messageWithReplies(*suggestions, text = text)
+        val base = messageWithReplies(*suggestions)
         return base.copy(
             id = "sample:message-answer",
             detail = base.detail?.let { detail ->
@@ -699,7 +697,6 @@ object IslandSamples {
         val selected = if (expanded || live == null) unread else live
         return IslandSnapshot(
             version = 1L,
-            policyVersion = IslandStateEngine.POLICY_VERSION,
             sourcesById = listOfNotNull(live, unread).associateBy { it.id },
             visibleIds = listOfNotNull(selected, live.takeIf { expanded && it != null }).map { it.id },
             selectedId = selected.id,
@@ -729,7 +726,6 @@ object IslandSamples {
             alert: IslandAlert? = null,
         ) = IslandSnapshot(
             version = state.ordinal.toLong() + 1L,
-            policyVersion = IslandStateEngine.POLICY_VERSION,
             sourcesById = visible.associateBy { it.id },
             visibleIds = visible.map { it.id },
             selectedId = visible.firstOrNull()?.id,
@@ -770,7 +766,6 @@ object IslandSamples {
         revision = 1L,
         publisherId = "dev.luinbytes.dynamicisland.sample",
         startedAtMillis = 0L,
-        updatedAtMillis = 0L,
         content = content,
     )
 }

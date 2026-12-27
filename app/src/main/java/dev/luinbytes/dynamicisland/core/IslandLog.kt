@@ -16,7 +16,6 @@ import java.lang.reflect.Modifier
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
-import kotlin.math.roundToInt
 
 /**
  * A rolling record of what the Island decided and why, kept in memory only, for the debug report
@@ -149,8 +148,7 @@ object IslandLog {
     // region What may be said about a notification
 
     /** A short stand in for a notification key, which can carry a chat or a contact ID in its tag. */
-    fun keyHash(key: String?): String {
-        if (key == null) return "#none"
+    fun keyHash(key: String): String {
         var hash = (key.hashCode() xor salt) * -0x61c88647
         hash = hash xor (hash ushr 15)
         return "#" + Integer.toHexString(hash).padStart(8, '0')
@@ -258,7 +256,6 @@ object IslandLog {
      */
     internal data class Shape(
         val template: IslandTemplate,
-        val by: String?,
         val icon: String,
         val title: Boolean,
         val text: Boolean,
@@ -279,7 +276,6 @@ object IslandLog {
     ) {
         override fun toString(): String = buildString {
             append("template=").append(template)
-            if (by != null) append(" by=").append(by)
             append(" icon=").append(icon)
             append(" title=").append(yes(title))
             append(" text=").append(yes(text))
@@ -352,7 +348,6 @@ object IslandLog {
         is IslandAccessory.Label -> "label"
         is IslandAccessory.Countdown -> "countdown"
         is IslandAccessory.Stopwatch -> "stopwatch"
-        is IslandAccessory.Frozen -> "frozen-time"
         is IslandAccessory.Ring -> if (accessory.label != null) "ring-with-words" else "ring"
         is IslandAccessory.Waveform -> if (accessory.animating) "waveform-moving" else "waveform-still"
         is IslandAccessory.Glyph -> "glyph:${accessory.glyph}"
@@ -389,11 +384,10 @@ object IslandLog {
     }
 
     /** The shape of [content] as it would be drawn now, after the lock screen took its share. */
-    internal fun shape(content: IslandContent, locked: Boolean, by: String? = null): Shape {
+    internal fun shape(content: IslandContent, locked: Boolean): Shape {
         val drawn = content.forDisplay(locked)
         return Shape(
             template = drawn.template,
-            by = by,
             icon = iconShape(drawn.icon),
             title = drawn.title.isNotBlank(),
             text = !drawn.subtitle.isNullOrBlank(),
@@ -681,7 +675,4 @@ object IslandLog {
         log("app", "debug report copy failed: ${error.javaClass.simpleName}")
         false
     }
-
-    /** A whole number of pixels is all a rectangle in a log needs. */
-    fun px(value: Float): Int = value.roundToInt()
 }

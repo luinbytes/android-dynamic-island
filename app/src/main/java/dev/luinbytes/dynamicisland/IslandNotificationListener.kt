@@ -60,7 +60,7 @@ class IslandNotificationListener : NotificationListenerService() {
         onMain {
             if (connected) {
                 StatusBarReplacement.onRemoved(sbn, rankingMap)
-                NotificationSource.onNotificationRemoved(sbn, rankingMap, reason)
+                NotificationSource.onNotificationRemoved(sbn, reason)
             }
         }
     }
@@ -91,7 +91,6 @@ class IslandNotificationListener : NotificationListenerService() {
     companion object {
         private const val REBIND_INTERVAL_MS = 30_000L
 
-        @Volatile
         private var lastRebindAt = 0L
 
         /**

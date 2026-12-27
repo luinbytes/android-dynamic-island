@@ -117,16 +117,12 @@ internal class AccessoryBattery(
     private fun nameOf(device: BluetoothDevice): String? = try {
         val alias = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) device.alias else null
         (alias?.takeIf { it.isNotBlank() } ?: device.name)?.trim()?.takeIf { it.isNotEmpty() }
-    } catch (_: SecurityException) {
-        null
     } catch (_: RuntimeException) {
         null
     }
 
     private fun paired(device: BluetoothDevice): Boolean = try {
         device.bondState == BluetoothDevice.BOND_BONDED
-    } catch (_: SecurityException) {
-        false
     } catch (_: RuntimeException) {
         false
     }

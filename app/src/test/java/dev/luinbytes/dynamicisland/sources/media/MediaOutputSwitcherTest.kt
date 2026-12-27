@@ -2,7 +2,6 @@ package dev.luinbytes.dynamicisland.sources.media
 
 import android.app.Application
 import android.content.ComponentName
-import android.content.Context
 import android.content.ContextWrapper
 import android.content.Intent
 import android.content.IntentFilter
@@ -169,7 +168,6 @@ class MediaOutputSwitcherTest {
         val refusing = object : ContextWrapper(context) {
             override fun startActivity(intent: Intent?) = throw SecurityException("not from the background")
             override fun sendBroadcast(intent: Intent?) = throw IllegalStateException("no")
-            override fun getApplicationContext(): Context = this
         }
         assertFalse(MediaOutputSwitcher.show(refusing, player, null, sdk = 33))
         MediaOutputSwitcher.clear()

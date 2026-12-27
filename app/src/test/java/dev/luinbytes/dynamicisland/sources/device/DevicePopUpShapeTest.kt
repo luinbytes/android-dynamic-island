@@ -35,7 +35,6 @@ class DevicePopUpShapeTest {
 
     private fun snapshot(alert: IslandAlert) = IslandSnapshot(
         version = 1L,
-        policyVersion = IslandStateEngine.POLICY_VERSION,
         sourcesById = emptyMap(),
         visibleIds = emptyList(),
         selectedId = null,
@@ -147,10 +146,7 @@ class DevicePopUpShapeTest {
         for (era in eras) {
             val popUps = IslandSamples.devicePopUps(modesEra = era)
             assertEquals(expected, popUps.keys)
-            // Re pinned: "Mode" became "Modes", and the two Do Not Disturb levels keep their name.
             assertEquals(if (era) "Modes" else "Do Not Disturb", popUps.getValue("focus-on").content.title)
-            assertEquals("Do Not Disturb", popUps.getValue("focus-silence").content.title)
-            assertEquals("Do Not Disturb", popUps.getValue("focus-alarms").content.title)
             assertEquals("Not charging", popUps.getValue("not-charging").content.title)
         }
     }

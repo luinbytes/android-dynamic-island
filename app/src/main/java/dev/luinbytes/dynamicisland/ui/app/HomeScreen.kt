@@ -55,22 +55,6 @@ import kotlin.math.roundToLong
 
 private val LiveLifecycles = setOf(IslandLifecycle.PENDING, IslandLifecycle.ACTIVE, IslandLifecycle.STALE)
 
-private fun showTestActivity(notify: (String) -> Unit) {
-    try {
-        TestActivitySource.show()
-    } catch (_: RuntimeException) {
-        notify("Could not show the test activity. Try again.")
-    }
-}
-
-private fun sendTestPopUp(notify: (String) -> Unit) {
-    try {
-        IslandStateEngine.postAlert(IslandSamples.testPopUp())
-    } catch (_: RuntimeException) {
-        notify("Could not send the test pop up. Try again.")
-    }
-}
-
 @Composable
 fun HomeScreen() {
     val settings = IslandSettingsStore.settings
@@ -96,7 +80,7 @@ fun HomeScreen() {
         item(key = "focus") { FocusSection(access, notify) }
         item(key = "try") {
             SectionTitle("Try it")
-            TryIt(notify)
+            TryIt()
         }
         item(key = "in-island") {
             SectionTitle(
@@ -231,14 +215,14 @@ private fun AttentionRow(title: String, detail: String, onClick: () -> Unit) {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun TryIt(notify: (String) -> Unit) {
+private fun TryIt() {
     FlowRow(
         Modifier.fillMaxWidth().gutter(),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Chip("Show a test activity", onClick = { showTestActivity(notify) })
-        Chip("Send a test pop up", onClick = { sendTestPopUp(notify) })
+        Chip("Show a test activity", onClick = { TestActivitySource.show() })
+        Chip("Send a test pop up", onClick = { IslandStateEngine.postAlert(IslandSamples.testPopUp()) })
     }
 }
 

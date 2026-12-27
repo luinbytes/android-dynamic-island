@@ -65,11 +65,9 @@ class MediaRowSceneTest {
 
     private fun card(content: IslandContent) = Cases.snapshot(IslandPresentation.EXPANDED, listOf(content))
 
-    private fun start(initial: IslandSnapshot, on: DisplaySpec = DevicePresets.centerHole, scale: Float = 1f) {
+    private fun start(initial: IslandSnapshot) {
         compose.mainClock.autoAdvance = false
-        display = on
         snapshot = initial
-        fontScale = scale
         compose.setContent {
             key(generation) { SceneFrame(display, snapshot, settings, actions, backdrop = false, fontScale = fontScale) }
         }
@@ -359,7 +357,6 @@ class MediaRowSceneTest {
         startBars(IslandAccessory.Waveform(animating = true, seed = "One".hashCode()))
         rest(500L)
         val one = bars().first
-        compose.mainClock.autoAdvance = false
         wave = IslandAccessory.Waveform(animating = true, seed = "Two".hashCode())
         compose.waitForIdle()
         // Same moment, other track: only the seed changed between the two captures.

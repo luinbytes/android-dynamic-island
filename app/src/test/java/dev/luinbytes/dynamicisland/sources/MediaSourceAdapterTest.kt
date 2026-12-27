@@ -58,11 +58,9 @@ class MediaSourceAdapterTest {
         adapter = MediaSourceAdapter(
             context,
             ComponentName(context, "Listener"),
-            object : MediaSourceAdapter.Listener {
-                override fun onSnapshot(sessions: List<MediaSessionFacts>, access: MediaAccessState) {
-                    latest = sessions
-                    snapshots++
-                }
+            { sessions, _ ->
+                latest = sessions
+                snapshots++
             },
         )
         adapter.start()

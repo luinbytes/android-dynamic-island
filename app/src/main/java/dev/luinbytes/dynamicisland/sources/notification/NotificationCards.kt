@@ -151,7 +151,7 @@ object NotificationCards {
     fun hiddenOnLockScreen(facts: NotificationFacts, parts: NotificationParts, lockScreen: LockScreenFacts): Boolean =
         parts.otpCode != null ||
             facts.lockscreenVisibilityOverride == Notification.VISIBILITY_PRIVATE ||
-            (lockScreen.hidesPrivateContent && facts.effectiveVisibility != Notification.VISIBILITY_PUBLIC)
+            (!lockScreen.allowPrivateContent && facts.effectiveVisibility != Notification.VISIBILITY_PUBLIC)
 
     /** The buttons the Island adds to a notification itself, before its app's own: Copy for a one time code. */
     fun ownActions(parts: NotificationParts): List<IslandAction> =
@@ -502,7 +502,7 @@ object NotificationCards {
 
     /** Sensitive unless the app and the user both allow the content on the lock screen. */
     fun isSensitive(facts: NotificationFacts, lockScreen: LockScreenFacts): Boolean =
-        lockScreen.hidesPrivateContent || facts.effectiveVisibility != Notification.VISIBILITY_PUBLIC
+        !lockScreen.allowPrivateContent || facts.effectiveVisibility != Notification.VISIBILITY_PUBLIC
 
     /** A pop up with a one time code is sensitive whatever its app says: the code opens an account. */
     fun isSensitive(facts: NotificationFacts, parts: NotificationParts, lockScreen: LockScreenFacts): Boolean =

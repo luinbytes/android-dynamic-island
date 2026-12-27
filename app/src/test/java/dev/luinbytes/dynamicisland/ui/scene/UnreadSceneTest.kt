@@ -47,9 +47,8 @@ class UnreadSceneTest {
     private val settings = IslandSettings()
     private val actions = RecordingActions()
 
-    private fun start(initial: IslandSnapshot, on: DisplaySpec = DevicePresets.centerHole) {
+    private fun start(initial: IslandSnapshot) {
         compose.mainClock.autoAdvance = false
-        display = on
         snapshot = initial
         compose.setContent {
             key(generation) { SceneFrame(display, snapshot, settings, actions, locked, backdrop = false, fontScale = fontScale) }

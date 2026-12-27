@@ -448,21 +448,19 @@ internal const val PILL_TEXT_MIN_SCALE = 12f / 14f
 internal fun pillRowShare(
     labelsDp: List<Float>,
     widthDp: Float,
-    gapDp: Float = PillRowGap.value,
-    padDp: Float = PillSidePad.value,
 ): PillRowShare {
     val count = labelsDp.size
     if (count < 2 || widthDp == Float.MAX_VALUE || widthDp <= 0f) return PillRowShare.Equal
-    val room = widthDp - gapDp * (count - 1)
+    val room = widthDp - PillRowGap.value * (count - 1)
     // Half a dp of slack: a label that fits to the pixel must not be cut by rounding.
-    val needs = labelsDp.map { it + 2f * padDp + 0.5f }
+    val needs = labelsDp.map { it + 2f * PillSidePad.value + 0.5f }
     if (needs.all { it <= room / count }) return PillRowShare.Equal
     val spare = room - needs.sum()
     if (spare >= 0f) return PillRowShare(needs.map { it + spare / count }, 1f)
     val words = labelsDp.sum()
-    val fits = (room - count * (2f * padDp + 0.5f)) / words
+    val fits = (room - count * (2f * PillSidePad.value + 0.5f)) / words
     val scale = fits.coerceIn(PILL_TEXT_MIN_SCALE, 1f)
-    val scaled = labelsDp.map { it * scale + 2f * padDp + 0.5f }
+    val scaled = labelsDp.map { it * scale + 2f * PillSidePad.value + 0.5f }
     return PillRowShare(scaled.map { it * room / scaled.sum() }, scale)
 }
 
@@ -637,11 +635,7 @@ internal fun ReplyRow(
                         if (typed.size.width <= room + 0.5f) return@drawWithContent
                         // The line follows the caret: with the caret past the end of the field
                         // the start has run out to the left, otherwise the rest waits to the right.
-                        val caret = try {
-                            typed.getCursorRect(draft.selection.end.coerceIn(0, typed.layoutInput.text.length)).right
-                        } catch (_: RuntimeException) {
-                            typed.size.width.toFloat()
-                        }
+                        val caret = typed.getCursorRect(draft.selection.end.coerceIn(0, typed.layoutInput.text.length)).right
                         val fade = ReplyFieldFade.toPx().coerceAtMost(size.width / 3f)
                         if (caret > room) {
                             drawRect(
@@ -1148,7 +1142,6 @@ internal fun LevelBar(
             }
         },
         onDrag = { at, uptime ->
-            if (dragFraction == null) sent.value = null
             dragFraction = at
             val target = IslandCards.levelAt(at, lowest, currentMax)
             if (target != sent.value && (sent.value == null || uptime - sent.at >= gapMs)) {
@@ -1214,7 +1207,6 @@ internal fun BrightnessRow(
     onLevel: (Int) -> Unit,
     onAction: (String) -> Unit,
     modifier: Modifier = Modifier,
-    pending: Boolean = false,
 ) {
     Row(modifier = modifier.fillMaxWidth().height(TouchTarget), verticalAlignment = Alignment.CenterVertically) {
         LevelBar(
@@ -1227,25 +1219,25 @@ internal fun BrightnessRow(
         )
         if (action != null) {
             Spacer(Modifier.width(12.dp))
-            EndPill(action, pending) { onAction(action.id) }
+            EndPill(action) { onAction(action.id) }
         }
     }
 }
 
 /** A tonal text button at the end of a row that something else fills: 36 dp to the eye, the row to the finger. */
 @Composable
-internal fun EndPill(action: IslandAction, pending: Boolean, onClick: () -> Unit) {
+internal fun EndPill(action: IslandAction, onClick: () -> Unit) {
     val interaction = remember { MutableInteractionSource() }
     val scale = pressScale(interaction, pressed = 0.96f)
     val pressed by interaction.collectIsPressedAsState()
-    val solid = buttonAlpha(action, pending)
+    val solid = buttonAlpha(action, pending = false)
     // Tonal, like a button on its own under a text: it is the only button there is.
     val role = if (action.role == IslandActionRole.PRIMARY) IslandActionRole.NORMAL else action.role
     val (fill, ink) = buttonColors(role, Color.Unspecified, pressed)
     Box(
         modifier = Modifier
             .fillMaxHeight()
-            .sceneButton(action, interaction, onClick, pending)
+            .sceneButton(action, interaction, onClick)
             .graphicsLayer {
                 scaleX = scale
                 scaleY = scale

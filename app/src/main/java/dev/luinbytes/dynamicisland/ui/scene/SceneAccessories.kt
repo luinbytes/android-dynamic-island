@@ -226,7 +226,6 @@ internal fun AccessoryView(
         }
         is IslandAccessory.Countdown -> CountdownText(accessory.endElapsedRealtime, style.copy(color = accent), modifier, still)
         is IslandAccessory.Stopwatch -> StopwatchText(accessory.startElapsedRealtime, style.copy(color = accent), modifier, still)
-        is IslandAccessory.Frozen -> SceneText(accessory.text, style.copy(color = SceneColors.InkSecondary), modifier)
         is IslandAccessory.Ring -> if (accessory.label == null) {
             ProgressRing(accessory.progress, accent, 20.dp, modifier = modifier, still = still)
         } else {
@@ -349,19 +348,17 @@ private fun waveHash(seed: Int, salt: Int): Float {
  * frantic. Normal speed is exactly 1.
  */
 internal fun waveRate(tempo: Float): Float {
-    val t = if (tempo.isNaN()) 1f else tempo.coerceIn(0.5f, 2f)
-    return if (t <= 1f) 0.8f + (t - 0.5f) * 0.4f else 1f + (t - 1f) * 0.4f
+    return if (tempo <= 1f) 0.8f + (tempo - 0.5f) * 0.4f else 1f + (tempo - 1f) * 0.4f
 }
 
 /**
- * The height of bar [i] at [beat] seconds of animation, as a share of the full height.
+ * The height of [bar] at [beat] seconds of animation, as a share of the full height.
  *
  * This is a drawing, not a measurement: Island never hears the sound. [seed] gives each track
  * its own pattern by nudging every bar's tempo and phase. While the player is [busy] one low
  * crest travels from left to right instead.
  */
-internal fun waveLevel(i: Int, beat: Float, seed: Int, busy: Boolean): Float {
-    val bar = ((i % BARS) + BARS) % BARS
+internal fun waveLevel(bar: Int, beat: Float, seed: Int, busy: Boolean): Float {
     if (busy) return 0.25f + 0.35f * max(0f, sin(beat * 2.2f - bar * 0.9f))
     val tempo = BAR_TEMPO[bar] + (waveHash(seed, bar) - 0.5f) * 0.5f
     val phase = BAR_PHASE[bar] + waveHash(seed, bar + BARS) * 2f * PI.toFloat()
@@ -370,8 +367,8 @@ internal fun waveLevel(i: Int, beat: Float, seed: Int, busy: Boolean): Float {
     return (0.58f + 0.3f * a + 0.12f * b).coerceIn(WAVE_MIN, WAVE_MAX)
 }
 
-/** The height of bar [i] while nothing moves: paused, or with calm motion. */
-internal fun waveRest(i: Int): Float = BAR_REST[((i % BARS) + BARS) % BARS]
+/** The height of [bar] while nothing moves: paused, or with calm motion. */
+internal fun waveRest(bar: Int): Float = BAR_REST[bar]
 
 /**
  * Five rounded bars. They dance while the player says it is playing, ripple in grey while it

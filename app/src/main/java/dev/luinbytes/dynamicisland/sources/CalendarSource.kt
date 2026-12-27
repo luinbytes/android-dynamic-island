@@ -179,7 +179,7 @@ object CalendarSource : IslandAdapter {
         if (wanted == watching) return
         try {
             if (wanted) {
-                context.contentResolver.registerContentObserver(CalendarProvider.changes, true, observer)
+                context.contentResolver.registerContentObserver(CalendarContract.CONTENT_URI, true, observer)
                 // A new time zone moves no event, but the start time the card shows.
                 val clock = IntentFilter(Intent.ACTION_TIME_CHANGED).apply { addAction(Intent.ACTION_TIMEZONE_CHANGED) }
                 // Sent by the system only, so nothing needs to be exported.
@@ -229,7 +229,6 @@ object CalendarSource : IslandAdapter {
                 revision = record.revision,
                 publisherId = PUBLISHER,
                 startedAtMillis = record.startedAt,
-                updatedAtMillis = elapsed,
                 content = content,
                 priority = IslandPriority.NEXT_UP,
             ),
@@ -259,7 +258,7 @@ object CalendarSource : IslandAdapter {
 
     /** True when the lock screen keeps what notifications say to itself, and so what an event is called. */
     private fun hidesPrivate(context: Context): Boolean =
-        LockScreenFacts.read(context).let { !it.showNotifications || it.hidesPrivateContent }
+        LockScreenFacts.read(context).let { !it.showNotifications || !it.allowPrivateContent }
 
     /** A time of day as the phone writes it, "10:30" or "10:30 AM". */
     private fun time(context: Context, wall: Long): String = DateFormat.getTimeFormat(context).format(Date(wall))
