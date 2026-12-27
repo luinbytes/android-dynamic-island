@@ -11,6 +11,7 @@ import dev.luinbytes.dynamicisland.core.IslandLevel
 import dev.luinbytes.dynamicisland.core.IslandPresentation
 import dev.luinbytes.dynamicisland.core.IslandProgress
 import dev.luinbytes.dynamicisland.core.IslandTemplate
+import dev.luinbytes.dynamicisland.core.IslandUnread
 import kotlin.math.ceil
 import kotlin.math.max
 import kotlin.math.roundToInt
@@ -67,8 +68,8 @@ enum class CardRowKind {
     UNREAD,
 
     /**
-     * The rows of the notifications card, [CardRow.item] of them at a time, and under them how many
-     * more there are and Clear all. The rows scroll, so all of it is one row to the plan.
+     * The list on the notifications card, [CardRow.item] of [CardPlan.notes] at a time, and under it
+     * how many more there are and Clear all. The list scrolls, so all of it is one row to the plan.
      */
     NOTIFICATIONS,
 
@@ -162,11 +163,29 @@ data class CardPlan(
     val glance: IslandGlance? = null,
     /** True when the trailing end of the header tells the time, as the pill did before the card opened. */
     val clock: Boolean = false,
+    /** Every card of the notifications list, in order. */
+    val notes: List<NoteCard> = emptyList(),
 ) {
     val isWing: Boolean get() = rows.isEmpty()
 
     /** Height of the content under the camera row. */
     val bodyHeightDp: Float get() = rows.fold(0f) { sum, row -> sum + row.gapBeforeDp + row.heightDp }
+}
+
+/**
+ * One notification, or several of one app, as a card of its own in the notifications list.
+ *
+ * @param app the app's name for the line over the title, or null where the title already says it
+ * @param titleLines how many lines the title gets
+ * @param buttons the answers that fit side by side under the text
+ * @param heightDp all of it, with the edges of the cards tucked under a [stacked] one
+ */
+data class NoteCard(val row: IslandUnread, val app: String?, val titleLines: Int, val buttons: List<IslandAction>, val heightDp: Float) {
+    val stacked: Boolean get() = row.count > 1
+    val postedAtMillis: Long? get() = row.content.details?.postedAtMillis
+
+    /** True when there is a line over the title. */
+    val headed: Boolean get() = app != null || postedAtMillis != null || stacked
 }
 
 /**
@@ -322,6 +341,9 @@ object IslandCards {
     /** The face before each conversation of the unread stack's card. */
     const val UNREAD_FACE_DP = 28f
 
+    /** Between a face on that card, or on one of the notifications list, and the name beside it. */
+    const val UNREAD_FACE_GAP_DP = 10f
+
     /**
      * The least height of a conversation's row on the unread stack's card: the target a finger
      * gets, a little less than a button's so three rows and the buttons fit [MAX_BODY_DP].
@@ -332,21 +354,63 @@ object IslandCards {
     const val UNREAD_ROW_GAP_DP = 4f
 
     /**
-     * The most rows the notifications card shows at a time. With them it is taller than
-     * [MAX_BODY_DP], which costs the window a resize as it opens and is worth it: the window
-     * would otherwise be that large all day.
+     * The most of the notifications list that shows at a time. As many whole cards show as fit in
+     * it. With them the Island is taller than [MAX_BODY_DP], which costs the window a resize as it
+     * opens and is worth it: the window would otherwise be that large all day.
      */
-    const val NOTIFICATIONS_SHOWN = 5
+    const val NOTES_DP = 320f
 
-    /** The row under the notifications, with the line above it. */
-    const val NOTIFICATIONS_FOOTER_DP = TOUCH_ROW_DP + 1f
+    /** Between two cards of that list. */
+    const val NOTE_GAP_DP = 6f
+    const val NOTE_PAD_X_DP = 12f
+    const val NOTE_PAD_Y_DP = 10f
+    const val NOTE_FACE_DP = 36f
 
-    /** How tall a row of the unread stack's card and of the notifications card is. */
+    /** What shows of the two cards tucked under one that stands for several. */
+    const val NOTE_STACK_DP = 8f
+    const val NOTE_TITLE_SP = 14f
+    const val NOTE_TITLE_LINE_SP = 18f
+
+    /** Where the text of such a card starts, from its left edge. */
+    const val NOTE_TEXT_START_DP = NOTE_PAD_X_DP + NOTE_FACE_DP + UNREAD_FACE_GAP_DP
+
+    /** Between the text and the answers under it. Their row has slack for the finger, which counts. */
+    const val NOTE_BUTTONS_GAP_DP = 4f
+
+    /** Under the last line of such a card, less where that is the row of answers. */
+    fun notePadBottomDp(buttons: Boolean): Float = if (buttons) NOTE_PAD_Y_DP - (REPLY_CHIP_ROW_DP - REPLY_CHIP_DP) / 2f else NOTE_PAD_Y_DP
+
+    private fun noteCard(row: IslandUnread, widthDp: Float, scale: Float, measure: TextWidth): NoteCard {
+        val title = row.content.title.trim()
+        val room = widthDp - NOTE_TEXT_START_DP - CHIP_TOUCH_DP
+        val titleLines = if (measure.widthDp(title, NOTE_TITLE_SP, scale, true, false) > room * LINE_SLACK) 2 else 1
+        val fit = replyChipsThatFit(row.content.actions.map(IslandAction::label), widthDp - NOTE_TEXT_START_DP - NOTE_PAD_X_DP, scale, measure)
+        val card = NoteCard(
+            row = row,
+            app = row.content.appLabel?.trim()?.takeUnless { it.isEmpty() || it.equals(title, ignoreCase = true) },
+            titleLines = titleLines,
+            buttons = row.content.actions.filter { it.label in fit },
+            heightDp = 0f,
+        )
+        val lines = titleLines * NOTE_TITLE_LINE_SP + (if (card.headed) IslandSizing.HEADER_LINE_SP else 0f) +
+            if (row.content.subtitle.isNullOrBlank()) 0f else IslandSizing.TEXT_LINE_SP
+        val answers = card.buttons.isNotEmpty()
+        return card.copy(
+            heightDp = NOTE_PAD_Y_DP + max(NOTE_FACE_DP, lines * scale) + (if (answers) NOTE_BUTTONS_GAP_DP + REPLY_CHIP_ROW_DP else 0f) +
+                notePadBottomDp(answers) + if (card.stacked) NOTE_STACK_DP else 0f,
+        )
+    }
+
+    /** How tall [notes] are, one under the other. */
+    fun notesDp(notes: List<NoteCard>): Float = notes.fold(0f) { sum, note -> sum + note.heightDp } + (notes.size - 1).coerceAtLeast(0) * NOTE_GAP_DP
+
+    /** How many notifications are on cards that end below [endDp] of the list: "+3 more". */
+    fun notesBelow(notes: List<NoteCard>, endDp: Float): Int =
+        notes.indices.filter { notesDp(notes.take(it + 1)) > endDp + 1f }.sumOf { notes[it].row.count }
+
+    /** How tall a row of the unread stack's card is. */
     fun unreadRowDp(fontScale: Float): Float =
         max(UNREAD_ROW_DP, (IslandSizing.TEXT_LINE_SP + IslandSizing.HEADER_LINE_SP) * IslandSizing.fontScale(fontScale))
-
-    /** Between a face on that card and the name beside it. */
-    const val UNREAD_FACE_GAP_DP = 10f
 
     /** How wide one ready answer is drawn, in dp. */
     fun replyChipWidthDp(text: String, fontScale: Float = 1f, measure: TextWidth = TextWidth.Estimate): Float =
@@ -552,6 +616,7 @@ object IslandCards {
             ?.takeIf { plain && title == null && text == null && !hasBar && !levelRow && !replyField }
         var hasMore = false
         var chips = emptyList<String>()
+        var notes = emptyList<NoteCard>()
         // The bar shows the level and the camera row says it as a number.
         if (levelRow && value == IslandAccessory.None) content.level?.let { value = IslandAccessory.Label(levelPercentLabel(it)) }
 
@@ -589,14 +654,17 @@ object IslandCards {
             }
 
             IslandTemplate.NOTIFICATIONS -> {
-                val shown = content.unread.size.coerceIn(1, NOTIFICATIONS_SHOWN)
-                val footer = content.actions.isNotEmpty() || content.unread.size > shown
+                notes = content.unread.map { noteCard(it, bodyWidthDp, scale, measure) }
+                val shown = notes.indices.count { notesDp(notes.take(it + 1)) <= NOTES_DP }.coerceAtLeast(1)
+                val footer = content.actions.isNotEmpty() || notes.size > shown
+                val slack = if (footer) (TOUCH_ROW_DP - PILL_BUTTON_DP) / 2f else 0f
                 rows.add(CardRowKind.RULE, HAIRLINE_DP)
-                rows.add(
+                if (notes.isNotEmpty() || footer) rows.add(
                     CardRowKind.NOTIFICATIONS,
-                    shown * unreadRowDp(fontScale) + (shown - 1) * UNREAD_ROW_GAP_DP + if (footer) NOTIFICATIONS_FOOTER_DP else 0f,
-                    if (footer) (TOUCH_ROW_DP - PILL_BUTTON_DP) / 2f else 0f,
-                    gapDp = IslandSizing.ROW_GAP_DP,
+                    notesDp(notes.take(shown)) + if (footer) TOUCH_ROW_DP else 0f,
+                    slack,
+                    // The slack is under the list alone. Its first card fills the row to the top.
+                    gapDp = IslandSizing.ROW_GAP_DP + slack,
                     item = shown,
                 )
             }
@@ -671,6 +739,7 @@ object IslandCards {
             chips = chips,
             noteNames = noteNames,
             clock = template == IslandTemplate.NOTIFICATIONS,
+            notes = notes,
         )
     }
 

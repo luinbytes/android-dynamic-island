@@ -7,9 +7,11 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <!--
-        Optional. Asked for only when "Show accessory battery" is switched on, and used only to
-        hear the battery level a headset reports. Island never scans for, lists, connects to or
-        disconnects a device. Android 12 and newer; the older Bluetooth permission is not taken.
+        Optional. Asked for only when "Show accessory battery" is switched on or from the note
+        under "Replace the status bar". Used to hear the battery level a headset reports, and to
+        list the paired devices while the Bluetooth controls of the status card are open. Island
+        never scans for, connects to or disconnects a device. Android 12 and newer; the older
+        Bluetooth permission is not taken.
     -->
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
     <!--
@@ -46,10 +48,18 @@
     <!--
         For the Wi-Fi, VPN and signal icons of Island's own status bar and the connection on its
         card, and used only while "Replace the status bar" is on. Island reads the kind and
-        strength of a connection and who runs the mobile network, never the name of a Wi-Fi.
+        strength of a connection and who runs the mobile network. The name of a Wi-Fi takes the
+        location permission below.
     -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+    <!--
+        Optional. Asked for only from the note under "Replace the status bar", and used only to
+        name the networks around while the Wi-Fi controls of the status card are open: Android
+        gives those names to no app without it. Island never asks where the phone is.
+    -->
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
 
     <queries>
         <!-- To open Shizuku when it has to be started for "Replace the status bar". -->

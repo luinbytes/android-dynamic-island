@@ -7,6 +7,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.drag
@@ -22,6 +23,8 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
@@ -70,6 +73,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.graphicsLayer
@@ -131,7 +135,7 @@ private val DestructiveInk = Color(0xFFF2B8B5)
  * second press must not go anywhere.
  */
 @Composable
-private fun Modifier.sceneButton(
+internal fun Modifier.sceneButton(
     action: IslandAction,
     interaction: MutableInteractionSource,
     onClick: () -> Unit,
@@ -196,7 +200,7 @@ private fun IslandAction.glyphOrDefault(): IslandGlyph = glyph ?: when (role) {
 
 /** Container and content colours of a button, the Material 3 way: one filled, the rest tonal. */
 @Composable
-private fun buttonColors(role: IslandActionRole, accent: Color, pressed: Boolean): Pair<Color, Color> {
+internal fun buttonColors(role: IslandActionRole, accent: Color, pressed: Boolean): Pair<Color, Color> {
     val tones = LocalSceneTones.current
     fun tinted(ink: Color) = ink.copy(alpha = if (pressed) TINT_PRESSED else TINT) to ink
     return when (role) {
@@ -298,49 +302,76 @@ internal fun RoundActionButton(
  * The switches of the status card, spread across it. One that is on is filled the way the phone
  * fills its own. The black between two of them belongs to the nearer one, so a finger that just
  * misses does not land on the card, which would open the app.
+ *
+ * A tap flips a switch and a hold opens its controls. [open] is the one whose controls are open:
+ * it wears a ring, and a tap on it folds them away.
  */
 @Composable
-internal fun SwitchRow(switches: List<IslandAction>, accent: Color, widthDp: Float, onAction: (String) -> Unit) {
+internal fun SwitchRow(
+    switches: List<IslandAction>,
+    accent: Color,
+    widthDp: Float,
+    onAction: (String) -> Unit,
+    open: String? = null,
+    onHold: (String) -> Unit = {},
+) {
     val size = IslandCards.switchDp(widthDp).dp
     val pitch = IslandCards.switchPitchDp(widthDp).dp
     val beside = (pitch - size) / 2
     Row(Modifier.wrapContentWidth(Alignment.Start, unbounded = true).offset(x = -beside)) {
         for (switch in switches) key(switch.id) {
-            SwitchButton(switch, accent, size, Modifier.size(pitch, size)) { onAction(switch.id) }
+            SwitchButton(switch, accent, size, switch.id == open, Modifier.size(pitch, size), { onHold(switch.id) }) { onAction(switch.id) }
         }
     }
 }
 
 @Composable
-private fun SwitchButton(action: IslandAction, accent: Color, size: Dp, modifier: Modifier, onClick: () -> Unit) {
+private fun SwitchButton(action: IslandAction, accent: Color, size: Dp, open: Boolean, modifier: Modifier, onHold: () -> Unit, onClick: () -> Unit) {
     val interaction = remember { MutableInteractionSource() }
     val scale = pressScale(interaction)
     val pressed by interaction.collectIsPressedAsState()
     val solid = buttonAlpha(action, pending = false)
     val on = action.toggle?.on == true
+    val ring by animateFloatAsState(if (open) 1f else 0f, tween(140), label = "ring")
     val (fill, ink) = buttonColors(if (on) IslandActionRole.PRIMARY else IslandActionRole.NORMAL, accent, pressed)
     Box(
         modifier
-            // First, so it is a switch and not the button it is pressed like.
             .semantics {
                 role = Role.Switch
+                contentDescription = action.label
                 action.toggle?.let { stateDescription = it.spoken }
+                if (!action.enabled) disabled()
             }
-            .sceneButton(action, interaction, onClick)
+            // One that cannot be flipped now still has controls to open.
+            .combinedClickable(
+                interactionSource = interaction,
+                indication = null,
+                onLongClickLabel = if (open) "Hide controls" else "Show controls",
+                onLongClick = onHold,
+                // The Island has a tick of its own for a hold.
+                hapticFeedbackEnabled = false,
+                onClick = { if (open) onHold() else if (action.enabled) onClick() },
+            )
             .graphicsLayer {
                 scaleX = scale
                 scaleY = scale
-                alpha = solid
+            }
+            .drawBehind {
+                if (ring > 0f) drawCircle(SceneColors.Ink, size.toPx() / 2f + RingGap.toPx(), alpha = ring, style = Stroke(RingWidth.toPx()))
             },
         Alignment.Center,
     ) {
-        Box(Modifier.size(size).background(fill, CircleShape), Alignment.Center) {
+        Box(Modifier.size(size).alpha(solid).background(fill, CircleShape), Alignment.Center) {
             GlyphImage(action.glyphOrDefault(), ink, SwitchGlyph)
         }
     }
 }
 
 private val SwitchGlyph = 24.dp
+
+/** From a switch to the middle of the ring around it. The two together stay inside the black between two switches. */
+private val RingGap = 3.dp
+private val RingWidth = 2.dp
 
 /**
  * A row of equal width tonal buttons in the order the app gave them: 36 dp tall to the eye,
@@ -955,6 +986,8 @@ private val SlimBarPad = 8.dp
  * down it is left to the card, which closes or stretches as it would from anywhere else, and a
  * finger that lifts where it landed is a tap that jumps there. Either way the landing is taken,
  * so a tap on the bar is never a tap on the card.
+ *
+ * With a [thickness] the bar is that thick and its rounded end is the thumb.
  */
 @Composable
 private fun SlimSlider(
@@ -963,6 +996,7 @@ private fun SlimSlider(
     modifier: Modifier = Modifier,
     color: Color = SceneColors.Ink,
     sideways: Boolean = false,
+    thickness: Dp? = null,
     onDrag: (Float, Long) -> Unit,
     onLift: (Float?) -> Unit,
 ) {
@@ -1035,7 +1069,7 @@ private fun SlimSlider(
         Modifier
     }
     Canvas(modifier.then(touch)) {
-        val track = 4.dp.toPx() + 2.dp.toPx() * grow
+        val track = thickness?.toPx() ?: (4.dp.toPx() + 2.dp.toPx() * grow)
         val y = (size.height - track) / 2f
         val radius = CornerRadius(track / 2f)
         drawRoundRect(trackColor, Offset(0f, y), Size(size.width, track), radius)
@@ -1043,7 +1077,7 @@ private fun SlimSlider(
         if (filled > 0.5f) {
             drawRoundRect(color, Offset(0f, y), Size(filled.coerceAtLeast(track), track), radius)
         }
-        if (enabled) {
+        if (enabled && thickness == null) {
             val thumb = 4.dp.toPx() + 4.dp.toPx() * grow
             drawCircle(color, thumb, Offset(filled.coerceIn(thumb, size.width - thumb), size.height / 2f))
         }
@@ -1062,7 +1096,7 @@ private const val LEVEL_HOLD_MS = 1500L
  * chosen: the left end of the bar gives that.
  */
 @Composable
-private fun LevelBar(
+internal fun LevelBar(
     level: IslandLevel,
     name: String,
     onLevel: (Int) -> Unit,
@@ -1070,6 +1104,7 @@ private fun LevelBar(
     min: Int = 0,
     color: Color = SceneColors.Ink,
     gapMs: Long = 0L,
+    thickness: Dp? = null,
 ) {
     val max = level.max.coerceAtLeast(1)
     var dragFraction by remember { mutableStateOf<Float?>(null) }
@@ -1098,6 +1133,7 @@ private fun LevelBar(
         enabled = true,
         color = color,
         sideways = true,
+        thickness = thickness,
         modifier = modifier.semantics {
             contentDescription = name
             stateDescription = "$percent percent"

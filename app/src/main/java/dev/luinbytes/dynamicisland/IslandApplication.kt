@@ -30,6 +30,7 @@ import dev.luinbytes.dynamicisland.core.IslandSettingsStore
 import dev.luinbytes.dynamicisland.core.IslandSnapshot
 import dev.luinbytes.dynamicisland.core.IslandStateEngine
 import dev.luinbytes.dynamicisland.core.SystemMotion
+import dev.luinbytes.dynamicisland.core.IslandGlance
 import dev.luinbytes.dynamicisland.core.forDisplay
 import dev.luinbytes.dynamicisland.core.pendingKey
 import dev.luinbytes.dynamicisland.overlay.IslandKeepAliveService
@@ -267,6 +268,20 @@ object IslandRuntime {
         // What is drawn decides: a level the lock screen hides cannot be set from it.
         if (content.forDisplay(locked).level == null) return false
         return guarded { ownerOf(sourceId)?.setLevel(sourceId, value) } == true
+    }
+
+    /** Opens or folds away the controls of a switch: see [IslandSourceOwner.hold]. */
+    fun hold(sourceId: String, actionId: String): Boolean {
+        if (sourceId !in IslandStateEngine.snapshot.sourcesById) return false
+        return guarded { ownerOf(sourceId)?.hold(sourceId, actionId) } == true
+    }
+
+    /** Sets a slider of the open panel: see [IslandSourceOwner.setSlider]. Never one that is not shown. */
+    fun setSlider(sourceId: String, sliderId: String, value: Int): Boolean {
+        val content = IslandStateEngine.snapshot.sourcesById[sourceId]?.content ?: return false
+        val shown = content.forDisplay(deviceLocked).glance?.status?.panel?.controls as? IslandGlance.Controls.Sliders ?: return false
+        if (shown.sliders.none { it.id == sliderId }) return false
+        return guarded { ownerOf(sourceId)?.setSlider(sourceId, sliderId, value) } == true
     }
 
     /**

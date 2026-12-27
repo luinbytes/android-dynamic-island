@@ -99,6 +99,8 @@ internal class RecordingActions : IslandSceneActions {
     }
     override fun onAction(sourceId: String, actionId: String) { events += "action:$sourceId:$actionId" }
     override fun onSeek(sourceId: String, positionMs: Long) { events += "seek:$sourceId" }
+    override fun onHold(sourceId: String, actionId: String) { events += "hold:$sourceId:$actionId" }
+    override fun onSlider(sourceId: String, sliderId: String, value: Int) { events += "slider:$sourceId:$sliderId:$value" }
 
     override fun onOpen() { events += "open" }
     override fun onDragCommit() { events += "commit" }

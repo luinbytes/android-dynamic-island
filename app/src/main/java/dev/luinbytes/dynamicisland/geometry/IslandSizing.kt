@@ -61,6 +61,12 @@ object IslandSizing {
 
     /** What each side of a wide notch may still take for the clock and the battery. */
     const val STATUS_MIN_SIDE_DP = 72f
+
+    /** With "Balanced sides" off, the share of the difference between a pill's two sides that its shorter side gains. */
+    const val SOFT_PAD_SHARE = 0.5f
+
+    /** Sides that differ by less than this read as even and are left alone. As much as [CONTENT_GAP_DP]. */
+    const val SOFT_PAD_MIN_DIFFERENCE_DP = CONTENT_GAP_DP
     const val CARD_MARGIN_DP = 10f
     const val CARD_MAX_WIDTH_DP = 400f
 

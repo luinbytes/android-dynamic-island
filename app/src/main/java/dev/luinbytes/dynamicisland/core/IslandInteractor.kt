@@ -104,7 +104,8 @@ object IslandInteractor {
         }
         note("tap", snapshot, "tapAction=${IslandSettingsStore.settings.tapAction}")
         when (snapshot.presentation) {
-            IslandPresentation.ALERT, IslandPresentation.EXPANDED -> open()
+            IslandPresentation.ALERT -> open()
+            IslandPresentation.EXPANDED -> if (!foldPanel(snapshot)) open()
             IslandPresentation.COMPACT, IslandPresentation.MULTIPLE -> {
                 val id = snapshot.selectedId ?: return
                 when (IslandSettingsStore.settings.tapAction) {
@@ -119,6 +120,13 @@ object IslandInteractor {
             }
             IslandPresentation.IDLE -> restoreHidden(snapshot)
         }
+    }
+
+    /** A tap on the card beside an open panel is a tap away from it, not one that opens the app. */
+    private fun foldPanel(snapshot: IslandSnapshot): Boolean {
+        val id = snapshot.expandedSourceId ?: return false
+        val panel = snapshot.sourcesById[id]?.content?.glance?.status?.panel ?: return false
+        return hold(id, panel.id)
     }
 
     /** A tap on the clock's side of the status bar: the phone's notifications, or what [tapStatus] opens when there are none. */
@@ -507,12 +515,30 @@ object IslandInteractor {
      */
     fun level(sourceId: String, value: Int): Boolean {
         IslandRuntime.noteInteraction()
-        val set = IslandRuntime.setLevel(sourceId, value)
+        return dragged(IslandLog.ref(sourceId), value, IslandRuntime.setLevel(sourceId, value))
+    }
+
+    /** The same for one [IslandGlance.Slider] of the open panel. */
+    fun slide(sourceId: String, sliderId: String, value: Int): Boolean {
+        IslandRuntime.noteInteraction()
+        return dragged(sliderId, value, IslandRuntime.setSlider(sourceId, sliderId, value))
+    }
+
+    /** The switch [actionId] of the status card was held, or the one whose controls are open was tapped. */
+    fun hold(sourceId: String, actionId: String): Boolean {
+        IslandRuntime.noteInteraction()
+        val held = IslandRuntime.hold(sourceId, actionId)
+        IslandLog.log("gesture", "hold on switch $actionId done=$held")
+        if (held) IslandRuntime.haptic(IslandHaptic.LIGHT)
+        return held
+    }
+
+    private fun dragged(what: String, value: Int, set: Boolean): Boolean {
         val now = android.os.SystemClock.elapsedRealtime()
-        if (sourceId != levelLoggedFor || set != levelLoggedSet || now - levelLoggedAt >= LEVEL_LOG_GAP_MS) {
-            IslandLog.log("gesture", "level ${IslandLog.ref(sourceId)} to $value set=$set")
+        if (what != levelLoggedFor || set != levelLoggedSet || now - levelLoggedAt >= LEVEL_LOG_GAP_MS) {
+            IslandLog.log("gesture", "level $what to $value set=$set")
         }
-        levelLoggedFor = sourceId
+        levelLoggedFor = what
         levelLoggedSet = set
         levelLoggedAt = now
         return set

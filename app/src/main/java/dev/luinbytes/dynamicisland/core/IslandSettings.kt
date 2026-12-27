@@ -113,7 +113,8 @@ data class IslandSettings(
     val showIdlePill: Boolean = false,
     /**
      * Around a centred camera, both sides of the pill reach equally far, so the camera sits in
-     * the exact middle. Off lets each side end where its own content does.
+     * the exact middle. Off lets each side end where its own content does, with a little more
+     * room on the shorter one.
      */
     val balancedSides: Boolean = true,
     /** A subtle accent-coloured edge around the pill. Without it the edge is a plain hairline. */

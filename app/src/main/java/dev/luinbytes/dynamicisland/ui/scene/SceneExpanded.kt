@@ -85,9 +85,13 @@ internal fun CardContent(
     onReplyTyping: (Boolean) -> Unit = {},
     /** The reply field's close button was pressed. */
     onReplyClose: () -> Unit = {},
+    /** A switch of the status card was held, or the one whose controls are open was tapped. */
+    onHold: (String) -> Unit = {},
+    /** A slider of those controls was set. */
+    onSlider: (String, Int) -> Unit = { _, _ -> },
 ) {
     CompositionLocalProvider(LocalStaleStage provides stage.stale) {
-        CardRows(stage, origin, onAction, onSeek, onLevel, onReply, onReplyTyping, onReplyClose)
+        CardRows(stage, origin, onAction, onSeek, onLevel, onReply, onReplyTyping, onReplyClose, onHold, onSlider)
     }
 }
 
@@ -115,6 +119,8 @@ private fun CardRows(
     onReply: (String, String, Boolean) -> Unit = { _, _, _ -> },
     onReplyTyping: (Boolean) -> Unit = {},
     onReplyClose: () -> Unit = {},
+    onHold: (String) -> Unit = {},
+    onSlider: (String, Int) -> Unit = { _, _ -> },
 ) {
     val plan = stage.plan ?: return
     val content = stage.content
@@ -141,10 +147,18 @@ private fun CardRows(
         CardHeader(plan, layout, origin, accent, essential = content.appLabel.isNullOrBlank(), wholeNote = content.output != null)
         Column(Modifier.placeAt(layout.body, origin)) {
             val bodyWidthDp = layout.body.width / layout.density
-            for (row in plan.rows) {
+            // The plan keeps the room of open controls among the lines, and they are drawn under the switches.
+            val (room, rows) = plan.rows.partition { it.kind == CardRowKind.STATUS_LINE && plan.glance?.lines?.getOrNull(it.item)?.kind == IslandGlance.LineKind.PANEL }
+            for (row in rows) {
                 if (row.gapBeforeDp > 0f) Spacer(Modifier.height(row.gapBeforeDp.dp))
                 Box(Modifier.fillMaxWidth().height(row.heightDp.dp), contentAlignment = Alignment.CenterStart) {
-                    CardRowContent(row, plan, content, accent, bodyWidthDp, stage.pending, onAction, onSeek, onLevel, reply)
+                    CardRowContent(row, plan, content, accent, bodyWidthDp, stage.pending, onAction, onSeek, onLevel, reply, onHold)
+                }
+                val panel = plan.glance?.status?.panel?.takeIf { row.kind == CardRowKind.SWITCHES && room.isNotEmpty() } ?: continue
+                val line = room.first()
+                Spacer(Modifier.height(line.gapBeforeDp.dp))
+                Box(Modifier.fillMaxWidth().height((room.sumOf { (it.gapBeforeDp + it.heightDp).toDouble() } - line.gapBeforeDp).dp)) {
+                    SwitchPanel(panel, accent, line.heightDp.dp, line.gapBeforeDp.dp, onAction, onSlider)
                 }
             }
         }
@@ -390,6 +404,7 @@ private fun CardRowContent(
     onSeek: (Long) -> Unit,
     onLevel: (Int) -> Unit,
     typed: ReplyDraft,
+    onHold: (String) -> Unit,
 ) {
     when (row.kind) {
         CardRowKind.LABEL -> LabelRow(plan, accent)
@@ -423,7 +438,7 @@ private fun CardRowContent(
             }
         }
         CardRowKind.UNREAD -> content.unread.getOrNull(row.item)?.let { unread -> UnreadRow(unread) { onAction(unread.id) } }
-        CardRowKind.NOTIFICATIONS -> NotificationList(content, row.item, onAction)
+        CardRowKind.NOTIFICATIONS -> NotificationList(plan.notes, row.item, content.actions.firstOrNull(), onAction)
         CardRowKind.BATTERY -> (content.accessory as? IslandAccessory.Battery)?.let { battery ->
             BatteryReading(
                 battery,
@@ -438,7 +453,7 @@ private fun CardRowContent(
         CardRowKind.RULE -> Box(Modifier.fillMaxSize().background(SceneColors.Keyline))
         CardRowKind.BATTERIES -> plan.glance?.let { BatteriesRow(it.batteries, accent) }
         CardRowKind.STATUS_LINE -> plan.glance?.run { lines.getOrNull(row.item)?.let { line -> status?.let { StatusLine(line, it.bar) } } }
-        CardRowKind.SWITCHES -> SwitchRow(content.actions, accent, bodyWidthDp, onAction)
+        CardRowKind.SWITCHES -> SwitchRow(content.actions, accent, bodyWidthDp, onAction, plan.glance?.status?.panel?.id, onHold)
         CardRowKind.REPLY -> content.reply?.let { reply ->
             ReplyRow(
                 draft = typed.draft,
@@ -463,6 +478,7 @@ private fun StatusLine(line: IslandGlance.Line, bar: BarFacts) = Row(Modifier.fi
             IslandGlance.LineKind.MOBILE -> StatusItem(BarItem.SIGNAL, bar)
             IslandGlance.LineKind.AIRPLANE -> StatusItem(BarItem.AIRPLANE, bar)
             IslandGlance.LineKind.HEADPHONES -> GlyphImage(IslandGlyph.HEADPHONES, SceneColors.Ink, StatusBarPlan.GLYPH_DP.dp)
+            IslandGlance.LineKind.PANEL -> Unit
         }
     }
     Spacer(Modifier.width(IslandCards.STATUS_MARK_GAP_DP.dp))

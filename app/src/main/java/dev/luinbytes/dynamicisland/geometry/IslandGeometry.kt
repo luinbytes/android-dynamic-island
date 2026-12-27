@@ -222,6 +222,12 @@ data class IslandLayout(
     val orientation: IslandOrientation = IslandOrientation.HORIZONTAL,
     /** The phone's status bar in or beside the pill. Null when the Island carries none. */
     val status: StatusSlots? = null,
+    /**
+     * What tells a touch on the left of the body from one on its right: between the two ends of
+     * a pill that carries the status bar, or else the body's middle. Taken before
+     * [IslandGeometry.softened] moved either, so soft padding never shifts it off the camera.
+     */
+    val middle: Float = pill.centerX,
 ) {
     /** True for the slim upright capsule beside a side camera. */
     val isVertical: Boolean get() = orientation == IslandOrientation.VERTICAL
@@ -271,6 +277,7 @@ data class GeometryTuning(
      * Around a centred sensor, both sides of a pill or wing reach as far as the wider one, so
      * the sensor sits in the exact middle of the body. The content still hugs the sensor. Has
      * no effect on a corner sensor, and gives way where the wider body would cost a bubble.
+     * Off, the shorter side only makes up part of the difference: see [IslandGeometry.softened].
      */
     val balancedSides: Boolean = true,
     /**
@@ -303,9 +310,9 @@ data class GeometryTuning(
  * The rules, in short:
  * - The body always keeps the sensor covered and never moves it.
  * - A centred sensor gets content on both sides, hugging it. Each side is as wide as what it
- *   shows, or as wide as the wider of the two with [GeometryTuning.balancedSides]. A corner
- *   sensor gets the body growing inward from it. No sensor gets a floating pill under the top
- *   edge.
+ *   shows, with the soft padding of [softened] on the shorter one, or as wide as the wider of
+ *   the two with [GeometryTuning.balancedSides]. A corner sensor gets the body growing inward
+ *   from it. No sensor gets a floating pill under the top edge.
  * - A sensor joined to the top edge gets a body that is also joined to the edge.
  * - Expanded cards are one width and start at the body's top. They are centred on the screen,
  *   except on a display so wide that the sensor would be left outside: there the card slides
@@ -611,6 +618,7 @@ object IslandGeometry {
             clearOf: RectPx? = sensor,
             valueClearOfDot: Boolean = false,
             status: StatusSlots? = null,
+            soften: Boolean = false,
         ): IslandLayout {
             // The fine adjustment exists for displays that misreport their cutout, so it applies
             // even when a sensor was found. Cards stay centred and only follow it vertically.
@@ -623,19 +631,35 @@ object IslandGeometry {
             // instead of ballooning into a half circle.
             val natural = if (attached) IslandSizing.ATTACHED_RADIUS_DP * d else shifted.height / 2f
             val beside = bubbles(display, cutout, shifted, bubbleCount, request.firstBubbleWidthDp)
-            var bottomRadius = min(radius ?: natural, shifted.height / 2f)
+            val slots = when {
+                status != null -> status.copy(startRect = status.startRect.offset(ddx, ddy), endRect = status.endRect.offset(ddx, ddy))
+                request.mode == IslandPresentation.COMPACT || request.mode == IslandPresentation.MULTIPLE -> statusBeside(display, cutout, shifted, beside, request.status)
+                else -> null
+            }
+            // What stands beside the body is already in its place and says how far it may grow.
+            val shape = if (soften && !tuning.balancedSides && cutout.side == CutoutSide.CENTER) {
+                val centre = (sensor?.centerX ?: (screenW / 2f)) + ddx
+                softened(shifted, centre, span, 2f * restingHalf(display, sensor), beside + slots?.capsules.orEmpty(), d)
+            } else {
+                shifted
+            }
+            // What is on a side goes out with its edge, so it sits as far from the end as before
+            // and the spare room lies beside the camera, as with the sides balanced.
+            val outLeft = shape.left - shifted.left
+            val outRight = shape.right - shifted.right
+            var bottomRadius = min(radius ?: natural, shape.height / 2f)
             if (!attached && clearOf != null) {
-                bottomRadius = radiusClearOf(clearOf, shifted, bottomRadius, d)
+                bottomRadius = radiusClearOf(clearOf, shape, bottomRadius, d)
             }
             return IslandLayout(
                 mode = request.mode,
                 visible = visible && !hidden,
-                pill = shifted,
+                pill = shape,
                 topRadiusPx = if (attached) 0f else bottomRadius,
                 bottomRadiusPx = bottomRadius,
                 sensor = sensor,
-                leading = leading.offset(ddx, ddy),
-                trailing = trailing.offset(ddx, ddy).let { if (valueClearOfDot) clearOfDot(it, display) else it },
+                leading = leading.offset(ddx + outLeft, ddy),
+                trailing = trailing.offset(ddx + outRight, ddy).let { if (valueClearOfDot) clearOfDot(it, display) else it },
                 body = body.offset(ddx, ddy),
                 // Placed against the body's final position, so a nudged body cannot push a bubble
                 // off the screen.
@@ -643,18 +667,22 @@ object IslandGeometry {
                 cutout = cutout,
                 density = d,
                 fontScale = IslandSizing.fontScale(display.fontScale),
-                status = when {
-                    status != null -> status.copy(startRect = status.startRect.offset(ddx, ddy), endRect = status.endRect.offset(ddx, ddy))
-                    request.mode == IslandPresentation.COMPACT || request.mode == IslandPresentation.MULTIPLE -> statusBeside(display, cutout, shifted, beside, request.status)
-                    else -> null
+                // Clear of the privacy dot still, which the black may reach past.
+                status = if (status == null || slots == null) slots else clearOfDot(display).let { free ->
+                    slots.copy(
+                        startRect = slots.startRect.offset(max(outLeft, min(0f, free.left - slots.startRect.left)), 0f),
+                        endRect = slots.endRect.offset(min(outRight, max(0f, free.right - slots.endRect.right)), 0f),
+                    )
                 },
+                middle = slots?.takeIf { status != null && it.start != null && it.end != null }
+                    ?.let { (it.startRect.right + it.endRect.left) / 2f } ?: shifted.centerX,
             )
         }
 
         if (request.mode == IslandPresentation.IDLE) {
             val pill = idlePill(display, cutout, tuning, span, rowTop, rowHeight)
             val (body, status) = restingWith(request.status, pill, display, cutout, tuning, span)
-            return finish(body, visible = tuning.showIdlePill, status = status)
+            return finish(body, visible = tuning.showIdlePill, status = status, soften = true)
         }
         if (request.mode == IslandPresentation.COMPACT || request.mode == IslandPresentation.MULTIPLE || request.isWing) {
             // A row too short for what a wing carries grows: evenly around a floating row, and
@@ -664,7 +692,7 @@ object IslandGeometry {
             val grownTop = if (attached) rowTop else max(min(rowTop, 1f * d), rowTop - (grown - rowHeight) / 2f)
             val row = compactRow(display, cutout, tuning, request, span, grownTop, grown, need)
             val bubbleCount = if (request.isWing) 0 else request.bubbleCount.coerceIn(0, 2)
-            return finish(row.pill, row.leading, row.trailing, bubbleCount = bubbleCount, radius = row.radius)
+            return finish(row.pill, row.leading, row.trailing, bubbleCount = bubbleCount, radius = row.radius, soften = true)
         }
 
         // The width of a card. A pop up starts from the same span and may give some of it back.
@@ -1129,7 +1157,6 @@ object IslandGeometry {
         val centre = sensor?.centerX ?: pill.centerX
         val innerLeft = sensor?.left ?: centre
         val innerRight = sensor?.right ?: centre
-        val share = display.widthPx * IslandSizing.STATUS_REST_SHARE
         // Where the content may go, before the fine adjustment moves the pill.
         val free = clearOfDot(display).let { Span(it.left - tuning.offsetXDp * d, it.right - tuning.offsetXDp * d) }
         fun slot(left: Float, widthDp: Float) = RectPx(left, pill.top, left + widthDp * d, pill.bottom)
@@ -1137,6 +1164,7 @@ object IslandGeometry {
         if (cutout.side != CutoutSide.CENTER) {
             val fromLeft = cutout.side == CutoutSide.LEFT
             val beside = if (fromLeft) innerRight - pill.left else pill.right - innerLeft
+            val share = display.widthPx * IslandSizing.STATUS_REST_SHARE
             val room = min(min(share, span.width) - beside - pad, if (fromLeft) free.right - innerRight else innerLeft - free.left)
             val end = offers.ends.firstOrNull { gap + it.widthDp * d <= room }
             val left = room - (end?.let { gap + it.widthDp * d } ?: 0f)
@@ -1150,8 +1178,7 @@ object IslandGeometry {
             return body to StatusSlots(start, startRect, end, endRect)
         }
 
-        // A notch wider than the pill's share still gets a clock and a battery beside it.
-        val half = max(share / 2f, (sensor?.width ?: 0f) / 2f + IslandSizing.STATUS_MIN_SIDE_DP * d)
+        val half = restingHalf(display, sensor)
         val leftLimit = maxOf(span.left, centre - half, free.left - pad)
         val rightLimit = minOf(span.right, centre + half, free.right + pad)
         val start = offers.starts.firstOrNull { innerLeft - gap - it.widthDp * d - pad >= leftLimit }
@@ -1170,6 +1197,42 @@ object IslandGeometry {
             end,
             end?.let { slot(min(right - pad, free.right) - it.widthDp * d, it.widthDp) } ?: RectPx.Zero,
         )
+    }
+
+    /**
+     * The most a resting pill reaches to either side of the middle: half of its share of the
+     * screen. Beside a notch wider than that share there is still room for a clock and a battery.
+     */
+    private fun restingHalf(display: DisplaySpec, sensor: RectPx?): Float = max(
+        display.widthPx * IslandSizing.STATUS_REST_SHARE / 2f,
+        (sensor?.width ?: 0f) / 2f + IslandSizing.STATUS_MIN_SIDE_DP * display.density,
+    )
+
+    /**
+     * Soft padding, for a pill that is not evened out by [GeometryTuning.balancedSides]: [pill]
+     * grown on the side that reaches less far from [centre], the middle of the camera, by
+     * [IslandSizing.SOFT_PAD_SHARE] of the difference. What the pill holds on that side moves
+     * out with the edge. The other side and what stands beside the pill stay where they are.
+     *
+     * The grown side stops at the edge of [span], [IslandSizing.BUBBLE_GAP_DP] short of the
+     * nearest of [neighbours], and where the pill is [widest] wide. Without room there it does
+     * not grow at all, and neither does a pill whose sides differ by less than
+     * [IslandSizing.SOFT_PAD_MIN_DIFFERENCE_DP].
+     */
+    private fun softened(pill: RectPx, centre: Float, span: Span, widest: Float, neighbours: List<RectPx>, d: Float): RectPx {
+        val before = centre - pill.left
+        val after = pill.right - centre
+        val difference = abs(before - after)
+        if (difference < IslandSizing.SOFT_PAD_MIN_DIFFERENCE_DP * d) return pill
+        val growth = min(difference * IslandSizing.SOFT_PAD_SHARE, widest - pill.width)
+        val gap = IslandSizing.BUBBLE_GAP_DP * d
+        return if (before < after) {
+            val limit = neighbours.filter { it.centerX < pill.left }.maxOfOrNull { it.right + gap } ?: span.left
+            pill.copy(left = min(pill.left, maxOf(pill.left - growth, limit, span.left)))
+        } else {
+            val limit = neighbours.filter { it.centerX > pill.right }.minOfOrNull { it.left - gap } ?: span.right
+            pill.copy(right = max(pill.right, minOf(pill.right + growth, limit, span.right)))
+        }
     }
 
     /**

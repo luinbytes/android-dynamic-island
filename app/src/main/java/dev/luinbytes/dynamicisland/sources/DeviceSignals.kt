@@ -648,17 +648,18 @@ internal class DeviceSignals(
 
     /**
      * Sets how bright the flashlight is, from 1 to the phone's brightest level. Only while it is
-     * already on: this never switches it on. Needs no camera permission. Returns false where the
-     * phone has one brightness only, the flashlight is off, or the camera is in use.
+     * already on, unless [turnOn] says to switch it on at that level. Needs no camera permission.
+     * Returns false where the phone has one brightness only, the flashlight is off, or the camera
+     * is in use.
      *
      * Android switches the flashlight off when the app that last turned it on goes away, and
      * setting a level counts as turning it on. So this is only ever called for a finger on the
      * slider, never to restore or copy a level.
      */
-    fun setTorchLevel(level: Int): Boolean {
+    fun setTorchLevel(level: Int, turnOn: Boolean = false): Boolean {
         val cameraId = torchCameraId ?: return false
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU || torchMaxLevel <= 1) return false
-        if (current.torchEnabled != true) return false
+        if (current.torchEnabled != true && !turnOn) return false
         return try {
             cameraManager.turnOnTorchWithStrengthLevel(cameraId, level.coerceIn(1, torchMaxLevel))
             true

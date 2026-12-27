@@ -816,6 +816,14 @@ internal class IslandWindow(
             IslandInteractor.level(sourceId, value)
         }
 
+        override fun onHold(sourceId: String, actionId: String) {
+            IslandInteractor.hold(sourceId, actionId)
+        }
+
+        override fun onSlider(sourceId: String, sliderId: String, value: Int) {
+            IslandInteractor.slide(sourceId, sliderId, value)
+        }
+
         override fun onReply(sourceId: String, actionId: String, text: String, fromChoice: Boolean) {
             IslandInteractor.reply(sourceId, actionId, text, fromChoice)
         }

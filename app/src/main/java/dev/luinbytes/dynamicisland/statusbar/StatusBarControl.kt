@@ -90,7 +90,7 @@ internal object StatusBarControl {
             .daemon(false)
             .tag("status-bar")
             .processNameSuffix("statusbar")
-            .version(5)
+            .version(6)
         Shizuku.addBinderReceivedListenerSticky(::refresh, handler)
         Shizuku.addBinderDeadListener(::refresh, handler)
         Shizuku.addRequestPermissionResultListener({ code, result ->
@@ -166,6 +166,24 @@ internal object StatusBarControl {
             handler.post { IslandLog.log("statusbar", "switch ${switch.name.lowercase()} to $value ${error?.let { "FAILED: $it" } ?: "sent"}") }
         }
         return true
+    }
+
+    /** Hands [answer] the names of the saved networks, or none where the helper does not run or could not say. */
+    fun savedNetworks(answer: (Set<String>) -> Unit) {
+        val service = service ?: return answer(emptySet())
+        presses.execute {
+            val printed = try {
+                service.savedNetworks()
+            } catch (_: RemoteException) {
+                null
+            } catch (_: RuntimeException) {
+                null
+            }
+            handler.post {
+                IslandLog.log("statusbar", "saved networks ${if (printed == null) "could not be read" else "read"}")
+                answer(SavedNetworks.names(printed.orEmpty()))
+            }
+        }
     }
 
     /** The feature is off: the phone gets its bar back and the service ends. */

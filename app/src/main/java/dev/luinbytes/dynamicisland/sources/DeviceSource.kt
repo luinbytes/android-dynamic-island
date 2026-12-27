@@ -175,6 +175,12 @@ object DeviceSource : IslandAdapter {
 
     internal fun setRinger(mode: Int): Boolean = signals?.setRinger(mode) == true
 
+    /** Sets the flashlight's brightness from the status card, which also switches it on. */
+    internal fun dimTorch(level: Int): Boolean = signals?.setTorchLevel(level, turnOn = true) == true
+
+    /** The battery of the connected headset called [name], when it has told one. */
+    internal fun headsetLevel(name: String): Int? = headsets.level(listOf(name))
+
     /** True while the card that shows all of this and switches some of it is open. */
     private fun statusCardOpen(): Boolean =
         IslandStateEngine.snapshot.let { it.glanceOpen && it.glance?.content?.glance?.status != null }
@@ -328,16 +334,27 @@ object DeviceSource : IslandAdapter {
      * would not say when it ends. False when it is on already or Island may not turn it on.
      */
     fun startFocus(minutes: Long): Boolean {
+        if (focusSession != null) return false
+        return focusUntil(wallClock() + minutes * MinuteClock.MINUTE_MS)
+    }
+
+    /** The same until [endsAtMillis], for the status card. A countdown that is already running gets the new end. */
+    internal fun focusUntil(endsAtMillis: Long): Boolean {
         val signals = signals ?: return false
-        if (focusSession != null || state.focus != FocusLevel.OFF) return false
         val now = wallClock()
+        if (endsAtMillis <= now) return false
+        if (focusSession?.showsWith(state.focus, now) == true) {
+            keepFocus(FocusSession(now, endsAtMillis, seenOn = true))
+            return true
+        }
+        if (focusSession != null || state.focus != FocusLevel.OFF) return false
         if (!signals.setDoNotDisturb(true)) {
             IslandLog.log("device", "do not disturb for a while: Android did not let Island turn it on")
             return false
         }
         policy.islandSwitchesFocus(SystemClock.elapsedRealtime())
-        IslandLog.log("device", "do not disturb for a while: on for $minutes min")
-        keepFocus(FocusSession(now, now + minutes * MinuteClock.MINUTE_MS))
+        IslandLog.log("device", "do not disturb for a while: on for ${(endsAtMillis - now) / MinuteClock.MINUTE_MS} min")
+        keepFocus(FocusSession(now, endsAtMillis))
         return true
     }
 
@@ -561,10 +578,11 @@ object DeviceSource : IslandAdapter {
         GlanceSource.refresh()
     }
 
-    /** Only the brightness moved: the card follows, and nothing else is looked at again. */
+    /** Only the brightness moved: the cards that show it follow, and nothing else is looked at again. */
     private fun onTorchLevel() {
         state = signals?.snapshot ?: return
         syncActivities()
+        if (statusCardOpen()) GlanceSource.refresh()
     }
 
     /**

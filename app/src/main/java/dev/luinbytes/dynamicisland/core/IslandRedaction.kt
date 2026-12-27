@@ -51,15 +51,12 @@ fun IslandContent.redactedForLock(): IslandContent = copy(
  * that is public anyway, the card stays but loses what a stranger holding the phone should not
  * be able to do: any control that would need the phone unlocked, the level, and the reply. The
  * rows of the unread stack each follow the same rule, as the pop ups they stand for would. The
- * glance keeps its date and batteries, the switches that work locked and, when its event is
- * private, only the time of it.
+ * glance keeps its date and batteries, the switches that work locked with their controls and,
+ * when its event is private, only the time of it.
  */
 fun IslandContent.forDisplay(locked: Boolean): IslandContent = when {
     !locked -> this
-    glance?.event?.private == true -> copy(
-        glance = glance.copy(event = glance.event.copy(title = PRIVATE_EVENT_TITLE)),
-        actions = actions.filterNot { it.needsUnlock },
-    )
+    glance != null -> copy(glance = glance.forLock(), actions = actions.filterNot { it.needsUnlock })
     sensitive -> redactedForLock()
     level == null && reply == null && output?.needsUnlock != true && actions.none { it.needsUnlock } && unread.isEmpty() -> this
     else -> copy(
@@ -70,3 +67,14 @@ fun IslandContent.forDisplay(locked: Boolean): IslandContent = when {
         unread = unread.map { it.copy(content = it.content.forDisplay(locked = true)) },
     )
 }
+
+private fun IslandGlance.forLock(): IslandGlance = copy(
+    event = event?.let { if (it.private) it.copy(title = PRIVATE_EVENT_TITLE) else it },
+    status = status?.copy(panel = status.panel?.forLock()),
+)
+
+/** Names of networks and devices, and the way into Settings, wait for the unlock, as in Android's own Quick Settings. */
+private fun IslandGlance.Panel.forLock(): IslandGlance.Panel =
+    if (needsUnlock) copy(controls = IslandGlance.Controls.Rows(hint = UNLOCK_TO_SEE), value = null, settings = null) else copy(settings = null)
+
+internal const val UNLOCK_TO_SEE = "Unlock to see"
