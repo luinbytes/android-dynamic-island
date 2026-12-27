@@ -313,8 +313,12 @@ private fun Modifier.tucked(): Modifier = drawBehind {
 @Composable
 private fun NoteHeader(note: NoteCard) = Row(verticalAlignment = Alignment.CenterVertically) {
     note.app?.let { FadingText(it, SceneType.Header, Modifier.weight(1f, fill = false), words = true) }
-    note.postedAtMillis?.let {
+    note.note?.let {
         if (note.app != null) SceneText(DOT, SceneType.Header)
+        FadingText(it, SceneType.Header, Modifier.weight(1f, fill = false), words = true)
+    }
+    note.postedAtMillis?.let {
+        if (note.app != null || note.note != null) SceneText(DOT, SceneType.Header)
         AgoText(it, SceneType.Header)
     }
     if (note.stacked) {
@@ -351,6 +355,7 @@ private fun More(spoken: String, up: Boolean, modifier: Modifier, onClick: () ->
 /** The app comes first, which the row says with a picture alone. */
 private fun spoken(note: NoteCard): String = listOfNotNull(
     note.app,
+    note.note,
     note.row.content.title.trim(),
     note.text,
     note.postedAtMillis?.let { IslandCards.agoLabel(System.currentTimeMillis() - it) },

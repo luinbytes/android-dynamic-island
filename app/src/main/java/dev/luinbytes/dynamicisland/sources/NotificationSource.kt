@@ -1431,7 +1431,8 @@ object NotificationSource : IslandAdapter {
 
     /**
      * Puts [code] on the clipboard, marked as private so the phone does not show it in its
-     * clipboard preview, then lets the pop up say Copied and leave. Never on a locked phone:
+     * clipboard preview, then lets the pop up say Copied and leave, or its expanded row say so for
+     * as long. Never on a locked phone:
      * there the phone asks for the unlock first, and the code is copied once it is unlocked.
      */
     private fun copyCode(packageName: String, key: String, code: OtpCode?, afterUnlock: Boolean): Boolean {
@@ -1445,6 +1446,7 @@ object NotificationSource : IslandAdapter {
         }
         if (!putOnClipboard(context, code)) return codeCopied(packageName, key, copied = false, why = "the clipboard refused it")
         sayCopiedAndLeave(ALERT_PREFIX + key)
+        sayCopiedOnRow(key)
         return codeCopied(packageName, key, copied = true, why = if (afterUnlock) "after unlock" else null)
     }
 
@@ -1482,6 +1484,16 @@ object NotificationSource : IslandAdapter {
         )
         if (!IslandStateEngine.postAlert(copied)) return
         handler.postDelayed({ IslandStateEngine.dismissAlerts { it === copied } }, COPIED_MS)
+    }
+
+    private fun sayCopiedOnRow(key: String) {
+        val shade = shade?.takeIf { it.expanded == key } ?: return
+        shade.copied = key
+        refreshShade()
+        handler.postDelayed({
+            if (shade.copied == key) shade.copied = null
+            if (this.shade === shade) refreshShade()
+        }, COPIED_MS)
     }
 
     /** One line for a press of Copy: whether the code went and why not. Never the code. */
@@ -1985,9 +1997,9 @@ object NotificationSource : IslandAdapter {
         val settings = IslandSettingsStore.settings
         return StatusBarReplacement.notifications(lock).mapNotNull { key ->
             val sbn = posted[key] ?: return@mapNotNull null
-            // On a lock screen a code makes a message private, whether or not its pop up offers Copy.
+            // On a lock screen a code makes a message private, whether or not it offers Copy.
             val ranking = rankingForTest ?: NotificationExtractor.ranking(rankings, key)
-            val extracted = NotificationExtractor.extract(sbn, ranking, findCode = lock.locked) ?: return@mapNotNull null
+            val extracted = NotificationExtractor.extract(sbn, ranking, findCode = lock.locked || settings.copyCodes) ?: return@mapNotNull null
             val facts = extracted.facts
             if (settings.isBlocked(facts.packageName) || facts.isSuspended || NotificationAdmission.hiddenWhileLocked(facts, lock)) return@mapNotNull null
             val label = appLabel(facts.packageName, extracted.parts.appInfo)
@@ -2003,14 +2015,16 @@ object NotificationSource : IslandAdapter {
                 clearable = facts.isClearable && !hidden,
                 private = NotificationCards.isSensitive(facts, extracted.parts, lock),
                 content = content,
-                open = if (key == shade.expanded && !hidden) expanded(content, extracted.parts, ranking) else null,
+                open = if (key == shade.expanded && !hidden) expanded(content, extracted.parts, ranking, copied = key == shade.copied) else null,
             )
         }
     }
 
     /** [listed], a row of the card, as it is once expanded: with its buttons and what it can be answered with. */
-    private fun expanded(listed: IslandContent, parts: NotificationParts, ranking: RankingFacts): IslandContent =
-        NotificationCards.popUpDetail(listed, parts, lockScreen, replyOptions(ranking))?.let { markWhatNeedsUnlock(it, parts) } ?: listed
+    private fun expanded(listed: IslandContent, parts: NotificationParts, ranking: RankingFacts, copied: Boolean): IslandContent {
+        val own = listed.copy(actions = NotificationCards.ownActions(parts)).let { if (copied) NotificationCards.copied(it) else it }
+        return NotificationCards.popUpDetail(own, parts, lockScreen, replyOptions(ranking))?.let { markWhatNeedsUnlock(it, parts) } ?: own
+    }
 
     private fun replyOptions(ranking: RankingFacts): NotificationCards.ReplyOptions {
         val settings = IslandSettingsStore.settings
@@ -2081,7 +2095,8 @@ object NotificationSource : IslandAdapter {
 
     /**
      * One of the notification's own buttons on its expanded row, sent through its app like a button
-     * of a pop up. The row stays: its app takes the notification away or posts it anew.
+     * of a pop up, or the Island's Copy. The row stays: its app takes the notification away or
+     * posts it anew.
      */
     private fun pressOnRow(actionId: String, item: NotificationShade.Item, button: String): Boolean {
         val parts = postedParts(item.key) ?: return shadePressed(actionId, done = false, why = "its notification is gone")
@@ -2091,6 +2106,7 @@ object NotificationSource : IslandAdapter {
         // A press on Reply only gets this far when the field could not be opened, so it leads to the app.
         if (button == item.open.reply?.actionId) return onceUnlocked(actionId, "open", item.key, wait = lockScreen.locked, ::openPosted)
         if (lockScreen.locked && shown.needsUnlock) return refuse("needs the phone unlocked")
+        if (button == NotificationCards.ACTION_COPY_CODE) return copyCode(packageName, item.key, parts.otpCode, afterUnlock = false)
         val action = actionIndex(button)?.let(parts.actions::getOrNull) ?: return refuse("no such action")
         if (!NotificationCards.isSameButton(item.open, button, parts)) return refuse("another button is there now")
         val context = service ?: appContext ?: return refuse("no context")
@@ -2154,13 +2170,18 @@ object NotificationSource : IslandAdapter {
         return opened
     }
 
-    /** Expands the notification [key] in its place on the card, which opens again if it closed under the PIN. */
+    /**
+     * Expands the notification [key] in its place on the card, which opens again if it closed under
+     * the PIN. It was read then, as a pop up is once it is pulled open, and leaves the unread stack.
+     */
     private fun expand(key: String): Boolean {
         if (shade == null && !openNotifications()) return false
         val shade = shade ?: return false
         shade.expand(shade.rows.flatMap(NotificationShade.Row::items).firstOrNull { it.key == key } ?: return false)
         refreshShade()
-        return shade.expanded == key
+        if (shade.expanded != key) return false
+        if (unread.remove(key)) publishUnread()
+        return true
     }
 
     private fun clear(keys: List<String>): Boolean {

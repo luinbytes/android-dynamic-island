@@ -60,6 +60,9 @@ internal class NotificationShade {
     var expanded: String? = null
         private set
 
+    /** The key of the notification whose code was copied a moment ago, which its button says. */
+    var copied: String? = null
+
     /** Numbers in place of notification keys and buttons, because an ID ends up in the debug report. */
     private val ids = HashMap<String, String>()
 

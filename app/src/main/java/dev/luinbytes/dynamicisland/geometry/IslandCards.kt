@@ -180,6 +180,7 @@ data class CardPlan(
  * One notification, or several of one app, as a card of its own in the notifications list.
  *
  * @param app the app's name for the line over the title, or null where the title already says it
+ * @param note what the app adds to its name on that line, such as which account this is for. Only on an expanded card
  * @param titleLines how many lines the title gets
  * @param text what it says: one line of it, and [textLines] on an expanded card
  * @param topDp the picture, the text and the arrow of the card before it is expanded. The picture
@@ -191,6 +192,7 @@ data class CardPlan(
 data class NoteCard(
     val row: IslandUnread,
     val app: String?,
+    val note: String?,
     val titleLines: Int,
     val text: String?,
     val textLines: Int,
@@ -415,6 +417,9 @@ object IslandCards {
         val card = NoteCard(
             row = row,
             app = content.appLabel?.trim()?.takeUnless { it.isEmpty() || it.equals(title, ignoreCase = true) },
+            // Never without a time beside it: the line over the title is there before the card grows or not at all.
+            note = content.details?.takeIf { row.open && it.postedAtMillis != null }?.headerText?.trim()
+                ?.takeIf { it.isNotEmpty() && listOf(content.appLabel?.trim(), title, whole).none { said -> it.equals(said, ignoreCase = true) } },
             titleLines = if (measure.widthDp(title, NOTE_TITLE_SP, scale, true, false) > room * LINE_SLACK) 2 else 1,
             text = if (row.open) whole else said,
             textLines = 1,

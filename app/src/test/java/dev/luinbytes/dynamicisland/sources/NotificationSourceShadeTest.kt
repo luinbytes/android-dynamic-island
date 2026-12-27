@@ -6,6 +6,7 @@ import android.app.Notification
 import android.app.PendingIntent
 import android.app.Person
 import android.app.RemoteInput
+import android.content.ClipboardManager
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Color
@@ -470,6 +471,70 @@ class NotificationSourceShadeTest {
         post("com.chat", note("Mia") { reply() })
         assertFalse(press(read))
         assertEquals(1, shadowOf(app).broadcastIntents.count { it.action == "read" })
+    }
+
+    private val clipboard get() = app.getSystemService(ClipboardManager::class.java)
+
+    private fun clip(): String? = clipboard.primaryClip?.getItemAt(0)?.text?.toString()
+
+    @Test
+    fun anExpandedCodeIsCopiedAndTheCardSaysSoForAMoment() {
+        clipboard.clearPrimaryClip()
+        post("com.sms", note("22000", "G-482913 is your Google verification code.") { read() })
+        IslandInteractor.tapClock()
+        assertTrue("only once expanded", card().unread.single().content.actions.isEmpty())
+        expand("22000")
+        assertEquals("first, as on the pop up", listOf("Copy", "Mark as read"), buttons("22000"))
+
+        assertTrue(IslandInteractor.action(engine.snapshot.notifications!!.id, button("22000", "Copy")))
+        assertEquals("482913", clip())
+        assertTrue(clipboard.primaryClip!!.description.extras.getBoolean("android.content.extra.IS_SENSITIVE"))
+        assertEquals(listOf("Copied", "Mark as read"), buttons("22000"))
+        ShadowLooper.idleMainLooper(2L, TimeUnit.SECONDS)
+        assertEquals("and can be copied again", listOf("Copy", "Mark as read"), buttons("22000"))
+        assertTrue(row("22000").open)
+        assertFalse("482913" in IslandLog.lines().joinToString("\n"))
+    }
+
+    @Test
+    fun aCodeIsNotCopiedWithTheSwitchOffNorShownOnALockedPhone() {
+        clipboard.clearPrimaryClip()
+        post("com.sms", note("22000", "G-482913 is your Google verification code.") { read().public() })
+        IslandInteractor.tapClock()
+        expand("22000")
+        val copy = button("22000", "Copy")
+        val on = IslandSettingsStore.settings
+        IslandSettingsStore.setForTest(on.copy(copyCodes = false))
+        assertFalse("before the card has heard of it", press(copy))
+        NotificationSource.onSettingsChanged(on, IslandSettingsStore.settings)
+        settle()
+        assertEquals(listOf("Mark as read"), buttons("22000"))
+        assertNull(clip())
+
+        IslandSettingsStore.setForTest(on)
+        IslandInteractor.outsideTouch()
+        lock(true)
+        IslandInteractor.tapClock()
+        press(card().unread.single().moreId)
+        assertFalse("it waits for the unlock", card().unread.single().open)
+        assertFalse("482913" in card().toString())
+        assertTrue(card().unread.single().content.actions.isEmpty())
+        unlockAndCarryOn()
+        assertEquals(listOf("Copy", "Mark as read"), buttons("22000"))
+    }
+
+    @Test
+    fun expandingAMessageCountsAsReadingIt() {
+        NotificationSource.rankingForTest = RankingFacts(importance = 4)
+        post("com.chat", note("Mia") { setCategory(Notification.CATEGORY_MESSAGE) })
+        engine.dismissAlerts { true }
+        settle()
+        assertEquals(1, engine.snapshot.unreadStack!!.content.unread.size)
+        IslandInteractor.tapClock()
+        assertEquals("looking at the list is not reading it", 1, engine.snapshot.sourcesById["notif:unread"]!!.content.unread.size)
+        expand("Mia")
+        assertNull(engine.snapshot.sourcesById["notif:unread"])
+        assertTrue("the card stays", row("Mia").open)
     }
 
     @Test

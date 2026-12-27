@@ -98,7 +98,7 @@ object NotificationCards {
             subtitle = subtitle,
             appLabel = appLabel,
             accessory = code?.let { IslandAccessory.Label(it.shown, keep = true) } ?: IslandAccessory.None,
-            actions = listOfNotNull(code?.let { copyButton("Copy", IslandGlyph.COPY) }),
+            actions = ownActions(parts),
             sensitive = sensitive,
             canOpen = true,
             details = if (lockScreen.locked && sensitive) {
@@ -131,7 +131,7 @@ object NotificationCards {
         }
         val said = popUp(facts, parts, appLabel, image, lockScreen.copy(locked = false))
         return said.copy(
-            // A row has buttons only once it is expanded, see [popUpDetail].
+            // A row has buttons only once it is expanded: [ownActions] and what [popUpDetail] adds.
             actions = emptyList(),
             icon = said.icon as? IslandIcon.Image ?: app,
             details = said.details?.copy(appIcon = app),
@@ -153,10 +153,14 @@ object NotificationCards {
             facts.lockscreenVisibilityOverride == Notification.VISIBILITY_PRIVATE ||
             (lockScreen.hidesPrivateContent && facts.effectiveVisibility != Notification.VISIBILITY_PUBLIC)
 
+    /** The buttons the Island adds to a notification itself, before its app's own: Copy for a one time code. */
+    fun ownActions(parts: NotificationParts): List<IslandAction> =
+        listOfNotNull(parts.otpCode?.let { copyButton("Copy", IslandGlyph.COPY) })
+
     private fun copyButton(label: String, glyph: IslandGlyph) =
         IslandAction(ACTION_COPY_CODE, label, glyph, IslandActionRole.PRIMARY, needsUnlock = true)
 
-    /** [content], a pop up with a code, once the code is on the clipboard: its Copy button says so. */
+    /** [content], a pop up or an expanded row with a code, once the code is on the clipboard: its Copy button says so. */
     fun copied(content: IslandContent): IslandContent = content.copy(
         actions = content.actions.map { if (it.id == ACTION_COPY_CODE) copyButton("Copied", IslandGlyph.CHECK) else it },
     )

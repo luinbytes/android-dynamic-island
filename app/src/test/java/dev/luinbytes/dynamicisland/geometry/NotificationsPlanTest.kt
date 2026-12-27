@@ -81,6 +81,17 @@ class NotificationsPlanTest {
     }
 
     @Test
+    fun onlyAnExpandedCardHasTheNoteOfItsHeader() {
+        fun noted(open: Boolean, header: String = "work@example.com") = note(open = open).let { row ->
+            row.copy(content = row.content.copy(details = row.content.details!!.copy(headerText = header)))
+        }
+        assertNull(plan(noted(open = false)).notes.single().note)
+        assertEquals("work@example.com", plan(noted(open = true)).notes.single().note)
+        assertNull("nothing is said twice", plan(noted(open = true, header = "Mia")).notes.single().note)
+        assertEquals(height(note(open = true)), height(noted(open = true)), 0.01f)
+    }
+
+    @Test
     fun theReplyFieldTakesThePlaceOfTheButtonsAndTheCardKeepsItsSize() {
         val note = note(open = true, answers = listOf("Yes"))
         val typing = plan(note, note("b"), composing = true)
