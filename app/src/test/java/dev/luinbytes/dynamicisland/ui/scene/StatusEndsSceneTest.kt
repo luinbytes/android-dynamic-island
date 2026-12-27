@@ -31,6 +31,7 @@ import androidx.compose.ui.unit.dp
 import dev.luinbytes.dynamicisland.core.IslandGlance
 import dev.luinbytes.dynamicisland.core.IslandSettings
 import dev.luinbytes.dynamicisland.core.IslandSnapshot
+import dev.luinbytes.dynamicisland.core.IslandSwipe
 import dev.luinbytes.dynamicisland.geometry.DevicePresets
 import dev.luinbytes.dynamicisland.geometry.IslandLayouts
 import dev.luinbytes.dynamicisland.geometry.IslandSizing
@@ -48,7 +49,9 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import org.robolectric.shadows.ShadowSystemClock
 import java.io.File
+import java.time.Duration
 
 /** The phone's status bar in the resting pill and beside an activity. */
 @RunWith(RobolectricTestRunner::class)
@@ -77,7 +80,7 @@ class StatusEndsSceneTest {
         rest()
         val camera = display.widthPx / 2f
         assertTrue(compose.onNodeWithContentDescription(start).fetchSemanticsNode().boundsInRoot.right < camera)
-        assertTrue(compose.onNodeWithContentDescription("Battery 30%, charging").fetchSemanticsNode().boundsInRoot.left > camera)
+        assertTrue(compose.onNodeWithContentDescription("Battery 30%, charging", substring = true).fetchSemanticsNode().boundsInRoot.left > camera)
 
         snapshot = IslandSamples.snapshot(SampleState.EXPANDED_MEDIA)
         rest()
@@ -86,7 +89,7 @@ class StatusEndsSceneTest {
         snapshot = IslandSamples.snapshot(SampleState.COMPACT_MEDIA)
         rest()
         compose.onNodeWithContentDescription(start).assertExists()
-        compose.onNodeWithContentDescription("Battery 30%, charging").assertExists()
+        compose.onNodeWithContentDescription("Battery 30%, charging", substring = true).assertExists()
     }
 
     @Test
@@ -125,9 +128,11 @@ class StatusEndsSceneTest {
 
     @Test
     fun aScreenReaderHearsWhatTheIconsSay() {
+        assertEquals("5G+, Bluetooth connected, Battery 30%, charging", endSpoken(quiet))
         val abroad = BarFacts("22:41", BarBattery(48), wifi = 2, wifiOnline = false, signal = 3, roaming = true, hotspot = true, dataSaver = true)
         compose.setContent { SceneFrame(display, IslandSamples.snapshot(SampleState.IDLE), IslandSettings(), RecordingActions(), backdrop = false, status = abroad.copy(apps = listOf("a"))) }
         compose.onNodeWithContentDescription("Roaming, Wi-Fi without internet, Hotspot on, Data Saver on, Battery 48%").assertExists()
+        compose.onNodeWithContentDescription("22:41, notifications from 1 app").assertExists()
         assertEquals("No mobile service, Battery 48%", endSpoken(BarFacts(noService = true, battery = BarBattery(48))))
     }
 
@@ -160,6 +165,48 @@ class StatusEndsSceneTest {
         assertEquals(listOf("clock"), gesture { swipe(clock, battery, durationMillis = 100L) })
         assertEquals(listOf("clock"), gesture { down(clock); moveBy(Offset(0f, 40f)); cancel() })
         assertEquals("a touch that Android takes away", emptyList<String>(), gesture { down(clock); cancel() })
+    }
+
+    @Test
+    fun theSecondTapOfADoubleTapDoesNotLandOnTheCardTheBarOpened() {
+        val glance = IslandGlance(date = "Sun 27 Dec", batteries = listOf(IslandGlance.Battery(IslandGlance.Device.PHONE, 48)))
+        val resting = IslandSamples.snapshot(SampleState.IDLE).copy(glance = glance.source(1L))
+        var snapshot by mutableStateOf(resting)
+        val recorded = RecordingActions()
+        // As the app does it: the card is there at once.
+        val actions = object : IslandSceneActions by recorded {
+            override fun onClockTap() {
+                recorded.onClockTap()
+                snapshot = resting.withRestCard(resting.glance!!)
+            }
+
+            override fun onSwipe(direction: IslandSwipe) = recorded.onSwipe(direction).also { snapshot = resting.withRestCard(resting.glance!!) }
+        }
+        compose.mainClock.autoAdvance = false
+        compose.setContent { SceneFrame(display, snapshot, IslandSettings(), actions, backdrop = false, status = busy) }
+        fun rest(millis: Long) {
+            compose.waitForIdle()
+            compose.mainClock.advanceTimeBy(millis)
+            ShadowSystemClock.advanceBy(Duration.ofMillis(millis))
+            compose.waitForIdle()
+        }
+        val clock = Offset(480f, 100f)
+        val battery = Offset(900f, 100f)
+        fun thenTap(at: Offset, afterMillis: Long, first: TouchInjectionScope.() -> Unit): List<String> {
+            snapshot = resting
+            rest(3_000L)
+            recorded.events.clear()
+            compose.onRoot().performTouchInput(first)
+            rest(afterMillis)
+            compose.onRoot().performTouchInput { click(at) }
+            rest(100L)
+            return recorded.events.toList()
+        }
+        assertEquals("a tap", listOf("swipe:DOWN"), thenTap(battery, 100L) { click(battery) })
+        assertEquals("a pull", listOf("swipe:DOWN"), thenTap(battery, 100L) { down(battery); moveBy(Offset(0f, 70f)); up() })
+        assertEquals("a swipe sideways", listOf("swipe:LEFT"), thenTap(battery, 100L) { swipe(battery, clock, durationMillis = 100L) })
+        assertEquals("a tap on the clock's side", listOf("clock"), thenTap(clock, 100L) { click(clock) })
+        assertEquals("a later tap is one on the card", listOf("swipe:DOWN", "tap"), thenTap(battery, 3_000L) { click(battery) })
     }
 
     /** For looking at. Run with `-Pisland.gallery` and open `build/island-status-bar/pills.png`. */
@@ -225,7 +272,7 @@ class StatusEndsSceneTest {
         assertEquals(listOf("tap"), gesture { click(Offset(layout.pill.right - 2f, layout.pill.centerY)) })
         assertEquals("not a touch outside", 0, actions.outsides)
 
-        val end = compose.onNodeWithContentDescription("Battery 30%, charging")
+        val end = compose.onNodeWithContentDescription("Battery 30%, charging", substring = true)
         assertEquals(OPEN_STATUS_CARD, end.fetchSemanticsNode().config[SemanticsActions.OnClick].label)
     }
 }

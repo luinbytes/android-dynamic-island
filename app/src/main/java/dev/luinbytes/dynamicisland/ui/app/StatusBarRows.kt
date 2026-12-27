@@ -26,6 +26,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -68,6 +69,9 @@ internal fun StatusBarSection(settings: IslandSettings) {
     val actions = LocalAccessActions.current
     val notify = LocalNotify.current
     val need = statusBarNeed(StatusBarControl.shizuku)
+    // Compose cannot watch a permission, so these are read again after each refresh.
+    val mayUseNearby = remember(AppAccess.generation) { AccessoryBattery.permitted(context) }
+    val mayNameNetworks = remember(AppAccess.generation) { PanelPhone.mayNameNetworks(context) }
     var bluetoothRefused by rememberSaveable { mutableStateOf(false) }
     val askBluetooth = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         AppAccess.refresh(context)
@@ -111,7 +115,7 @@ internal fun StatusBarSection(settings: IslandSettings) {
             StatusBarControl.failure != null -> {
                 { InlineNote("This phone did not let Island hide its status bar. The debug report under Setup, Diagnostics says why") }
             }
-            !AccessoryBattery.permitted(context) -> {
+            !mayUseNearby -> {
                 {
                     InlineNote(
                         "Allow Nearby devices to show the Bluetooth icon",
@@ -119,7 +123,7 @@ internal fun StatusBarSection(settings: IslandSettings) {
                     )
                 }
             }
-            !PanelPhone.mayNameNetworks(context) -> {
+            !mayNameNetworks -> {
                 {
                     InlineNote(
                         "Allow exact Location to see network names when you hold the Wi-Fi switch",

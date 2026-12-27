@@ -603,6 +603,8 @@ object IslandLog {
 
     private fun shown(name: String, value: Any?): String = when {
         value !is Collection<*> -> value.toString()
+        // Island's own names for its icons, nothing of the user's.
+        name == "statusBarHiddenIcons" -> value.toString()
         name.endsWith("Calendars") -> "${value.size} calendars"
         else -> "${value.size} apps"
     }

@@ -515,11 +515,11 @@ class NotificationsSceneTest {
     @Test
     fun theClockEndOfThePillOpensTheNotificationsAndAScreenReaderCanToo() {
         start()
-        val clock = compose.onNodeWithContentDescription("0:38, notifications from 1 apps")
+        val clock = compose.onNodeWithContentDescription("0:38, notifications from 1 app")
         assertEquals(listOf("clock"), after { clock.performSemanticsAction(SemanticsActions.OnClick) })
         snapshot = open(mia)
         rest()
-        compose.onAllNodesWithContentDescription("0:38, notifications from 1 apps").assertCountEquals(0)
+        compose.onAllNodesWithContentDescription("0:38, notifications from 1 app").assertCountEquals(0)
     }
 
     /** For looking at. Run with `-Pisland.gallery` and open `build/island-status-bar/notifications.png`, `notifications-opened.png` for a stack that was opened, and `notifications-expanded.png` and `notifications-reply.png` for a card that was. */

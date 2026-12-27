@@ -306,7 +306,7 @@ class StatusCardSceneTest {
     @Test
     fun theBatteryEndOfThePillOpensItForAScreenReaderToo() {
         start()
-        val end = compose.onNodeWithContentDescription("Vibrate, Battery 48%")
+        val end = compose.onNodeWithContentDescription("5G+, Vibrate, Battery 48%")
         assertEquals(OPEN_STATUS_CARD, end.fetchSemanticsNode().config[SemanticsActions.OnClick].label)
         assertEquals(listOf("status"), after { end.performSemanticsAction(SemanticsActions.OnClick) })
     }

@@ -630,10 +630,15 @@ object IslandGeometry {
             // A body joined to the edge reads as part of the notch, so it keeps a notch-like corner
             // instead of ballooning into a half circle.
             val natural = if (attached) IslandSizing.ATTACHED_RADIUS_DP * d else shifted.height / 2f
-            val beside = bubbles(display, cutout, shifted, bubbleCount, request.firstBubbleWidthDp)
+            val margin = IslandSizing.SCREEN_MARGIN_DP * d
+            val screen = Span(margin, screenW - margin)
+            val clear = shortOfIgnoredCamera(screen, shifted, display, tuning)
+            fun bubblesIn(room: Span) = bubbles(display, cutout, shifted, room, bubbleCount, request.firstBubbleWidthDp)
+            // Off a camera that is not wrapped, but not at the price of hiding that something else is running.
+            val beside = bubblesIn(clear).let { kept -> if (clear === screen) kept else bubblesIn(screen).takeIf { it.size > kept.size } ?: kept }
             val slots = when {
                 status != null -> status.copy(startRect = status.startRect.offset(ddx, ddy), endRect = status.endRect.offset(ddx, ddy))
-                request.mode == IslandPresentation.COMPACT || request.mode == IslandPresentation.MULTIPLE -> statusBeside(display, cutout, shifted, beside, request.status)
+                request.mode == IslandPresentation.COMPACT || request.mode == IslandPresentation.MULTIPLE -> statusBeside(display, cutout, tuning, shifted, beside, request.status)
                 else -> null
             }
             // What stands beside the body is already in its place and says how far it may grow.
@@ -668,7 +673,7 @@ object IslandGeometry {
                 density = d,
                 fontScale = IslandSizing.fontScale(display.fontScale),
                 // Clear of the privacy dot still, which the black may reach past.
-                status = if (status == null || slots == null) slots else clearOfDot(display).let { free ->
+                status = if (status == null || slots == null) slots else shortOfIgnoredCamera(clearOfDot(display), shifted, display, tuning).let { free ->
                     slots.copy(
                         startRect = slots.startRect.offset(max(outLeft, min(0f, free.left - slots.startRect.left)), 0f),
                         endRect = slots.endRect.offset(min(outRight, max(0f, free.right - slots.endRect.right)), 0f),
@@ -832,6 +837,26 @@ object IslandGeometry {
             Span(margin, min(screen.right, dot.left - clear))
         } else {
             Span(max(margin, dot.right + clear), screen.right)
+        }
+    }
+
+    /** A corner camera that [IslandPlacement.CENTER] leaves unwrapped, where it reaches into the row of [pill]. */
+    private fun ignoredCamera(display: DisplaySpec, tuning: GeometryTuning, pill: RectPx): CutoutInfo? {
+        if (tuning.placement != IslandPlacement.CENTER) return null
+        return classify(display).takeIf { camera ->
+            camera.side != CutoutSide.CENTER && camera.sensor?.let { it.bottom > pill.top && it.top < pill.bottom } == true
+        }
+    }
+
+    /** [span], ended short of the [ignoredCamera] beside [pill], when there is one. */
+    private fun shortOfIgnoredCamera(span: Span, pill: RectPx, display: DisplaySpec, tuning: GeometryTuning): Span {
+        val camera = ignoredCamera(display, tuning, pill) ?: return span
+        val lens = camera.sensor ?: return span
+        val gap = IslandSizing.SENSOR_GAP_DP * display.density
+        return if (camera.side == CutoutSide.RIGHT) {
+            Span(span.left, min(span.right, lens.left - gap))
+        } else {
+            Span(max(span.left, lens.right + gap), span.right)
         }
     }
 
@@ -1158,7 +1183,7 @@ object IslandGeometry {
         val innerLeft = sensor?.left ?: centre
         val innerRight = sensor?.right ?: centre
         // Where the content may go, before the fine adjustment moves the pill.
-        val free = clearOfDot(display).let { Span(it.left - tuning.offsetXDp * d, it.right - tuning.offsetXDp * d) }
+        val free = shortOfIgnoredCamera(clearOfDot(display), pill, display, tuning).let { Span(it.left - tuning.offsetXDp * d, it.right - tuning.offsetXDp * d) }
         fun slot(left: Float, widthDp: Float) = RectPx(left, pill.top, left + widthDp * d, pill.bottom)
 
         if (cutout.side != CutoutSide.CENTER) {
@@ -1251,6 +1276,7 @@ object IslandGeometry {
     private fun statusBeside(
         display: DisplaySpec,
         cutout: CutoutInfo,
+        tuning: GeometryTuning,
         pill: RectPx,
         bubbles: List<RectPx>,
         offers: StatusRequest?,
@@ -1259,7 +1285,7 @@ object IslandGeometry {
         val d = display.density
         val gap = IslandSizing.BUBBLE_GAP_DP * d
         val pad = IslandSizing.STATUS_CAPSULE_PAD_DP * d
-        val free = clearOfDot(display)
+        val free = shortOfIgnoredCamera(clearOfDot(display), pill, display, tuning)
         val height = min(if (cutout.attachedToTop) pill.height - 4f * d else pill.height, IslandSizing.MAX_PILL_HEIGHT_DP * d)
         val group = bubbles.fold(pill, RectPx::union)
         val share = display.widthPx * IslandSizing.STATUS_BESIDE_SHARE
@@ -1273,14 +1299,21 @@ object IslandGeometry {
         val end: StatusEnd?
         val startRect: RectPx
         val endRect: RectPx
-        if (cutout.side == CutoutSide.CENTER) {
+        // A camera Centre placement leaves unwrapped can take all the room on its side. Both ends
+        // then go to the other, as beside a corner camera that is wrapped.
+        val crowded = ignoredCamera(display, tuning, pill)?.side?.takeIf { side ->
+            val room = if (side == CutoutSide.RIGHT) roomRight else roomLeft
+            offers.ends.none { taken(it.widthDp) <= room }
+        }
+        val side = crowded ?: cutout.side
+        if (side == CutoutSide.CENTER) {
             val half = share / 2f
             start = offers.starts.pick(half - (pill.centerX - group.left), roomLeft) { taken(it.widthDp) }
             end = offers.ends.pick(half - (group.right - pill.centerX), roomRight) { taken(it.widthDp) }
             startRect = start?.let { slot(group.left - taken(it.widthDp), it.widthDp) } ?: RectPx.Zero
             endRect = end?.let { slot(group.right + gap, it.widthDp) } ?: RectPx.Zero
         } else {
-            val onRight = cutout.side == CutoutSide.LEFT
+            val onRight = side == CutoutSide.LEFT
             val room = if (onRight) roomRight else roomLeft
             end = offers.ends.pick(share - group.width, room) { taken(it.widthDp) }
             val used = end?.let { taken(it.widthDp) } ?: 0f
@@ -1414,7 +1447,9 @@ object IslandGeometry {
                 val balanced = RectPx(sensor.left - even, rowTop, sensor.right + even, rowTop + rowHeight)
                 // Showing that something else is running matters more than symmetry.
                 val wanted = if (request.isWing) 0 else request.bubbleCount
-                val costsABubble = bubbles(display, cutout, balanced, wanted).size < bubbles(display, cutout, hugging, wanted).size
+                // There is a camera to wrap here, so none is left for the bubbles to keep off.
+                val screen = Span(margin, screenW - margin)
+                val costsABubble = bubbles(display, cutout, balanced, screen, wanted).size < bubbles(display, cutout, hugging, screen, wanted).size
                 return CompactRow(
                     if (tuning.balancedSides && !costsABubble) balanced else hugging,
                     RectPx(sensor.left - gap - lead, cTop, sensor.left - gap, cBottom),
@@ -1506,6 +1541,7 @@ object IslandGeometry {
         display: DisplaySpec,
         cutout: CutoutInfo,
         pill: RectPx,
+        room: Span,
         count: Int,
         firstWidthDp: Float = 0f,
     ): List<RectPx> {
@@ -1515,20 +1551,20 @@ object IslandGeometry {
         // Beside a body joined to the edge, a bubble floats with a little air above and below.
         val fitting = if (cutout.attachedToTop) pill.height - 4f * d else pill.height
         val full = min(fitting, IslandSizing.MAX_PILL_HEIGHT_DP * d)
-        val placed = placeBubbles(display, cutout, pill, wanted, full)
+        val placed = placeBubbles(display, cutout, pill, room, wanted, full)
         // A smaller bubble is better than hiding that another activity is running.
         val small = IslandSizing.MIN_PILL_HEIGHT_DP * display.density
         val circles = if (placed.size == wanted || small >= full) {
             placed
         } else {
-            placeBubbles(display, cutout, pill, wanted, small).takeIf { it.size > placed.size } ?: placed
+            placeBubbles(display, cutout, pill, room, wanted, small).takeIf { it.size > placed.size } ?: placed
         }
 
         val capsule = firstWidthDp * d
         // Only at the full height, and only where every activity still gets its own bubble.
         // A reading that fits a circle anyway is left to the circle.
         if (capsule <= full + d || firstWidthDp > IslandSizing.MAX_BUBBLE_CAPSULE_DP || placed.size < wanted) return circles
-        val widened = placeBubbles(display, cutout, pill, wanted, full, firstWidth = capsule)
+        val widened = placeBubbles(display, cutout, pill, room, wanted, full, firstWidth = capsule)
         if (widened.size < wanted) return circles
         if (cutout.side == CutoutSide.CENTER) {
             val keepOut = IslandSizing.STATUS_KEEP_OUT_DP * d
@@ -1542,28 +1578,27 @@ object IslandGeometry {
         display: DisplaySpec,
         cutout: CutoutInfo,
         pill: RectPx,
+        room: Span,
         count: Int,
         size: Float,
         firstWidth: Float = size,
     ): List<RectPx> {
         val d = display.density
-        val margin = IslandSizing.SCREEN_MARGIN_DP * d
         val gap = IslandSizing.BUBBLE_GAP_DP * d
         val top = pill.centerY - size / 2f
-        val screenW = display.widthPx.toFloat()
         var rightEdge = pill.right
         var leftEdge = pill.left
         val result = ArrayList<RectPx>(count)
 
         fun placeRight(width: Float): Boolean {
-            if (rightEdge + gap + width > screenW - margin) return false
+            if (rightEdge + gap + width > room.right) return false
             result += RectPx(rightEdge + gap, top, rightEdge + gap + width, top + size)
             rightEdge += gap + width
             return true
         }
 
         fun placeLeft(width: Float): Boolean {
-            if (leftEdge - gap - width < margin) return false
+            if (leftEdge - gap - width < room.left) return false
             result += RectPx(leftEdge - gap - width, top, leftEdge - gap, top + size)
             leftEdge -= gap + width
             return true

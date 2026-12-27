@@ -263,7 +263,7 @@ private class GestureModel(
 )
 
 /** What the body showed at the last composition, to tell a card that has just opened from one that was there. */
-private class ShownBefore(var stage: Stage? = null, var opened: Boolean = false)
+private class ShownBefore(var stage: Stage? = null, var opened: Boolean = false, var resting: Boolean = false)
 
 @Composable
 private fun SceneRoot(
@@ -316,9 +316,10 @@ private fun SceneRoot(
     val opened = snapshot.alertOpened
     val before = remember { ShownBefore() }
     SideEffect {
-        if (opensIntoCard(before.stage, before.opened, stage, opened)) guard.onExpanding(SystemClock.uptimeMillis())
+        if (opensIntoCard(before.stage, before.opened, stage, opened, before.resting)) guard.onExpanding(SystemClock.uptimeMillis())
         before.stage = stage
         before.opened = opened
+        before.resting = resting
     }
 
     // What a drag is turning the body into, shown from the moment letting go would complete it.

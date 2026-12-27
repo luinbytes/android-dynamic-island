@@ -3,6 +3,7 @@ package dev.luinbytes.dynamicisland.core
 import android.app.Application
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.snapshots.Snapshot
+import dev.luinbytes.dynamicisland.statusbar.BarItem
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -204,6 +205,13 @@ class IslandLogTest {
         assertFalse(change.contains("haptics"))
         assertEquals("", IslandLog.describeChange(before, before))
         assertFalse(IslandLog.describe(after).contains(BLOCKED_APP))
+    }
+
+    @Test
+    fun theIconsTakenOffTheStatusBarAreNamedNotCountedAsApps() {
+        val after = IslandSettings(statusBarHiddenIcons = setOf(BarItem.VPN.name))
+
+        assertEquals("statusBarHiddenIcons [] to [VPN]", IslandLog.describeChange(IslandSettings(), after))
     }
 
     @Test
