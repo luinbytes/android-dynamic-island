@@ -41,7 +41,7 @@ value class OtpCode(val value: String) {
  * Finds a sign in or verification code in a notification's words. A code counts only near a
  * word that says it is one ("code", "OTP", "PIN", "verification" and their Spanish, Portuguese,
  * German, French and Italian cousins), and never when it reads as money, an order or card
- * number, a time, a decimal, a percentage or a year.
+ * number, a phone number, a discount code, a time, a decimal, a percentage or a year.
  */
 object OtpExtractor {
     private val KEYWORD = Regex(
@@ -85,12 +85,32 @@ object OtpExtractor {
         RegexOption.IGNORE_CASE,
     )
 
+    /** Words of an offer. "Use code SAVE20 at checkout" never calls it a discount code. */
+    private val OFFER = Regex(
+        "\\b(off|checkout|sale|deals?|offers?|discount|coupon|voucher|promo|descuento|oferta|desconto|rabatt|remise|sconto)\\b",
+        RegexOption.IGNORE_CASE,
+    )
+
+    /** Words only a code for signing in or confirming comes with, so the code stands beside an offer too. */
+    private val SIGN_IN = Regex(
+        "\\b(otp|passcode|password|pin|2fa|mfa|v[eé]rif\\w*|authenti\\w*|confirm\\w*|security|log[- ]?in|sign(ing)?[- ]?in|" +
+            "clave|contrase[nñ]a|senha|nip|bestätigungscode|sicherheitscode)\\b",
+        RegexOption.IGNORE_CASE,
+    )
+
+    /** A phone number written in groups: "800 555 1234", "(555) 201-4478", "+44 20 7946 0958". No part of it is a code. */
+    private val PHONE_NUMBER =
+        Regex("(?<!\\d)(?:\\+?\\d{1,3}[ .-])?(?:\\(\\d{2,4}\\)[ .-]?|\\d{2,4}[ .-])\\d{2,4}[ .-]\\d{3,4}(?!\\d)")
+
     private val KEYWORD_RIGHT_BEFORE = Regex("(${KEYWORD.pattern})\\s*(is|es|é|:)?\\s*$", RegexOption.IGNORE_CASE)
 
     private val NUMBER_GOES_ON = Regex("^[.,:/]\\d.*", RegexOption.DOT_MATCHES_ALL)
     private val NUMBER_CAME_BEFORE = Regex(".*\\d[.,:/]$", RegexOption.DOT_MATCHES_ALL)
 
     private const val MAX_KEYWORD_DISTANCE = 120
+
+    /** How far around a code the words of an offer still speak of it. */
+    private const val OFFER_REACH = 60
 
     /** The code in [text], the one nearest a word that says it is a code, or null when there is none. */
     fun extract(text: String): OtpCode? {
@@ -99,7 +119,7 @@ object OtpExtractor {
         val keywords = KEYWORD.findAll(text).map { it.range }.toList()
         if (keywords.isEmpty()) return null
 
-        val seen = mutableSetOf<IntRange>()
+        val seen = PHONE_NUMBER.findAll(text).mapTo(mutableSetOf()) { it.range }
         var best: Pair<String, Int>? = null
         for (pattern in CANDIDATES) {
             for (match in pattern.findAll(text)) {
@@ -121,6 +141,11 @@ object OtpExtractor {
         if (CURRENCY_BEFORE.containsMatchIn(before)) return false
         if (CURRENCY_AFTER.containsMatchIn(text.substring(range.last + 1, minOf(text.length, range.last + 12)))) return false
         if (PROMOTION_BEFORE.containsMatchIn(before)) return false
+        // Only a code with letters: "Enter 482913 at checkout" is how a shop confirms a payment.
+        if (value.any { it.isLetter() }) {
+            val around = text.substring(maxOf(0, range.first - OFFER_REACH), minOf(text.length, range.last + 1 + OFFER_REACH))
+            if (OFFER.containsMatchIn(around) && !SIGN_IN.containsMatchIn(around)) return false
+        }
         // "Your account code is 482913": the code word right before it says what it is.
         if (NUMBER_LABEL_BEFORE.containsMatchIn(before) && !KEYWORD_RIGHT_BEFORE.containsMatchIn(before)) return false
         if (after.matches(NUMBER_GOES_ON)) return false

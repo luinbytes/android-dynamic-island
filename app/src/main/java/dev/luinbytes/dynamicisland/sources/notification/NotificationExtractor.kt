@@ -258,6 +258,7 @@ object NotificationExtractor {
         Notification.CATEGORY_SYSTEM,
         Notification.CATEGORY_STATUS,
         Notification.CATEGORY_WORKOUT,
+        Notification.CATEGORY_PROMO,
     )
 
     /**

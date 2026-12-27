@@ -245,6 +245,7 @@ class IslandSceneGalleryTest {
             card("b6-message-actions", Cases.messageWithActions),
             card("b7-message-locked", Cases.messageWithActions, locked = true),
             card("b8-call-incoming", Cases.incomingCall()),
+            card("b8-call-incoming-locked", Cases.incomingCall().copy(sensitive = true), locked = true),
             card("b9-media-artwork", Cases.mediaArtworkNoProgress()),
             card("c0-timer-paused", Cases.pausedTimer),
             Shot("c1-alert-two-lines", Cases.snapshot(IslandPresentation.ALERT, emptyList(), alert = Cases.messageAlert)),

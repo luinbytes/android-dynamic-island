@@ -105,7 +105,7 @@ Hiding an activity never ends it. The Island never takes the whole top edge, so 
 
 - The app goes online only when the user taps Share debug report, which uploads that report to a host that deletes it after an hour. Nothing else leaves the phone.
 - Notification and media content is held in memory only while it is on screen. Nothing is written to disk except settings and the names of apps that have appeared.
-- On a locked phone, content from a notification that is not marked public is replaced by the app's name, and its buttons are withheld.
+- On a locked phone, content from a notification that is not marked public is replaced by the app's name, and its buttons are withheld. A call loses the caller but keeps Answer, Decline and Hang up.
 - An optional setting keeps the Island out of screenshots and recordings.
 
 ## Honest limits
