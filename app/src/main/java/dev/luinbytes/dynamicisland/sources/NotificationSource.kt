@@ -210,11 +210,11 @@ object NotificationSource : IslandAdapter {
          */
         var dealtWith = false
 
-        /** The pop up showing now was brought back by the unread stack's Reply. Its row stays until it is answered. */
+        /**
+         * The user brought back the pop up showing now with the unread stack's Reply. Its row stays
+         * until it is answered, and what keeps a new one from popping up does not end it.
+         */
         var fromUnread = false
-
-        /** The user brought back the pop up showing now, so what keeps a new one from popping up does not end it. */
-        var askedFor = false
     }
 
     private val handler = Handler(Looper.getMainLooper())
@@ -364,11 +364,11 @@ object NotificationSource : IslandAdapter {
         for ((key, popUp) in popUps.entries.toList()) {
             val ranking = rankingForTest ?: NotificationExtractor.ranking(rankingMap, key)
             popUp.facts = popUp.facts.withRanking(ranking)
-            if (!popUp.askedFor && !popUp.facts.matchesInterruptionFilter) {
+            if (!popUp.fromUnread && !popUp.facts.matchesInterruptionFilter) {
                 // Do Not Disturb came on over a pop up that is showing or still waiting its turn.
                 logDecision(popUp.packageName, key, "pop up ended", "silenced by Do Not Disturb")
                 endPopUp(key)
-            } else if (!popUp.askedFor && popUp.facts.importance < NotificationFacts.IMPORTANCE_HIGH) {
+            } else if (!popUp.fromUnread && popUp.facts.importance < NotificationFacts.IMPORTANCE_HIGH) {
                 // Its channel was turned down: a new post there would no longer pop up, so
                 // the one showing or still waiting its turn does not either.
                 logDecision(popUp.packageName, key, "pop up ended", "not urgent enough to pop up")
@@ -497,10 +497,10 @@ object NotificationSource : IslandAdapter {
             if (!known.shownSensitive && NotificationCards.isSensitive(facts, lockScreen)) {
                 logDecision(packageName, key, "pop up ended", "became private")
                 endPopUp(key)
-            } else if (!known.askedFor && !facts.matchesInterruptionFilter) {
+            } else if (!known.fromUnread && !facts.matchesInterruptionFilter) {
                 logDecision(packageName, key, "pop up ended", "silenced by Do Not Disturb")
                 endPopUp(key)
-            } else if (!known.askedFor && facts.importance < NotificationFacts.IMPORTANCE_HIGH) {
+            } else if (!known.fromUnread && facts.importance < NotificationFacts.IMPORTANCE_HIGH) {
                 logDecision(packageName, key, "pop up ended", "not urgent enough to pop up")
                 endPopUp(key)
             }
@@ -992,7 +992,6 @@ object NotificationSource : IslandAdapter {
         entry.lastShownAt = now
         entry.arrivedLocked = lockScreen.locked
         entry.fromUnread = false
-        entry.askedFor = false
         IslandAppRegistry.record(facts.packageName)
         shownCount++
         draw(entry, extracted, smartReplies, inPlace = false)
@@ -1109,7 +1108,7 @@ object NotificationSource : IslandAdapter {
                 IslandAlert(
                     id = alertId,
                     content = glance,
-                    detail = if (entry.askedFor) detail?.let { markWhatNeedsUnlock(it, parts) } else detail,
+                    detail = detail,
                     durationMillis = if (parts.otpCode != null) CODE_POP_UP_MS else MESSAGE_POP_UP_MS,
                     // The system has already buzzed for this notification.
                     haptic = IslandHaptic.NONE,
@@ -1179,7 +1178,7 @@ object NotificationSource : IslandAdapter {
 
     /**
      * [detail] with every button that would only ask for the unlock marked so, which takes it off
-     * a locked phone. For a pop up from the notifications card, which can be opened there.
+     * a locked phone. For the notifications card, where one can be expanded there.
      */
     private fun markWhatNeedsUnlock(detail: IslandContent, parts: NotificationParts): IslandContent = detail.copy(
         actions = detail.actions.map { button ->
@@ -1593,6 +1592,7 @@ object NotificationSource : IslandAdapter {
      * from here; the messaging app does with its notification what it does after any reply.
      */
     override fun reply(sourceId: String, actionId: String, text: String, fromChoice: Boolean): Boolean {
+        if (sourceId == SHADE_ID) return replyFromShade(actionId, text, fromChoice)
         val key = sourceId.removePrefix(SOURCE_PREFIX)
         val popUp = popUps[key] ?: return false
         val alertId = ALERT_PREFIX + key
@@ -1872,7 +1872,7 @@ object NotificationSource : IslandAdapter {
             return openFromUnread(rowId)
         }
         IslandStateEngine.collapse()
-        val opened = bringBack(extracted, ranking.smartReplies, photo = (row.content.icon as? IslandIcon.Image)?.bitmap, fromUnread = true)
+        val opened = bringBack(extracted, ranking.smartReplies, photo = (row.content.icon as? IslandIcon.Image)?.bitmap)
         return unreadPressed(rowId, done = isUp(row.key), why = "pulled open=$opened")
     }
 
@@ -1880,7 +1880,7 @@ object NotificationSource : IslandAdapter {
      * Puts the pop up of a posted notification on the Island because the user asked for it,
      * pulled open: its whole text, its buttons and its answers. True when it is pulled open.
      */
-    private fun bringBack(extracted: ExtractedNotification, smartReplies: List<String>, photo: Bitmap?, fromUnread: Boolean): Boolean {
+    private fun bringBack(extracted: ExtractedNotification, smartReplies: List<String>, photo: Bitmap?): Boolean {
         val facts = extracted.facts
         val key = facts.key
         val entry = popUps.remove(key) ?: PopUp(facts.packageName, facts.withoutText())
@@ -1890,8 +1890,7 @@ object NotificationSource : IslandAdapter {
         entry.lastShownAt = SystemClock.uptimeMillis()
         // It carries its answers whenever it first arrived, but never on a locked phone.
         entry.arrivedLocked = lockScreen.locked
-        entry.fromUnread = fromUnread
-        entry.askedFor = true
+        entry.fromUnread = true
         draw(entry, extracted, smartReplies, inPlace = false, atOnce = true, photoAtHand = photo)
         return IslandStateEngine.openAlert(ALERT_PREFIX + key)
     }
@@ -1992,33 +1991,40 @@ object NotificationSource : IslandAdapter {
             val facts = extracted.facts
             if (settings.isBlocked(facts.packageName) || facts.isSuspended || NotificationAdmission.hiddenWhileLocked(facts, lock)) return@mapNotNull null
             val label = appLabel(facts.packageName, extracted.parts.appInfo)
+            val hidden = lock.locked && NotificationCards.hiddenOnLockScreen(facts, extracted.parts, lock)
+            val photo = if (hidden) null else photoFor(shade, extracted)
+            val content = NotificationCards.listed(facts, extracted.parts, label, photo, lock)
             NotificationShade.Item(
                 key = key,
                 app = "${facts.packageName}|${sbn.user}",
                 group = sbn.groupKey,
                 summary = facts.isGroupSummary,
                 postedAt = sbn.postTime,
-                clearable = facts.isClearable && !(lock.locked && NotificationCards.hiddenOnLockScreen(facts, extracted.parts, lock)),
+                clearable = facts.isClearable && !hidden,
                 private = NotificationCards.isSensitive(facts, extracted.parts, lock),
-                content = NotificationCards.listed(facts, extracted.parts, label, photoFor(shade, extracted), lock),
-                answers = answersTo(extracted, ranking),
+                content = content,
+                open = if (key == shade.expanded && !hidden) expanded(content, extracted.parts, ranking) else null,
             )
         }
     }
 
-    private fun answersTo(extracted: ExtractedNotification, ranking: RankingFacts): List<NotificationShade.Answer> {
+    /** [listed], a row of the card, as it is once expanded: with its buttons and what it can be answered with. */
+    private fun expanded(listed: IslandContent, parts: NotificationParts, ranking: RankingFacts): IslandContent =
+        NotificationCards.popUpDetail(listed, parts, lockScreen, replyOptions(ranking))?.let { markWhatNeedsUnlock(it, parts) } ?: listed
+
+    private fun replyOptions(ranking: RankingFacts): NotificationCards.ReplyOptions {
         val settings = IslandSettingsStore.settings
-        return NotificationCards.answers(
-            extracted.parts,
-            lockScreen,
-            NotificationCards.ReplyOptions(settings.quickReply, settings.suggestedReplies, ranking.smartReplies),
-        )
+        return NotificationCards.ReplyOptions(settings.quickReply, settings.suggestedReplies, ranking.smartReplies)
     }
 
-    /** The sender's photo as far as it is loaded. A new post asks for its photo and keeps the old one until it is there. */
+    /**
+     * The picture on a row, as far as it is loaded: the notification's large icon, whatever its app
+     * uses that for, or who wrote the message. A new post asks for its picture and keeps the old one
+     * until it is there.
+     */
     private fun photoFor(shade: NotificationShade, extracted: ExtractedNotification): Bitmap? {
         val key = extracted.facts.key
-        val photo = senderPhoto(extracted) ?: return null
+        val photo = extracted.parts.largeIcon ?: extracted.parts.personIcon ?: return null
         val postedAt = extracted.parts.postTimeMillis
         val known = shade.photos[key]
         if (known?.postedAt != postedAt) {
@@ -2038,8 +2044,8 @@ object NotificationSource : IslandAdapter {
         extracted.parts.largeIcon.takeIf { extracted.facts.isConversation || extracted.facts.isMessagingStyle }
 
     /**
-     * A tap on a row or an answer on it, its swipe sideways, its button for more, or Clear all. On a locked phone
-     * opening one waits for the unlock, and so does showing all of one whose words are hidden.
+     * A tap on a row or a button on it, its swipe sideways, its arrow, or Clear all. On a locked phone
+     * opening one waits for the unlock, and so does expanding a private one.
      */
     private fun performShadeAction(actionId: String): Boolean {
         val shade = shade ?: return false
@@ -2047,49 +2053,84 @@ object NotificationSource : IslandAdapter {
         // What was pressed is not what the card shows now.
         if (catchUpWithLock()) return shadePressed(actionId, done = false, why = "the phone locked or unlocked under it")
         if (actionId == NotificationShade.CLEAR_ALL) return shadePressed("clear all", clear(shade.clearing(shade.rows)))
-        shade.answer(actionId)?.let { (item, answer) -> return answerFromShade(shade, actionId, item, answer) }
+        shade.button(actionId)?.let { (item, button) -> return pressOnRow(actionId, item, button) }
         val shown = shade.content?.unread.orEmpty().firstOrNull { actionId == it.id || actionId == it.clearId || actionId == it.moreId }
         val row = shade.rows.firstOrNull { it.id == shown?.id } ?: return shadePressed(actionId, done = false, why = "not on the card")
+        // The words being typed must not be thrown away by a finger that missed the field.
+        if (IslandStateEngine.isComposing && actionId == row.id && (shown?.open == true || IslandRuntime.replyHasText)) {
+            return shadePressed(actionId, done = false, why = "the reply field is open")
+        }
         return when (actionId) {
             shown?.clearId -> shadePressed(actionId, clear(shade.clearing(listOf(row))))
-            shown?.moreId -> if (row.items.size > 1) {
-                shade.unfold(row)
-                refreshShade()
-                shadePressed(actionId, done = true, why = "unfolded ${row.items.size}")
-            } else {
-                onceUnlocked(actionId, "show", row.newest.key, wait = lockScreen.locked && row.newest.private, ::showWhole)
+            shown?.moreId -> when {
+                row.items.size > 1 -> {
+                    shade.unfold(row)
+                    refreshShade()
+                    shadePressed(actionId, done = true, why = "unfolded ${row.items.size}")
+                }
+                shown?.open == true -> {
+                    shade.fold()
+                    refreshShade()
+                    shadePressed(actionId, done = true, why = "folded")
+                }
+                else -> onceUnlocked(actionId, "expand", row.newest.key, wait = lockScreen.locked && row.newest.private, ::expand)
             }
             else -> onceUnlocked(actionId, "open", row.newest.key, wait = lockScreen.locked, ::openPosted)
         }
     }
 
     /**
-     * Answers [item] from its row. The app's Reply button brings the message up pulled open with
-     * its reply field, and a ready answer is sent as it stands, only while the post it was offered
-     * for is still the one that is there and still offers it. The card stays open.
+     * One of the notification's own buttons on its expanded row, sent through its app like a button
+     * of a pop up. The row stays: its app takes the notification away or posts it anew.
      */
-    private fun answerFromShade(shade: NotificationShade, actionId: String, item: NotificationShade.Item, answer: NotificationShade.Answer): Boolean {
-        if (!answer.ready) {
-            val up = showWhole(item.key)
-            // Where no keyboard can be had, the message is up with its own Reply button, which opens the app.
-            return shadePressed(actionId, up, why = "reply field=${up && IslandInteractor.beginReply()}")
-        }
+    private fun pressOnRow(actionId: String, item: NotificationShade.Item, button: String): Boolean {
+        val parts = postedParts(item.key) ?: return shadePressed(actionId, done = false, why = "its notification is gone")
+        val packageName = item.app.substringBefore('|')
+        val refuse = { why: String -> pressed(packageName, item.key, button, parts, sent = false, why = why) }
+        val shown = item.open?.actions?.firstOrNull { it.id == button } ?: return refuse("not on the card")
+        // A press on Reply only gets this far when the field could not be opened, so it leads to the app.
+        if (button == item.open.reply?.actionId) return onceUnlocked(actionId, "open", item.key, wait = lockScreen.locked, ::openPosted)
+        if (lockScreen.locked && shown.needsUnlock) return refuse("needs the phone unlocked")
+        val action = actionIndex(button)?.let(parts.actions::getOrNull) ?: return refuse("no such action")
+        if (!NotificationCards.isSameButton(item.open, button, parts)) return refuse("another button is there now")
+        val context = service ?: appContext ?: return refuse("no context")
+        return pressed(packageName, item.key, button, parts, sent = IslandIntents.send(context, action.actionIntent))
+    }
+
+    /**
+     * Answers the notification on the expanded row, whose reply is [actionId], by the rules of
+     * [reply]: a ready answer goes only to the very post it was offered for, a typed one only while
+     * the field is open. The row folds once it is sent, and offers no reply until its app posts again.
+     */
+    private fun replyFromShade(actionId: String, text: String, fromChoice: Boolean): Boolean {
+        val shade = shade ?: return false
+        if (catchUpWithLock()) return shadePressed(actionId, done = false, why = "the phone locked or unlocked under it")
+        val item = shade.button(actionId)?.first ?: return shadePressed(actionId, done = false, why = "not on the card")
         val (extracted, ranking) = postedNow(item.key) ?: return shadePressed(actionId, done = false, why = "its notification is gone")
-        val packageName = extracted.facts.packageName
-        val refuse = { why: String -> replied(packageName, item.key, fromChoice = true, sent = false, why = why) }
+        val parts = extracted.parts
+        val refuse = { why: String -> replied(extracted.facts.packageName, item.key, fromChoice, sent = false, why = why) }
         val context = service ?: appContext ?: return refuse("no context")
         if (isLocked(context)) return refuse("the phone is locked")
-        val parts = extracted.parts
-        if (parts.postTimeMillis != item.postedAt || answer !in answersTo(extracted, ranking)) return refuse("no longer offered")
+        val offered = NotificationCards.replyOf(parts, lockScreen, replyOptions(ranking)) ?: return refuse("no longer offered")
+        val answer = if (fromChoice) text else text.trim()
+        if (fromChoice) {
+            if (parts.postTimeMillis != item.postedAt || text !in offered.suggestions) return refuse("no longer offered")
+            if (offered.editBeforeSend) return refuse("its app wants ready answers edited first")
+        } else {
+            if (!offered.freeForm) return refuse("its app takes no typed text")
+            if (!IslandStateEngine.snapshot.composing) return refuse("no reply field is open")
+            if (answer.isEmpty()) return refuse("nothing typed")
+        }
         val action = parts.reply?.index?.let(parts.actions::getOrNull) ?: return refuse("no such action")
         val input = NotificationExtractor.replyInput(action) ?: return refuse("no text input")
-        val sent = sendAnswer(context, action, input, answer.label, fromChoice = true)
+        val sent = sendAnswer(context, action, input, answer, fromChoice)
         if (sent) {
             shade.answered(item)
+            shade.fold()
             refreshShade()
             if (unread.remove(item.key)) publishUnread()
         }
-        return replied(packageName, item.key, fromChoice = true, sent = sent)
+        return replied(extracted.facts.packageName, item.key, fromChoice, sent)
     }
 
     /**
@@ -2113,22 +2154,13 @@ object NotificationSource : IslandAdapter {
         return opened
     }
 
-    /**
-     * Shows all of one notification: its pop up, pulled open over the card, which is back when
-     * that goes. One the Island runs as an activity, which can only be here because the user
-     * swiped it away, opens that activity's own card.
-     */
-    private fun showWhole(key: String): Boolean {
-        val sourceId = SOURCE_PREFIX + key
-        if (IslandStateEngine.snapshot.isRunning(sourceId)) {
-            IslandStateEngine.collapse()
-            IslandStateEngine.setHidden(sourceId, false)
-            IslandStateEngine.select(sourceId)
-            return IslandStateEngine.setExpanded(sourceId, true)
-        }
-        val (extracted, ranking) = postedNow(key) ?: return false
-        bringBack(extracted, ranking.smartReplies, photo = shade?.photos?.get(key)?.bitmap, fromUnread = false)
-        return isUp(key)
+    /** Expands the notification [key] in its place on the card, which opens again if it closed under the PIN. */
+    private fun expand(key: String): Boolean {
+        if (shade == null && !openNotifications()) return false
+        val shade = shade ?: return false
+        shade.expand(shade.rows.flatMap(NotificationShade.Row::items).firstOrNull { it.key == key } ?: return false)
+        refreshShade()
+        return shade.expanded == key
     }
 
     private fun clear(keys: List<String>): Boolean {

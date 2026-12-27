@@ -19,20 +19,26 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipe
 import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.test.swipeUp
+import dev.luinbytes.dynamicisland.core.IslandAction
 import dev.luinbytes.dynamicisland.core.IslandContent
 import dev.luinbytes.dynamicisland.core.IslandDetails
+import dev.luinbytes.dynamicisland.core.IslandGlyph
 import dev.luinbytes.dynamicisland.core.IslandIcon
 import dev.luinbytes.dynamicisland.core.IslandLifecycle
 import dev.luinbytes.dynamicisland.core.IslandPalette
+import dev.luinbytes.dynamicisland.core.IslandReply
 import dev.luinbytes.dynamicisland.core.IslandSettings
 import dev.luinbytes.dynamicisland.core.IslandSnapshot
 import dev.luinbytes.dynamicisland.core.IslandSource
@@ -41,6 +47,7 @@ import dev.luinbytes.dynamicisland.core.IslandTemplate
 import dev.luinbytes.dynamicisland.core.LandscapeMode
 import dev.luinbytes.dynamicisland.geometry.DevicePresets
 import dev.luinbytes.dynamicisland.geometry.DisplaySpec
+import dev.luinbytes.dynamicisland.geometry.IslandCards
 import dev.luinbytes.dynamicisland.geometry.IslandLayouts
 import dev.luinbytes.dynamicisland.sources.notification.LockScreenFacts
 import dev.luinbytes.dynamicisland.sources.notification.NotificationCards
@@ -107,8 +114,20 @@ class NotificationsSceneTest {
         minutes: Int,
         clearable: Boolean = true,
         photo: Bitmap? = null,
-        answers: List<NotificationShade.Answer> = emptyList(),
-    ) = NotificationShade.Item(
+        long: String? = null,
+        reply: IslandReply? = null,
+    ): NotificationShade.Item {
+        val content = IslandContent(
+            template = IslandTemplate.MESSAGE,
+            icon = photo?.let { IslandIcon.Image(it, circular = true) } ?: IslandIcon.App(app),
+            accent = IslandPalette.INFO,
+            title = title,
+            subtitle = text,
+            appLabel = label,
+            details = IslandDetails(appIcon = IslandIcon.App(app), longText = long, postedAtMillis = System.currentTimeMillis() - minutes * minute),
+        )
+        val read = IslandAction("action:1", "Mark as read", IslandGlyph.CHECK)
+        return NotificationShade.Item(
             key = "$app:$title",
             app = app,
             group = "$app:$title",
@@ -116,17 +135,13 @@ class NotificationsSceneTest {
             postedAt = System.currentTimeMillis() - minutes * minute,
             clearable = clearable,
             private = true,
-            content = IslandContent(
-                template = IslandTemplate.MESSAGE,
-                icon = photo?.let { IslandIcon.Image(it, circular = true) } ?: IslandIcon.App(app),
-                accent = IslandPalette.INFO,
-                title = title,
-                subtitle = text,
-                appLabel = label,
-                details = IslandDetails(appIcon = IslandIcon.App(app), postedAtMillis = System.currentTimeMillis() - minutes * minute),
+            content = content,
+            open = content.copy(
+                actions = if (reply?.freeForm == true) listOf(IslandAction(reply.actionId, "Reply", IslandGlyph.REPLY, needsUnlock = true), read) else listOf(read),
+                reply = reply,
             ),
-            answers = answers,
         )
+    }
 
     private var shade = NotificationShade()
 
@@ -170,12 +185,14 @@ class NotificationsSceneTest {
     private val sync = item("com.sync", "Backup", "Backing up", "42 photos left", 5, clearable = false)
     private val invoice = item("com.mail", "Mail", "Invoice for December", "Your invoice is ready to view", 14)
     private val parcel = item("com.mail", "Mail", "Parcel", "Out for delivery", 9)
-    private val answers = listOf(
-        NotificationShade.Answer("Reply", ready = false),
-        NotificationShade.Answer("No worries", ready = true),
-        NotificationShade.Answer("\uD83D\uDC4D", ready = true),
+    private val essay = "Running late, start without me. The train stood still outside the city for twenty minutes and nobody has said why. " +
+        "I will call you from the station, and if it is after eight just go ahead and order for me as well, anything without fish."
+    private val asking = item(
+        "com.chat", "Messages", "Mia", "Running late, start without me", 2,
+        photo = Cases.picture(0xFFFFB347.toInt(), 0xFFFF5E62.toInt()),
+        long = essay,
+        reply = IslandReply("action:0", hint = "Message Mia", suggestions = listOf("No worries", "\uD83D\uDC4D")),
     )
-    private val asking = item("com.chat", "Messages", "Mia", "Running late, start without me", 2, photo = Cases.picture(0xFFFFB347.toInt(), 0xFFFF5E62.toInt()), answers = answers)
     private val many = (1..7).map { item("com.app$it", "App $it", "Title $it", "Text $it", it) }
 
     private fun row(start: String): SemanticsNodeInteraction = compose.onNodeWithContentDescription(start, substring = true)
@@ -199,45 +216,167 @@ class NotificationsSceneTest {
         assertEquals(listOf("action:notif:all:${idOf("Mia").clearId}"), after { row(mia).performTouchInput { swipeLeft() } })
         assertEquals("not one that must stay", emptyList<String>(), after { row("Backup, Backing up").performTouchInput { swipeLeft() } })
         assertEquals(listOf("action:notif:all:${idOf("Parcel").moreId}"), after { row("Show all 2, Parcel").performTouchInput { click() } })
-        assertEquals(listOf("action:notif:all:${idOf("Mia").moreId}"), after { row("Show it all, Mia").performTouchInput { click() } })
+        assertEquals(listOf("action:notif:all:${idOf("Mia").moreId}"), after { row("Expand, Mia").performTouchInput { click() } })
         assertEquals(listOf("action:notif:all:shade-clear"), after { compose.onNodeWithContentDescription("Clear all").performTouchInput { click() } })
     }
 
     private fun bounds(start: String): Bounds = row(start).fetchSemanticsNode().boundsInRoot
 
-    @Test
-    fun theTopMessageCarriesItsAnswersAndTheOthersKeepTheirsBehindTheArrow() {
-        val sam = item("com.sms", "SMS", "Sam", "Lunch?", 4, answers = answers)
-        snapshot = open(sync, asking, sam)
-        start()
-        val chips = idOf("Mia").content.actions
-        assertEquals(listOf("action:notif:all:${chips[0].id}"), after { compose.onNodeWithContentDescription("Reply").performTouchInput { click() } })
-        assertEquals(listOf("action:notif:all:${chips[1].id}"), after { compose.onNodeWithContentDescription("Reply No worries").performTouchInput { click() } })
-        val card = bounds("Messages, Mia")
-        for (chip in listOf("Reply", "Reply No worries")) {
-            val at = compose.onNodeWithContentDescription(chip).fetchSemanticsNode().boundsInRoot
-            assertTrue("$chip at $at on $card", at.top >= card.top && at.bottom <= card.bottom && at.left >= card.left && at.right <= card.right)
-        }
-        row("Show it all, Mia").assertExists()
-        row("Show it all, Sam").assertExists()
+    /** The card with [item] expanded on it. */
+    private fun expanded(item: NotificationShade.Item, vararg items: NotificationShade.Item, composing: Boolean = false): IslandSnapshot {
+        shade.expand(item)
+        return open(*items).copy(composing = composing)
     }
 
     @Test
-    fun aSwipeThatStartsOnAnAnswerClearsAndSendsNothing() {
-        snapshot = open(asking)
+    fun onlyTheExpandedCardHasAnswersAndButtonsAndTheyActOnIt() {
+        snapshot = open(sync, asking, invoice)
         start()
-        val cleared = after { compose.onNodeWithContentDescription("Reply No worries").performTouchInput { swipe(center, center.copy(x = center.x + 600f), 200L) } }
-        assertEquals(listOf("action:notif:all:${idOf("Mia").clearId}"), cleared)
+        compose.onAllNodesWithContentDescription("Reply", substring = true).assertCountEquals(0)
+        compose.onAllNodesWithContentDescription("Mark as read").assertCountEquals(0)
+        val folded = bounds("Messages, Mia")
+        fun under() = row("Mail, Invoice").fetchSemanticsNode().positionInRoot.y
+        val under = under()
+
+        snapshot = expanded(asking, sync, asking, invoice)
+        rest()
+        val card = bounds("Messages, Mia, $essay")
+        assertEquals("it grows where it stands", folded.top, card.top, 1f)
+        assertTrue("$folded to $card", card.height > folded.height + 100f)
+        assertEquals("and moves what is under it", card.height - folded.height, under() - under, 2f)
+        val mia = idOf("Mia")
+        for (button in listOf("Reply", "Mark as read", "Reply No worries")) {
+            val at = compose.onNodeWithContentDescription(button).fetchSemanticsNode().boundsInRoot
+            assertTrue("$button at $at on $card", at.top >= card.top && at.bottom <= card.bottom + 0.5f && at.left >= card.left && at.right <= card.right)
+        }
+        assertEquals(listOf("action:notif:all:${mia.content.actions[0].id}"), after { compose.onNodeWithContentDescription("Reply").performTouchInput { click() } })
+        assertEquals(listOf("action:notif:all:${mia.content.actions[1].id}"), after { compose.onNodeWithContentDescription("Mark as read").performTouchInput { click() } })
+        assertEquals(
+            listOf("reply:notif:all:${mia.content.reply!!.actionId}:No worries:true"),
+            after { compose.onNodeWithContentDescription("Reply No worries").performTouchInput { click() } },
+        )
+        assertEquals(listOf("action:notif:all:${mia.moreId}"), after { row("Collapse, Mia").performTouchInput { click() } })
+        assertEquals("a tap still opens it", listOf("action:notif:all:${mia.id}"), after { row("Messages, Mia").performTouchInput { click(Offset(120f, 40f)) } })
+
+        shade.fold()
+        snapshot = open(sync, asking, invoice)
+        rest()
+        assertEquals(folded, bounds("Messages, Mia"))
+        assertEquals(under, under(), 0f)
+    }
+
+    @Test
+    fun aCardGrowsOverSeveralFramesAndStaysInsideTheIsland() {
+        snapshot = open(asking, invoice)
+        start()
+        val from = bounds("Messages, Mia").height
+        snapshot = expanded(asking, asking, invoice)
+        val heights = List(40) {
+            compose.mainClock.advanceTimeBy(16L)
+            row("Messages, Mia").fetchSemanticsNode().size.height.toFloat()
+        }
+        rest()
+        val to = bounds("Messages, Mia").height
+        assertTrue("$from to $to: $heights", heights.count { it > from + 2f && it < to - 2f } >= 3)
+        assertEquals("never back and forth", heights.sorted(), heights)
+    }
+
+    @Test
+    fun aSwipeClearsAnExpandedCardTooAlsoFromOneOfItsAnswers() {
+        snapshot = expanded(asking, asking)
+        start()
+        val clear = listOf("action:notif:all:${idOf("Mia").clearId}")
+        assertEquals(clear, after { row("Messages, Mia").performTouchInput { swipe(Offset(width * 0.85f, 30f), Offset(width * 0.05f, 30f), 200L) } })
+        rest()
+        assertEquals(clear, after { compose.onNodeWithContentDescription("Reply No worries").performTouchInput { swipe(center, center.copy(x = center.x + 600f), 200L) } })
+    }
+
+    @Test
+    fun anAnswerIsTypedAndSentOnTheExpandedCard() {
+        snapshot = expanded(asking, asking, invoice)
+        start()
+        val card = bounds("Messages, Mia")
+        snapshot = snapshot.copy(composing = true)
+        rest()
+        assertEquals("the field takes the buttons' place", card, bounds("Messages, Mia"))
+        compose.onAllNodesWithContentDescription("Mark as read").assertCountEquals(0)
+        val field = compose.onNodeWithTag(REPLY_FIELD_TAG)
+        val at = field.fetchSemanticsNode().boundsInRoot
+        assertTrue("$at on $card", at.top >= card.top && at.bottom <= card.bottom && at.left >= card.left && at.right <= card.right)
+
+        assertEquals(listOf("typing:true"), after { field.performTextInput("On my way") })
+        assertEquals("a tap or swipe that missed the field", emptyList<String>(), after {
+            row("Messages, Mia").performTouchInput { click(Offset(120f, 40f)) }
+            row("Messages, Mia").performTouchInput { swipe(Offset(width * 0.85f, 30f), Offset(width * 0.05f, 30f), 200L) }
+        })
+        assertEquals(
+            listOf("reply:notif:all:${idOf("Mia").content.reply!!.actionId}:On my way:false"),
+            after { compose.onNodeWithContentDescription("Send").performTouchInput { click() } },
+        )
+    }
+
+    @Test
+    fun wordsNotSentWaitOnTheirCardAndSentOnesAreGone() {
+        val sam = item("com.sms", "SMS", "Sam", "Lunch?", 4, reply = IslandReply("action:0"))
+        snapshot = expanded(asking, asking, sam, composing = true)
+        start()
+        compose.onNodeWithTag(REPLY_FIELD_TAG).performTextInput("On my")
+        snapshot = expanded(sam, asking, sam, composing = true)
+        rest()
+        compose.onNodeWithTag(REPLY_FIELD_TAG).assertTextEquals("")
+        snapshot = expanded(asking, asking, sam, composing = true)
+        rest()
+        compose.onNodeWithTag(REPLY_FIELD_TAG).assertTextEquals("On my")
+
+        compose.onNodeWithContentDescription("Send").performTouchInput { click() }
+        shade.fold()
+        snapshot = open(asking, sam)
+        rest()
+        snapshot = expanded(asking, asking, sam, composing = true)
+        rest()
+        compose.onNodeWithTag(REPLY_FIELD_TAG).assertTextEquals("")
     }
 
     @Test
     fun aPhoneThatLocksUnderTheCardTakesTheAnswersOff() {
-        snapshot = open(asking, sync)
+        snapshot = expanded(asking, asking, sync)
         start()
         compose.onNodeWithContentDescription("Reply No worries").assertExists()
         locked = true
         rest()
         compose.onAllNodesWithContentDescription("Reply", substring = true).assertCountEquals(0)
+    }
+
+    @Test
+    fun aCardExpandedAtTheEndOfTheListScrollsIntoViewOnEveryPhoneWithItsButtonsInReach() {
+        settings = IslandSettings(landscapeMode = LandscapeMode.FULL)
+        val long = item("com.last", "Last", "Long one", "words", 9, long = essay.repeat(3), reply = IslandReply("action:0", suggestions = listOf("Yes")))
+        val all = (many + long).toTypedArray()
+        start()
+        val turned = listOf(DevicePresets.compactPhone).flatMap { listOf(DevicePresets.landscape(it), DevicePresets.landscapeReversed(it)) }
+        for (preset in DevicePresets.all + turned) for (scale in listOf(1f, 1.15f)) {
+            shade.fold()
+            snapshot = open(*all)
+            show(preset, scale)
+            snapshot = expanded(long, *all)
+            rest()
+            val layout = IslandLayouts.target(snapshot, display.copy(fontScale = scale), settings, false, status = bar)
+            assertTrue("${preset.name}: ${layout.pill} on ${preset.heightPx}", layout.pill.top >= 0f && layout.pill.bottom <= preset.heightPx)
+            val card = row("Last, Long one").fetchSemanticsNode()
+            val end = compose.onNodeWithContentDescription("Clear all").fetchSemanticsNode().positionInRoot.y
+            val top = card.positionInRoot.y
+            assertTrue("${preset.name} at $scale: $top to ${top + card.size.height} in ${layout.body.top} to $end", top >= layout.body.top - 1f && top + card.size.height <= end + 2f)
+        }
+    }
+
+    @Test
+    fun theAppSitsAtTheLowerEndOfAPicture() {
+        snapshot = open(asking)
+        start()
+        val badge = compose.onNodeWithTag(FACE_LOGO_TAG, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        val card = bounds("Messages, Mia")
+        val middle = card.left + IslandCards.NOTE_PAD_X_DP * display.density + IslandCards.NOTE_FACE_DP * display.density / 2f
+        assertTrue("$badge past $middle", badge.center.x > middle)
     }
 
     @Test
@@ -272,7 +411,7 @@ class NotificationsSceneTest {
         rest()
         val cards = listOf("Messages, Mia", "Mail, Parcel", "Mail, Invoice for December").map(::bounds)
         cards.zipWithNext { above, below -> assertTrue("$above over $below", above.bottom < below.top) }
-        row("Show it all, Invoice for December").assertExists()
+        row("Expand, Invoice for December").assertExists()
     }
 
     @Test
@@ -285,7 +424,7 @@ class NotificationsSceneTest {
         assertEquals(1, compose.onAllNodesWithContentDescription("Messages").fetchSemanticsNodes().size)
         val private = snapshot.selected!!.content.unread.first()
         assertEquals(listOf("action:notif:all:${private.id}"), after { compose.onNodeWithContentDescription("Messages").performTouchInput { click() } })
-        assertEquals(listOf("action:notif:all:${private.moreId}"), after { row("Show it all, Messages").performTouchInput { click() } })
+        assertEquals(listOf("action:notif:all:${private.moreId}"), after { row("Expand, Messages").performTouchInput { click() } })
     }
 
     @Test
@@ -300,8 +439,8 @@ class NotificationsSceneTest {
         snapshot = open(mia, sync, parcel, invoice)
         start()
         fun offered(start: String) = row(start).fetchSemanticsNode().config.getOrNull(SemanticsActions.CustomActions).orEmpty()
-        assertEquals(listOf("Show it all", "Clear"), offered("Messages, Mia").map { it.label })
-        assertEquals(listOf("Show it all"), offered("Backup, Backing up").map { it.label })
+        assertEquals(listOf("Expand", "Clear"), offered("Messages, Mia").map { it.label })
+        assertEquals(listOf("Expand"), offered("Backup, Backing up").map { it.label })
         assertEquals(listOf("Show all 2", "Clear"), offered("Mail, Parcel").map { it.label })
         assertEquals(
             listOf("action:notif:all:${idOf("Mia").clearId}"),
@@ -383,7 +522,7 @@ class NotificationsSceneTest {
         compose.onAllNodesWithContentDescription("0:38, notifications from 1 apps").assertCountEquals(0)
     }
 
-    /** For looking at. Run with `-Pisland.gallery` and open `build/island-status-bar/notifications.png`, and `notifications-opened.png` for a stack that was opened. */
+    /** For looking at. Run with `-Pisland.gallery` and open `build/island-status-bar/notifications.png`, `notifications-opened.png` for a stack that was opened, and `notifications-expanded.png` and `notifications-reply.png` for a card that was. */
     @Test
     fun renderCard() {
         assumeTrue("Pass -Pisland.gallery to render the card", System.getProperty("island.gallery") == "true")
@@ -402,6 +541,10 @@ class NotificationsSceneTest {
         shade.unfold(shade.rows.first { it.items.size > 1 })
         snapshot = open(*all)
         save("notifications-opened.png", shot(1_400))
+        snapshot = expanded(asking, *all)
+        save("notifications-expanded.png", shot(1_400))
+        snapshot = snapshot.copy(composing = true)
+        save("notifications-reply.png", shot(1_400))
     }
 
     /** The locked pill over the card a tap on its clock opens. Open `build/island-status-bar/lock-screen.png`. */

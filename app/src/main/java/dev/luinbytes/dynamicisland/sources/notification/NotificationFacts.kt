@@ -336,6 +336,7 @@ class NotificationParts(
     val postTimeMillis: Long = 0L,
     val smallIcon: Icon? = null,
     val largeIcon: Icon? = null,
+    /** Who is calling, or on a conversation who wrote last, as the app pictures them. */
     val personIcon: Icon? = null,
     /** ProgressStyle's tracker, start and end icons. */
     val progressTrackerIcon: Icon? = null,

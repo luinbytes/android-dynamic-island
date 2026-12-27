@@ -4,13 +4,18 @@ import android.app.Application
 import android.app.KeyguardManager
 import android.app.Notification
 import android.app.PendingIntent
+import android.app.Person
 import android.app.RemoteInput
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.Color
+import android.graphics.drawable.Icon
 import android.os.Process
 import android.provider.Settings
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import dev.luinbytes.dynamicisland.IslandRuntime
+import dev.luinbytes.dynamicisland.core.IslandAlert
 import dev.luinbytes.dynamicisland.core.IslandContent
 import dev.luinbytes.dynamicisland.core.IslandGlance
 import dev.luinbytes.dynamicisland.core.IslandGlyph
@@ -28,6 +33,7 @@ import dev.luinbytes.dynamicisland.core.IslandSwipe
 import dev.luinbytes.dynamicisland.core.IslandTemplate
 import dev.luinbytes.dynamicisland.core.IslandUnread
 import dev.luinbytes.dynamicisland.core.forDisplay
+import dev.luinbytes.dynamicisland.core.iconWithoutPicture
 import dev.luinbytes.dynamicisland.sources.notification.RankingFacts
 import dev.luinbytes.dynamicisland.statusbar.StatusBarReplacement
 import dev.luinbytes.dynamicisland.statusbar.StatusBarSource
@@ -258,99 +264,275 @@ class NotificationSourceShadeTest {
         assertEquals("together again the next time", listOf("Parcel x2", "Mia x1"), rows())
     }
 
+    private fun Notification.Builder.read() = addAction(
+        Notification.Action.Builder(null, "Mark as read", PendingIntent.getBroadcast(app, 4, Intent("read"), PendingIntent.FLAG_IMMUTABLE)).build(),
+    )
+
+    private fun expand(title: String): IslandUnread {
+        assertTrue(press(row(title).moreId))
+        return row(title).also { assertTrue(it.open) }
+    }
+
+    private fun buttons(title: String): List<String> = row(title).content.actions.map { it.label }
+
+    private fun button(title: String, label: String): String = row(title).content.actions.first { it.label == label }.id
+
+    private fun answer(title: String, text: String, fromChoice: Boolean = true): Boolean =
+        IslandInteractor.reply(engine.snapshot.notifications!!.id, row(title).content.reply!!.actionId, text, fromChoice).also { settle() }
+
+    private fun sent(): List<String> = shadowOf(app).broadcastIntents.filter { it.action == "reply" }
+        .map { RemoteInput.getResultsFromIntent(it).getCharSequence("reply_text").toString() }
+
     @Test
-    fun theArrowOnOneNotificationShowsAllOfItWithItsAnswersAndTheCardIsBackAfterwards() {
+    fun theArrowExpandsOneNotificationInItsPlaceAndFoldsItAgain() {
         NotificationSource.rankingForTest = RankingFacts(importance = 3, smartReplies = listOf("Sounds good"))
-        post("com.chat", note("Mia", "Running late") { reply() })
+        post("com.mail", note("Invoice"))
+        post("com.chat", note("Mia", "Running late") { reply().read().setStyle(Notification.BigTextStyle().bigText("Running late, start without me")) })
         IslandInteractor.tapClock()
+        assertTrue("nothing to press before", card().unread.all { it.content.actions.isEmpty() && it.content.reply == null })
 
         // As from a finger: the press arrives before the lift.
         IslandInteractor.touch(true)
-        press(row("Mia").moreId)
+        val mia = expand("Mia")
         IslandInteractor.touch(false)
 
-        val snapshot = engine.snapshot
-        assertEquals(IslandPresentation.ALERT, snapshot.presentation)
-        assertTrue(snapshot.alertOpened)
-        val shown = snapshot.alertContent!!
-        assertEquals("Mia", shown.title)
-        assertEquals(listOf("On my way", "Sounds good"), shown.reply!!.suggestions)
-        assertEquals(listOf("Reply"), shown.actions.map { it.label })
-        assertFalse("no keyboard until Reply is pressed", snapshot.composing)
+        assertEquals("the list stays", listOf("Invoice x1", "Mia x1"), rows())
+        assertNull(engine.snapshot.alert)
+        assertEquals("Running late, start without me", mia.content.details!!.longText)
+        assertEquals(listOf("Reply", "Mark as read"), buttons("Mia"))
+        assertEquals(listOf("On my way", "Sounds good"), mia.content.reply!!.suggestions)
+        assertFalse("no keyboard until Reply is pressed", engine.snapshot.composing)
 
-        // It was asked for, so a new post under it and an ordinary importance do not take it away.
-        post("com.chat", note("Mia", "Ten minutes") { reply() })
-        assertEquals("Ten minutes", engine.snapshot.alertContent!!.subtitle)
-
-        IslandInteractor.swipe(IslandSwipe.UP)
-        assertEquals(listOf("Mia x1"), rows())
+        expand("Invoice")
+        assertEquals("one at a time", listOf(true, false), card().unread.map { it.open })
+        assertTrue(press(row("Invoice").moreId))
+        assertTrue(card().unread.none { it.open })
     }
 
-    private fun chips(title: String): List<String> = row(title).content.actions.map { it.label }
-
-    private fun chip(title: String, label: String): String = row(title).content.actions.first { it.label == label }.id
-
     @Test
-    fun aReadyAnswerOnTheTopMessageIsSentOnceThroughItsAppAndTheCardStays() {
-        post("com.mail", note("Invoice"))
-        post("com.chat", note("Mia") { reply() })
-        post("com.sms", note("Sam") { reply() })
+    fun aReadyAnswerIsSentOnceAndTheCardStays() {
+        post("com.chat", note("Mia") { reply().read() })
         IslandInteractor.tapClock()
-        assertEquals(listOf(emptyList(), listOf("Reply", "On my way"), emptyList()), listOf("Invoice", "Mia", "Sam").map(::chips))
+        val old = expand("Mia").content.reply!!.actionId
 
-        val answer = chip("Mia", "On my way")
-        assertTrue(press(answer))
-        val sent = shadowOf(app).broadcastIntents.filter { it.action == "reply" }
-        assertEquals(listOf("On my way"), sent.map { RemoteInput.getResultsFromIntent(it).getCharSequence("reply_text").toString() })
+        assertTrue(answer("Mia", "On my way"))
+        assertEquals(listOf("On my way"), sent())
         assertTrue(engine.notificationsOpen)
-        assertEquals("nor does the next message take its place under the finger", listOf(emptyList<String>(), emptyList()), listOf("Mia", "Sam").map(::chips))
-        assertFalse("a second tap", press(answer))
-        assertEquals(1, shadowOf(app).broadcastIntents.count { it.action == "reply" })
+        assertFalse("folded, now that it is dealt with", row("Mia").open)
+        assertFalse("a second tap", IslandInteractor.reply(engine.snapshot.notifications!!.id, old, "On my way", true))
+        assertNull(expand("Mia").content.reply)
+        assertEquals(listOf("Mark as read"), buttons("Mia"))
+        assertEquals(1, sent().size)
 
         post("com.chat", note("Mia", "And you?") { reply() })
-        assertEquals("a new message can be answered again", listOf("Reply", "On my way"), chips("Mia"))
+        assertEquals("a new message can be answered again", listOf("On my way"), row("Mia").content.reply!!.suggestions)
     }
 
     @Test
-    fun anAnswerDrawnForAnOlderPostIsNotSentToTheNewOne() {
+    fun anAnswerDrawnForAnOlderPostOrNotOfferedIsNotSent() {
         post("com.chat", note("Mia", "Lunch?") { reply() })
         IslandInteractor.tapClock()
-        val old = chip("Mia", "On my way")
+        val old = expand("Mia").content.reply!!.actionId
+        assertFalse(answer("Mia", "Anything else"))
         post("com.chat", note("Mia", "Can I have your car?") { reply() })
-        assertFalse(press(old))
-        assertTrue(shadowOf(app).broadcastIntents.none { it.action == "reply" })
+        assertTrue("it stays expanded as a new post arrives", row("Mia").open)
+        assertFalse(IslandInteractor.reply(engine.snapshot.notifications!!.id, old, "On my way", true))
+        assertEquals(emptyList<String>(), sent())
     }
 
     @Test
-    fun replyOnTheTopMessageOpensItWithItsFieldAndTheCardIsBackAfterwards() {
+    fun replyOpensItsFieldOnTheExpandedCardAndWhatIsTypedIsSent() {
         post("com.chat", note("Mia") { reply() })
+        post("com.mail", note("Invoice"))
         IslandInteractor.tapClock()
+        expand("Mia")
+        assertFalse("typed words go nowhere without a field", answer("Mia", "hello", fromChoice = false))
         IslandInteractor.touch(true)
-        assertTrue(press(chip("Mia", "Reply")))
+        assertTrue(press(button("Mia", "Reply")))
         IslandInteractor.touch(false)
-        assertEquals("Mia", engine.snapshot.alertContent!!.title)
         assertTrue(engine.snapshot.composing)
+        assertEquals(IslandPresentation.EXPANDED, engine.snapshot.presentation)
+
+        assertFalse("nothing to send", answer("Mia", "  ", fromChoice = false))
+        assertTrue(answer("Mia", " On my bike ", fromChoice = false))
+        assertEquals(listOf("On my bike"), sent())
+        assertFalse(engine.snapshot.composing)
+        assertEquals("the list is still there", listOf("Mia x1", "Invoice x1"), rows())
+    }
+
+    @Test
+    fun nothingTakesTheFieldAwayWhileAnAnswerIsTyped() {
+        post("com.chat", note("Mia") { reply() })
+        post("com.mail", note("Invoice"))
+        IslandInteractor.tapClock()
+        expand("Mia")
+        press(button("Mia", "Reply"))
+        val timer = IslandSource(
+            "timer:1", IslandSourceKind.TIMER, IslandLifecycle.ACTIVE, 1L, "test", 0L, 0L,
+            IslandContent(IslandTemplate.STATUS, IslandIcon.Glyph(IslandGlyph.APP), 0, "Timer"),
+        )
+        engine.upsert(timer)
+        engine.postAlert(IslandAlert("news", timer.content))
+        post("com.chat", note("Mia", "Hello?") { reply() })
+        assertTrue(engine.snapshot.composing)
+        assertEquals("Hello?", row("Mia").content.subtitle)
+
+        IslandInteractor.outsideTouch()
+        assertTrue("a key on the keyboard", engine.snapshot.composing)
+        assertFalse("a finger that missed the field", press(row("Mia").id))
+        IslandRuntime.trackReply(engine.snapshot)
+        IslandInteractor.typing(true)
+        assertFalse("or landed on another card", press(row("Invoice").id))
+        assertNull(shadowOf(app).nextStartedActivity)
 
         IslandInteractor.endReply("test")
-        IslandInteractor.swipe(IslandSwipe.UP)
-        assertEquals(listOf("Mia x1"), rows())
+        assertEquals("what waited has its turn", "news", engine.snapshot.alert?.id)
+        IslandRuntime.trackReply(engine.snapshot)
     }
 
     @Test
-    fun aMessageOffersOnlyWhatItsAppTakesFromARow() {
+    fun theCardDoesNotCloseByItselfUnderAnAnswerBeingTyped() {
+        val stop = engine.addListener(IslandRuntime::onSnapshot)
+        try {
+            post("com.chat", note("Mia") { reply() })
+            IslandInteractor.tapClock()
+            expand("Mia")
+            press(button("Mia", "Reply"))
+            IslandInteractor.typing(true)
+            val stay = IslandSettings().autoCollapseSeconds.toLong()
+            ShadowLooper.idleMainLooper(stay + 4L, TimeUnit.SECONDS)
+            assertTrue(engine.snapshot.composing)
+
+            IslandInteractor.endReply("test")
+            ShadowLooper.idleMainLooper(stay - 1L, TimeUnit.SECONDS)
+            assertTrue("a full stay again", engine.notificationsOpen)
+            ShadowLooper.idleMainLooper(2L, TimeUnit.SECONDS)
+            assertFalse(engine.notificationsOpen)
+        } finally {
+            IslandRuntime.onSnapshot(engine.snapshot)
+            stop()
+        }
+    }
+
+    @Test
+    fun somethingUrgentTakesTheIslandFromTheField() {
+        post("com.chat", note("Mia") { reply() })
+        IslandInteractor.tapClock()
+        expand("Mia")
+        press(button("Mia", "Reply"))
+        engine.postAlert(IslandAlert("call", IslandContent(IslandTemplate.STATUS, IslandIcon.Glyph(IslandGlyph.APP), 0, "Call"), urgent = true))
+        assertEquals("call", engine.snapshot.alert?.id)
+        assertFalse(engine.snapshot.composing)
+    }
+
+    @Test
+    fun foldingTheCardOrClosingItClosesTheField() {
+        post("com.chat", note("Mia") { reply() })
+        IslandInteractor.tapClock()
+        expand("Mia")
+        press(button("Mia", "Reply"))
+        press(row("Mia").moreId)
+        assertFalse(engine.isComposing)
+        expand("Mia")
+        press(button("Mia", "Reply"))
+        IslandInteractor.swipe(IslandSwipe.UP)
+        assertFalse(engine.isComposing)
+        assertEquals(IslandPresentation.IDLE, engine.snapshot.presentation)
+    }
+
+    @Test
+    fun whereNoKeyboardCanBeHadReplyOpensTheConversation() {
+        post("com.chat", note("Mia") { reply() })
+        IslandInteractor.tapClock()
+        expand("Mia")
+        press(button("Mia", "Reply"))
+        IslandInteractor.replyInApp()
+        assertEquals("the keyboard did not come up", "open:Mia", shadowOf(app).nextStartedActivity.action)
+
+        IslandInteractor.canTypeForTest = false
+        IslandInteractor.tapClock()
+        expand("Mia")
+        assertTrue(press(button("Mia", "Reply")))
+        assertEquals("nor will it", "open:Mia", shadowOf(app).nextStartedActivity.action)
+        assertFalse(engine.notificationsOpen)
+    }
+
+    @Test
+    fun aButtonIsPressedInItsAppAndOnlyWhileItIsStillThere() {
+        post("com.chat", note("Mia") { reply().read() })
+        IslandInteractor.tapClock()
+        expand("Mia")
+        val read = button("Mia", "Mark as read")
+        assertTrue(press(read))
+        assertEquals(1, shadowOf(app).broadcastIntents.count { it.action == "read" })
+        assertTrue("until its app takes it away", row("Mia").open)
+
+        post("com.chat", note("Mia") { reply() })
+        assertFalse(press(read))
+        assertEquals(1, shadowOf(app).broadcastIntents.count { it.action == "read" })
+    }
+
+    @Test
+    fun aMessageOffersOnlyWhatItsAppTakes() {
         post("com.chat", note("Mia") { reply { setAllowFreeFormInput(false) } })
         IslandInteractor.tapClock()
-        assertEquals("no field to type in", listOf("On my way"), chips("Mia"))
-        post("com.chat", note("Mia") { reply { setEditChoicesBeforeSending(RemoteInput.EDIT_CHOICES_BEFORE_SENDING_ENABLED) } })
-        assertEquals("an answer to be edited first waits for the field", listOf("Reply"), chips("Mia"))
+        expand("Mia")
+        assertEquals("no field to type in", emptyList<String>(), buttons("Mia"))
+        assertTrue(answer("Mia", "On my way"))
+        post("com.chat", note("Mia", "And?") { reply { setEditChoicesBeforeSending(RemoteInput.EDIT_CHOICES_BEFORE_SENDING_ENABLED) } })
+        assertTrue(expand("Mia").content.reply!!.editBeforeSend)
+        assertFalse("one to be edited first goes into the field", answer("Mia", "On my way"))
     }
 
     @Test
     fun withRepliesSwitchedOffNoMessageOffersOne() {
         IslandSettingsStore.setForTest(IslandSettings(haptics = false, quickReply = false))
-        post("com.chat", note("Mia") { reply() })
+        post("com.chat", note("Mia") { reply().read() })
         IslandInteractor.tapClock()
-        assertEquals(emptyList<String>(), chips("Mia"))
+        expand("Mia")
+        assertEquals(listOf("Mark as read"), buttons("Mia"))
+        assertNull(row("Mia").content.reply)
+    }
+
+    private fun picture(colour: Int) = Bitmap.createBitmap(8, 8, Bitmap.Config.ARGB_8888).apply { eraseColor(colour) }
+
+    private fun drawnPicture(title: String): Boolean {
+        repeat(20) {
+            settle()
+            if (row(title).content.icon is IslandIcon.Image) return true
+            Thread.sleep(25)
+        }
+        return false
+    }
+
+    @Test
+    fun aRowShowsTheLargeIconOrTheSendersPictureWithTheAppBesideIt() {
+        post("com.social", note("Tusk replied") { setLargeIcon(picture(Color.RED)) })
+        val sender = Person.Builder().setName("Mia").setIcon(Icon.createWithBitmap(picture(Color.BLUE))).build()
+        val me = Person.Builder().setName("Me").build()
+        post(
+            "com.chat",
+            note("Mia") {
+                setStyle(Notification.MessagingStyle(me).addMessage("Hi", 1L, sender).addMessage("Hello", 2L, null as Person?))
+            },
+        )
+        post("com.mail", note("Invoice"))
+        IslandInteractor.tapClock()
+
+        assertTrue("a plain large icon", drawnPicture("Tusk replied"))
+        assertEquals(IslandIcon.App("com.social"), row("Tusk replied").content.iconWithoutPicture)
+        assertTrue("MessagingStyle's own picture of the sender", drawnPicture("Mia"))
+        assertEquals(IslandIcon.App("com.mail"), row("Invoice").content.icon)
+    }
+
+    @Test
+    fun aLockedPhoneThatHidesTheWordsHidesThePictureToo() {
+        lockScreenSetting("allow_private_notifications", false)
+        post("com.social", note("Tusk replied") { setLargeIcon(picture(Color.RED)) })
+        lock(true)
+        IslandInteractor.tapClock()
+        assertFalse(drawnPicture(card().unread.single().content.title))
+        assertEquals(IslandIcon.App("com.social"), card().unread.single().content.icon)
     }
 
     @Test
@@ -366,18 +548,6 @@ class NotificationSourceShadeTest {
         assertEquals(listOf("Syncing", "Mia"), posted())
         assertEquals(listOf("Syncing x1", "Mia x1"), rows())
         assertFalse(row("Syncing").clearable)
-    }
-
-    @Test
-    fun whatClosesTheCardClosesItUnderAPopUpToo() {
-        post("com.chat", note("Mia"))
-        IslandInteractor.tapClock()
-        press(row("Mia").moreId)
-
-        // As when the phone locks, or a finger touches the app beside it.
-        IslandInteractor.outsideTouch()
-        assertEquals(IslandPresentation.IDLE, engine.snapshot.presentation)
-        assertFalse(engine.notificationsOpen)
     }
 
     @Test
@@ -490,25 +660,27 @@ class NotificationSourceShadeTest {
     @Test
     fun theArrowOnALockedPhoneUnlocksForAPrivateOneAndLeavesAnswersOffAPublicOne() {
         val call = Notification.Action.Builder(null, "Call", PendingIntent.getActivity(app, 3, Intent("call"), PendingIntent.FLAG_IMMUTABLE)).build()
-        val read = Notification.Action.Builder(null, "Mark as read", PendingIntent.getBroadcast(app, 4, Intent("read"), PendingIntent.FLAG_IMMUTABLE)).build()
         post("com.chat", note("Mia") { reply() })
-        post("com.forum", note("Thread", "New answer") { public().reply().addAction(call).addAction(read) })
+        post("com.forum", note("Thread", "New answer") { public().reply().addAction(call).read() })
         lock(true)
         IslandInteractor.tapClock()
 
-        press(row("Thread").moreId)
-        assertTrue(engine.snapshot.alertOpened)
-        val shown = engine.snapshot.alertContent!!.forDisplay(locked = true)
+        expand("Thread")
+        val shown = card().forDisplay(locked = true).unread.first { it.open }.content
         assertEquals("New answer", shown.subtitle)
         assertNull(shown.reply)
         assertEquals(listOf("Mark as read"), shown.actions.map { it.label })
-        IslandInteractor.swipe(IslandSwipe.UP)
+        assertFalse("not drawn, so not pressed either", press(button("Thread", "Reply")))
+        assertFalse(engine.snapshot.composing)
+        assertNull(shadowOf(app).nextStartedActivity)
+        assertTrue(press(button("Thread", "Mark as read")))
 
         press(row("Mia").moreId)
-        assertEquals("the card waits with it", IslandPresentation.EXPANDED, engine.snapshot.presentation)
+        assertFalse("the card waits with it", row("Mia").open)
+        IslandInteractor.outsideTouch()
         unlockAndCarryOn()
-        assertEquals("Mia", engine.snapshot.alertContent!!.title)
-        assertEquals(listOf("On my way"), engine.snapshot.alertContent!!.reply!!.suggestions)
+        assertTrue("on the card, which closed under the PIN", row("Mia").open)
+        assertEquals(listOf("On my way"), row("Mia").content.reply!!.suggestions)
     }
 
     @Test
@@ -593,9 +765,10 @@ class NotificationSourceShadeTest {
         post("com.chat", note("Mia Wallace", "Secret plans") { reply() })
         val key = listener.activeNotifications.single().key
         IslandInteractor.tapClock()
-        press(row("Mia Wallace").moreId)
-        IslandInteractor.swipe(IslandSwipe.UP)
-        assertTrue(press(chip("Mia Wallace", "On my way")))
+        expand("Mia Wallace")
+        press(button("Mia Wallace", "Reply"))
+        IslandInteractor.endReply("test")
+        assertTrue(answer("Mia Wallace", "On my way"))
         press(row("Mia Wallace").clearId)
         val log = IslandLog.lines().joinToString("\n")
         assertTrue(log, "notifications card" in log)

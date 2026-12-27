@@ -14,6 +14,7 @@ import dev.luinbytes.dynamicisland.core.IslandTemplate
 import dev.luinbytes.dynamicisland.core.IslandUnread
 import kotlin.math.ceil
 import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.roundToInt
 
 /** What one row of a card holds. The renderer draws each kind; the plan only sizes it. */
@@ -68,8 +69,9 @@ enum class CardRowKind {
     UNREAD,
 
     /**
-     * The list on the notifications card, [CardRow.item] of [CardPlan.notes] at a time, and under it
+     * The list on the notifications card, [CardPlan.listDp] of [CardPlan.notes] at a time, and under it
      * how many more there are and Clear all. The list scrolls, so all of it is one row to the plan.
+     * [CardRow.item] is how many whole cards show before it is scrolled.
      */
     NOTIFICATIONS,
 
@@ -165,6 +167,8 @@ data class CardPlan(
     val clock: Boolean = false,
     /** Every card of the notifications list, in order. */
     val notes: List<NoteCard> = emptyList(),
+    /** How much of the height of [notes] shows at a time. */
+    val listDp: Float = 0f,
 ) {
     val isWing: Boolean get() = rows.isEmpty()
 
@@ -177,10 +181,25 @@ data class CardPlan(
  *
  * @param app the app's name for the line over the title, or null where the title already says it
  * @param titleLines how many lines the title gets
- * @param buttons the answers that fit side by side under the text
+ * @param text what it says: one line of it, and [textLines] on an expanded card
+ * @param topDp the picture, the text and the arrow of the card before it is expanded. The picture
+ * and the arrow stay there when it is
+ * @param chips the ready answers that fit side by side under the text of an expanded card
+ * @param composing true when the reply field stands where the buttons of an expanded card were
  * @param heightDp all of it, with the edges of the cards tucked under a [stacked] one
  */
-data class NoteCard(val row: IslandUnread, val app: String?, val titleLines: Int, val buttons: List<IslandAction>, val heightDp: Float) {
+data class NoteCard(
+    val row: IslandUnread,
+    val app: String?,
+    val titleLines: Int,
+    val text: String?,
+    val textLines: Int,
+    val topDp: Float,
+    val chips: List<String> = emptyList(),
+    val composing: Boolean = false,
+    val heightDp: Float = 0f,
+) {
+    val buttons: List<IslandAction> get() = row.content.actions
     val stacked: Boolean get() = row.count > 1
     val postedAtMillis: Long? get() = row.content.details?.postedAtMillis
 
@@ -374,31 +393,55 @@ object IslandCards {
     /** Where the text of such a card starts, from its left edge. */
     const val NOTE_TEXT_START_DP = NOTE_PAD_X_DP + NOTE_FACE_DP + UNREAD_FACE_GAP_DP
 
-    /** Between the text and the answers under it. Their row has slack for the finger, which counts. */
-    const val NOTE_BUTTONS_GAP_DP = 4f
+    /** The most lines of its text an expanded card shows. */
+    const val NOTE_OPEN_LINES = 8
 
-    /** Under the last line of such a card, less where that is the row of answers. */
-    fun notePadBottomDp(buttons: Boolean): Float = if (buttons) NOTE_PAD_Y_DP - (REPLY_CHIP_ROW_DP - REPLY_CHIP_DP) / 2f else NOTE_PAD_Y_DP
+    /** Between the text of an expanded card and what is under it. Those rows have slack for the finger, which counts. */
+    const val NOTE_ROW_GAP_DP = 4f
 
-    private fun noteCard(row: IslandUnread, widthDp: Float, scale: Float, measure: TextWidth): NoteCard {
-        val title = row.content.title.trim()
+    /** Under the last line of such a card, less where that is the row of buttons, which has slack of its own. */
+    fun notePadBottomDp(buttons: Boolean): Float = if (buttons) NOTE_PAD_Y_DP - (TOUCH_ROW_DP - PILL_BUTTON_DP) / 2f else NOTE_PAD_Y_DP
+
+    /**
+     * An expanded card needs no more than [roomDp]: its text gives up lines for that, and then its
+     * ready answers go, so that its buttons are never out of reach.
+     */
+    private fun noteCard(row: IslandUnread, widthDp: Float, scale: Float, measure: TextWidth, composing: Boolean, roomDp: Float): NoteCard {
+        val content = row.content
+        val title = content.title.trim()
         val room = widthDp - NOTE_TEXT_START_DP - CHIP_TOUCH_DP
-        val titleLines = if (measure.widthDp(title, NOTE_TITLE_SP, scale, true, false) > room * LINE_SLACK) 2 else 1
-        val fit = replyChipsThatFit(row.content.actions.map(IslandAction::label), widthDp - NOTE_TEXT_START_DP - NOTE_PAD_X_DP, scale, measure)
+        val said = content.subtitle?.trim()?.takeIf(String::isNotEmpty)
+        val whole = content.details?.longText?.trim()?.takeIf(String::isNotEmpty) ?: said
         val card = NoteCard(
             row = row,
-            app = row.content.appLabel?.trim()?.takeUnless { it.isEmpty() || it.equals(title, ignoreCase = true) },
-            titleLines = titleLines,
-            buttons = row.content.actions.filter { it.label in fit },
-            heightDp = 0f,
+            app = content.appLabel?.trim()?.takeUnless { it.isEmpty() || it.equals(title, ignoreCase = true) },
+            titleLines = if (measure.widthDp(title, NOTE_TITLE_SP, scale, true, false) > room * LINE_SLACK) 2 else 1,
+            text = if (row.open) whole else said,
+            textLines = 1,
+            topDp = 0f,
+            composing = composing && row.open && content.reply?.freeForm == true,
         )
-        val lines = titleLines * NOTE_TITLE_LINE_SP + (if (card.headed) IslandSizing.HEADER_LINE_SP else 0f) +
-            if (row.content.subtitle.isNullOrBlank()) 0f else IslandSizing.TEXT_LINE_SP
-        val answers = card.buttons.isNotEmpty()
-        return card.copy(
-            heightDp = NOTE_PAD_Y_DP + max(NOTE_FACE_DP, lines * scale) + (if (answers) NOTE_BUTTONS_GAP_DP + REPLY_CHIP_ROW_DP else 0f) +
-                notePadBottomDp(answers) + if (card.stacked) NOTE_STACK_DP else 0f,
-        )
+        val above = (card.titleLines * NOTE_TITLE_LINE_SP + if (card.headed) IslandSizing.HEADER_LINE_SP else 0f) * scale
+        val line = IslandSizing.TEXT_LINE_SP * scale
+        val top = max(NOTE_FACE_DP, above + if (said != null) line else 0f)
+        fun sized(lines: Int, chips: List<String>): NoteCard {
+            // Under the first line the text only adds: the title stays where it was.
+            val words = (top - above - if (said != null) line else 0f) / 2f + above + if (card.text != null) lines * line else 0f
+            return card.copy(
+                textLines = if (card.text != null) lines else 0,
+                topDp = top,
+                chips = chips,
+                heightDp = NOTE_PAD_Y_DP + max(top, words) + notePadBottomDp(row.open && content.actions.isNotEmpty()) +
+                    (if (chips.isNotEmpty()) NOTE_ROW_GAP_DP + REPLY_CHIP_ROW_DP else 0f) +
+                    (if (row.open && content.actions.isNotEmpty()) NOTE_ROW_GAP_DP + TOUCH_ROW_DP else 0f) +
+                    if (card.stacked) NOTE_STACK_DP else 0f,
+            )
+        }
+        if (!row.open) return sized(1, emptyList())
+        val lines = whole?.let { linesOf(it, room, scale, NOTE_OPEN_LINES, measure) } ?: 1
+        val chips = replyChipsThatFit(content.reply?.suggestions.orEmpty(), widthDp - 2f * NOTE_PAD_X_DP, scale, measure)
+        return (lines downTo 1).map { sized(it, chips) }.firstOrNull { it.heightDp <= roomDp }
+            ?: (lines downTo 1).map { sized(it, emptyList()) }.let { bare -> bare.firstOrNull { it.heightDp <= roomDp } ?: bare.last() }
     }
 
     /** How tall [notes] are, one under the other. */
@@ -504,8 +547,9 @@ object IslandCards {
      * [IslandGeometry.cardHeaderValueWidthDp].
      * @param measure how wide a line of text really is. It decides how many lines a text needs
      * and whether the name fits beside the camera, so it has to be the measure [hug] is given.
-     * @param composing true while the reply field of a pulled open pop up is open. Its buttons
-     * then give their row to the field, see [CardRowKind.REPLY].
+     * @param composing true while the reply field of a pulled open pop up, or of an expanded
+     * notification, is open. Its buttons then give their row to the field, see [CardRowKind.REPLY]
+     * and [NoteCard.composing].
      * @param bodyRoomDp the height the rows can take on this display. The notifications list shows
      * fewer cards where that is short, and the status card with a switch's controls open fewer lines. See [IslandGeometry.cardBodyRoomDp].
      */
@@ -622,6 +666,7 @@ object IslandCards {
         var hasMore = false
         var chips = emptyList<String>()
         var notes = emptyList<NoteCard>()
+        var listDp = 0f
         // The bar shows the level and the camera row says it as a number.
         if (levelRow && value == IslandAccessory.None) content.level?.let { value = IslandAccessory.Label(levelPercentLabel(it)) }
 
@@ -662,20 +707,37 @@ object IslandCards {
             }
 
             IslandTemplate.NOTIFICATIONS -> {
-                notes = content.unread.map { noteCard(it, bodyWidthDp, scale, measure) }
                 val above = HAIRLINE_DP + IslandSizing.ROW_GAP_DP + if (leads) IslandSizing.HEADER_LINE_SP * scale + LABEL_GAP_DP else 0f
-                fun footerDp(cards: Int) = if (content.actions.isNotEmpty() || notes.size > cards) TOUCH_ROW_DP else 0f
+                val underAll = if (content.actions.isNotEmpty()) TOUCH_ROW_DP else 0f
                 // Half a dp of give, so a card laid out for exactly these plans the same ones again.
-                val shown = (1..notes.size).lastOrNull { cards ->
-                    val list = notesDp(notes.take(cards))
-                    list <= NOTES_DP && above + list + footerDp(cards) <= bodyRoomDp + 0.5f
-                } ?: 1
-                val footer = footerDp(shown) > 0f
+                val openRoom = bodyRoomDp + 0.5f - above - underAll
+                notes = content.unread.map { noteCard(it, bodyWidthDp, scale, measure, composing, openRoom) }
+                val opened = notes.firstOrNull { it.row.open }
+                val total = notesDp(notes)
+                val shown: Int
+                if (opened == null) {
+                    shown = (1..notes.size).lastOrNull { cards ->
+                        val list = notesDp(notes.take(cards))
+                        list <= NOTES_DP && above + list + (if (notes.size > cards) TOUCH_ROW_DP else underAll) <= bodyRoomDp + 0.5f
+                    } ?: 1
+                    listDp = notesDp(notes.take(shown))
+                } else {
+                    // The list keeps its height as one card in it grows, also where that cuts the last
+                    // one that shows, and grows with it only as far as there is room. A cut that would
+                    // leave no more than a sliver of a card is made above it.
+                    val most = max(NOTES_DP, opened.heightDp)
+                    val alone = min(most, bodyRoomDp - above - underAll)
+                    val list = if (total <= alone + 0.5f) total else max(min(most, bodyRoomDp - above - TOUCH_ROW_DP), NOTE_FACE_DP)
+                    shown = notes.indices.count { notesDp(notes.take(it + 1)) <= list + 0.5f }
+                    val whole = notesDp(notes.take(shown))
+                    listDp = if (shown > notes.indexOf(opened) && list - whole < NOTE_FACE_DP) whole else list
+                }
+                val footer = underAll > 0f || total > listDp + 0.5f
                 val slack = if (footer) (TOUCH_ROW_DP - PILL_BUTTON_DP) / 2f else 0f
                 rows.add(CardRowKind.RULE, HAIRLINE_DP)
                 if (notes.isNotEmpty() || footer) rows.add(
                     CardRowKind.NOTIFICATIONS,
-                    notesDp(notes.take(shown)) + if (footer) TOUCH_ROW_DP else 0f,
+                    listDp + if (footer) TOUCH_ROW_DP else 0f,
                     slack,
                     // The slack is under the list alone. Its first card fills the row to the top.
                     gapDp = IslandSizing.ROW_GAP_DP + slack,
@@ -753,6 +815,7 @@ object IslandCards {
             noteNames = noteNames,
             clock = template == IslandTemplate.NOTIFICATIONS,
             notes = notes,
+            listDp = listDp,
         )
     }
 

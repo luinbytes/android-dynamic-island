@@ -1,19 +1,19 @@
 package dev.luinbytes.dynamicisland.sources.notification
 
+import dev.luinbytes.dynamicisland.core.IslandAction
 import dev.luinbytes.dynamicisland.core.IslandContent
 import dev.luinbytes.dynamicisland.core.IslandIcon
 import dev.luinbytes.dynamicisland.core.IslandPalette
+import dev.luinbytes.dynamicisland.core.IslandReply
 import dev.luinbytes.dynamicisland.core.IslandTemplate
 import dev.luinbytes.dynamicisland.core.IslandUnread
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
 
-/** Which notifications share a card, and which card gets the answers. */
+/** Which notifications share a card, and what the expanded one has on it. */
 class NotificationShadeTest {
-    private val yes = NotificationShade.Answer("Yes", ready = true)
-
-    private fun item(app: String, title: String, at: Long, clearable: Boolean = true, answers: List<NotificationShade.Answer> = emptyList()) =
+    private fun item(app: String, title: String, at: Long, clearable: Boolean = true) =
         NotificationShade.Item(
             key = "$app:$title",
             app = app,
@@ -23,7 +23,11 @@ class NotificationShadeTest {
             clearable = clearable,
             private = false,
             content = IslandContent(IslandTemplate.MESSAGE, IslandIcon.App(app), IslandPalette.INFO, title),
-            answers = answers,
+            open = IslandContent(
+                IslandTemplate.MESSAGE, IslandIcon.App(app), IslandPalette.INFO, title,
+                actions = listOf(IslandAction("action:0", "Reply"), IslandAction("action:1", "Mark as read")),
+                reply = IslandReply("action:0", suggestions = listOf("Yes")),
+            ),
         )
 
     private val shade = NotificationShade()
@@ -43,26 +47,52 @@ class NotificationShadeTest {
     }
 
     @Test
-    fun theFirstCardWhoseNewestCanBeAnsweredHasTheAnswers() {
-        val rows = show(
-            item("mail", "New", 9),
-            item("mail", "Old", 1, answers = listOf(yes)),
-            item("chat", "Mia", 5, answers = listOf(yes)),
-            item("sms", "Sam", 7, answers = listOf(yes)),
-        )
-        assertEquals(listOf("New x2 []", "Mia x1 [Yes]", "Sam x1 []"), rows.told())
+    fun oneAtATimeIsExpandedAndOnlyThatOneHasButtons() {
+        val items = arrayOf(item("chat", "Mia", 5), item("sms", "Sam", 7))
+        assertEquals(listOf("Mia x1 []", "Sam x1 []"), show(*items).told())
+
+        shade.expand(items[0])
+        assertEquals(listOf("Mia x1 [Reply, Mark as read]", "Sam x1 []"), show(*items).told())
+        shade.expand(items[1])
+        assertEquals(listOf(false, true), show(*items).map { it.open })
+        shade.fold()
+        assertEquals(listOf("Mia x1 []", "Sam x1 []"), show(*items).told())
     }
 
     @Test
-    fun anAnsweredCardKeepsThePlaceUntilItsAppPostsAgainOrItGoes() {
-        val mia = item("chat", "Mia", 5, answers = listOf(yes))
-        val sam = item("sms", "Sam", 7, answers = listOf(yes))
-        val button = show(mia, sam).first().content.actions.single().id
-        shade.answered(shade.answer(button)!!.first)
+    fun aNewOneFromTheSameAppDoesNotCoverTheExpandedOne() {
+        val mia = item("chat", "Mia", 5)
+        shade.expand(mia)
+        assertEquals(listOf("Sam x1 []", "Mia x1 [Reply, Mark as read]"), show(mia, item("chat", "Sam", 9)).told())
+        show(item("sms", "Kim", 3))
+        assertNull("nor does it wait for one that has gone", shade.expanded)
+    }
 
-        assertEquals(listOf("Mia x1 []", "Sam x1 []"), show(mia, sam).told())
-        assertNull(shade.answer(button))
-        assertEquals(listOf("Mia x1 [Yes]", "Sam x1 []"), show(item("chat", "Mia", 8, answers = listOf(yes)), sam).told())
-        assertEquals(listOf("Sam x1 [Yes]"), show(sam).told())
+    @Test
+    fun aButtonIsFoundByTheIdItHasOnTheCardAndAReplyBelongsToItsPost() {
+        val mia = item("chat", "Mia", 5)
+        shade.expand(mia)
+        val drawn = show(mia).single().content
+        val (reply, read) = drawn.actions
+        assertEquals("the field and the ready answers go through the Reply button", reply.id, drawn.reply!!.actionId)
+        assertEquals("action:0", shade.button(reply.id)!!.second)
+        assertEquals("action:1", shade.button(read.id)!!.second)
+
+        val newer = show(item("chat", "Mia", 8)).single().content
+        assertNull("an answer to the older post", shade.button(reply.id))
+        assertEquals("the same button still", read.id, newer.actions[1].id)
+    }
+
+    @Test
+    fun oneThatWasAnsweredTakesNoSecondAnswerUntilItsAppPostsAgain() {
+        val mia = item("chat", "Mia", 5)
+        shade.expand(mia)
+        show(mia)
+        shade.answered(mia)
+
+        val answered = show(mia).single()
+        assertEquals("Mia x1 [Mark as read]", listOf(answered).told().single())
+        assertNull(answered.content.reply)
+        assertEquals(listOf("Mia x1 [Reply, Mark as read]"), show(item("chat", "Mia", 8)).told())
     }
 }

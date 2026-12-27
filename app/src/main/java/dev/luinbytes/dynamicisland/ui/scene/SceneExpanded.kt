@@ -20,6 +20,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -46,6 +47,7 @@ import dev.luinbytes.dynamicisland.core.IslandGlance
 import dev.luinbytes.dynamicisland.core.IslandGlyph
 import dev.luinbytes.dynamicisland.core.IslandPalette
 import dev.luinbytes.dynamicisland.core.IslandProgress
+import dev.luinbytes.dynamicisland.core.IslandReply
 import dev.luinbytes.dynamicisland.core.IslandTemplate
 import dev.luinbytes.dynamicisland.geometry.CardPlan
 import dev.luinbytes.dynamicisland.geometry.CardRow
@@ -53,6 +55,7 @@ import dev.luinbytes.dynamicisland.geometry.CardRowKind
 import dev.luinbytes.dynamicisland.geometry.IslandCards
 import dev.luinbytes.dynamicisland.geometry.IslandLayout
 import dev.luinbytes.dynamicisland.geometry.IslandSizing
+import dev.luinbytes.dynamicisland.geometry.NoteCard
 import dev.luinbytes.dynamicisland.geometry.RectPx
 import dev.luinbytes.dynamicisland.statusbar.BarFacts
 import dev.luinbytes.dynamicisland.statusbar.BarItem
@@ -96,11 +99,11 @@ internal fun CardContent(
 }
 
 /**
- * The answer being typed on one pop up, and what its reply field reports. [draft] lives in the
- * composition of that pop up and nowhere else: it is not in the engine, not in the snapshot and
- * not in the debug report, and it goes when the pop up goes.
+ * The answer being typed on one pop up or expanded notification, and what its reply field reports.
+ * [draft] lives in the composition of that pop up or card and nowhere else: it is not in the
+ * engine, not in the snapshot and not in the debug report, and it goes when the pop up or card goes.
  */
-private class ReplyDraft(
+internal class ReplyDraft(
     val draft: TextFieldValue,
     /** True while the field is on screen. */
     val composing: Boolean,
@@ -126,20 +129,35 @@ private fun CardRows(
     val content = stage.content
     val accent = Color(content.accent)
     val layout = stage.layout
-    // Kept while this pop up is on screen, so a field that closed by itself has lost nothing.
-    var draft by remember { mutableStateOf(TextFieldValue("")) }
-    val composing = plan.rows.any { it.kind == CardRowKind.REPLY }
+    // Kept while this pop up or card is on screen, so a field that closed by itself has lost
+    // nothing. The notifications card keeps one for each notification that was expanded on it.
+    val drafts = remember { mutableStateMapOf<String, TextFieldValue>() }
+    var sent by remember { mutableStateOf<String?>(null) }
+    val on = plan.notes.firstOrNull { it.row.open }?.row?.id.orEmpty()
+    val composing = plan.rows.any { it.kind == CardRowKind.REPLY } || plan.notes.any(NoteCard::composing)
     val typing by rememberUpdatedState(onReplyTyping)
-    // The host hears whether there is text when the field opens, also one filled by a ready answer.
-    LaunchedEffect(composing) { if (composing) typing(draft.text.isNotBlank()) }
+    LaunchedEffect(composing, on) {
+        // The host hears whether there is text when the field opens, also one filled by a ready answer.
+        if (composing) {
+            typing(!drafts[on]?.text.isNullOrBlank())
+        } else {
+            // A notification that folded as its answer went: the words are gone with it. One that
+            // could not be sent stays open and keeps them.
+            sent?.takeIf { it != on }?.let(drafts::remove)
+            sent = null
+        }
+    }
     val reply = ReplyDraft(
-        draft = draft,
+        draft = drafts[on] ?: TextFieldValue(""),
         composing = composing,
         onDraft = { next ->
-            draft = next
+            drafts[on] = next
             if (composing) onReplyTyping(next.text.isNotBlank())
         },
-        onSend = onReply,
+        onSend = { actionId, text, fromChoice ->
+            if (!fromChoice) sent = on
+            onReply(actionId, text, fromChoice)
+        },
         onClose = onReplyClose,
     )
     Box(Modifier.fillMaxSize()) {
@@ -425,20 +443,10 @@ private fun CardRowContent(
             }
         }
         CardRowKind.CHIPS -> content.reply?.let { reply ->
-            ReplyChipRow(plan.chips, spoken = if (reply.editBeforeSend) REPLY_CHIP_EDIT_SPOKEN else REPLY_CHIP_SPOKEN) { text ->
-                if (reply.editBeforeSend) {
-                    // Its app wants this answer looked at first: it goes into the field, cursor
-                    // at its end, and nothing is sent. The Reply button opens the field, or the
-                    // app where the Island cannot have a keyboard.
-                    typed.onDraft(TextFieldValue(text, TextRange(text.length)))
-                    if (!typed.composing) onAction(reply.actionId)
-                } else {
-                    typed.onSend(reply.actionId, text, true)
-                }
-            }
+            ReadyAnswers(plan.chips, reply, typed, onAction)
         }
         CardRowKind.UNREAD -> content.unread.getOrNull(row.item)?.let { unread -> UnreadRow(unread) { onAction(unread.id) } }
-        CardRowKind.NOTIFICATIONS -> NotificationList(plan.notes, row.item, content.actions.firstOrNull(), onAction)
+        CardRowKind.NOTIFICATIONS -> NotificationList(plan.notes, plan.listDp, content.actions.firstOrNull(), typed, onAction)
         CardRowKind.BATTERY -> (content.accessory as? IslandAccessory.Battery)?.let { battery ->
             BatteryReading(
                 battery,
@@ -454,18 +462,35 @@ private fun CardRowContent(
         CardRowKind.BATTERIES -> plan.glance?.let { BatteriesRow(it.batteries, accent) }
         CardRowKind.STATUS_LINE -> plan.glance?.run { lines.getOrNull(row.item)?.let { line -> status?.let { StatusLine(line, it.bar) } } }
         CardRowKind.SWITCHES -> SwitchRow(content.actions, accent, bodyWidthDp, onAction, plan.glance?.status?.panel?.id, onHold)
-        CardRowKind.REPLY -> content.reply?.let { reply ->
-            ReplyRow(
-                draft = typed.draft,
-                onDraft = typed.onDraft,
-                hint = reply.hint,
-                accent = accent,
-                onSend = { text -> typed.onSend(reply.actionId, text, false) },
-                onClose = typed.onClose,
-            )
-        }
+        CardRowKind.REPLY -> content.reply?.let { reply -> ReplyField(reply, typed, accent) }
     }
 }
+
+/** The ready answers [chips] of [reply] in a row. */
+@Composable
+internal fun ReadyAnswers(chips: List<String>, reply: IslandReply, typed: ReplyDraft, onAction: (String) -> Unit) =
+    ReplyChipRow(chips, spoken = if (reply.editBeforeSend) REPLY_CHIP_EDIT_SPOKEN else REPLY_CHIP_SPOKEN) { text ->
+        if (reply.editBeforeSend) {
+            // Its app wants this answer looked at first: it goes into the field, cursor at its
+            // end, and nothing is sent. The Reply button opens the field, or the app where the
+            // Island cannot have a keyboard.
+            typed.onDraft(TextFieldValue(text, TextRange(text.length)))
+            if (!typed.composing) onAction(reply.actionId)
+        } else {
+            typed.onSend(reply.actionId, text, true)
+        }
+    }
+
+/** The field an answer to [reply] is typed into. */
+@Composable
+internal fun ReplyField(reply: IslandReply, typed: ReplyDraft, accent: Color) = ReplyRow(
+    draft = typed.draft,
+    onDraft = typed.onDraft,
+    hint = reply.hint,
+    accent = accent,
+    onSend = { text -> typed.onSend(reply.actionId, text, false) },
+    onClose = typed.onClose,
+)
 
 /** One line of the status card: its drawing as the pill has it, its name, and at the end how it is doing. */
 @Composable

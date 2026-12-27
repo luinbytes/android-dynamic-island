@@ -75,7 +75,7 @@ object NotificationCards {
      * code beside the camera and a Copy button, already at a glance, and is private whatever
      * its app says: on a locked phone neither the code nor the button is shown.
      *
-     * @param image the sender's photo, when the notification is a conversation and it is loaded
+     * @param image the sender's photo, as far as there is one and it is loaded
      */
     fun popUp(
         facts: NotificationFacts,
@@ -131,7 +131,7 @@ object NotificationCards {
         }
         val said = popUp(facts, parts, appLabel, image, lockScreen.copy(locked = false))
         return said.copy(
-            // A row's buttons are its answers, see [answers], and the shade decides which row has them.
+            // A row has buttons only once it is expanded, see [popUpDetail].
             actions = emptyList(),
             icon = said.icon as? IslandIcon.Image ?: app,
             details = said.details?.copy(appIcon = app),
@@ -168,7 +168,7 @@ object NotificationCards {
     )
 
     /**
-     * What [glance], a pop up made by [popUp], shows once it is pulled open: the same card with
+     * What [glance], a pop up made by [popUp] or a row made by [listed], shows once it is opened: the same card with
      * the notification's buttons after its own, and room for its text to run on. Null when there
      * is neither text nor a button to add, and on a locked device that must not show the text.
      *
@@ -256,17 +256,6 @@ object NotificationCards {
             // So the phone's can be taken off again when their switch is turned off.
             fromPhone = suggestions.size - ownShown,
         )
-    }
-
-    /**
-     * The same answers as buttons on a row of the notifications card, the app's Reply button first
-     * where it takes typed text. Ready answers that want editing first are left to the pop up,
-     * which has the field for it.
-     */
-    internal fun answers(parts: NotificationParts, lockScreen: LockScreenFacts, replies: ReplyOptions): List<NotificationShade.Answer> {
-        val reply = replyOf(parts, lockScreen, replies) ?: return emptyList()
-        return listOfNotNull(parts.reply?.takeIf { reply.freeForm }?.let { NotificationShade.Answer(it.label, ready = false) }) +
-            reply.suggestions.filterNot { reply.editBeforeSend }.map { NotificationShade.Answer(it, ready = true) }
     }
 
     /** The most ready answers a pop up offers. */

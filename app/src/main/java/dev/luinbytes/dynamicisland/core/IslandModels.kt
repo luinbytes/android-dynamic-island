@@ -336,8 +336,9 @@ data class IslandLevel(val value: Int, val max: Int) {
 }
 
 /**
- * An answer the other app's notification accepts, for a pop up the user pulled open. It lives
- * only in the pop up's content and goes when the pop up goes: nothing here is stored or logged.
+ * An answer the other app's notification accepts, for a pop up the user pulled open or a
+ * notification expanded on its card. It lives only in the content of that and goes with it:
+ * nothing here is stored or logged.
  *
  * @param actionId the notification's own reply button, which carries the answer back
  * @param hint what the app wants shown in an empty field, if anything
@@ -410,7 +411,7 @@ data class IslandContent(
     val output: IslandAction? = null,
     /** A level to drag, drawn as a slim bar on the open card. Null when there is none. */
     val level: IslandLevel? = null,
-    /** Set when the open pop up can be answered from the Island. Never set on a locked phone. */
+    /** Set when the open pop up or the expanded notification can be answered from the Island. Never set on a locked phone. */
     val reply: IslandReply? = null,
     /**
      * A short name the pill shows after its icon, for an activity whose icon and detail alone do
@@ -439,17 +440,20 @@ data class IslandContent(
  * @param id what a tap on the row sends to the owner as an action: it opens the conversation
  * @param count how many notifications the row stands for
  * @param clearable true when a swipe sideways on the row clears it, see [clearId]
+ * @param open true when the row is expanded in its place on the notifications card. [content] then
+ * has the notification's buttons and its reply. At most one row is.
  */
 data class IslandUnread(
     val id: String,
     val content: IslandContent,
     val count: Int = 1,
     val clearable: Boolean = false,
+    val open: Boolean = false,
 ) {
     /** The action that clears every notification of this row that may be cleared. */
     val clearId: String get() = "$id:clear"
 
-    /** The action that shows more: each notification of a shared row, or all of the only one. */
+    /** The action of the arrow: a card for each notification of a shared row, or the only one expanded, and folded again. */
     val moreId: String get() = "$id:more"
 }
 
@@ -709,9 +713,9 @@ data class IslandSnapshot(
      */
     val pendingActions: Set<String> = emptySet(),
     /**
-     * True while the reply field of the pulled open [alert] is open and the user may be typing.
-     * What is typed is not here and is nowhere in the engine: it lives in the renderer's own
-     * state and goes when the pop up goes. See [IslandStateEngine.beginReply].
+     * True while the reply field of the pulled open [alert], or of [openNote], is open and the
+     * user may be typing. What is typed is not here and is nowhere in the engine: it lives in the
+     * renderer's own state and goes when the pop up or card goes. See [IslandStateEngine.beginReply].
      */
     val composing: Boolean = false,
     /**
@@ -745,6 +749,14 @@ data class IslandSnapshot(
     /** True while the open card is the glance or the notifications, which belong to no activity. */
     val restCardOpen: Boolean
         get() = expandedSourceId != null && (expandedSourceId == glance?.id || expandedSourceId == notifications?.id)
+
+    /** The one notification that is expanded on the open notifications card. */
+    val openNote: IslandUnread?
+        get() = notifications?.takeIf { alert == null && it.id == expandedSourceId }?.content?.unread?.firstOrNull(IslandUnread::open)
+
+    /** What [sourceId] can be answered with where it shows right now: on the pulled open pop up, or on [openNote]. */
+    fun replyOn(sourceId: String): IslandReply? =
+        if (alert != null) alert.takeIf { alertOpened && it.sourceId == sourceId }?.detail?.reply else openNote?.takeIf { notifications?.id == sourceId }?.content?.reply
 
     /** This snapshot with [card], which is not an activity, open as its card, as [IslandStateEngine] publishes it. */
     internal fun withRestCard(card: IslandSource): IslandSnapshot = copy(
