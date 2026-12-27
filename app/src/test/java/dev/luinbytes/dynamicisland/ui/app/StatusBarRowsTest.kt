@@ -1,6 +1,8 @@
 package dev.luinbytes.dynamicisland.ui.app
 
+import android.Manifest
 import android.app.Application
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.os.Handler
 import android.os.Looper
@@ -23,11 +25,15 @@ import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import dev.luinbytes.dynamicisland.core.BatteryStyle
 import dev.luinbytes.dynamicisland.core.IslandSettings
 import dev.luinbytes.dynamicisland.core.IslandSettingsStore
+import dev.luinbytes.dynamicisland.statusbar.ShizukuState
+import dev.luinbytes.dynamicisland.statusbar.setShizuku
 import dev.luinbytes.dynamicisland.ui.scene.registered
 import dev.luinbytes.dynamicisland.ui.scene.sceneRule
 import org.junit.After
@@ -41,6 +47,7 @@ import org.junit.Test
 import org.junit.rules.RuleChain
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
@@ -60,7 +67,10 @@ class StatusBarRowsTest {
     fun on() = IslandSettingsStore.setForTest(IslandSettings(replaceStatusBar = true))
 
     @After
-    fun off() = IslandSettingsStore.resetForTest()
+    fun off() {
+        setShizuku(ShizukuState.NOT_RUNNING)
+        IslandSettingsStore.resetForTest()
+    }
 
     private val waiting = mutableStateOf(false)
 
@@ -106,6 +116,35 @@ class StatusBarRowsTest {
         val names = BatteryStyle.entries.map { it.label }
         assertEquals(names.size, names.toSet().size)
         for (name in names) assertTrue(name, name.isNotBlank() && name.none { it in "-–—" })
+    }
+
+    private fun shows(text: String) = compose.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty()
+
+    @Test
+    fun aPermissionNoteGoesAsSoonAsItsPermissionIsGiven() {
+        val app = RuntimeEnvironment.getApplication()
+        val nearby = "Allow Nearby devices to show the Bluetooth icon"
+        val location = "Allow exact Location to see network names"
+        setShizuku(ShizukuState.READY)
+        show()
+
+        compose.onNodeWithText(nearby, substring = true).performClick()
+        compose.waitForIdle()
+        val asked = shadowOf(compose.activity).lastRequestedPermission
+        assertEquals(listOf(Manifest.permission.BLUETOOTH_CONNECT), asked.requestedPermissions.toList())
+        shadowOf(app).grantPermissions(Manifest.permission.BLUETOOTH_CONNECT)
+        compose.runOnUiThread {
+            compose.activity.onRequestPermissionsResult(asked.requestCode, asked.requestedPermissions, intArrayOf(PackageManager.PERMISSION_GRANTED))
+        }
+        compose.waitForIdle()
+        assertFalse("'$nearby' stays after it was allowed", shows(nearby))
+        assertTrue("the next note takes its place", shows(location))
+
+        // Given in the Settings app, the answer is looked for when Island comes forward again.
+        shadowOf(app).grantPermissions(Manifest.permission.ACCESS_FINE_LOCATION)
+        compose.runOnUiThread { AppAccess.refresh(compose.activity) }
+        compose.waitForIdle()
+        assertFalse("'$location' stays after it was allowed", shows(location))
     }
 
     /** For looking at. Run with `-Pisland.gallery` and open `build/island-status-bar/battery-picker.png`. */

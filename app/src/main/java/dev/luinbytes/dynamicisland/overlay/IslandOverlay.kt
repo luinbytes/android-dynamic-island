@@ -506,7 +506,9 @@ object IslandOverlay {
                 handler.removeCallbacks(settleTimedOut)
                 handler.postDelayed(settleTimedOut, SETTLE_TIMEOUT_MS)
             }
-            RenderResult.STEADY -> Unit
+            // A window that waited unseen for a pull on the camera does not move when there is no
+            // longer a pull to wait for, so no settling is coming to take it away.
+            RenderResult.STEADY -> if (!target.visible && !IslandLayouts.restsAnswering(snapshot, target, reach)) finishTransition(current)
         }
 
         val reason = when {

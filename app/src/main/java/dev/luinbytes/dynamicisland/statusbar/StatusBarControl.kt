@@ -30,6 +30,9 @@ internal object StatusBarControl {
     private const val REBIND_MS = 2_000L
     private const val MAX_REBINDS = 3
 
+    /** Longer than the half minute Shizuku gives a helper to start, after which it forgets the ask and tells nobody. */
+    private const val BIND_TIMEOUT_MS = 35_000L
+
     private val handler = Handler(Looper.getMainLooper())
     private val calls = Executors.newSingleThreadExecutor { Thread(it, "status-bar-control").apply { isDaemon = true } }
     private val presses = Executors.newSingleThreadExecutor { Thread(it, "status-bar-switches").apply { isDaemon = true } }
@@ -54,29 +57,36 @@ internal object StatusBarControl {
     private var rebinds = 0
     private var wanted = false
 
-    /** The switch pressed while the helper was still starting. */
-    private var pressed: Pair<PhoneSwitch, Int>? = null
+    /** The switches pressed while the helper was still starting, each with the last value asked for. */
+    private val waiting = LinkedHashMap<PhoneSwitch, Int>()
 
     /** Counts requests, so the answer to an older one is not taken for the newest. */
     private var request = 0
 
     private val rebind = Runnable { if (wanted && service == null) bind() }
 
+    private val bindTimedOut = Runnable {
+        IslandLog.log("statusbar", "the helper did not start in ${BIND_TIMEOUT_MS / 1000} s, wanted=$wanted")
+        giveUpBinding()
+        if (wanted && service == null && rebinds++ < MAX_REBINDS) bind()
+    }
+
     /** The helper gives the phone its bar back when this goes, which is when the app does. */
     private val owner = Binder()
 
     private val connection = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName, binder: IBinder?) {
-            binding = false
+            stopBinding()
             service = binder?.takeIf { it.isBinderAlive }?.let(IStatusBarControl.Stub::asInterface)
             IslandLog.log("statusbar", "control service connected=${service != null}")
             if (service != null && wanted) send()
-            pressed?.let { (switch, value) -> press(switch, value) }
-            pressed = null
+            val taken = waiting.toList()
+            waiting.clear()
+            if (service != null) taken.forEach { (switch, value) -> press(switch, value) }
         }
 
         override fun onServiceDisconnected(name: ComponentName) {
-            binding = false
+            stopBinding()
             service = null
             IslandLog.log("statusbar", "control service gone, wanted=$wanted, the phone's own bar is back")
             markHidden(false)
@@ -117,6 +127,8 @@ internal object StatusBarControl {
         IslandLog.log("statusbar", "shizuku $shizuku to $next")
         shizuku = next
         rebinds = 0
+        // A helper still starting when Shizuku stops never connects, and nothing says so.
+        if (next != ShizukuState.READY && service == null) giveUpBinding()
         onChange()
     }
 
@@ -151,8 +163,10 @@ internal object StatusBarControl {
     fun press(switch: PhoneSwitch, value: Int): Boolean {
         val service = service ?: run {
             if (shizuku != ShizukuState.READY) return false
-            pressed = switch to value
+            waiting[switch] = value
             bind()
+            // A press reported as not taken is forgotten, so it cannot flip the switch later.
+            if (!binding) waiting.remove(switch)
             return binding
         }
         presses.execute {
@@ -190,12 +204,12 @@ internal object StatusBarControl {
     fun release() {
         setHidden(false)
         failure = null
-        pressed = null
+        waiting.clear()
         handler.removeCallbacks(rebind)
         val args = args ?: return
         if (service == null && !binding) return
         service = null
-        binding = false
+        stopBinding()
         // After the restore above, which is already queued on the same thread.
         calls.execute {
             try {
@@ -210,13 +224,25 @@ internal object StatusBarControl {
         val args = args ?: return
         if (binding || shizuku != ShizukuState.READY) return
         binding = true
+        handler.postDelayed(bindTimedOut, BIND_TIMEOUT_MS)
         try {
             Shizuku.bindUserService(args, connection)
         } catch (error: RuntimeException) {
-            binding = false
+            stopBinding()
             failure = "Shizuku did not start the helper"
             IslandLog.log("statusbar", "bind FAILED: ${IslandLog.failure(error)}")
         }
+    }
+
+    private fun stopBinding() {
+        binding = false
+        handler.removeCallbacks(bindTimedOut)
+    }
+
+    /** No helper is coming: the next ask starts over, and what was waiting for this one is dropped. */
+    private fun giveUpBinding() {
+        stopBinding()
+        waiting.clear()
     }
 
     private fun send() {

@@ -417,8 +417,10 @@ internal fun touchPlace(
 }
 
 /** True when what the body shows has just grown from a pill or a pop up into something with buttons. */
-internal fun opensIntoCard(from: Stage?, fromOpened: Boolean, to: Stage?, toOpened: Boolean): Boolean = when {
-    from == null || to == null -> false
+internal fun opensIntoCard(from: Stage?, fromOpened: Boolean, to: Stage?, toOpened: Boolean, fromRest: Boolean = false): Boolean = when {
+    to == null -> false
+    // The Island at rest, the status bar included, puts no stage up, yet a card it opens arrives under the finger all the same.
+    from == null -> fromRest && to.family == StageFamily.EXPANDED
     to.family == StageFamily.EXPANDED -> from.family != StageFamily.EXPANDED
     to.family == StageFamily.ALERT -> toOpened && !(fromOpened && from.family == StageFamily.ALERT && from.id == to.id)
     else -> false

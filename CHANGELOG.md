@@ -4,6 +4,15 @@ What's new. The first part of each section is for everyone; "Technical notes" is
 
 ## Unreleased
 
+- Fixed: a double tap on the pill that carries the status bar opened the status card and then, with the second tap, the Island app. The second tap is now ignored while the card arrives.
+- Fixed: the notes under "Replace the status bar" that ask for Nearby devices and for exact Location stayed there after you allowed them.
+- Fixed: a switch on the status card that could not be pressed could flip by itself later.
+- Fixed: of two switches tapped while the status card's Shizuku helper was still starting, only the second one flipped. Both do now.
+- Fixed: if the Shizuku helper never started, the status card's switches did nothing until Island restarted. Island now asks for it again.
+- Fixed: TalkBack left out the Bluetooth connection and the mobile network, such as 5G, when it read the status bar.
+- Fixed: TalkBack said "notifications from 1 apps".
+- Fixed: with the Island placed in the centre, a wide camera in a corner could hide the battery and Wi-Fi. The status bar and the bubbles now stop short of it, and both ends move to the other side when its side has no room.
+- Fixed: an invisible window could stay over the camera after the pull down glance was switched off or gave way to a fullscreen app.
 - The app's settings have a new layout. There are three tabs now: Home, Settings and Setup. Settings holds everything that was on Look and Activities, on eleven pages under two headings, "The pill" and "What it shows", and each page says in the list how it is set. A search field on top finds a setting by its name or by other words for it, so "vibration" finds Haptics. Nothing was taken out. Where the notes below name the Look or the Activities tab, look in Settings.
 - Settings that go together are one drop down where you tick several at once, with All and None: the buttons on the music card, what a message offers, which changes of the phone pop up, what stays in the Island while it is on, which icons the status bar shows, and which calendars count. An app's rule is a drop down as well.
 - Times are sliders. "Keep pop ups for" and "Close an open card after" take every second from 3 to 30, and the last place on the card's slider is Never. Do Not Disturb on the Home tab goes from 15 minutes to 4 hours in steps of 15 minutes, where it had three buttons.

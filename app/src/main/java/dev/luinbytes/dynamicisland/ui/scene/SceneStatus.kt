@@ -215,15 +215,20 @@ private fun EndRow(end: StatusEnd, facts: BarFacts, modifier: Modifier = Modifie
     for (item in end.items) StatusItem(item, facts)
 }
 
-private fun startSpoken(facts: BarFacts): String =
-    if (facts.apps.isEmpty() || !facts.showApps) facts.time else "${facts.time}, notifications from ${facts.apps.size} apps"
+private fun startSpoken(facts: BarFacts): String {
+    if (facts.apps.isEmpty() || !facts.showApps) return facts.time
+    val apps = facts.apps.size
+    return "${facts.time}, notifications from $apps ${if (apps == 1) "app" else "apps"}"
+}
 
 internal fun endSpoken(facts: BarFacts): String = buildList {
     val items = facts.items
     if (BarItem.AIRPLANE in items) add("Airplane mode")
     if (facts.noService && BarItem.SIGNAL in items) add("No mobile service")
     if (BarItem.ROAMING in items) add("Roaming")
+    if (BarItem.NETWORK in items) add(facts.network)
     if (BarItem.WIFI in items) add(if (facts.wifiOnline) "Wi-Fi" else "Wi-Fi without internet")
+    if (BarItem.BLUETOOTH in items) add("Bluetooth connected")
     if (BarItem.HOTSPOT in items) add("Hotspot on")
     if (BarItem.DATA_SAVER in items) add("Data Saver on")
     if (BarItem.VPN in items) add("VPN on")

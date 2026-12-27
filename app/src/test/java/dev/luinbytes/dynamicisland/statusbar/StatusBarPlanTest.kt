@@ -1,5 +1,6 @@
 package dev.luinbytes.dynamicisland.statusbar
 
+import dev.luinbytes.dynamicisland.core.IslandPlacement
 import dev.luinbytes.dynamicisland.core.IslandPresentation
 import dev.luinbytes.dynamicisland.geometry.DevicePresets
 import dev.luinbytes.dynamicisland.geometry.DisplaySpec
@@ -109,6 +110,23 @@ class StatusBarPlanTest {
             val layout = layout(busy, activity, bubbles, tuning = GeometryTuning(showIdlePill = true, balancedSides = balanced), on = display)
             assertSound("$display activity=$activity bubbles=$bubbles balanced=$balanced", layout, display.widthPx)
             if (!display.isLandscape && !activity) assertNotNull("$display has a clock", layout.status?.start)
+        }
+    }
+
+    @Test
+    fun centrePlacementKeepsTheStatusBarAndTheBubblesOffAWideCornerCamera() {
+        val display = DevicePresets.rightPill
+        val lens = display.cutouts.single()
+        val centred = GeometryTuning(showIdlePill = true, placement = IslandPlacement.CENTER)
+        for (facts in listOf(quiet, busy)) for (activity in listOf(false, true)) for (bubbles in 0..(if (activity) 2 else 0)) for (trailingDp in listOf(23f, 40f, 72f)) {
+            val layout = layout(facts, activity, bubbles, trailingDp, centred, display)
+            val case = "activity=$activity bubbles=$bubbles trailing=$trailingDp apps=${facts.apps.size}"
+            val status = layout.status
+            val drawn = status?.capsules?.ifEmpty { listOf(status.startRect, status.endRect) }.orEmpty() + layout.bubbles
+            for (part in drawn.filterNot(RectPx::isEmpty)) assertFalse("$case: $part under the camera $lens", part.intersects(lens))
+            assertNotNull("$case: the battery still shows", status?.end)
+            assertEquals("$case: no bubble is lost", bubbles, layout.bubbles.size)
+            assertSound(case, layout, display.widthPx)
         }
     }
 
