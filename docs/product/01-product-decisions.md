@@ -1,8 +1,6 @@
 # Island for Android: product decisions
 
-[Specification index](../../REFERENCE_SPEC.md)
-
-The reference specification describes what the iPhone does and what Android allows. It deliberately leaves every size, curve, threshold and policy open. This page records the choices the shipped app makes, so a reader can tell a decision from an accident. Where a choice departs from the cautious default in the research documents, the reason is stated.
+This page records the choices the shipped app makes, so a reader can tell a decision from an accident. The early research into the iPhone and Android was removed from the repo in December 2026 and is still in the git history.
 
 ## What the app is
 
