@@ -1,7 +1,9 @@
 package dev.luinbytes.dynamicisland.statusbar
 
+import android.app.Notification
 import android.telephony.TelephonyDisplayInfo
 import android.telephony.TelephonyManager
+import dev.luinbytes.dynamicisland.sources.notification.LockScreenFacts
 import dev.luinbytes.dynamicisland.ui.app.StatusBarNeed
 import dev.luinbytes.dynamicisland.ui.app.statusBarNeed
 import org.junit.Assert.assertEquals
@@ -44,7 +46,7 @@ class StatusBarFactsTest {
 
     @Test
     fun theConnectionOutlastsEveryOtherIconButTheBattery() {
-        val all = mobile.copy(roaming = true, hotspot = true, dataSaver = true, vpn = true, alarm = true, bluetooth = true, doNotDisturb = true, ringer = BarRinger.SILENT)
+        val all = mobile.copy(roaming = true, hotspot = true, dataSaver = true, vpn = true, alarmAt = 0L, bluetooth = true, doNotDisturb = true, ringer = BarRinger.SILENT)
         val offers = StatusBarPlan.request(all.copy(apps = listOf("a")), activity = false, fontScale = 1f).ends
         assertEquals(listOf(BarItem.NETWORK, BarItem.ROAMING, BarItem.SIGNAL, BarItem.BATTERY), offers.first { it.items.size == 4 }.items)
         assertEquals(BarItem.HOTSPOT, offers.first { it.items.size == 5 }.items.first())
@@ -52,7 +54,7 @@ class StatusBarFactsTest {
 
     @Test
     fun theUserTakesIconsOffButNeverTheOnesTheBarCannotDoWithout() {
-        val full = mobile.copy(alarm = true, vpn = true)
+        val full = mobile.copy(alarmAt = 0L, vpn = true)
         val hidden = BarItem.named(setOf("ALARM", "NETWORK", "BATTERY", "GONE_IN_THIS_VERSION"))
         assertEquals(setOf(BarItem.ALARM, BarItem.NETWORK), hidden)
         assertEquals(setOf(BarItem.VPN, BarItem.SIGNAL, BarItem.BATTERY), full.shown(apps = true, batteryNumber = true, hidden).items)
@@ -89,6 +91,31 @@ class StatusBarFactsTest {
             ),
         )
         assertEquals(listOf("a1", "b1", "a2"), shown.map { it.key })
+    }
+
+    @Test
+    fun aLockedPhoneLeavesOutWhatAnotherUserOfThePhonePosted() {
+        val posted = listOf(BarNotification("mine", "com.chat", importance = 3), BarNotification("work", "com.mail", importance = 3, otherUser = true))
+        assertEquals(listOf("mine"), BarNotifications.shown(posted, LockScreenFacts(locked = true)).map { it.key })
+        assertEquals(listOf("mine", "work"), BarNotifications.shown(posted, LockScreenFacts()).map { it.key })
+    }
+
+    @Test
+    fun aLockedPhoneCountsOnlyWhatItsLockScreenLists() {
+        val posted = listOf(
+            BarNotification("private", "chat", importance = 4),
+            BarNotification("secret", "bank", importance = 4, visibility = Notification.VISIBILITY_SECRET),
+            BarNotification("theUsers", "health", importance = 4, visibility = Notification.VISIBILITY_PUBLIC, lockscreenVisibilityOverride = Notification.VISIBILITY_SECRET),
+            BarNotification("silent", "weather", importance = 2, visibility = Notification.VISIBILITY_PUBLIC),
+            BarNotification("child", "pay", importance = 3, visibility = Notification.VISIBILITY_SECRET, group = "pay"),
+            BarNotification("summary", "pay", importance = 3, group = "pay", summary = true),
+        )
+        fun shown(lockScreen: LockScreenFacts) = BarNotifications.shown(posted, lockScreen).map { it.key }
+        val locked = LockScreenFacts(locked = true)
+        assertEquals(listOf("private", "silent"), shown(locked))
+        assertEquals(listOf("private"), shown(locked.copy(showSilent = false)))
+        assertEquals(emptyList<String>(), shown(locked.copy(showNotifications = false)))
+        assertEquals("the choices count for nothing once unlocked", posted.map { it.key }, shown(LockScreenFacts(showNotifications = false, showSilent = false)))
     }
 
     @Test

@@ -110,10 +110,10 @@ internal object StatusBarPlan {
 /** When the pill takes over from the phone's status bar. */
 internal object StatusBarRule {
     /**
-     * Only on an unlocked, upright phone. The lock screen has a status bar of its own that the
-     * hiding would also empty, and in fullscreen apps the phone's bar must be whole for when it
-     * is swiped into view.
+     * Only on an upright phone, and only where the Island is [drawable]. The hiding empties the
+     * lock screen's bar too, so where the Island may not draw over the lock screen the phone's own
+     * must stay whole. So it must in fullscreen apps, for when it is swiped into view.
      */
-    fun replaces(on: Boolean, available: Boolean, screenOn: Boolean, locked: Boolean, landscape: Boolean, barHidden: Boolean): Boolean =
-        on && available && screenOn && !locked && !landscape && !barHidden
+    fun replaces(on: Boolean, available: Boolean, drawable: Boolean, screenOn: Boolean, landscape: Boolean, barHidden: Boolean): Boolean =
+        on && available && drawable && screenOn && !landscape && !barHidden
 }

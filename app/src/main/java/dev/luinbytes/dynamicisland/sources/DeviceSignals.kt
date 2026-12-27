@@ -586,11 +586,11 @@ internal class DeviceSignals(
         null
     }
 
-    /** Switches the flashlight off. Needs no camera permission. Returns false if it could not. */
-    fun turnTorchOff(): Boolean {
+    /** Switches the flashlight on or off. Needs no camera permission. Returns false if it could not. */
+    fun setTorch(on: Boolean): Boolean {
         val cameraId = torchCameraId ?: return false
         return try {
-            cameraManager.setTorchMode(cameraId, false)
+            cameraManager.setTorchMode(cameraId, on)
             true
         } catch (_: CameraAccessException) {
             // The camera is in use by another app, which owns the flash for now.
@@ -598,6 +598,18 @@ internal class DeviceSignals(
         } catch (_: RuntimeException) {
             false
         }
+    }
+
+    /**
+     * Sets the ringer to one of `AudioManager.RINGER_MODE_*`. False when Android wants Do Not
+     * Disturb access for it, which it does for a phone that is silent, and when Android let the
+     * call pass and changed nothing, which it may for an app with nothing on screen.
+     */
+    fun setRinger(mode: Int): Boolean = try {
+        audioManager.ringerMode = mode
+        audioManager.ringerMode == mode
+    } catch (_: RuntimeException) {
+        false
     }
 
     /** Whether the user lets Island turn Do Not Disturb on and off. */

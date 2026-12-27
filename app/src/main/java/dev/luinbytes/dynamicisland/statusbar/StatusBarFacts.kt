@@ -1,7 +1,10 @@
 package dev.luinbytes.dynamicisland.statusbar
 
+import android.app.Notification
 import android.telephony.TelephonyDisplayInfo
 import android.telephony.TelephonyManager
+import dev.luinbytes.dynamicisland.sources.notification.LockScreenFacts
+import dev.luinbytes.dynamicisland.sources.notification.NotificationFacts
 
 /** The battery as the status bar shows it. */
 data class BarBattery(val percent: Int, val charging: Boolean = false, val saver: Boolean = false, /** The percentage is written in it. */ val numbered: Boolean = true) {
@@ -17,17 +20,25 @@ data class BarFacts(
     val wifi: Int? = null,
     /** False while the Wi-Fi it is joined to does not reach the internet. */
     val wifiOnline: Boolean = true,
+    /** The Wi-Fi switch, whether or not it has found a network. Null until Android has said. */
+    val wifiOn: Boolean? = null,
     val signal: Int? = null,
     /** A phone whose SIM is missing or finds no network. */
     val noService: Boolean = false,
     val roaming: Boolean = false,
     /** "5G", "4G+" and the like, or empty when unknown. */
     val network: String = "",
+    /** Who runs the mobile network, as the phone names them, or empty when unknown. */
+    val carrier: String = "",
     val airplane: Boolean = false,
+    /** True while something is connected. */
     val bluetooth: Boolean = false,
+    /** The Bluetooth switch. Null when it cannot be read. */
+    val bluetoothOn: Boolean? = null,
     val ringer: BarRinger = BarRinger.NORMAL,
     val doNotDisturb: Boolean = false,
-    val alarm: Boolean = false,
+    /** When the next alarm rings, or null when none is set. */
+    val alarmAt: Long? = null,
     val vpn: Boolean = false,
     val hotspot: Boolean = false,
     val dataSaver: Boolean = false,
@@ -52,7 +63,7 @@ data class BarFacts(
      */
     val items: Set<BarItem>
         get() = buildSet {
-            if (alarm) add(BarItem.ALARM)
+            if (alarmAt != null) add(BarItem.ALARM)
             if (doNotDisturb) add(BarItem.DO_NOT_DISTURB)
             if (bluetooth) add(BarItem.BLUETOOTH)
             if (ringer != BarRinger.NORMAL) add(BarItem.RINGER)
@@ -84,15 +95,39 @@ internal data class BarNotification(
     val suppressed: Boolean = false,
     /** A media player's. The phone keeps those in Quick Settings only. */
     val media: Boolean = false,
+    /** What its app lets a lock screen show, and what the user does, as in [NotificationFacts]. */
+    val visibility: Int = Notification.VISIBILITY_PRIVATE,
+    val lockscreenVisibilityOverride: Int = NotificationFacts.VISIBILITY_NO_OVERRIDE,
+    /** The group its app put it in. */
+    val group: String = key,
+    /** It stands for the whole [group]. */
+    val summary: Boolean = false,
+    /**
+     * Posted for another user of the phone, such as a work profile. That user has lock screen
+     * choices and policies of its own, which Island cannot read, so a locked phone leaves it out.
+     */
+    val otherUser: Boolean = false,
 )
 
 internal object BarNotifications {
     /** `NotificationManager.IMPORTANCE_MIN`: in the shade only. */
     private const val SHADE_ONLY = 1
 
-    /** The ones that count, in the order given. */
-    fun shown(ranked: List<BarNotification>): List<BarNotification> =
-        ranked.filter { it.importance > SHADE_ONLY && !it.suppressed && !it.media }
+    /**
+     * The ones that count, in the order given. On a locked phone only what Android's own lock
+     * screen lists: a summary goes with the notifications it would tell of.
+     */
+    fun shown(ranked: List<BarNotification>, lockScreen: LockScreenFacts = LockScreenFacts()): List<BarNotification> {
+        val counted = ranked.filter { it.importance > SHADE_ONLY && !it.suppressed && !it.media }
+        if (!lockScreen.locked) return counted
+        val (hidden, listed) = counted.partition {
+            it.otherUser ||
+                lockScreen.hides(NotificationFacts.strictest(it.visibility, it.lockscreenVisibilityOverride)) ||
+                (it.importance < NotificationFacts.IMPORTANCE_DEFAULT && !lockScreen.showSilent)
+        }
+        val groups = hidden.mapTo(HashSet(), BarNotification::group)
+        return listed.filterNot { it.summary && it.group in groups }
+    }
 }
 
 /** The short name of a mobile network, as European phones write it. */

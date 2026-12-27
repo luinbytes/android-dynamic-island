@@ -126,14 +126,14 @@ class StatusBarPlanTest {
     }
 
     @Test
-    fun onlyAnUnlockedUprightPhoneWhoseBarIsShowing() {
-        fun replaces(on: Boolean = true, available: Boolean = true, screenOn: Boolean = true, locked: Boolean = false, landscape: Boolean = false, barHidden: Boolean = false) =
-            StatusBarRule.replaces(on, available, screenOn, locked, landscape, barHidden)
+    fun onlyAnUprightPhoneWhoseBarIsShowingWhereTheIslandMayDraw() {
+        fun replaces(on: Boolean = true, available: Boolean = true, drawable: Boolean = true, screenOn: Boolean = true, landscape: Boolean = false, barHidden: Boolean = false) =
+            StatusBarRule.replaces(on, available, drawable, screenOn, landscape, barHidden)
         assertTrue(replaces())
         assertFalse(replaces(on = false))
         assertFalse(replaces(available = false))
         assertFalse(replaces(screenOn = false))
-        assertFalse(replaces(locked = true))
+        assertFalse("as on the lock screen without the System layer", replaces(drawable = false))
         assertFalse(replaces(landscape = true))
         assertFalse(replaces(barHidden = true))
     }

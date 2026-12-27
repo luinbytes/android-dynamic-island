@@ -18,6 +18,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.TouchInjectionScope
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.click
@@ -31,6 +32,7 @@ import dev.luinbytes.dynamicisland.core.IslandGlance
 import dev.luinbytes.dynamicisland.core.IslandSettings
 import dev.luinbytes.dynamicisland.core.IslandSnapshot
 import dev.luinbytes.dynamicisland.geometry.DevicePresets
+import dev.luinbytes.dynamicisland.geometry.IslandLayouts
 import dev.luinbytes.dynamicisland.statusbar.BarBattery
 import dev.luinbytes.dynamicisland.statusbar.BarFacts
 import org.junit.Assert.assertEquals
@@ -160,5 +162,31 @@ class StatusEndsSceneTest {
         shadowOf(Looper.getMainLooper()).idle()
         val out = File("build/island-status-bar").apply { mkdirs() }
         File(out, "pills.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+    }
+
+    @Test
+    fun theCapsulesBesideAnActivityOpenTheirCardsAndLeaveThePillItsTouches() {
+        val actions = RecordingActions()
+        val snapshot = IslandSamples.snapshot(SampleState.COMPACT_MEDIA)
+        val layout = IslandLayouts.target(snapshot, display, IslandSettings(), false, status = busy)
+        compose.mainClock.autoAdvance = false
+        compose.setContent { SceneFrame(display, snapshot, IslandSettings(), actions, backdrop = false, status = busy) }
+        fun gesture(touch: TouchInjectionScope.() -> Unit): List<String> {
+            compose.waitForIdle()
+            compose.mainClock.advanceTimeBy(2_000L)
+            actions.events.clear()
+            compose.onRoot().performTouchInput(touch)
+            compose.mainClock.advanceTimeBy(100L)
+            return actions.events.toList()
+        }
+        val (clock, battery) = layout.status!!.capsules
+        assertEquals(listOf("clock"), gesture { click(Offset(clock.centerX, clock.centerY)) })
+        assertEquals(listOf("status"), gesture { click(Offset(battery.centerX, battery.centerY)) })
+        assertEquals("up to its edge the pill is the activity's", listOf("tap"), gesture { click(Offset(layout.pill.left + 2f, layout.pill.centerY)) })
+        assertEquals(listOf("tap"), gesture { click(Offset(layout.pill.right - 2f, layout.pill.centerY)) })
+        assertEquals("not a touch outside", 0, actions.outsides)
+
+        val end = compose.onNodeWithContentDescription("Battery 30%, charging")
+        assertEquals(OPEN_STATUS_CARD, end.fetchSemanticsNode().config[SemanticsActions.OnClick].label)
     }
 }

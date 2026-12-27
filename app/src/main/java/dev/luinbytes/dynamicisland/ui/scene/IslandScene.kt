@@ -88,8 +88,13 @@ interface IslandSceneActions {
     fun onLongPress()
     fun onBubbleTap(sourceId: String)
 
-    /** A tap on the clock's side of the resting pill that carries the phone's status bar. */
+    /** A tap on the clock's side of the phone's status bar, on the resting pill or beside one. */
     fun onClockTap() {
+        onSwipe(IslandSwipe.DOWN)
+    }
+
+    /** The same on the battery's side. */
+    fun onStatusTap() {
         onSwipe(IslandSwipe.DOWN)
     }
 
@@ -245,7 +250,7 @@ private class GestureModel(
     val reach: RectPx,
     /** Where the body comes to rest. It can still be on its way there when a finger lands. */
     val target: RectPx,
-    /** The bubbles beside the body, which answer their own taps. */
+    /** The bubbles and the capsules of the status bar beside the body, which answer their own taps. */
     val bubbles: List<RectPx>,
     /** Between the two ends of a resting pill that carries the phone's status bar. */
     val middle: Float = target.centerX,
@@ -469,7 +474,13 @@ private fun SceneRoot(
                     ),
             )
             StageHost(shownStage, origin, reduceMotion, currentStage, currentActions, guard)
-            StatusEnds(shownStatus?.takeIf { it.padPx == null }, status, origin, onClock = { currentActions.value.onClockTap() })
+            StatusEnds(
+                shownStatus?.takeIf { it.padPx == null },
+                status,
+                origin,
+                onClock = { currentActions.value.onClockTap() },
+                onStatus = { currentActions.value.onStatusTap() },
+            )
         }
         // Where the phone can draw it, a bubble comes out of the body like a drop and goes back the same way.
         val liquid = remember(motion) { LiquidBody({ motion.shape() }, { motion.presence }) }
@@ -482,7 +493,15 @@ private fun SceneRoot(
             locked,
             merging,
         ) { id -> currentActions.value.onBubbleTap(id) }
-        StatusCapsules(shownStatus?.takeIf { it.padPx != null }, status, target.pill.centerX, origin, merging)
+        StatusCapsules(
+            shownStatus?.takeIf { it.padPx != null },
+            status,
+            target.pill.centerX,
+            origin,
+            merging,
+            onClock = { currentActions.value.onClockTap() },
+            onStatus = { currentActions.value.onStatusTap() },
+        )
     }
 }
 
@@ -601,7 +620,7 @@ private fun gestureModel(
         reach = bounds.let { if (surface == GestureSurface.POP_UP) it.inset(-rules.maxSlide, 0f) else it }
             .let { it.copy(bottom = it.bottom + rules.band) },
         target = target.pill,
-        bubbles = target.bubbles,
+        bubbles = target.bubbles + target.status?.capsules.orEmpty(),
     )
 }
 
@@ -964,15 +983,15 @@ private fun Modifier.glanceSemantics(actions: State<IslandSceneActions>): Modifi
 internal const val GLANCE_SPOKEN = "Glance: date, next event and batteries"
 
 /** The resting pill as the phone's status bar. Its two ends say what they show. */
-private fun Modifier.statusBarSemantics(glance: Boolean, actions: State<IslandSceneActions>): Modifier = semantics {
+private fun Modifier.statusBarSemantics(card: Boolean, actions: State<IslandSceneActions>): Modifier = semantics {
     contentDescription = STATUS_BAR_SPOKEN
     role = Role.Button
-    onClick("Open the Island") {
+    onClick(if (card) OPEN_STATUS_CARD else "Open the Island") {
         actions.value.onSwipe(IslandSwipe.DOWN)
         true
     }
-    if (glance) {
-        onLongClick("Open the glance") {
+    if (card) {
+        onLongClick(OPEN_STATUS_CARD) {
             actions.value.onLongPress()
             true
         }
@@ -980,6 +999,7 @@ private fun Modifier.statusBarSemantics(glance: Boolean, actions: State<IslandSc
 }
 
 internal const val STATUS_BAR_SPOKEN = "Status bar"
+internal const val OPEN_STATUS_CARD = "Open the status card"
 
 private fun Modifier.restoreSemantics(actions: State<IslandSceneActions>): Modifier = semantics {
     contentDescription = "Hidden by you"

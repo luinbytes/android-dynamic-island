@@ -226,7 +226,7 @@ internal fun stageLabel(stage: Stage): String {
         // A picture says what it is to the eye only, so a plan that names nothing says the title first.
         val name = plan.label.ifBlank { content.title.takeIf { plan.title == null }.orEmpty() }
         listOf(name, plan.note, spoken(plan.value), plan.title, plan.text, battery) +
-            plan.glance?.batteries.orEmpty().map(::spoken)
+            plan.glance?.let(::spoken).orEmpty()
     } else {
         listOf(content.title, content.subtitle, spoken(content.accessory), stage.unread.takeIf { it.isNotEmpty() }?.let { unreadSpoken(it.size) })
     }
@@ -236,6 +236,12 @@ internal fun stageLabel(stage: Stage): String {
         if (words.isNotEmpty() && said.none { it.equals(words, ignoreCase = true) }) said += words
     }
     return if (said.isEmpty()) content.title.trim() else said.joinToString(", ")
+}
+
+/** What the glance says under its date. The switches of the status card say their own. */
+private fun spoken(glance: IslandGlance): List<String> {
+    val status = glance.status ?: return glance.batteries.map(::spoken)
+    return listOfNotNull(status.alarm?.let { "Alarm $it" }) + glance.lines.map { listOfNotNull(it.name, it.detail).joinToString(" ") }
 }
 
 /** One of the glance's batteries, as in "Phone 82%" or "Headphones 18%, low". */

@@ -16,6 +16,7 @@ import dev.luinbytes.dynamicisland.core.IslandProgress
 import dev.luinbytes.dynamicisland.core.IslandSegmentedProgress
 import dev.luinbytes.dynamicisland.core.IslandSourceKind
 import dev.luinbytes.dynamicisland.core.IslandTemplate
+import dev.luinbytes.dynamicisland.core.redactedForLock
 import kotlin.math.pow
 
 /** Turns a notification's facts into what the Island draws. No platform calls, no state. */
@@ -112,6 +113,43 @@ object NotificationCards {
             },
         )
     }
+
+    /**
+     * A notification as a row of the notifications card: its pop up, with the app's own icon, as the
+     * status bar shows it, and not the one it draws for this notification.
+     *
+     * On a locked phone the row follows the phone's own lock screen, see [hiddenOnLockScreen], and
+     * not the stricter rule of the pop ups: the card stands in for the list that lock screen shows
+     * in full. One whose words are hidden is redacted here already, so nothing it says is handed
+     * to the renderer.
+     */
+    fun listed(facts: NotificationFacts, parts: NotificationParts, appLabel: String?, image: Bitmap?, lockScreen: LockScreenFacts): IslandContent {
+        val app = IslandIcon.App(facts.packageName)
+        if (lockScreen.locked && hiddenOnLockScreen(facts, parts, lockScreen)) {
+            // Redacted once more as it is drawn, which takes the name from the label.
+            return popUp(facts, parts, appLabel, image, lockScreen).redactedForLock().copy(icon = app, appLabel = appLabel)
+        }
+        val said = popUp(facts, parts, appLabel, image, lockScreen.copy(locked = false))
+        return said.copy(
+            icon = said.icon as? IslandIcon.Image ?: app,
+            details = said.details?.copy(appIcon = app),
+            sensitive = said.sensitive && !lockScreen.locked,
+        )
+    }
+
+    /**
+     * Whether the phone's own lock screen hides what this notification says: it carries a one
+     * time code, the user chose to hide this notification's channel there, or chose to hide
+     * sensitive content and the app did not mark it public. An app's own "private" is Android's
+     * default and hides nothing where the phone shows all content.
+     *
+     * What has its words hidden is not cleared from a locked phone either, as on Android's lock
+     * screen: nobody clears a message they were not let to read.
+     */
+    fun hiddenOnLockScreen(facts: NotificationFacts, parts: NotificationParts, lockScreen: LockScreenFacts): Boolean =
+        parts.otpCode != null ||
+            facts.lockscreenVisibilityOverride == Notification.VISIBILITY_PRIVATE ||
+            (lockScreen.hidesPrivateContent && facts.effectiveVisibility != Notification.VISIBILITY_PUBLIC)
 
     private fun copyButton(label: String, glyph: IslandGlyph) =
         IslandAction(ACTION_COPY_CODE, label, glyph, IslandActionRole.PRIMARY, needsUnlock = true)

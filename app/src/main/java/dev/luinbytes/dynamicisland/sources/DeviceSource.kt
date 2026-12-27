@@ -168,6 +168,22 @@ object DeviceSource : IslandAdapter {
         headsets.level(s.audioOutputs)?.let { add(IslandGlance.Battery(IslandGlance.Device.HEADPHONES, it)) }
     }
 
+    /** The last reading, for the status card. */
+    internal val reading: DeviceSignalSnapshot get() = state
+
+    internal fun switchTorch(on: Boolean): Boolean = signals?.setTorch(on) == true
+
+    internal fun setRinger(mode: Int): Boolean = signals?.setRinger(mode) == true
+
+    /** True while the card that shows all of this and switches some of it is open. */
+    private fun statusCardOpen(): Boolean =
+        IslandStateEngine.snapshot.let { it.glanceOpen && it.glance?.content?.glance?.status != null }
+
+    /** An activity that started under the open status card, which it would have closed. */
+    private var heldBack = false
+
+    private val showHeldBack = Runnable { syncActivities() }
+
     private fun forgetHeadsets() {
         headsets.clear()
         GlanceSource.refresh()
@@ -216,9 +232,14 @@ object DeviceSource : IslandAdapter {
 
     /**
      * A headset kept past its window because its pop up was still up is forgotten the moment
-     * the pop up has gone, not at the next scheduled look.
+     * the pop up has gone, not at the next scheduled look. An activity the status card held
+     * back starts once the card is closed.
      */
     private fun onIslandChanged() {
+        if (heldBack && !statusCardOpen()) {
+            heldBack = false
+            handler.post(showHeldBack)
+        }
         if (!policy.holdsAccessory || headsetPopUpUp()) return
         policy.expireAccessory(SystemClock.elapsedRealtime())
         if (!policy.holdsAccessory) handler.removeCallbacks(expireAccessory)
@@ -289,7 +310,7 @@ object DeviceSource : IslandAdapter {
 
     override fun performAction(sourceId: String, actionId: String): Boolean = when {
         sourceId !in activities -> false
-        sourceId == TORCH_ID -> actionId == ACTION_TORCH_OFF && signals?.turnTorchOff() == true
+        sourceId == TORCH_ID -> actionId == ACTION_TORCH_OFF && switchTorch(false)
         sourceId == FOCUS_ID -> when (actionId) {
             FocusSession.ACTION_EXTEND -> extendFocus()
             FocusSession.ACTION_END -> endFocusNow()
@@ -580,7 +601,20 @@ object DeviceSource : IslandAdapter {
         )
     }
 
+    /** What the status card already says, and says without closing. */
+    private val saidByStatusCard = setOf(
+        DeviceAlertPolicy.ID_POWER,
+        DeviceAlertPolicy.ID_RINGER,
+        DeviceAlertPolicy.ID_FOCUS,
+        DeviceAlertPolicy.ID_AUDIO,
+        DeviceAlertPolicy.ID_CONNECTION,
+    )
+
     private fun post(spec: DeviceAlertSpec) {
+        if (spec.id in saidByStatusCard && statusCardOpen()) {
+            IslandLog.log("device", "alert ${spec.id} left to the open status card")
+            return
+        }
         IslandLog.log("device", "alert raised ${spec.id} ms=${spec.durationMillis} haptic=${spec.haptic}")
         IslandStateEngine.postAlert(spokenAlert(spec))
     }
@@ -625,6 +659,10 @@ object DeviceSource : IslandAdapter {
             return
         }
         if (current?.content == content) return
+        if (current == null && statusCardOpen()) {
+            heldBack = true
+            return
+        }
         if (current == null) IslandLog.log("device", "activity $id started")
         val now = SystemClock.elapsedRealtime()
         val next = current?.also {

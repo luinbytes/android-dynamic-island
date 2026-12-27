@@ -32,6 +32,7 @@ import androidx.compose.foundation.layout.requiredHeight
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicTextField
@@ -292,6 +293,54 @@ internal fun RoundActionButton(
         }
     }
 }
+
+/**
+ * The switches of the status card, spread across it. One that is on is filled the way the phone
+ * fills its own. The black between two of them belongs to the nearer one, so a finger that just
+ * misses does not land on the card, which would open the app.
+ */
+@Composable
+internal fun SwitchRow(switches: List<IslandAction>, accent: Color, widthDp: Float, onAction: (String) -> Unit) {
+    val size = IslandCards.switchDp(widthDp).dp
+    val pitch = IslandCards.switchPitchDp(widthDp).dp
+    val beside = (pitch - size) / 2
+    Row(Modifier.wrapContentWidth(Alignment.Start, unbounded = true).offset(x = -beside)) {
+        for (switch in switches) key(switch.id) {
+            SwitchButton(switch, accent, size, Modifier.size(pitch, size)) { onAction(switch.id) }
+        }
+    }
+}
+
+@Composable
+private fun SwitchButton(action: IslandAction, accent: Color, size: Dp, modifier: Modifier, onClick: () -> Unit) {
+    val interaction = remember { MutableInteractionSource() }
+    val scale = pressScale(interaction)
+    val pressed by interaction.collectIsPressedAsState()
+    val solid = buttonAlpha(action, pending = false)
+    val on = action.toggle?.on == true
+    val (fill, ink) = buttonColors(if (on) IslandActionRole.PRIMARY else IslandActionRole.NORMAL, accent, pressed)
+    Box(
+        modifier
+            // First, so it is a switch and not the button it is pressed like.
+            .semantics {
+                role = Role.Switch
+                action.toggle?.let { stateDescription = it.spoken }
+            }
+            .sceneButton(action, interaction, onClick)
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+                alpha = solid
+            },
+        Alignment.Center,
+    ) {
+        Box(Modifier.size(size).background(fill, CircleShape), Alignment.Center) {
+            GlyphImage(action.glyphOrDefault(), ink, SwitchGlyph)
+        }
+    }
+}
+
+private val SwitchGlyph = 24.dp
 
 /**
  * A row of equal width tonal buttons in the order the app gave them: 36 dp tall to the eye,

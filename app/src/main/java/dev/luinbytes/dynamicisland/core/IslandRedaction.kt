@@ -51,11 +51,15 @@ fun IslandContent.redactedForLock(): IslandContent = copy(
  * that is public anyway, the card stays but loses what a stranger holding the phone should not
  * be able to do: any control that would need the phone unlocked, the level, and the reply. The
  * rows of the unread stack each follow the same rule, as the pop ups they stand for would. The
- * glance keeps its date and batteries and, when its event is private, only the time of it.
+ * glance keeps its date and batteries, the switches that work locked and, when its event is
+ * private, only the time of it.
  */
 fun IslandContent.forDisplay(locked: Boolean): IslandContent = when {
     !locked -> this
-    glance?.event?.private == true -> copy(glance = glance.copy(event = glance.event.copy(title = PRIVATE_EVENT_TITLE)))
+    glance?.event?.private == true -> copy(
+        glance = glance.copy(event = glance.event.copy(title = PRIVATE_EVENT_TITLE)),
+        actions = actions.filterNot { it.needsUnlock },
+    )
     sensitive -> redactedForLock()
     level == null && reply == null && output?.needsUnlock != true && actions.none { it.needsUnlock } && unread.isEmpty() -> this
     else -> copy(

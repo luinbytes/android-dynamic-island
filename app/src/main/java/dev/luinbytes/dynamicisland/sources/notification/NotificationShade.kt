@@ -20,13 +20,13 @@ internal class NotificationShade {
     /** One notification. [app] is its package and user, [group] the group its app put it in. */
     class Item(
         val key: String,
-        val packageName: String,
         val app: String,
         val group: String,
         val summary: Boolean,
         val postedAt: Long,
         val clearable: Boolean,
-        val autoCancel: Boolean,
+        /** By the pop ups' rule, [NotificationCards.isSensitive]: shown whole only on an unlocked phone. */
+        val private: Boolean,
         val content: IslandContent,
     )
 
@@ -52,8 +52,12 @@ internal class NotificationShade {
     /** Numbers in place of notification keys, because a row's ID ends up in the debug report. */
     private val ids = HashMap<String, String>()
 
-    /** Lists [items], which come in the shade's order. */
-    fun show(items: List<Item>) {
+    /**
+     * Lists [items], which come in the shade's order. With [locked] they are what a lock screen
+     * may show, each private or not on its own. Any other list is private as a whole, so not a
+     * word of it is drawn on a phone that has just locked.
+     */
+    fun show(items: List<Item>, locked: Boolean) {
         val groups = items.filterNot(Item::summary).mapTo(HashSet(), Item::group)
         val (covered, listed) = items.partition { it.summary && it.group in groups }
         summaries = covered
@@ -72,7 +76,7 @@ internal class NotificationShade {
             accent = IslandPalette.WHITE,
             title = if (listed.size == 1) "1 notification" else "${listed.size} notifications",
             actions = listOfNotNull(IslandAction(CLEAR_ALL, "Clear all").takeIf { listed.any(Item::clearable) }),
-            sensitive = true,
+            sensitive = !locked,
             unread = rows.map { row ->
                 IslandUnread(row.id, row.newest.content, count = row.items.size, clearable = row.items.any(Item::clearable))
             },
@@ -84,8 +88,6 @@ internal class NotificationShade {
     fun unfold(row: Row) {
         unfolded += row.newest.app
     }
-
-    fun item(key: String): Item? = rows.firstNotNullOfOrNull { row -> row.items.firstOrNull { it.key == key } }
 
     /**
      * What to cancel so that [rows] go: every notification in them that may be cleared, and the

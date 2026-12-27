@@ -6,6 +6,8 @@ import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -63,16 +65,17 @@ import dev.luinbytes.dynamicisland.statusbar.StatusStart
 
 /** How long the ends take to come and go when a card or a pop up takes the pill. */
 private const val STATUS_FADE_MS = 160
+private const val OPEN_NOTIFICATIONS = "Open notifications"
 
 /**
  * The phone's status bar at the two ends of the resting pill: the clock and the apps with notifications
  * at the near end, signal, battery and the rest at the far end. Null [slots] fade it away.
  *
- * @param onClock what a screen reader's press on the near end does. A finger's is read with every
- * other touch on the pill.
+ * @param onClock what a screen reader's press on the near end does, and [onStatus] one on the far
+ * end. A finger's is read with every other touch on the pill.
  */
 @Composable
-internal fun StatusEnds(slots: StatusSlots?, facts: BarFacts?, origin: Offset, onClock: () -> Unit) {
+internal fun StatusEnds(slots: StatusSlots?, facts: BarFacts?, origin: Offset, onClock: () -> Unit, onStatus: () -> Unit) {
     var last by remember { mutableStateOf<Pair<StatusSlots, BarFacts>?>(null) }
     val now = if (slots != null && facts != null) slots to facts else null
     SideEffect { if (now != null) last = now }
@@ -80,29 +83,47 @@ internal fun StatusEnds(slots: StatusSlots?, facts: BarFacts?, origin: Offset, o
     val (shown, says) = now ?: last?.takeIf { alpha > 0f } ?: return
     Box(Modifier.fillMaxSize().graphicsLayer { this.alpha = alpha }) {
         shown.start?.let { StartRow(it, says, Modifier.placeAt(shown.startRect, origin), onClock) }
-        shown.end?.let { EndRow(it, says, Modifier.placeAt(shown.endRect, origin)) }
+        shown.end?.let { EndRow(it, says, Modifier.placeAt(shown.endRect, origin), onStatus) }
     }
 }
 
 /**
  * The same beside the pill of an activity, each half in a black capsule that comes out of the
- * pill and goes back into it the way a bubble does.
+ * pill and goes back into it the way a bubble does. A tap on one opens the card of its end.
  */
 @Composable
-internal fun StatusCapsules(slots: StatusSlots?, facts: BarFacts?, pillCenterX: Float, origin: Offset, liquid: LiquidBody?) {
+internal fun StatusCapsules(
+    slots: StatusSlots?,
+    facts: BarFacts?,
+    pillCenterX: Float,
+    origin: Offset,
+    liquid: LiquidBody?,
+    onClock: () -> Unit,
+    onStatus: () -> Unit,
+) {
+    val opens = if (facts?.apps.isNullOrEmpty()) OPEN_STATUS_CARD else OPEN_NOTIFICATIONS
     val pad = slots?.padPx ?: 0f
     val start = slots?.start
     val end = slots?.end
-    StatusCapsule(slots?.startRect?.takeIf { start != null && facts != null }?.inset(-pad, 0f), start to facts, pillCenterX, origin, liquid) { (of, says) ->
+    StatusCapsule(slots?.startRect?.takeIf { start != null && facts != null }?.inset(-pad, 0f), start to facts, pillCenterX, origin, liquid, opens, onClock) { (of, says) ->
         if (of != null && says != null) StartRow(of, says)
     }
-    StatusCapsule(slots?.endRect?.takeIf { end != null && facts != null }?.inset(-pad, 0f), end to facts, pillCenterX, origin, liquid) { (of, says) ->
+    StatusCapsule(slots?.endRect?.takeIf { end != null && facts != null }?.inset(-pad, 0f), end to facts, pillCenterX, origin, liquid, OPEN_STATUS_CARD, onStatus) { (of, says) ->
         if (of != null && says != null) EndRow(of, says)
     }
 }
 
 @Composable
-private fun <T> StatusCapsule(rect: RectPx?, says: T, pillCenterX: Float, origin: Offset, liquid: LiquidBody?, content: @Composable (T) -> Unit) {
+private fun <T> StatusCapsule(
+    rect: RectPx?,
+    says: T,
+    pillCenterX: Float,
+    origin: Offset,
+    liquid: LiquidBody?,
+    opens: String,
+    onTap: () -> Unit,
+    content: @Composable (T) -> Unit,
+) {
     var last by remember { mutableStateOf<Pair<RectPx, T>?>(null) }
     val now = rect?.let { it to says }
     SideEffect { if (now != null) last = now }
@@ -124,6 +145,14 @@ private fun <T> StatusCapsule(rect: RectPx?, says: T, pillCenterX: Float, origin
     Box(
         Modifier
             .placeAt(drawn(), origin)
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                enabled = now != null,
+                onClickLabel = opens,
+                role = Role.Button,
+                onClick = onTap,
+            )
             .graphicsLayer {
                 val s = scale.coerceAtLeast(0f)
                 scaleX = s
@@ -152,7 +181,7 @@ private fun StartRow(start: StatusStart, facts: BarFacts, modifier: Modifier = M
         contentDescription = startSpoken(facts)
         if (onClick != null && facts.apps.isNotEmpty()) {
             role = Role.Button
-            onClick("Open notifications") {
+            onClick(OPEN_NOTIFICATIONS) {
                 onClick()
                 true
             }
@@ -172,8 +201,17 @@ private fun StartRow(start: StatusStart, facts: BarFacts, modifier: Modifier = M
 }
 
 @Composable
-private fun EndRow(end: StatusEnd, facts: BarFacts, modifier: Modifier = Modifier) = Row(
-    modifier.clearAndSetSemantics { contentDescription = endSpoken(facts) },
+private fun EndRow(end: StatusEnd, facts: BarFacts, modifier: Modifier = Modifier, onClick: (() -> Unit)? = null) = Row(
+    modifier.clearAndSetSemantics {
+        contentDescription = endSpoken(facts)
+        if (onClick != null) {
+            role = Role.Button
+            onClick(OPEN_STATUS_CARD) {
+                onClick()
+                true
+            }
+        }
+    },
     horizontalArrangement = Arrangement.spacedBy(StatusBarPlan.ITEM_GAP_DP.dp, Alignment.End),
     verticalAlignment = Alignment.CenterVertically,
 ) {
@@ -218,7 +256,7 @@ private fun AppFaces(apps: List<String>) {
 }
 
 @Composable
-private fun StatusItem(item: BarItem, facts: BarFacts) {
+internal fun StatusItem(item: BarItem, facts: BarFacts) {
     when (item) {
         BarItem.ALARM -> StatusGlyph(StatusGlyphs.alarm)
         BarItem.DO_NOT_DISTURB -> StatusGlyph(StatusGlyphs.doNotDisturb)

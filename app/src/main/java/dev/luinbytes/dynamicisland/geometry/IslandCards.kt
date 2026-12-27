@@ -83,6 +83,12 @@ enum class CardRowKind {
 
     /** The glance's batteries side by side, each a small drawing of the device and its percentage. */
     BATTERIES,
+
+    /** One line of the status card, [CardRow.item] of [IslandGlance.lines]. */
+    STATUS_LINE,
+
+    /** The round switches of the status card. */
+    SWITCHES,
 }
 
 /**
@@ -150,7 +156,8 @@ data class CardPlan(
     val noteNames: Boolean = false,
     /**
      * Set for the pull down glance. Its camera row stays empty, [title] is the date and [text]
-     * the next event, and its batteries are drawn from here.
+     * the next event, and its batteries are drawn from here. The status card has the date in its
+     * camera row, with the next alarm at the end, and its lines are drawn from here.
      */
     val glance: IslandGlance? = null,
     /** True when the trailing end of the header tells the time, as the pill did before the card opened. */
@@ -448,7 +455,10 @@ object IslandCards {
     ): CardPlan {
         val icon = headerIcon(content)
         // Nothing of the glance is private but a private event's title, and forDisplay took that.
-        content.glance?.let { return glanceCard(it, icon, IslandSizing.fontScale(fontScale)) }
+        content.glance?.let { glance ->
+            val scale = IslandSizing.fontScale(fontScale)
+            return if (glance.status == null) glanceCard(glance, icon, scale) else statusCard(content, glance, icon, scale, bodyWidthDp, headerWidthDp, measure)
+        }
         if (redacted) {
             // Who it is from, and that there is something to unlock for. Never an empty card.
             // A message is counted; anything else only shows that it is locked.
@@ -648,9 +658,7 @@ object IslandCards {
             }
         }
         // The same rule for every card: a name the camera leaves no room for leads the body.
-        val labelWidth = IslandSizing.HEADER_ICON_DP + HEADER_ICON_GAP_DP +
-            measure.widthDp(label, IslandSizing.HEADER_SP, scale, true, false)
-        val labelInBody = label.isNotBlank() && rows.list.isNotEmpty() && labelWidth > headerWidthDp
+        val labelInBody = label.isNotBlank() && rows.list.isNotEmpty() && headerNameDp(label, scale, measure) > headerWidthDp
         if (labelInBody) rows.lead(IslandSizing.HEADER_LINE_SP * scale)
         // The far side of the camera is never left empty on a pop up: with nothing else to say
         // there, it says how long ago this arrived, the way a notification does.
@@ -753,6 +761,72 @@ object IslandCards {
         )
     }
 
+    /** Between two lines of the status card. */
+    const val STATUS_LINE_GAP_DP = 10f
+
+    /** The width every drawing before a line gets: the charging battery's, which is the widest. */
+    const val STATUS_MARK_DP = 32f
+    const val STATUS_MARK_GAP_DP = 10f
+
+    /** A switch of the status card, across. On a narrow card it gives a little, never less than a finger needs. */
+    const val SWITCH_DP = 52f
+    private const val SWITCH_MIN_DP = 44f
+    private const val SWITCHES = 6
+    private const val SWITCH_GAP_DP = 8f
+
+    fun switchDp(bodyWidthDp: Float): Float =
+        ((bodyWidthDp - (SWITCHES - 1) * SWITCH_GAP_DP) / SWITCHES).coerceIn(SWITCH_MIN_DP, SWITCH_DP)
+
+    /** From the start of one switch to the start of the next, so that all of them fill the row. */
+    fun switchPitchDp(bodyWidthDp: Float): Float = (bodyWidthDp - switchDp(bodyWidthDp)) / (SWITCHES - 1)
+
+    /**
+     * The glance while Island stands in for the status bar: the date and the next alarm beside the
+     * camera, a line each for what the phone is doing, and the switches. It is as wide as a card.
+     * With an event and large text it can be a little taller than [MAX_BODY_DP], which costs the
+     * window a resize as it opens.
+     */
+    private fun statusCard(
+        content: IslandContent,
+        glance: IslandGlance,
+        icon: IslandIcon,
+        scale: Float,
+        bodyWidthDp: Float,
+        headerWidthDp: Float,
+        measure: TextWidth,
+    ): CardPlan {
+        val rows = Rows(IslandSizing.CARD_BOTTOM_PAD_DP)
+        rows.add(CardRowKind.RULE, HAIRLINE_DP)
+        repeat(glance.lines.size) { item ->
+            rows.add(CardRowKind.STATUS_LINE, IslandSizing.TEXT_LINE_SP * scale, gapDp = STATUS_LINE_GAP_DP, item = item)
+        }
+        if (content.actions.isNotEmpty()) {
+            rows.add(CardRowKind.RULE, HAIRLINE_DP, gapDp = STATUS_LINE_GAP_DP)
+            rows.add(CardRowKind.SWITCHES, switchDp(bodyWidthDp), gapDp = STATUS_LINE_GAP_DP)
+        }
+        val labelInBody = headerNameDp(glance.date, scale, measure) > headerWidthDp
+        if (labelInBody) rows.lead(IslandSizing.HEADER_LINE_SP * scale)
+        return CardPlan(
+            icon = icon,
+            label = glance.date,
+            note = null,
+            value = IslandAccessory.None,
+            title = null,
+            text = null,
+            textLines = 0,
+            avatar = null,
+            picture = null,
+            rows = rows.list,
+            bottomPadDp = rows.bottomPadDp,
+            labelInBody = labelInBody,
+            glance = glance,
+        )
+    }
+
+    /** How much of the camera row the icon and [label] take. */
+    private fun headerNameDp(label: String, scale: Float, measure: TextWidth): Float =
+        IslandSizing.HEADER_ICON_DP + HEADER_ICON_GAP_DP + measure.widthDp(label, IslandSizing.HEADER_SP, scale, true, false)
+
     const val HEADER_ICON_GAP_DP = 6f
 
     /** The least width the caller's name keeps on the card of a call, whatever buttons want the room. */
@@ -810,6 +884,8 @@ object IslandCards {
             measure.widthDp(text, sizeSp, scale, medium, display) + MEASURE_SLACK_DP
 
         plan.glance?.let { glance ->
+            // Its switches are laid out for the whole card.
+            if (glance.status != null) return null
             // The camera row holds nothing: the card is as wide as its longest line, or its least.
             val date = plan.title?.let { measured(it, IslandSizing.TITLE_SP, medium = true, display = true) } ?: 0f
             val event = plan.text?.let { GLANCE_GLYPH_DP + GLANCE_EVENT_GAP_DP + measured(it, IslandSizing.TEXT_SP, medium = false) } ?: 0f

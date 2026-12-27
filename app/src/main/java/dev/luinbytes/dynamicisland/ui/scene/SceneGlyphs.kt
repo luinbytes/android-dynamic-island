@@ -582,6 +582,14 @@ internal object SceneGlyphs {
                 roundRect(7f, 2f, 17f, 22f, 2f)
                 line(11f, 18f, 13f, 18f)
             }
+            // The sign that says no entry, as the phone's own switch has it.
+            IslandGlyph.DO_NOT_DISTURB -> b.stroke {
+                moveTo(3f, 12f)
+                arcTo(9f, 9f, 0f, true, true, 21f, 12f)
+                arcTo(9f, 9f, 0f, true, true, 3f, 12f)
+                close()
+                line(8f, 12f, 16f, 12f)
+            }
         }
         return b.build()
     }

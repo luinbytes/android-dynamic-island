@@ -116,6 +116,22 @@ class NotificationAdmissionTest {
     }
 
     @Test
+    fun theLockScreenHidesTheWordsOfWhatTheUserOrACodeMakesPrivate() {
+        val private = facts()
+        val public = private.copy(visibility = Notification.VISIBILITY_PUBLIC)
+        val parts = NotificationParts()
+        val shows = LockScreenFacts(locked = true)
+        val hides = shows.copy(allowPrivateContent = false)
+        assertTrue(NotificationCards.hiddenOnLockScreen(private, parts, hides))
+        assertFalse(NotificationCards.hiddenOnLockScreen(public, parts, hides))
+        assertFalse("private is only Android's default", NotificationCards.hiddenOnLockScreen(private, parts, shows))
+        assertTrue(
+            "the user's choice for the channel",
+            NotificationCards.hiddenOnLockScreen(public.copy(lockscreenVisibilityOverride = Notification.VISIBILITY_PRIVATE), parts, shows),
+        )
+    }
+
+    @Test
     fun effectiveVisibilityIsTheStricterOfAppAndUser() {
         val base = facts()
         assertEquals(Notification.VISIBILITY_PUBLIC, base.copy(visibility = Notification.VISIBILITY_PUBLIC).effectiveVisibility)
@@ -1020,6 +1036,17 @@ class NotificationAdmissionTest {
         assertIgnored(decide(recorder(), lockScreen = LockScreenFacts(locked = true, showNotifications = false)))
         // A call that is going on is still a call, whatever channel it is on.
         assertActivity(IslandSourceKind.CALL, IslandTemplate.CALL, decide(recorder { copy(category = Notification.CATEGORY_CALL) }))
+    }
+
+    @Test
+    fun aDevicePolicyNarrowsWhatTheUserAllowsOnTheLockScreen() {
+        val open = LockScreenFacts(locked = true)
+        assertEquals(open, open.under(0))
+        assertEquals(open.copy(allowPrivateContent = false), open.under(android.app.admin.DevicePolicyManager.KEYGUARD_DISABLE_UNREDACTED_NOTIFICATIONS))
+        assertEquals(open.copy(showNotifications = false), open.under(android.app.admin.DevicePolicyManager.KEYGUARD_DISABLE_SECURE_NOTIFICATIONS))
+        assertEquals(open.copy(showNotifications = false, allowPrivateContent = false), open.under(LockScreenFacts.POLICY_UNREADABLE))
+        val strict = LockScreenFacts(locked = true, showNotifications = false, allowPrivateContent = false)
+        assertEquals("a policy never widens the user's choice", strict, strict.under(0))
     }
 
     // endregion

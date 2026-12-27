@@ -54,6 +54,9 @@ import dev.luinbytes.dynamicisland.geometry.IslandCards
 import dev.luinbytes.dynamicisland.geometry.IslandLayout
 import dev.luinbytes.dynamicisland.geometry.IslandSizing
 import dev.luinbytes.dynamicisland.geometry.RectPx
+import dev.luinbytes.dynamicisland.statusbar.BarFacts
+import dev.luinbytes.dynamicisland.statusbar.BarItem
+import dev.luinbytes.dynamicisland.statusbar.StatusBarPlan
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -196,6 +199,13 @@ private fun HeaderValue(plan: CardPlan, accent: Color) {
             Box(Modifier.alpha(STALE_ALPHA)) { AccessoryView(plan.value, accent) }
         plan.value != IslandAccessory.None -> AccessoryView(plan.value, accent)
         plan.clock -> SceneText(LocalBarTime.current, quiet)
+        plan.glance?.status?.alarm != null -> Row(
+            horizontalArrangement = Arrangement.spacedBy(IslandCards.GLANCE_BATTERY_GAP_DP.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            StatusItem(BarItem.ALARM, plan.glance.status.bar)
+            SceneText(plan.glance.status.alarm, quiet)
+        }
         !plan.ago -> Box(Modifier)
         posted != null -> AgoText(posted, quiet)
         // Nothing says when: a pop up is on screen because it happened just now.
@@ -230,8 +240,8 @@ private fun CardHeader(
 ) {
     val leading = layout.leading
     val trailing = layout.trailing
-    // The glance keeps the camera row empty, whatever room the display leaves there.
-    if (plan.labelInBody || plan.glance != null || leading.isEmpty || trailing.isEmpty) return
+    // The plain glance keeps the camera row empty, whatever room the display leaves there.
+    if (plan.labelInBody || (plan.glance != null && plan.glance.status == null) || leading.isEmpty || trailing.isEmpty) return
     val row = leading.union(trailing)
     val split = trailing.left - leading.right > (IslandSizing.HEADER_GAP_DP + 1f) * layout.density
     val holeStart = (leading.right - row.left).roundToInt()
@@ -360,7 +370,7 @@ private fun LabelRow(plan: CardPlan, accent: Color) {
                 SceneText(it, quiet, Modifier.weight(1f, fill = false))
             }
         }
-        if (plan.value != IslandAccessory.None || plan.ago || plan.clock) {
+        if (plan.value != IslandAccessory.None || plan.ago || plan.clock || plan.glance?.status?.alarm != null) {
             Spacer(Modifier.width(IslandCards.LABEL_VALUE_GAP_DP.dp))
             // At its own height: a ring is a little taller than the line and may reach past it.
             Box(Modifier.wrapContentHeight(unbounded = true)) { HeaderValue(plan, accent) }
@@ -427,6 +437,8 @@ private fun CardRowContent(
         CardRowKind.DAY -> DayRow(plan)
         CardRowKind.RULE -> Box(Modifier.fillMaxSize().background(SceneColors.Keyline))
         CardRowKind.BATTERIES -> plan.glance?.let { BatteriesRow(it.batteries, accent) }
+        CardRowKind.STATUS_LINE -> plan.glance?.run { lines.getOrNull(row.item)?.let { line -> status?.let { StatusLine(line, it.bar) } } }
+        CardRowKind.SWITCHES -> SwitchRow(content.actions, accent, bodyWidthDp, onAction)
         CardRowKind.REPLY -> content.reply?.let { reply ->
             ReplyRow(
                 draft = typed.draft,
@@ -437,6 +449,27 @@ private fun CardRowContent(
                 onClose = typed.onClose,
             )
         }
+    }
+}
+
+/** One line of the status card: its drawing as the pill has it, its name, and at the end how it is doing. */
+@Composable
+private fun StatusLine(line: IslandGlance.Line, bar: BarFacts) = Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
+    Box(Modifier.width(IslandCards.STATUS_MARK_DP.dp), Alignment.CenterStart) {
+        when (line.kind) {
+            IslandGlance.LineKind.EVENT -> GlyphImage(IslandGlyph.CALENDAR, SceneColors.Ink, StatusBarPlan.GLYPH_DP.dp)
+            IslandGlance.LineKind.BATTERY -> StatusItem(BarItem.BATTERY, bar)
+            IslandGlance.LineKind.WIFI -> StatusItem(BarItem.WIFI, bar)
+            IslandGlance.LineKind.MOBILE -> StatusItem(BarItem.SIGNAL, bar)
+            IslandGlance.LineKind.AIRPLANE -> StatusItem(BarItem.AIRPLANE, bar)
+            IslandGlance.LineKind.HEADPHONES -> GlyphImage(IslandGlyph.HEADPHONES, SceneColors.Ink, StatusBarPlan.GLYPH_DP.dp)
+        }
+    }
+    Spacer(Modifier.width(IslandCards.STATUS_MARK_GAP_DP.dp))
+    FadingText(line.name, SceneType.Body.copy(color = SceneColors.Ink), Modifier.weight(1f), words = true)
+    line.detail?.let {
+        Spacer(Modifier.width(IslandCards.LABEL_VALUE_GAP_DP.dp))
+        SceneText(it, SceneType.Body)
     }
 }
 
