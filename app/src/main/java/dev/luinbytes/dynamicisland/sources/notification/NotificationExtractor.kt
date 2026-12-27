@@ -50,6 +50,7 @@ object NotificationExtractor {
     private const val POINT_POSITION = "position"
     private const val ELEMENT_COLOR = "colorInt"
     private const val MESSAGE_TEXT = "text"
+    private const val MESSAGE_SENDER = "sender_person"
 
     /**
      * How many segments or points of one bar are kept. The platform draws at most ten segments
@@ -195,7 +196,7 @@ object NotificationExtractor {
             postTimeMillis = sbn.postTime,
             smallIcon = n.smallIcon,
             largeIcon = largeIcon(n),
-            personIcon = callerIcon,
+            personIcon = callerIcon ?: if (template == NotificationFacts.TEMPLATE_MESSAGING) senderIcon(extras) else null,
             progressTrackerIcon = if (progressBar != null) extras.icon(EXTRA_PROGRESS_TRACKER_ICON) else null,
             progressStartIcon = if (progressBar != null) extras.icon(EXTRA_PROGRESS_START_ICON) else null,
             progressEndIcon = if (progressBar != null) extras.icon(EXTRA_PROGRESS_END_ICON) else null,
@@ -339,6 +340,14 @@ object NotificationExtractor {
         // Apps built against very old SDKs still fill only the bitmap field.
         @Suppress("DEPRECATION")
         return n.largeIcon?.let(Icon::createWithBitmap)
+    }
+
+    /** The picture MessagingStyle has of whoever wrote the last message that is not the user's own, which has no sender. */
+    private fun senderIcon(extras: Bundle): Icon? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return null
+        @Suppress("DEPRECATION")
+        val messages = extras.getParcelableArray(Notification.EXTRA_MESSAGES) ?: return null
+        return messages.reversed().firstNotNullOfOrNull { (it as? Bundle)?.parcelable<Person>(MESSAGE_SENDER) }?.icon
     }
 
     private fun latestMessage(extras: Bundle): String? = latestMessageText(extras).clean()

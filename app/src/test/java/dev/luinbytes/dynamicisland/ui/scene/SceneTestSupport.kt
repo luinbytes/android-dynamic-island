@@ -102,6 +102,8 @@ internal class RecordingActions : IslandSceneActions {
     override fun onHold(sourceId: String, actionId: String) { events += "hold:$sourceId:$actionId" }
     override fun onSlider(sourceId: String, sliderId: String, value: Int) { events += "slider:$sourceId:$sliderId:$value" }
 
+    override fun onReply(sourceId: String, actionId: String, text: String, fromChoice: Boolean) { events += "reply:$sourceId:$actionId:$text:$fromChoice" }
+    override fun onReplyTyping(hasText: Boolean) { events += "typing:$hasText" }
     override fun onOpen() { events += "open" }
     override fun onDragCommit() { events += "commit" }
 

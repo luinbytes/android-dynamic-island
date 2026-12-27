@@ -90,6 +90,27 @@ enum class IslandMotion {
     }
 }
 
+/** How the battery of Island's own status bar is drawn. */
+enum class BatteryStyle(/** It is nothing but its number, so it cannot go without it. */ val numberOnly: Boolean = false) {
+    /** The number with the level as a thin bar under it. */
+    LINE,
+
+    /** The number, then a small battery filled as far as it is charged. */
+    BESIDE,
+
+    /** The number inside a ring that shows the level. */
+    RING,
+
+    /** A dark number on a badge in the battery's colour. */
+    BADGE(numberOnly = true),
+
+    /** "36%" in the battery's colour. */
+    NUMBER(numberOnly = true),
+
+    /** A battery with the number over its fill, as Island first drew it. */
+    CLASSIC,
+}
+
 /**
  * Every user preference. Immutable; change it through [IslandSettingsStore.update].
  * Defaults are what a new install gets.
@@ -160,7 +181,9 @@ data class IslandSettings(
      * itself, in place of the phone's. Needs Shizuku, so off until the user asks for it.
      */
     val replaceStatusBar: Boolean = false,
-    /** The battery of Island's status bar has its percentage written in it. */
+    /** How the battery of Island's status bar is drawn. */
+    val statusBarBatteryStyle: BatteryStyle = BatteryStyle.LINE,
+    /** That battery has its percentage written in or beside it. A style that is only a number always has. */
     val statusBarBatteryNumber: Boolean = true,
     /** Island's status bar shows the apps with notifications beside its clock. */
     val statusBarApps: Boolean = true,
@@ -359,6 +382,7 @@ object IslandSettingsStore {
             fullscreenMode = fullscreenMode(p, d.fullscreenMode),
             showOnLockScreen = p.getBoolean(Keys.LOCK_SCREEN, d.showOnLockScreen),
             replaceStatusBar = p.getBoolean(Keys.REPLACE_STATUS_BAR, d.replaceStatusBar),
+            statusBarBatteryStyle = enumOr(p.getString(Keys.STATUS_BAR_BATTERY_STYLE, null), d.statusBarBatteryStyle),
             statusBarBatteryNumber = p.getBoolean(Keys.STATUS_BAR_BATTERY_NUMBER, d.statusBarBatteryNumber),
             statusBarApps = p.getBoolean(Keys.STATUS_BAR_APPS, d.statusBarApps),
             statusBarSeconds = p.getBoolean(Keys.STATUS_BAR_SECONDS, d.statusBarSeconds),
@@ -468,6 +492,7 @@ object IslandSettingsStore {
             .putString(Keys.FULLSCREEN_MODE, s.fullscreenMode.name)
             .putBoolean(Keys.LOCK_SCREEN, s.showOnLockScreen)
             .putBoolean(Keys.REPLACE_STATUS_BAR, s.replaceStatusBar)
+            .putString(Keys.STATUS_BAR_BATTERY_STYLE, s.statusBarBatteryStyle.name)
             .putBoolean(Keys.STATUS_BAR_BATTERY_NUMBER, s.statusBarBatteryNumber)
             .putBoolean(Keys.STATUS_BAR_APPS, s.statusBarApps)
             .putBoolean(Keys.STATUS_BAR_SECONDS, s.statusBarSeconds)
@@ -544,6 +569,7 @@ object IslandSettingsStore {
         const val FULLSCREEN_MODE = "fullscreen_mode"
         const val LOCK_SCREEN = "show_on_lock_screen"
         const val REPLACE_STATUS_BAR = "replace_status_bar"
+        const val STATUS_BAR_BATTERY_STYLE = "status_bar_battery_style"
         const val STATUS_BAR_BATTERY_NUMBER = "status_bar_battery_number"
         const val STATUS_BAR_APPS = "status_bar_apps"
         const val STATUS_BAR_SECONDS = "status_bar_seconds"

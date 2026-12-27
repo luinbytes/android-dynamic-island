@@ -49,8 +49,6 @@ internal object StatusBarPlan {
     const val GLYPH_DP = 15f
     const val SIGNAL_DP = 16f
     const val WIFI_DP = 17f
-    const val BATTERY_DP = 24f
-    const val BOLT_DP = 7f
 
     /** What a phone's own bar writes beside the signal abroad. */
     const val ROAMING = "R"
@@ -99,7 +97,7 @@ internal object StatusBarPlan {
         BarItem.ROAMING -> text(ROAMING, fontScale)
         BarItem.SIGNAL -> SIGNAL_DP
         BarItem.WIFI -> WIFI_DP
-        BarItem.BATTERY -> BATTERY_DP + if (facts.battery?.charging == true) BOLT_DP else 0f
+        BarItem.BATTERY -> facts.battery?.let { BatteryShape.widthDp(it, fontScale) } ?: 0f
         else -> GLYPH_DP
     }
 

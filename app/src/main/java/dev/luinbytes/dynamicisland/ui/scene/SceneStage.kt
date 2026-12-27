@@ -50,8 +50,8 @@ internal data class Stage(
      */
     val announce: Boolean = false,
     /**
-     * True for a pulled open pop up whose reply field is open: its buttons have given their row
-     * to the field. Never on a locked phone. See [IslandSnapshot.composing].
+     * True for a pulled open pop up, or the notifications card with one expanded, whose reply field
+     * is open: its buttons have given their row to the field. Never on a locked phone. See [IslandSnapshot.composing].
      */
     val composing: Boolean = false,
     /**
@@ -138,6 +138,7 @@ internal fun resolveStage(snapshot: IslandSnapshot, target: IslandLayout, locked
             val compact = snapshot.presentation != IslandPresentation.EXPANDED
             val content = source.content.forDisplay(locked)
             val redacted = locked && source.content.sensitive
+            val composing = snapshot.composing && !locked
             Stage(
                 family = if (compact) StageFamily.COMPACT else StageFamily.EXPANDED,
                 id = source.id,
@@ -145,13 +146,14 @@ internal fun resolveStage(snapshot: IslandSnapshot, target: IslandLayout, locked
                 content = content,
                 redacted = redacted,
                 layout = target,
-                plan = if (compact) null else planFor(content, redacted, snapshot.presentation, target),
+                plan = if (compact) null else planFor(content, redacted, snapshot.presentation, target, composing = composing),
                 // With at least one bubble placed, the last bubble wears the count instead.
                 uncounted = if (compact && target.bubbles.isEmpty()) undrawnActivities(snapshot, 0) else 0,
                 pending = if (compact) emptySet() else pendingOn(snapshot, source.id, content),
                 stale = source.lifecycle == IslandLifecycle.STALE,
                 unread = if (compact) snapshot.unreadStack?.content?.forDisplay(locked)?.unread.orEmpty() else emptyList(),
                 unreadId = snapshot.unreadId.takeIf { compact },
+                composing = composing,
             )
         }
     }

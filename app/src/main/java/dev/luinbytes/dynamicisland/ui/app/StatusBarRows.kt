@@ -5,30 +5,54 @@ import android.content.ActivityNotFoundException
 import android.content.Context
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import dev.luinbytes.dynamicisland.core.BatteryStyle
 import dev.luinbytes.dynamicisland.core.IslandSettings
 import dev.luinbytes.dynamicisland.core.IslandSettingsStore
+import dev.luinbytes.dynamicisland.geometry.IslandSizing
 import dev.luinbytes.dynamicisland.sources.PanelPhone
 import dev.luinbytes.dynamicisland.sources.device.AccessoryBattery
+import dev.luinbytes.dynamicisland.statusbar.BarBattery
 import dev.luinbytes.dynamicisland.statusbar.BarItem
 import dev.luinbytes.dynamicisland.statusbar.ShizukuState
 import dev.luinbytes.dynamicisland.statusbar.StatusBarControl
 import dev.luinbytes.dynamicisland.statusbar.StatusBarReplacement
+import dev.luinbytes.dynamicisland.ui.scene.BatteryMark
 
 private const val SHIZUKU = "moe.shizuku.privileged.api"
 
@@ -121,11 +145,14 @@ internal fun StatusBarSection(settings: IslandSettings) {
 @Composable
 private fun StatusBarChoices(settings: IslandSettings) {
     val update = { change: (IslandSettings) -> IslandSettings -> IslandSettingsStore.update(change) }
+    BatteryStylePicker(settings) { style -> update { it.copy(statusBarBatteryStyle = style) } }
+    val numberOnly = settings.statusBarBatteryStyle.numberOnly
     SwitchRow(
         "Battery percentage",
-        settings.statusBarBatteryNumber,
+        numberOnly || settings.statusBarBatteryNumber,
         { wanted -> update { it.copy(statusBarBatteryNumber = wanted) } },
-        description = "The number inside the battery.",
+        description = if (numberOnly) "This battery style is only the number, so it always shows." else "The number in or beside the battery.",
+        enabled = !numberOnly,
     )
     SwitchRow(
         "Notification icons",
@@ -161,6 +188,69 @@ private fun StatusBarChoices(settings: IslandSettings) {
                 selected = shown,
             )
         }
+    }
+}
+
+/** What the settings call each way to draw the battery. A screen reader says the same. */
+internal val BatteryStyle.label: String
+    get() = when (this) {
+        BatteryStyle.LINE -> "Line underneath"
+        BatteryStyle.BESIDE -> "Number and icon"
+        BatteryStyle.RING -> "Ring"
+        BatteryStyle.BADGE -> "Solid badge"
+        BatteryStyle.NUMBER -> "Just the number"
+        BatteryStyle.CLASSIC -> "Classic"
+    }
+
+/** Every battery style as the pill would draw it, to pick one from. */
+@Composable
+internal fun BatteryStylePicker(settings: IslandSettings, onSelect: (BatteryStyle) -> Unit) {
+    Text("Battery style", style = Type.Row, color = Ink.Text, modifier = Modifier.gutter().padding(top = 12.dp, bottom = 10.dp))
+    val columns = if (LocalDensity.current.fontScale > 1.3f) 2 else 3
+    Column(Modifier.fillMaxWidth().gutter().selectableGroup(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        for (styles in BatteryStyle.entries.chunked(columns)) {
+            Row(Modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                for (style in styles) {
+                    BatteryStyleOption(
+                        BarBattery(SAMPLE_PERCENT, numbered = settings.statusBarBatteryNumber, style = style),
+                        selected = style == settings.statusBarBatteryStyle,
+                        onSelect = { onSelect(style) },
+                        modifier = Modifier.weight(1f).fillMaxHeight(),
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** The level in the samples, where a number on the edge of a fill is hardest to read. */
+private const val SAMPLE_PERCENT = 36
+
+@Composable
+private fun BatteryStyleOption(battery: BarBattery, selected: Boolean, onSelect: () -> Unit, modifier: Modifier) {
+    val shape = RoundedCornerShape(16.dp)
+    val outline by animateColorAsState(if (selected) Ink.Tide else Ink.Line, label = "battery style outline")
+    val density = LocalDensity.current
+    Column(
+        modifier
+            .clip(shape)
+            .background(if (selected) Ink.Raised else Ink.Surface)
+            .border(if (selected) 2.dp else 1.dp, outline, shape)
+            .selectable(selected = selected, role = Role.RadioButton, onClick = onSelect)
+            .padding(horizontal = 8.dp, vertical = 12.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Box(Modifier.clip(CircleShape).background(Ink.Black).height(36.dp).padding(horizontal = 12.dp), Alignment.Center) {
+            // The text size of the pill, which follows the phone's only so far.
+            CompositionLocalProvider(LocalDensity provides Density(density.density, IslandSizing.fontScale(density.fontScale))) { BatteryMark(battery) }
+        }
+        Text(
+            battery.style.label,
+            style = Type.Small,
+            color = if (selected) Ink.Text else Ink.Muted,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.padding(top = 8.dp),
+        )
     }
 }
 
