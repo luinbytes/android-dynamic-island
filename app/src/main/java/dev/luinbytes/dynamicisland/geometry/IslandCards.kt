@@ -577,7 +577,8 @@ object IslandCards {
             val scale = IslandSizing.fontScale(fontScale)
             return if (glance.status == null) glanceCard(glance, icon, scale) else statusCard(content, glance, icon, scale, bodyWidthDp, headerWidthDp, measure, bodyRoomDp)
         }
-        if (redacted) {
+        // A call keeps its card for the buttons: forDisplay already took the caller out of it.
+        if (redacted && (content.template != IslandTemplate.CALL || content.actions.isEmpty())) {
             // Who it is from, and that there is something to unlock for. Never an empty card.
             // A message is counted; anything else only shows that it is locked.
             val counted = mode == IslandPresentation.ALERT || content.template == IslandTemplate.MESSAGE

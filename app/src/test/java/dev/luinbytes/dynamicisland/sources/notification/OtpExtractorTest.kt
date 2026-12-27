@@ -105,6 +105,24 @@ class OtpExtractorTest {
     }
 
     @Test
+    fun aPhoneNumberIsNeverACode() {
+        assertEquals("482913", code("482913 is your Chase verification code. Call 800 555 1234"))
+        assertEquals("482913", code("482 913 is your verification code. Call +1 (800) 555-1234"))
+        assertEquals("482913", code("Your code is 482913. Questions? +44 20 7946 0958"))
+        assertNull(code("Please verify your appointment by calling (555) 201-4478"))
+        assertNull(code("To verify, call 800.555.1234"))
+    }
+
+    @Test
+    fun aDiscountCodeIsNotASignInCode() {
+        assertNull(code("Use code SAVE20 for 20% off today"))
+        assertNull(code("Use code SAVE20 at checkout"))
+        assertNull(code("20% off with code SAVE20. Ends tonight"))
+        assertEquals("AB12CD", code("Your login code is AB12CD. Get 20% off your next order"))
+        assertEquals("482913", code("Enter code 482913 at checkout to pay"))
+    }
+
+    @Test
     fun domainBoundNeedsADigit() {
         assertNull(code("Ping alex@acme.com #engineering before the code freeze"))
     }
