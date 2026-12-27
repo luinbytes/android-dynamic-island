@@ -326,9 +326,14 @@ object NotificationAdmission {
      * The user asked Android to keep this off the lock screen, for the whole device or for the
      * notification's channel. It is held back only while locked and comes back after unlocking.
      */
-    fun hiddenWhileLocked(facts: NotificationFacts, lockScreen: LockScreenFacts): Boolean =
-        lockScreen.locked &&
-            (!lockScreen.showNotifications || facts.effectiveVisibility == Notification.VISIBILITY_SECRET)
+    fun hiddenWhileLocked(facts: NotificationFacts, lockScreen: LockScreenFacts): Boolean = lockScreen.hides(facts.effectiveVisibility)
+
+    /**
+     * Whether the user may clear the notification from here. Android's lock screen keeps what it
+     * hides the words of, so nobody clears a message they were not let to read.
+     */
+    fun mayClear(facts: NotificationFacts, lockScreen: LockScreenFacts): Boolean = facts.isClearable &&
+        !(lockScreen.locked && lockScreen.hidesPrivateContent && facts.effectiveVisibility != Notification.VISIBILITY_PUBLIC)
 
     /**
      * A missed-call reminder can carry the call category too. Only something that is happening

@@ -1,7 +1,9 @@
 package dev.luinbytes.dynamicisland.ui.scene
 
 import android.app.Application
+import android.app.Notification
 import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.graphics.Rect
 import android.graphics.drawable.ColorDrawable
 import android.os.Handler
@@ -36,6 +38,10 @@ import dev.luinbytes.dynamicisland.core.IslandTemplate
 import dev.luinbytes.dynamicisland.geometry.DevicePresets
 import dev.luinbytes.dynamicisland.geometry.DisplaySpec
 import dev.luinbytes.dynamicisland.geometry.IslandLayouts
+import dev.luinbytes.dynamicisland.sources.notification.LockScreenFacts
+import dev.luinbytes.dynamicisland.sources.notification.NotificationCards
+import dev.luinbytes.dynamicisland.sources.notification.NotificationFacts
+import dev.luinbytes.dynamicisland.sources.notification.NotificationParts
 import dev.luinbytes.dynamicisland.sources.notification.NotificationShade
 import dev.luinbytes.dynamicisland.statusbar.BarBattery
 import dev.luinbytes.dynamicisland.statusbar.BarFacts
@@ -66,15 +72,16 @@ class NotificationsSceneTest {
     private var display by mutableStateOf(DevicePresets.pixel9ProXl)
     private var snapshot by mutableStateOf(IslandSamples.snapshot(SampleState.IDLE))
     private var fontScale by mutableStateOf(1f)
+    private var locked by mutableStateOf(false)
     private var generation by mutableStateOf(0)
     private val settings = IslandSettings()
     private val actions = RecordingActions()
-    private val bar = BarFacts("0:38", BarBattery(48), signal = 4, apps = listOf("com.chat"))
+    private var bar by mutableStateOf(BarFacts("0:38", BarBattery(48), signal = 4, apps = listOf("com.chat")))
 
     private fun start() {
         compose.mainClock.autoAdvance = false
         compose.setContent {
-            key(generation) { SceneFrame(display, snapshot, settings, actions, status = bar, fontScale = fontScale, heightPx = 1_000) }
+            key(generation) { SceneFrame(display, snapshot, settings, actions, locked = locked, status = bar, fontScale = fontScale, heightPx = 1_000) }
         }
         rest()
     }
@@ -90,13 +97,11 @@ class NotificationsSceneTest {
     private fun item(app: String, label: String, title: String, text: String, minutes: Int, clearable: Boolean = true, photo: Bitmap? = null) =
         NotificationShade.Item(
             key = "$app:$title",
-            packageName = app,
             app = app,
             group = "$app:$title",
             summary = false,
             postedAt = System.currentTimeMillis() - minutes * minute,
             clearable = clearable,
-            autoCancel = false,
             content = IslandContent(
                 template = IslandTemplate.MESSAGE,
                 icon = photo?.let { IslandIcon.Image(it, circular = true) } ?: IslandIcon.App(app),
@@ -108,11 +113,38 @@ class NotificationsSceneTest {
             ),
         )
 
-    private fun open(vararg items: NotificationShade.Item): IslandSnapshot {
-        val content = NotificationShade().apply { show(items.toList()) }.content!!
+    private fun open(vararg items: NotificationShade.Item, locked: Boolean = false): IslandSnapshot {
+        val content = NotificationShade().apply { show(items.toList(), locked) }.content!!
         val source = IslandSource("notif:all", IslandSourceKind.SYSTEM, IslandLifecycle.ACTIVE, 1L, "test", 0L, 0L, content)
         return IslandSamples.snapshot(SampleState.IDLE).copy(notifications = source).withRestCard(source)
     }
+
+    /** As a locked phone lists it, where only a public one says what it says. */
+    private fun lockedItem(app: String, label: String, title: String, text: String, minutes: Int, public: Boolean) =
+        NotificationShade.Item(
+            key = "$app:$title",
+            app = app,
+            group = "$app:$title",
+            summary = false,
+            postedAt = System.currentTimeMillis() - minutes * minute,
+            clearable = true,
+            content = NotificationCards.listed(
+                NotificationFacts(
+                    key = "$app:$title",
+                    packageName = app,
+                    title = title,
+                    text = text,
+                    visibility = if (public) Notification.VISIBILITY_PUBLIC else Notification.VISIBILITY_PRIVATE,
+                ),
+                NotificationParts(postTimeMillis = System.currentTimeMillis() - minutes * minute),
+                label,
+                image = Cases.picture(0xFFFFB347.toInt(), 0xFFFF5E62.toInt()).takeUnless { public },
+                LockScreenFacts(locked = true),
+            ),
+        )
+
+    private val lockedMessage = lockedItem("com.chat", "Messages", "Mia", "Running late", 2, public = false)
+    private val lockedWeather = lockedItem("com.weather", "Weather", "Rain at noon", "Take a coat", 9, public = true)
 
     private val mia = item("com.chat", "Messages", "Mia", "Running late", 2, photo = Cases.picture(0xFFFFB347.toInt(), 0xFFFF5E62.toInt()))
     private val sync = item("com.sync", "Backup", "Backing up", "42 photos left", 5, clearable = false)
@@ -143,6 +175,19 @@ class NotificationsSceneTest {
         assertEquals(listOf("action:notif:all:${idOf("Parcel").moreId}"), after { row("Show all 2, Parcel").performTouchInput { click() } })
         assertEquals(listOf("action:notif:all:${idOf("Mia").moreId}"), after { row("Show it all, Mia").performTouchInput { click() } })
         assertEquals(listOf("action:notif:all:shade-clear"), after { compose.onNodeWithContentDescription("Clear all").performTouchInput { click() } })
+    }
+
+    @Test
+    fun onALockedPhoneAPrivateRowNamesItsAppAloneAndStillAnswers() {
+        snapshot = open(lockedMessage, lockedWeather, locked = true)
+        locked = true
+        start()
+        for (word in listOf("Mia", "Running late")) compose.onAllNodesWithContentDescription(word, substring = true).assertCountEquals(0)
+        row("Weather, Rain at noon, Take a coat").assertExists()
+        assertEquals(1, compose.onAllNodesWithContentDescription("Messages").fetchSemanticsNodes().size)
+        val private = snapshot.selected!!.content.unread.first()
+        assertEquals(listOf("action:notif:all:${private.id}"), after { compose.onNodeWithContentDescription("Messages").performTouchInput { click() } })
+        assertEquals(listOf("action:notif:all:${private.moreId}"), after { row("Show it all, Messages").performTouchInput { click() } })
     }
 
     @Test
@@ -227,14 +272,42 @@ class NotificationsSceneTest {
         val maps = item("com.maps", "Maps", "Rate your visit", "How was the bakery?", 180)
         snapshot = open(mia, sync, parcel, invoice, news, bank, maps)
         start()
+        save("notifications.png", shot(1_000))
+    }
+
+    /** The locked pill over the card a tap on its clock opens. Open `build/island-status-bar/lock-screen.png`. */
+    @Test
+    fun renderLockScreen() {
+        assumeTrue("Pass -Pisland.gallery to render the lock screen", System.getProperty("island.gallery") == "true")
+        val packages = shadowOf(RuntimeEnvironment.getApplication().packageManager)
+        mapOf("com.chat" to 0xFF25D366, "com.weather" to 0xFF4C8DF6).forEach { (name, colour) -> packages.setApplicationIcon(name, ColorDrawable(colour.toInt())) }
+        locked = true
+        bar = BarFacts("0:38", BarBattery(48), signal = 4, network = "5G+", apps = listOf("com.chat", "com.weather"))
+        start()
+        val pill = shot(220)
+        snapshot = open(lockedMessage, lockedWeather, locked = true)
+        val card = shot(720)
+        val sheet = Bitmap.createBitmap(pill.width, pill.height + card.height, Bitmap.Config.ARGB_8888)
+        Canvas(sheet).apply {
+            drawBitmap(pill, 0f, 0f, null)
+            drawBitmap(card, 0f, pill.height.toFloat(), null)
+        }
+        save("lock-screen.png", sheet)
+    }
+
+    private fun shot(height: Int): Bitmap {
         repeat(4) {
             rest(1_000L)
             Thread.sleep(100)
         }
-        val bitmap = Bitmap.createBitmap(display.widthPx, 1_000, Bitmap.Config.ARGB_8888)
+        val bitmap = Bitmap.createBitmap(display.widthPx, height, Bitmap.Config.ARGB_8888)
         PixelCopy.request(compose.activity.window, Rect(0, 0, bitmap.width, bitmap.height), bitmap, {}, Handler(Looper.getMainLooper()))
         shadowOf(Looper.getMainLooper()).idle()
+        return bitmap
+    }
+
+    private fun save(name: String, bitmap: Bitmap) {
         val out = File("build/island-status-bar").apply { mkdirs() }
-        File(out, "notifications.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        File(out, name).outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
     }
 }

@@ -69,7 +69,7 @@ internal fun StatusBarSection(settings: IslandSettings) {
         },
         description = if (StatusBarReplacement.supported) {
             "The pill holds your clock and notifications on its left and signal and battery on its right. " +
-                "While something is live they sit in a bubble on each side of it. Needs Shizuku. The lock screen, landscape and fullscreen apps keep the phone's own bar."
+                "While something is live they sit in a bubble on each side of it. Needs Shizuku. Landscape and fullscreen apps keep the phone's own bar, and so does the lock screen unless Island shows there."
         } else {
             "Needs Android 12 or newer."
         },

@@ -116,6 +116,18 @@ class NotificationAdmissionTest {
     }
 
     @Test
+    fun whatTheLockScreenHidesTheWordsOfIsNotClearedFromIt() {
+        val private = facts()
+        val public = private.copy(visibility = Notification.VISIBILITY_PUBLIC)
+        val hides = LockScreenFacts(locked = true, allowPrivateContent = false)
+        assertFalse(NotificationAdmission.mayClear(private, hides))
+        assertTrue(NotificationAdmission.mayClear(public, hides))
+        assertTrue(NotificationAdmission.mayClear(private, LockScreenFacts(locked = true)))
+        assertTrue(NotificationAdmission.mayClear(private, hides.copy(locked = false)))
+        assertFalse(NotificationAdmission.mayClear(ongoing(), LockScreenFacts()))
+    }
+
+    @Test
     fun effectiveVisibilityIsTheStricterOfAppAndUser() {
         val base = facts()
         assertEquals(Notification.VISIBILITY_PUBLIC, base.copy(visibility = Notification.VISIBILITY_PUBLIC).effectiveVisibility)

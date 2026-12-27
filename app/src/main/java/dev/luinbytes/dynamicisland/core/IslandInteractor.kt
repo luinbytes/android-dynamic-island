@@ -21,10 +21,18 @@ enum class IslandSwipe { LEFT, RIGHT, UP, DOWN }
  * | Swipe sideways | Next or previous; hide when it is the only one | Next or previous, still open | Dismiss | | |
  * | Touch outside | | Collapse | Dismiss, once pulled open to its full text | | |
  *
- * On the resting pill that carries the phone's status bar every touch is the Island's: a tap on
- * the clock's side opens the phone's notifications on the Island, see [tapClock]. Any other tap, a
- * pull down, a swipe sideways and a touch and hold each bring back what was hidden, or open the
- * glance when nothing was, which there is the status card with its switches. None opens the phone's own shade, which a pull beside the pill does.
+ * On the resting pill that carries the phone's status bar every touch is the Island's, locked or
+ * not:
+ *
+ * | Gesture | Unlocked | Phone locked |
+ * |---|---|---|
+ * | Tap on the clock's side, see [tapClock] | The notifications, or the status card when there are none | The same, with what the lock screen lists; a private one names its app alone |
+ * | Any other tap, pull down, swipe sideways, touch and hold | Bring back what was hidden, or open the status card | The same, less the switches that need the unlock |
+ * | Tap on a notification | Open it | Unlock, then open |
+ * | Swipe on a notification, Clear all | Clear | Clear, less what the lock screen hides the words of |
+ * | The arrow on a notification | All of it | All of it, less its answers and what needs the unlock; a private one unlocks first |
+ *
+ * None opens the phone's own shade, which a pull beside the pill does.
  *
  * While something is live the clock and the battery sit in a capsule on each side of its pill. A
  * tap on one opens the same card as its end of the resting pill, see [tapClock] and [tapStatus],

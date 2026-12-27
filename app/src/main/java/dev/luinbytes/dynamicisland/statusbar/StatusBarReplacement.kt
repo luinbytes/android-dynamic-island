@@ -10,6 +10,7 @@ import android.service.notification.StatusBarNotification
 import dev.luinbytes.dynamicisland.core.DiagnosticLine
 import dev.luinbytes.dynamicisland.core.IslandLog
 import dev.luinbytes.dynamicisland.core.IslandSettingsStore
+import dev.luinbytes.dynamicisland.sources.notification.LockScreenFacts
 
 /**
  * "Replace the status bar": hides the phone's own clock and icons through [StatusBarControl] and
@@ -34,7 +35,7 @@ internal object StatusBarReplacement {
 
     /**
      * What the status card is made from, or null while Island does not stand in for the status
-     * bar. It is there behind the lock screen too, where the phone's own bar shows.
+     * bar. It is there in landscape and fullscreen apps too, where the phone's own bar shows.
      */
     var card: BarFacts? = null
         private set
@@ -53,7 +54,9 @@ internal object StatusBarReplacement {
      * Follows what the overlay is about to do and returns what the pill carries, or null while
      * the phone's own bar shows.
      *
-     * @param drawable whether the Island may draw at all right now
+     * @param drawable whether the Island may draw at all right now, which on a locked phone takes
+     * the System layer and "Show on lock screen"
+     * @param locked whether the pill counts only the notifications a lock screen may show
      */
     fun sync(context: Context, drawable: Boolean, screenOn: Boolean, locked: Boolean, landscape: Boolean, barHidden: Boolean): BarFacts? {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return null
@@ -61,17 +64,19 @@ internal object StatusBarReplacement {
         val on = settings.enabled && settings.replaceStatusBar
         if (on) {
             StatusBarSource.start(context, onChange)
+            // First of all, so the pill never counts for the lock screen what that does not show.
+            StatusBarSource.lockScreen = LockScreenFacts.read(context, locked)
         } else {
             refused = false
             StatusBarControl.release()
             StatusBarSource.stop()
         }
         if (!screenOn) refused = false
-        val replaces = drawable && !refused && StatusBarRule.replaces(
+        val replaces = !refused && StatusBarRule.replaces(
             on = on,
             available = StatusBarControl.available,
+            drawable = drawable,
             screenOn = screenOn,
-            locked = locked,
             landscape = landscape,
             barHidden = barHidden,
         )
@@ -105,8 +110,9 @@ internal object StatusBarReplacement {
 
     // region From the notification listener
 
-    /** The keys of the notifications whose apps the pill counts, in the shade's order. */
-    val notifications: List<String> get() = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) StatusBarSource.keys else emptyList()
+    /** The keys of the notifications whose apps the pill counts with [lockScreen] as it is, in the shade's order. */
+    fun notifications(lockScreen: LockScreenFacts): List<String> =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) StatusBarSource.keys(lockScreen) else emptyList()
 
     fun onListener(service: NotificationListenerService?) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) StatusBarSource.onListener(service)

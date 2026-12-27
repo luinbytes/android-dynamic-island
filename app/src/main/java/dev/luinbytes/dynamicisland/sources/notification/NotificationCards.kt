@@ -16,6 +16,7 @@ import dev.luinbytes.dynamicisland.core.IslandProgress
 import dev.luinbytes.dynamicisland.core.IslandSegmentedProgress
 import dev.luinbytes.dynamicisland.core.IslandSourceKind
 import dev.luinbytes.dynamicisland.core.IslandTemplate
+import dev.luinbytes.dynamicisland.core.redactedForLock
 import kotlin.math.pow
 
 /** Turns a notification's facts into what the Island draws. No platform calls, no state. */
@@ -111,6 +112,19 @@ object NotificationCards {
                 )
             },
         )
+    }
+
+    /**
+     * A notification as a row of the notifications card: its pop up, with the app's own icon, as the
+     * status bar shows it, and not the one it draws for this notification. For a locked phone a
+     * private one is redacted here already, so nothing it says is handed to the renderer.
+     */
+    fun listed(facts: NotificationFacts, parts: NotificationParts, appLabel: String?, image: Bitmap?, lockScreen: LockScreenFacts): IslandContent {
+        val app = IslandIcon.App(facts.packageName)
+        val said = popUp(facts, parts, appLabel, image, lockScreen)
+        // Redacted once more as it is drawn, which takes the name from the label.
+        if (lockScreen.locked && said.sensitive) return said.redactedForLock().copy(icon = app, appLabel = appLabel)
+        return said.copy(icon = said.icon as? IslandIcon.Image ?: app, details = said.details?.copy(appIcon = app))
     }
 
     private fun copyButton(label: String, glyph: IslandGlyph) =

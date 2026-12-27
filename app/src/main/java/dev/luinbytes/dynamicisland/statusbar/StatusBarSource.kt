@@ -39,15 +39,17 @@ import android.text.format.DateFormat
 import androidx.annotation.RequiresApi
 import dev.luinbytes.dynamicisland.core.IslandLog
 import dev.luinbytes.dynamicisland.sources.device.AccessoryBattery
+import dev.luinbytes.dynamicisland.sources.notification.LockScreenFacts
 import java.util.Date
 
 /**
  * Follows everything the status bar and the card behind it show, only while the pill is to carry
  * it. Main thread only.
  *
- * Of a notification it keeps the app and its importance, in memory and only for
- * as long as the notification exists. Of a mobile network it keeps the kind, the strength and who
- * runs it, of a Wi-Fi only the strength, never its name. None of it goes into the debug log.
+ * Of a notification it keeps the app, its importance, its group and whether a lock screen may show
+ * it, in memory and only for as long as the notification exists. Of a mobile network it keeps the
+ * kind, the strength and who runs it, of a Wi-Fi only the strength, never its name. None of it
+ * goes into the debug log.
  */
 @RequiresApi(Build.VERSION_CODES.S)
 @SuppressLint("StaticFieldLeak")
@@ -104,7 +106,7 @@ internal object StatusBarSource {
         guarded("vpn") { connectivity?.unregisterNetworkCallback(vpnCallback) }
         stopMobile()
         notifications.clear()
-        keys = emptyList()
+        ordered = emptyList()
         wifiNetworks.clear()
         vpnNetworks.clear()
         facts = BarFacts()
@@ -382,9 +384,19 @@ internal object StatusBarSource {
     private var listener: NotificationListenerService? = null
     private val notifications = LinkedHashMap<String, BarNotification>()
 
-    /** The notifications behind [BarFacts.apps], the most important first. */
-    var keys: List<String> = emptyList()
-        private set
+    /** [notifications], the most important first. */
+    private var ordered: List<BarNotification> = emptyList()
+
+    /** What the lock screen lets the pill count. The overlay says, before it draws. */
+    var lockScreen = LockScreenFacts()
+        set(value) {
+            if (field == value) return
+            field = value
+            countApps()
+        }
+
+    /** The notifications that count with [lockScreen] as it is, the most important first. */
+    fun keys(lockScreen: LockScreenFacts): List<String> = BarNotifications.shown(ordered, lockScreen).map(BarNotification::key)
 
     fun onListener(service: NotificationListenerService?) {
         listener = service
@@ -427,6 +439,9 @@ internal object StatusBarSource {
             app = sbn.packageName,
             importance = NotificationManager.IMPORTANCE_DEFAULT,
             media = sbn.notification.extras.containsKey(Notification.EXTRA_MEDIA_SESSION),
+            visibility = sbn.notification.visibility,
+            group = sbn.groupKey,
+            summary = sbn.notification.flags and Notification.FLAG_GROUP_SUMMARY != 0,
         )
         notifications[sbn.key] = ranked(base, ranking)
     }
@@ -437,15 +452,17 @@ internal object StatusBarSource {
         return notification.copy(
             importance = ranking.importance,
             suppressed = ranking.suppressedVisualEffects and NotificationManager.Policy.SUPPRESSED_EFFECT_STATUS_BAR != 0,
+            lockscreenVisibilityOverride = ranking.lockscreenVisibilityOverride,
         )
     }
 
     private fun publishApps(ranking: NotificationListenerService.RankingMap?) {
         val order = ranking?.orderedKeys.orEmpty().withIndex().associate { (index, key) -> key to index }
-        val shown = BarNotifications.shown(notifications.values.sortedBy { order[it.key] ?: Int.MAX_VALUE })
-        keys = shown.map(BarNotification::key)
-        update { it.copy(apps = shown.map(BarNotification::app).distinct()) }
+        ordered = notifications.values.sortedBy { order[it.key] ?: Int.MAX_VALUE }
+        countApps()
     }
+
+    private fun countApps() = update { it.copy(apps = BarNotifications.shown(ordered, lockScreen).map(BarNotification::app).distinct()) }
 
     // endregion
 }

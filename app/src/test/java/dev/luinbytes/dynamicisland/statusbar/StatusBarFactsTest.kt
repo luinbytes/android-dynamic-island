@@ -1,7 +1,9 @@
 package dev.luinbytes.dynamicisland.statusbar
 
+import android.app.Notification
 import android.telephony.TelephonyDisplayInfo
 import android.telephony.TelephonyManager
+import dev.luinbytes.dynamicisland.sources.notification.LockScreenFacts
 import dev.luinbytes.dynamicisland.ui.app.StatusBarNeed
 import dev.luinbytes.dynamicisland.ui.app.statusBarNeed
 import org.junit.Assert.assertEquals
@@ -89,6 +91,24 @@ class StatusBarFactsTest {
             ),
         )
         assertEquals(listOf("a1", "b1", "a2"), shown.map { it.key })
+    }
+
+    @Test
+    fun aLockedPhoneCountsOnlyWhatItsLockScreenLists() {
+        val posted = listOf(
+            BarNotification("private", "chat", importance = 4),
+            BarNotification("secret", "bank", importance = 4, visibility = Notification.VISIBILITY_SECRET),
+            BarNotification("theUsers", "health", importance = 4, visibility = Notification.VISIBILITY_PUBLIC, lockscreenVisibilityOverride = Notification.VISIBILITY_SECRET),
+            BarNotification("silent", "weather", importance = 2, visibility = Notification.VISIBILITY_PUBLIC),
+            BarNotification("child", "pay", importance = 3, visibility = Notification.VISIBILITY_SECRET, group = "pay"),
+            BarNotification("summary", "pay", importance = 3, group = "pay", summary = true),
+        )
+        fun shown(lockScreen: LockScreenFacts) = BarNotifications.shown(posted, lockScreen).map { it.key }
+        val locked = LockScreenFacts(locked = true)
+        assertEquals(listOf("private", "silent"), shown(locked))
+        assertEquals(listOf("private"), shown(locked.copy(showSilent = false)))
+        assertEquals(emptyList<String>(), shown(locked.copy(showNotifications = false)))
+        assertEquals("the choices count for nothing once unlocked", posted.map { it.key }, shown(LockScreenFacts(showNotifications = false, showSilent = false)))
     }
 
     @Test

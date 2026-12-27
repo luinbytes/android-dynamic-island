@@ -10,11 +10,14 @@ import android.os.Looper
 import dev.luinbytes.dynamicisland.IslandRuntime
 import dev.luinbytes.dynamicisland.core.IslandAction
 import dev.luinbytes.dynamicisland.core.IslandGlance
+import dev.luinbytes.dynamicisland.core.IslandInteractor
 import dev.luinbytes.dynamicisland.core.IslandLog
 import dev.luinbytes.dynamicisland.core.IslandPresentation
 import dev.luinbytes.dynamicisland.core.IslandSettings
 import dev.luinbytes.dynamicisland.core.IslandSettingsStore
 import dev.luinbytes.dynamicisland.core.IslandStateEngine
+import dev.luinbytes.dynamicisland.core.IslandSwipe
+import dev.luinbytes.dynamicisland.core.forDisplay
 import dev.luinbytes.dynamicisland.statusbar.BarBattery
 import dev.luinbytes.dynamicisland.statusbar.BarFacts
 import dev.luinbytes.dynamicisland.statusbar.BarRinger
@@ -92,7 +95,7 @@ class StatusCardSwitchesTest {
         assertNull("the setting decides again", engine.readyGlance)
         IslandSettingsStore.setForTest(IslandSettings(pullDownGlance = true))
         GlanceSource.refresh()
-        assertNotNull("behind the lock screen too", card)
+        assertNotNull("in landscape too, where the phone's own bar shows", card)
         bar = null
         GlanceSource.refresh()
         assertNull("the plain glance", card)
@@ -140,6 +143,25 @@ class StatusCardSwitchesTest {
         for (id in listOf("wifi", "bluetooth", "airplane")) assertFalse(id, press(id))
         assertTrue(pressed.isEmpty())
         assertTrue(press("dnd"))
+    }
+
+    @Test
+    fun onALockedPhoneTheCarriedPillOpensItWhateverTheGlanceSettingSays() {
+        IslandRuntime.lockedForTest = true
+        val touches = listOf<() -> Unit>(
+            IslandInteractor::tapStatus,
+            IslandInteractor::longPress,
+            { IslandInteractor.swipe(IslandSwipe.DOWN) },
+            { IslandInteractor.swipe(IslandSwipe.LEFT) },
+        )
+        touches.forEachIndexed { index, touch ->
+            touch()
+            assertTrue("touch $index", engine.snapshot.glanceOpen)
+            engine.collapse()
+        }
+        val shown = engine.snapshot.glance!!.content.forDisplay(locked = true)
+        assertEquals(listOf("dnd", "sound", "torch"), shown.actions.map { it.id })
+        assertNotNull(shown.glance!!.status)
     }
 
     @Test

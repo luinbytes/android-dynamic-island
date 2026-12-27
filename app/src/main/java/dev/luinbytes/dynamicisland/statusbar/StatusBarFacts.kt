@@ -1,7 +1,10 @@
 package dev.luinbytes.dynamicisland.statusbar
 
+import android.app.Notification
 import android.telephony.TelephonyDisplayInfo
 import android.telephony.TelephonyManager
+import dev.luinbytes.dynamicisland.sources.notification.LockScreenFacts
+import dev.luinbytes.dynamicisland.sources.notification.NotificationFacts
 
 /** The battery as the status bar shows it. */
 data class BarBattery(val percent: Int, val charging: Boolean = false, val saver: Boolean = false, /** The percentage is written in it. */ val numbered: Boolean = true) {
@@ -92,15 +95,33 @@ internal data class BarNotification(
     val suppressed: Boolean = false,
     /** A media player's. The phone keeps those in Quick Settings only. */
     val media: Boolean = false,
+    /** What its app lets a lock screen show, and what the user does, as in [NotificationFacts]. */
+    val visibility: Int = Notification.VISIBILITY_PRIVATE,
+    val lockscreenVisibilityOverride: Int = NotificationFacts.VISIBILITY_NO_OVERRIDE,
+    /** The group its app put it in. */
+    val group: String = key,
+    /** It stands for the whole [group]. */
+    val summary: Boolean = false,
 )
 
 internal object BarNotifications {
     /** `NotificationManager.IMPORTANCE_MIN`: in the shade only. */
     private const val SHADE_ONLY = 1
 
-    /** The ones that count, in the order given. */
-    fun shown(ranked: List<BarNotification>): List<BarNotification> =
-        ranked.filter { it.importance > SHADE_ONLY && !it.suppressed && !it.media }
+    /**
+     * The ones that count, in the order given. On a locked phone only what Android's own lock
+     * screen lists: a summary goes with the notifications it would tell of.
+     */
+    fun shown(ranked: List<BarNotification>, lockScreen: LockScreenFacts = LockScreenFacts()): List<BarNotification> {
+        val counted = ranked.filter { it.importance > SHADE_ONLY && !it.suppressed && !it.media }
+        if (!lockScreen.locked) return counted
+        val (hidden, listed) = counted.partition {
+            lockScreen.hides(NotificationFacts.strictest(it.visibility, it.lockscreenVisibilityOverride)) ||
+                (it.importance < NotificationFacts.IMPORTANCE_DEFAULT && !lockScreen.showSilent)
+        }
+        val groups = hidden.mapTo(HashSet(), BarNotification::group)
+        return listed.filterNot { it.summary && it.group in groups }
+    }
 }
 
 /** The short name of a mobile network, as European phones write it. */

@@ -7,6 +7,7 @@ import android.app.PendingIntent
 import android.app.RemoteInput
 import android.content.Intent
 import android.os.Process
+import android.provider.Settings
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import dev.luinbytes.dynamicisland.IslandRuntime
@@ -26,12 +27,14 @@ import dev.luinbytes.dynamicisland.core.IslandStateEngine
 import dev.luinbytes.dynamicisland.core.IslandSwipe
 import dev.luinbytes.dynamicisland.core.IslandTemplate
 import dev.luinbytes.dynamicisland.core.IslandUnread
+import dev.luinbytes.dynamicisland.core.forDisplay
 import dev.luinbytes.dynamicisland.sources.notification.RankingFacts
 import dev.luinbytes.dynamicisland.statusbar.StatusBarReplacement
 import dev.luinbytes.dynamicisland.statusbar.StatusBarSource
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -58,6 +61,9 @@ class NotificationSourceShadeTest {
     private lateinit var listener: Listener
     private var postTime = 1_000L
 
+    /** What waits for the unlock prompt. */
+    private val afterUnlock = ArrayList<() -> Unit>()
+
     @Before
     fun setUp() {
         engine.threadGuard = {}
@@ -67,7 +73,9 @@ class NotificationSourceShadeTest {
         IslandRuntime.adaptersForTest = listOf(NotificationSource)
         NotificationSource.rankingForTest = RankingFacts(importance = 3)
         NotificationSource.postedForTest = { key -> listener.activeNotifications.firstOrNull { it.key == key } }
+        NotificationSource.unlockForTest = { _, then -> afterUnlock.add(then) }
         IslandInteractor.canTypeForTest = true
+        lockScreenSetting("allow_private_notifications", true)
         lock(false)
         listener = Robolectric.setupService(Listener::class.java)
         StatusBarSource.start(app) {}
@@ -84,6 +92,7 @@ class NotificationSourceShadeTest {
         StatusBarSource.stop()
         NotificationSource.rankingForTest = null
         NotificationSource.postedForTest = null
+        NotificationSource.unlockForTest = null
         IslandRuntime.adaptersForTest = null
         IslandInteractor.canTypeForTest = null
         lock(false)
@@ -320,17 +329,145 @@ class NotificationSourceShadeTest {
         assertEquals("and it does not come back by itself", IslandPresentation.IDLE, engine.snapshot.presentation)
     }
 
+    private fun lockScreenSetting(name: String, on: Boolean) =
+        Settings.Secure.putInt(app.contentResolver, "lock_screen_$name", if (on) 1 else 0)
+
+    private fun Notification.Builder.public() = setVisibility(Notification.VISIBILITY_PUBLIC)
+
+    /** The card as a locked phone draws it, one line for each row with every word on it. */
+    private fun lockedRows(): List<String> = card().forDisplay(locked = true).unread.map { row ->
+        listOfNotNull(row.content.title, row.content.subtitle, row.content.appLabel, row.content.details?.longText).joinToString(" | ")
+    }
+
     @Test
-    fun onALockedPhoneTheCardNeitherOpensNorStays() {
-        post("com.chat", note("Mia"))
-        IslandInteractor.tapClock()
+    fun aLockedPhoneListsWhatItsLockScreenDoesAndOnlyTheAppOfAPrivateOne() {
+        post("com.chat", note("Mia", "Secret plans") { reply() })
+        post("com.weather", note("Rain at noon", "Take a coat") { public() })
+        post("com.bank", note("Balance") { setVisibility(Notification.VISIBILITY_SECRET) })
+        post("com.shop", note("Sign in", "Your code is 482913") { public() })
         lock(true)
-        val mia = row("Mia").id
-        assertFalse(press(mia))
-        post("com.mail", note("Invoice"))
-        assertEquals(IslandPresentation.IDLE, engine.snapshot.presentation)
 
         IslandInteractor.tapClock()
+
+        // Every notification here was built by the test's own app, and says so.
+        assertEquals(listOf("Island", "Rain at noon | Take a coat | Island", "Island"), lockedRows())
+        val held = card().unread.first().content
+        assertEquals("the app's logo and no photo", IslandIcon.App("com.chat"), held.icon)
+        assertFalse("not even handed to what draws it", "Secret" in held.toString() || "Mia" in held.toString())
+        assertFalse("482913" in card().toString())
+        assertTrue(card().unread.all { it.content.reply == null && it.content.actions.isEmpty() })
+    }
+
+    @Test
+    fun aRowOnALockedPhoneOpensAfterTheUnlockAlsoWhenTheCardClosedUnderThePin() {
+        post("com.chat", note("Mia") { setAutoCancel(true) })
+        lock(true)
+        IslandInteractor.tapClock()
+
+        assertFalse("nothing is sent yet", press(card().unread.single().id))
+        assertNull(shadowOf(app).nextStartedActivity)
+        assertTrue(engine.notificationsOpen)
+
+        IslandInteractor.outsideTouch()
+        unlockAndCarryOn()
+        assertEquals("open:Mia", shadowOf(app).nextStartedActivity.action)
+        assertEquals("its app wanted it gone once it was tapped", emptyList<String>(), posted())
+    }
+
+    private fun unlockAndCarryOn() {
+        lock(false)
+        afterUnlock.removeLast().invoke()
+        settle()
+    }
+
+    @Test
+    fun theArrowOnALockedPhoneUnlocksForAPrivateOneAndLeavesAnswersOffAPublicOne() {
+        val call = Notification.Action.Builder(null, "Call", PendingIntent.getActivity(app, 3, Intent("call"), PendingIntent.FLAG_IMMUTABLE)).build()
+        val read = Notification.Action.Builder(null, "Mark as read", PendingIntent.getBroadcast(app, 4, Intent("read"), PendingIntent.FLAG_IMMUTABLE)).build()
+        post("com.chat", note("Mia") { reply() })
+        post("com.forum", note("Thread", "New answer") { public().reply().addAction(call).addAction(read) })
+        lock(true)
+        IslandInteractor.tapClock()
+
+        press(row("Thread").moreId)
+        assertTrue(engine.snapshot.alertOpened)
+        val shown = engine.snapshot.alertContent!!.forDisplay(locked = true)
+        assertEquals("New answer", shown.subtitle)
+        assertNull(shown.reply)
+        assertEquals(listOf("Mark as read"), shown.actions.map { it.label })
+        IslandInteractor.swipe(IslandSwipe.UP)
+
+        press(card().unread.first { it.content.sensitive }.moreId)
+        assertEquals("the card waits with it", IslandPresentation.EXPANDED, engine.snapshot.presentation)
+        unlockAndCarryOn()
+        assertEquals("Mia", engine.snapshot.alertContent!!.title)
+        assertEquals(listOf("On my way"), engine.snapshot.alertContent!!.reply!!.suggestions)
+    }
+
+    @Test
+    fun aLockedPhoneClearsWhatItMayAndKeepsWhatItHidesTheWordsOf() {
+        lockScreenSetting("allow_private_notifications", false)
+        post("com.chat", note("Mia"))
+        post("com.weather", note("Rain at noon") { public() })
+        lock(true)
+        IslandInteractor.tapClock()
+
+        val (mia, rain) = card().unread
+        assertFalse(mia.clearable)
+        assertFalse(press(mia.clearId))
+        assertTrue(rain.clearable)
+        press(card().actions.single().id)
+        assertEquals(listOf("Mia"), posted())
+        assertTrue("nothing left for Clear all", card().actions.isEmpty())
+    }
+
+    @Test
+    fun aSummaryDoesNotTellOnTheLockScreenOfWhatThatLeavesOut() {
+        post("com.bank", note("2 new payments") { setGroup("pay").setGroupSummary(true).public() }, id = 9)
+        post("com.bank", note("Payment") { setGroup("pay").setVisibility(Notification.VISIBILITY_SECRET) }, id = 1)
+        post("com.weather", note("Rain at noon") { public() })
+        lock(true)
+        IslandInteractor.tapClock()
+        assertEquals(listOf("Rain at noon x1"), rows())
+        press(card().actions.single().id)
+        assertEquals("Clear all clears only what is listed", listOf("2 new payments", "Payment"), posted())
+    }
+
+    @Test
+    fun withNothingForTheLockScreenTheClockOpensTheStatusCard() {
+        lockScreenSetting("show_notifications", false)
+        post("com.weather", note("Rain at noon") { public() })
+        lock(true)
+        IslandInteractor.tapClock()
+        assertFalse(engine.notificationsOpen)
+        assertTrue(engine.snapshot.glanceOpen)
+        engine.collapse()
+
+        lockScreenSetting("show_notifications", true)
+        NotificationSource.rankingForTest = RankingFacts(importance = 3, lockscreenVisibilityOverride = Notification.VISIBILITY_SECRET)
+        IslandInteractor.tapClock()
+        assertFalse("the user's own choice for the channel", engine.notificationsOpen)
+    }
+
+    @Test
+    fun lockingAndUnlockingUnderAnOpenCardChangesWhatItSaysAtOnce() {
+        post("com.chat", note("Mia", "Secret plans"))
+        IslandInteractor.tapClock()
+        val row = row("Mia")
+        assertTrue("before anything has been read again", card().forDisplay(locked = true).unread.isEmpty())
+
+        lock(true)
+        assertFalse("a press meant for the card as it was", press(row.clearId))
+        assertEquals(listOf("Mia"), posted())
+        assertEquals(listOf("Island"), lockedRows())
+        assertFalse("Secret" in card().toString())
+
+        lock(false)
+        post("com.mail", note("Invoice"))
+        assertEquals(listOf("Mia x1", "Invoice x1"), rows())
+        assertEquals("Secret plans", row("Mia").content.subtitle)
+
+        IslandRuntime.closeForDarkOrLockedScreen("test")
         assertFalse(engine.notificationsOpen)
     }
 

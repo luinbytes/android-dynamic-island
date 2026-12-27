@@ -92,11 +92,7 @@ data class NotificationFacts(
      * are ordered public, private, secret from high to low, so the stricter one is the smaller.
      */
     val effectiveVisibility: Int
-        get() = if (lockscreenVisibilityOverride == VISIBILITY_NO_OVERRIDE) {
-            visibility
-        } else {
-            minOf(visibility, lockscreenVisibilityOverride)
-        }
+        get() = strictest(visibility, lockscreenVisibilityOverride)
 
     val alertTitle: String? get() = conversationTitle.orNullIfBlank() ?: title.orNullIfBlank()
 
@@ -162,6 +158,9 @@ data class NotificationFacts(
 
         /** NotificationManager.VISIBILITY_NO_OVERRIDE: the user left the channel's lock screen setting alone. */
         const val VISIBILITY_NO_OVERRIDE = -1000
+
+        /** See [effectiveVisibility]. */
+        fun strictest(visibility: Int, override: Int): Int = if (override == VISIBILITY_NO_OVERRIDE) visibility else minOf(visibility, override)
 
         const val CALL_TYPE_UNKNOWN = 0
         const val CALL_TYPE_INCOMING = 1
@@ -264,7 +263,7 @@ data class NotificationImages(
 
 /**
  * What the device allows on its lock screen right now. Notifications are only held back or
- * redacted while [locked]; the two switches are the user's choices in Android's settings.
+ * redacted while [locked]; the switches are the user's choices in Android's settings.
  */
 data class LockScreenFacts(
     val locked: Boolean = false,
@@ -272,23 +271,31 @@ data class LockScreenFacts(
     val showNotifications: Boolean = true,
     /** Off when the user chose to hide sensitive content on the lock screen. */
     val allowPrivateContent: Boolean = true,
+    /** Off when the lock screen leaves out silent notifications. Asked only where notifications are listed. */
+    val showSilent: Boolean = true,
 ) {
     /** The user chose to hide sensitive content, so every card is redacted on the lock screen. */
     val hidesPrivateContent: Boolean get() = !allowPrivateContent
+
+    /** The lock screen shows nothing at all of a notification with this [NotificationFacts.effectiveVisibility]. */
+    fun hides(effectiveVisibility: Int): Boolean = locked && (!showNotifications || effectiveVisibility == Notification.VISIBILITY_SECRET)
 
     companion object {
         // Android's own lock screen switches. They have no public names, so reading them may fail.
         private const val SHOW_NOTIFICATIONS = "lock_screen_show_notifications"
         private const val ALLOW_PRIVATE = "lock_screen_allow_private_notifications"
+        private const val SHOW_SILENT = "lock_screen_show_silent_notifications"
 
         /**
-         * The user's two lock screen choices, with [locked] as given. A choice that cannot be
-         * read hides private details, which is the safe side to be wrong on.
+         * The user's lock screen choices, with [locked] as given. A choice that cannot be
+         * read hides private details, which is the safe side to be wrong on. Silent notifications
+         * are left out until the setting says otherwise, as Android's own lock screen reads it.
          */
         fun read(context: Context, locked: Boolean = false): LockScreenFacts = LockScreenFacts(
             locked = locked,
             showNotifications = secureSwitch(context, SHOW_NOTIFICATIONS, missing = true, unreadable = true),
             allowPrivateContent = secureSwitch(context, ALLOW_PRIVATE, missing = false, unreadable = false),
+            showSilent = secureSwitch(context, SHOW_SILENT, missing = false, unreadable = false),
         )
 
         private fun secureSwitch(context: Context, name: String, missing: Boolean, unreadable: Boolean): Boolean = try {
