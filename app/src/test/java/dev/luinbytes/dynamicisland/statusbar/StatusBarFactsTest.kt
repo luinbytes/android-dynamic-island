@@ -65,7 +65,7 @@ class StatusBarFactsTest {
     fun withoutNotificationIconsThePillStillHoldsTheRestOfTheBar() {
         val busy = mobile.copy(apps = listOf("a", "b")).shown(apps = false, BatteryStyle.LINE, batteryNumber = false, emptySet())
         val request = StatusBarPlan.request(busy, activity = false, fontScale = 1f)
-        assertEquals(emptyList<AppStack>(), request.stacks)
+        assertTrue(request.resting.all { it is RestingClock })
         assertNull(request.starts.single().apps)
         assertTrue(request.ends.first().items.containsAll(listOf(BarItem.NETWORK, BarItem.SIGNAL, BarItem.BATTERY)))
         assertEquals(BarBattery(30, numbered = false, style = BatteryStyle.LINE), busy.battery)

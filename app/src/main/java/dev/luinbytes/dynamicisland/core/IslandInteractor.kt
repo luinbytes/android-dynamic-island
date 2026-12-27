@@ -21,12 +21,12 @@ enum class IslandSwipe { LEFT, RIGHT, UP, DOWN }
  * | Swipe sideways | Next or previous; hide when it is the only one | Next or previous, still open | Dismiss | | |
  * | Touch outside | | Collapse | Dismiss, once pulled open to its full text | | |
  *
- * On the phone's status bar, the resting pill with a bubble on each side, every touch is the
- * Island's, locked or not:
+ * On the phone's status bar, the resting pill with a bubble on each side, or with the clock in it
+ * and one bubble, every touch is the Island's, locked or not:
  *
  * | Gesture | Unlocked | Phone locked |
  * |---|---|---|
- * | Any touch (tap, pull, swipe, hold) that starts on the clock's bubble or the app icons' side of the pill, see [tapClock] | The notifications, or the status card when there are none | The same, with what the lock screen lists; one that lock screen hides the words of names its app alone |
+ * | Any touch (tap, pull, swipe, hold) that starts on the clock's bubble or on the clock's or the app icons' side of the pill, see [tapClock] | The notifications, or the status card when there are none | The same, with what the lock screen lists; one that lock screen hides the words of names its app alone |
  * | Any touch that starts on the battery's bubble, see [tapStatus], or the rest of the pill | Bring back what was hidden, or open the status card | The same, less the switches that need the unlock |
  * | Tap on a notification | Open it | Unlock, then open |
  * | Swipe on a notification, Clear all | Clear | Clear, less what the lock screen hides the words of |

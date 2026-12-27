@@ -89,7 +89,7 @@ internal fun StatusBarSection(settings: IslandSettings) {
             if (wanted && shizuku == ShizukuState.NOT_ALLOWED) askShizuku(set) else set()
         },
         description = if (StatusBarReplacement.supported) {
-            "Your clock sits in a bubble left of the camera and your connection and battery in one on its right, with your notifications between them. " +
+            "Your clock sits in a bubble left of the camera and your connection and battery in one on its right, with your notifications between them. With none, the clock takes their place. " +
                 "Needs Shizuku. Landscape and fullscreen apps keep the phone's own bar, and so does the lock screen unless Island shows there."
         } else {
             "Needs Android 12 or newer."

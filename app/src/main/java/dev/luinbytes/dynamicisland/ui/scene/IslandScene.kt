@@ -79,6 +79,7 @@ import dev.luinbytes.dynamicisland.geometry.IslandSizing
 import dev.luinbytes.dynamicisland.geometry.RectPx
 import dev.luinbytes.dynamicisland.geometry.StatusSlots
 import dev.luinbytes.dynamicisland.statusbar.BarFacts
+import dev.luinbytes.dynamicisland.statusbar.RestingClock
 import kotlinx.coroutines.delay
 import kotlin.math.max
 import kotlin.math.roundToInt
@@ -89,7 +90,7 @@ interface IslandSceneActions {
     fun onLongPress()
     fun onBubbleTap(sourceId: String)
 
-    /** A touch on the clock's bubble of the phone's status bar, or on the app icons in the resting pill. */
+    /** A touch on the clock's bubble of the phone's status bar, or on what the resting pill has left of the camera. */
     fun onClockTap() {}
 
     /** The same on the battery's bubble. */
@@ -257,7 +258,7 @@ private class GestureModel(
     val bubbles: List<RectPx>,
     /** The clock and the battery beside the body, each a [GestureSurface.STATUS_BAR] of its own. */
     val status: StatusSlots? = null,
-    /** What parts the app icons' side of the resting pill from the other: [IslandLayout.middle]. */
+    /** What parts the left side of the resting pill from the other: [IslandLayout.middle]. */
     val middle: Float = target.centerX,
 )
 
@@ -337,7 +338,7 @@ private fun SceneRoot(
         else -> null
     }
     val shownStage = ahead?.let { resolveStage(it.snapshot, it.layout, locked) } ?: stage
-    val shownStatus = (ahead?.layout ?: target).takeIf { it.visible }?.status
+    val shownLayout = ahead?.layout ?: target
 
     val rules = GestureRules.of(LocalDensity.current.density)
     val model = when {
@@ -469,7 +470,7 @@ private fun SceneRoot(
                             stage != null -> Modifier
                                 .islandSemantics(stage, snapshot, settings, reach.opened != null, currentActions)
                                 .focusable()
-                            bar -> Modifier.statusBarSemantics(reach.opened != null, currentActions)
+                            bar -> Modifier.statusBarSemantics(status.takeIf { target.status?.resting is RestingClock }, reach.opened != null, currentActions)
                             // The camera area stands in for what the user swiped away: a pull
                             // down or a tap on it brings it back.
                             restoring -> Modifier.restoreSemantics(currentActions)
@@ -480,7 +481,7 @@ private fun SceneRoot(
                     ),
             )
             StageHost(shownStage, origin, reduceMotion, currentStage, currentActions, guard)
-            RestingApps(shownStatus?.stack, target.leading, status, origin)
+            RestingStatus(shownLayout, status, origin)
         }
         // Where the phone can draw it, a bubble comes out of the body like a drop and goes back the same way.
         val liquid = remember(motion) { LiquidBody({ motion.shape() }, { motion.presence }) }
@@ -494,7 +495,7 @@ private fun SceneRoot(
             merging,
         ) { id -> currentActions.value.onBubbleTap(id) }
         StatusCapsules(
-            shownStatus,
+            shownLayout.takeIf { it.visible }?.status,
             status,
             target.pill.centerX,
             origin,
@@ -809,7 +810,7 @@ private fun Modifier.islandGestures(
         val tapOnly = context.surface == GestureSurface.SLIM
         pressed.value = owned && bubble == null
         val onBar = context.surface == GestureSurface.STATUS_BAR
-        // Every touch that starts on a bubble or on the app icons' side of the resting pill opens
+        // Every touch that starts on a bubble or on the left side of the resting pill opens
         // that one's card, whichever way it goes on. Null anywhere else.
         val opensCard: (() -> Unit)? = when {
             bubble == StatusBubble.CLOCK || (bubble == null && onBar && downAt.x < touched.middle) -> ({ actions.value.onClockTap() })
@@ -983,13 +984,24 @@ private fun Modifier.glanceSemantics(actions: State<IslandSceneActions>): Modifi
 /** What a screen reader calls the camera with a glance to open. */
 internal const val GLANCE_SPOKEN = "Glance: date, next event and batteries"
 
-/** The resting pill as the phone's status bar. The two bubbles beside it say what they show. */
-private fun Modifier.statusBarSemantics(card: Boolean, actions: State<IslandSceneActions>): Modifier = semantics {
-    contentDescription = STATUS_BAR_SPOKEN
+/**
+ * The resting pill as the phone's status bar. Where it carries the clock and its extras it reads
+ * them from [clock], which is null otherwise. The bubbles beside it say what they show.
+ */
+private fun Modifier.statusBarSemantics(clock: BarFacts?, card: Boolean, actions: State<IslandSceneActions>): Modifier = semantics {
     role = Role.Button
-    onClick(if (card) OPEN_STATUS_CARD else "Open the Island") {
-        actions.value.onSwipe(IslandSwipe.DOWN)
-        true
+    if (clock != null) {
+        contentDescription = listOf(startSpoken(clock), endSpoken(clock, clock.extras)).filter(String::isNotEmpty).joinToString(", ")
+        onClick(clock.clockOpens()) {
+            actions.value.onClockTap()
+            true
+        }
+    } else {
+        contentDescription = STATUS_BAR_SPOKEN
+        onClick(if (card) OPEN_STATUS_CARD else "Open the Island") {
+            actions.value.onSwipe(IslandSwipe.DOWN)
+            true
+        }
     }
     if (card) {
         onLongClick(OPEN_STATUS_CARD) {
