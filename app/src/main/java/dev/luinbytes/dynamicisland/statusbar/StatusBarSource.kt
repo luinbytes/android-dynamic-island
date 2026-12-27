@@ -23,6 +23,7 @@ import android.os.BatteryManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.Process
 import android.os.PowerManager
 import android.provider.Settings
 import android.service.notification.NotificationListenerService
@@ -442,6 +443,7 @@ internal object StatusBarSource {
             visibility = sbn.notification.visibility,
             group = sbn.groupKey,
             summary = sbn.notification.flags and Notification.FLAG_GROUP_SUMMARY != 0,
+            otherUser = sbn.user != Process.myUserHandle(),
         )
         notifications[sbn.key] = ranked(base, ranking)
     }

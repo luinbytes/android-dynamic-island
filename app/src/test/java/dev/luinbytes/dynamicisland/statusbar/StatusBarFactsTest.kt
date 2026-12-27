@@ -94,6 +94,13 @@ class StatusBarFactsTest {
     }
 
     @Test
+    fun aLockedPhoneLeavesOutWhatAnotherUserOfThePhonePosted() {
+        val posted = listOf(BarNotification("mine", "com.chat", importance = 3), BarNotification("work", "com.mail", importance = 3, otherUser = true))
+        assertEquals(listOf("mine"), BarNotifications.shown(posted, LockScreenFacts(locked = true)).map { it.key })
+        assertEquals(listOf("mine", "work"), BarNotifications.shown(posted, LockScreenFacts()).map { it.key })
+    }
+
+    @Test
     fun aLockedPhoneCountsOnlyWhatItsLockScreenLists() {
         val posted = listOf(
             BarNotification("private", "chat", importance = 4),

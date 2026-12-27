@@ -2,6 +2,7 @@ package dev.luinbytes.dynamicisland.sources.notification
 
 import android.app.Notification
 import android.app.PendingIntent
+import android.app.admin.DevicePolicyManager
 import android.content.Context
 import android.content.pm.ApplicationInfo
 import android.graphics.Bitmap
@@ -277,6 +278,12 @@ data class LockScreenFacts(
     /** The user chose to hide sensitive content, so every card is redacted on the lock screen. */
     val hidesPrivateContent: Boolean get() = !allowPrivateContent
 
+    /** These choices as the device's admins narrow them, see [DevicePolicyManager.getKeyguardDisabledFeatures]. */
+    fun under(keyguardDisabled: Int): LockScreenFacts = copy(
+        showNotifications = showNotifications && keyguardDisabled and DevicePolicyManager.KEYGUARD_DISABLE_SECURE_NOTIFICATIONS == 0,
+        allowPrivateContent = allowPrivateContent && keyguardDisabled and DevicePolicyManager.KEYGUARD_DISABLE_UNREDACTED_NOTIFICATIONS == 0,
+    )
+
     /** The lock screen shows nothing at all of a notification with this [NotificationFacts.effectiveVisibility]. */
     fun hides(effectiveVisibility: Int): Boolean = locked && (!showNotifications || effectiveVisibility == Notification.VISIBILITY_SECRET)
 
@@ -296,7 +303,22 @@ data class LockScreenFacts(
             showNotifications = secureSwitch(context, SHOW_NOTIFICATIONS, missing = true, unreadable = true),
             allowPrivateContent = secureSwitch(context, ALLOW_PRIVATE, missing = false, unreadable = false),
             showSilent = secureSwitch(context, SHOW_SILENT, missing = false, unreadable = false),
-        )
+        ).under(keyguardPolicy(context))
+
+        /** Everything a device policy can take off a lock screen's notifications. */
+        const val POLICY_UNREADABLE =
+            DevicePolicyManager.KEYGUARD_DISABLE_SECURE_NOTIFICATIONS or DevicePolicyManager.KEYGUARD_DISABLE_UNREDACTED_NOTIFICATIONS
+
+        /**
+         * What the device's admins keep off the lock screen, as `KEYGUARD_DISABLE_*` flags. The
+         * user's own switches say nothing of it, and Android's lock screen obeys both. A policy
+         * that cannot be read counts as the strictest one.
+         */
+        private fun keyguardPolicy(context: Context): Int = try {
+            context.getSystemService(DevicePolicyManager::class.java)?.getKeyguardDisabledFeatures(null) ?: 0
+        } catch (_: RuntimeException) {
+            POLICY_UNREADABLE
+        }
 
         private fun secureSwitch(context: Context, name: String, missing: Boolean, unreadable: Boolean): Boolean = try {
             Settings.Secure.getInt(context.contentResolver, name, if (missing) 1 else 0) != 0

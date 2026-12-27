@@ -1034,5 +1034,16 @@ class NotificationAdmissionTest {
         assertActivity(IslandSourceKind.CALL, IslandTemplate.CALL, decide(recorder { copy(category = Notification.CATEGORY_CALL) }))
     }
 
+    @Test
+    fun aDevicePolicyNarrowsWhatTheUserAllowsOnTheLockScreen() {
+        val open = LockScreenFacts(locked = true)
+        assertEquals(open, open.under(0))
+        assertEquals(open.copy(allowPrivateContent = false), open.under(android.app.admin.DevicePolicyManager.KEYGUARD_DISABLE_UNREDACTED_NOTIFICATIONS))
+        assertEquals(open.copy(showNotifications = false), open.under(android.app.admin.DevicePolicyManager.KEYGUARD_DISABLE_SECURE_NOTIFICATIONS))
+        assertEquals(open.copy(showNotifications = false, allowPrivateContent = false), open.under(LockScreenFacts.POLICY_UNREADABLE))
+        val strict = LockScreenFacts(locked = true, showNotifications = false, allowPrivateContent = false)
+        assertEquals("a policy never widens the user's choice", strict, strict.under(0))
+    }
+
     // endregion
 }

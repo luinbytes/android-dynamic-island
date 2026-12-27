@@ -102,6 +102,11 @@ internal data class BarNotification(
     val group: String = key,
     /** It stands for the whole [group]. */
     val summary: Boolean = false,
+    /**
+     * Posted for another user of the phone, such as a work profile. That user has lock screen
+     * choices and policies of its own, which Island cannot read, so a locked phone leaves it out.
+     */
+    val otherUser: Boolean = false,
 )
 
 internal object BarNotifications {
@@ -116,7 +121,8 @@ internal object BarNotifications {
         val counted = ranked.filter { it.importance > SHADE_ONLY && !it.suppressed && !it.media }
         if (!lockScreen.locked) return counted
         val (hidden, listed) = counted.partition {
-            lockScreen.hides(NotificationFacts.strictest(it.visibility, it.lockscreenVisibilityOverride)) ||
+            it.otherUser ||
+                lockScreen.hides(NotificationFacts.strictest(it.visibility, it.lockscreenVisibilityOverride)) ||
                 (it.importance < NotificationFacts.IMPORTANCE_DEFAULT && !lockScreen.showSilent)
         }
         val groups = hidden.mapTo(HashSet(), BarNotification::group)
