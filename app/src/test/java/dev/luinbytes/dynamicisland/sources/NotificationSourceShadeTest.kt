@@ -110,7 +110,7 @@ class NotificationSourceShadeTest {
     private fun lock(locked: Boolean) =
         shadowOf(app.getSystemService(KeyguardManager::class.java)).setKeyguardLocked(locked)
 
-    private fun settle() = ShadowLooper.idleMainLooper(300L, TimeUnit.MILLISECONDS)
+    private fun settle() = ShadowLooper.idleMainLooper(500L, TimeUnit.MILLISECONDS)
 
     private fun note(title: String, text: String = "words", change: Notification.Builder.() -> Unit = {}): Notification =
         Notification.Builder(app, "messages")
@@ -466,11 +466,110 @@ class NotificationSourceShadeTest {
         val read = button("Mia", "Mark as read")
         assertTrue(press(read))
         assertEquals(1, shadowOf(app).broadcastIntents.count { it.action == "read" })
-        assertTrue("until its app takes it away", row("Mia").open)
+        assertFalse("folded, now that it is dealt with", row("Mia").open)
 
         post("com.chat", note("Mia") { reply() })
         assertFalse(press(read))
         assertEquals(1, shadowOf(app).broadcastIntents.count { it.action == "read" })
+    }
+
+    private fun reads(): Int = shadowOf(app).broadcastIntents.count { it.action == "read" }
+
+    /** A press with nothing after it, as in the first half of a double tap. */
+    private fun tap(actionId: String): Boolean = IslandInteractor.action(engine.snapshot.notifications!!.id, actionId)
+
+    @Test
+    fun aButtonIsSentOnceUntilItsAppPostsAgain() {
+        post("com.chat", note("Mia") { reply().read() })
+        IslandInteractor.tapClock()
+        expand("Mia")
+        val read = button("Mia", "Mark as read")
+        assertTrue(tap(read))
+        assertFalse("the second half of a double tap", tap(read))
+        assertEquals(1, reads())
+        settle()
+
+        // Expanded again, also on a card that was closed and opened, it still waits.
+        IslandInteractor.outsideTouch()
+        IslandInteractor.tapClock()
+        expand("Mia")
+        assertEquals(listOf(false, false), row("Mia").content.actions.map { it.enabled })
+        assertNull("nor can it be answered", row("Mia").content.reply)
+        assertFalse(tap(button("Mia", "Mark as read")))
+        assertEquals(1, reads())
+
+        post("com.chat", note("Mia", "And you?") { reply().read() })
+        assertEquals(listOf(true, true), row("Mia").content.actions.map { it.enabled })
+        assertTrue(tap(button("Mia", "Mark as read")))
+        assertEquals(2, reads())
+    }
+
+    @Test
+    fun aButtonWhoseAppNeverAnswersCanBePressedAgainAfterAWhile() {
+        post("com.chat", note("Mia") { reply().read() })
+        IslandInteractor.tapClock()
+        expand("Mia")
+        assertTrue(tap(button("Mia", "Mark as read")))
+        settle()
+        expand("Mia")
+        ShadowLooper.idleMainLooper(IslandRuntime.PENDING_MAX_MS, TimeUnit.MILLISECONDS)
+        assertEquals("drawn so by itself", listOf(true, true), row("Mia").content.actions.map { it.enabled })
+        assertEquals(listOf("On my way"), row("Mia").content.reply!!.suggestions)
+        assertTrue(tap(button("Mia", "Mark as read")))
+        assertEquals(2, reads())
+    }
+
+    @Test
+    fun anAnswerHoldsBackTheButtonsOfItsNotificationAndNoOther() {
+        post("com.mail", note("Invoice") { read() })
+        post("com.chat", note("Mia") { reply().read() })
+        IslandInteractor.tapClock()
+        expand("Mia")
+        assertTrue(answer("Mia", "On my way"))
+        expand("Mia")
+        assertFalse("its app has the answer to deal with first", tap(button("Mia", "Mark as read")))
+        expand("Invoice")
+        assertTrue(tap(button("Invoice", "Mark as read")))
+        assertEquals(1, reads())
+    }
+
+    @Test
+    fun theSecondHalfOfADoubleTapDoesNotLandOnTheRowThatMovedUnderIt() {
+        post("com.mail", note("Invoice"))
+        post("com.chat", note("Mia") { read() })
+        IslandInteractor.tapClock()
+        expand("Mia")
+        val below = row("Invoice").id
+        assertTrue(tap(button("Mia", "Mark as read")))
+        assertFalse("folded, as after a ready answer", row("Mia").open)
+        assertFalse(tap(below))
+        assertNull(shadowOf(app).nextStartedActivity)
+        settle()
+        assertTrue(tap(below))
+    }
+
+    @Test
+    fun copyStaysWhileAButtonWaits() {
+        clipboard.clearPrimaryClip()
+        post("com.sms", note("22000", "G-482913 is your Google verification code.") { read() })
+        IslandInteractor.tapClock()
+        expand("22000")
+        assertTrue(tap(button("22000", "Mark as read")))
+        settle()
+        expand("22000")
+        assertEquals(listOf(true, false), row("22000").content.actions.map { it.enabled })
+        assertTrue(tap(button("22000", "Copy")))
+        assertEquals("482913", clip())
+    }
+
+    @Test
+    fun aRowSwipedTwiceIsClearedOnce() {
+        post("com.mail", note("Invoice"), id = 1)
+        post("com.mail", note("Parcel"), id = 2)
+        IslandInteractor.tapClock()
+        val stack = card().unread.single().clearId
+        assertTrue(tap(stack))
+        assertFalse("before Android has said that they are gone", tap(stack))
     }
 
     private val clipboard get() = app.getSystemService(ClipboardManager::class.java)

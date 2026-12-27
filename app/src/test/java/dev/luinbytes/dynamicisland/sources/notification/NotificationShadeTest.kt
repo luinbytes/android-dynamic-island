@@ -43,7 +43,7 @@ class NotificationShadeTest {
     fun oneAppIsOneCardWithItsNewestOnTopAtThePlaceOfItsFirst() {
         val rows = show(item("mail", "Old", 1), item("chat", "Mia", 5), item("mail", "New", 9, clearable = false))
         assertEquals(listOf("New x2 []", "Mia x1 []"), rows.told())
-        assertEquals("only what may go", listOf("mail:Old"), shade.clearing(listOf(shade.rows.first())))
+        assertEquals("only what may go", listOf("mail:Old"), shade.clearing(listOf(shade.rows.first())).map { it.key })
     }
 
     @Test

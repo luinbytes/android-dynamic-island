@@ -35,6 +35,8 @@ internal class NotificationShade {
          * the places the app gave them. Set on the [expanded] one alone.
          */
         val open: IslandContent? = null,
+        /** A button or an answer of it was just sent, and its app has not answered: nothing more is sent to it until then. */
+        val waits: Boolean = false,
     )
 
     /** The notifications behind one row, the newest first. */
@@ -108,7 +110,7 @@ internal class NotificationShade {
         this.buttons = buttons
     }
 
-    /** [open] with the IDs its buttons have on the card, which go into [buttons]. One that was answered offers no reply. */
+    /** [open] with the IDs its buttons have on the card, which go into [buttons]. One that was answered offers no reply. While it [Item.waits] only the Island's own Copy can be pressed. */
     private fun withIds(item: Item, open: IslandContent, buttons: HashMap<String, Pair<Item, String>>): IslandContent {
         val reply = open.reply?.takeIf { answered[item.key] != item.postedAt }
         fun named(own: String, label: String): String {
@@ -117,8 +119,10 @@ internal class NotificationShade {
             return idOf("${item.key} $post $own $label").also { buttons[it] = item to own }
         }
         return open.copy(
-            actions = open.actions.filter { reply != null || it.id != open.reply?.actionId }.map { it.copy(id = named(it.id, it.label)) },
-            reply = reply?.copy(actionId = named(reply.actionId, open.actions.firstOrNull { it.id == reply.actionId }?.label.orEmpty())),
+            actions = open.actions.filter { reply != null || it.id != open.reply?.actionId }.map {
+                it.copy(id = named(it.id, it.label), enabled = it.enabled && (!item.waits || it.id == NotificationCards.ACTION_COPY_CODE))
+            },
+            reply = reply?.takeUnless { item.waits }?.copy(actionId = named(reply.actionId, open.actions.firstOrNull { it.id == reply.actionId }?.label.orEmpty())),
         )
     }
 
@@ -150,11 +154,11 @@ internal class NotificationShade {
      * What to cancel so that [rows] go: every notification in them that may be cleared, and the
      * summary of a group nothing is left of, as the phone's own shade does.
      */
-    fun clearing(rows: List<Row>): List<String> {
+    fun clearing(rows: List<Row>): List<Item> {
         val cleared = rows.flatMap(Row::items).filter(Item::clearable)
         val left = this.rows.flatMap(Row::items).minus(cleared.toSet()).mapTo(HashSet(), Item::group)
         val groups = cleared.mapTo(HashSet(), Item::group)
-        return (cleared + summaries.filter { it.clearable && it.group in groups && it.group !in left }).map(Item::key)
+        return cleared + summaries.filter { it.clearable && it.group in groups && it.group !in left }
     }
 
     companion object {

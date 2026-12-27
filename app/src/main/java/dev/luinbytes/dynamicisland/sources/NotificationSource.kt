@@ -245,6 +245,22 @@ object NotificationSource : IslandAdapter {
     private var shadeRevision = 0L
     private val refreshShadeLater = Runnable(::refreshShade)
 
+    /** One press on the notifications card: when, and the post of the notification it was for. */
+    private class Sent(val postedAt: Long) {
+        val at = SystemClock.uptimeMillis()
+    }
+
+    /**
+     * The notifications whose app was just sent a button or an answer from the card, by key, and
+     * those that were just cleared from it. They outlive the card, which may be closed and opened
+     * again before the app has answered. See [stillWaits].
+     */
+    private val sentFromShade = HashMap<String, Sent>()
+    private val clearedFromShade = HashMap<String, Sent>()
+
+    /** Until when the card takes no press, because it folded under the finger. See [sentFromRow]. */
+    private var shadeSettlesAt = 0L
+
     /** Ends the watch on the Island that lets go of what a pop up held once it has left. */
     private var stopWatchingPopUps: (() -> Unit)? = null
 
@@ -310,6 +326,9 @@ object NotificationSource : IslandAdapter {
         stopWatchingPopUps = null
         seen.clear()
         loggedDecisions.clear()
+        sentFromShade.clear()
+        clearedFromShade.clear()
+        shadeSettlesAt = 0L
         icons?.cancelAll()
     }
 
@@ -2016,6 +2035,7 @@ object NotificationSource : IslandAdapter {
                 private = NotificationCards.isSensitive(facts, extracted.parts, lock),
                 content = content,
                 open = if (key == shade.expanded && !hidden) expanded(content, extracted.parts, ranking, copied = key == shade.copied) else null,
+                waits = stillWaits(sentFromShade, key, sbn.postTime),
             )
         }
     }
@@ -2066,6 +2086,7 @@ object NotificationSource : IslandAdapter {
         if (service == null) return false
         // What was pressed is not what the card shows now.
         if (catchUpWithLock()) return shadePressed(actionId, done = false, why = "the phone locked or unlocked under it")
+        if (shadeSettles()) return shadePressed(actionId, done = false, why = "the card folded a moment ago")
         if (actionId == NotificationShade.CLEAR_ALL) return shadePressed("clear all", clear(shade.clearing(shade.rows)))
         shade.button(actionId)?.let { (item, button) -> return pressOnRow(actionId, item, button) }
         val shown = shade.content?.unread.orEmpty().firstOrNull { actionId == it.id || actionId == it.clearId || actionId == it.moreId }
@@ -2095,8 +2116,7 @@ object NotificationSource : IslandAdapter {
 
     /**
      * One of the notification's own buttons on its expanded row, sent through its app like a button
-     * of a pop up, or the Island's Copy. The row stays: its app takes the notification away or
-     * posts it anew.
+     * of a pop up, or the Island's Copy. See [sentFromRow] for what happens once it is sent.
      */
     private fun pressOnRow(actionId: String, item: NotificationShade.Item, button: String): Boolean {
         val parts = postedParts(item.key) ?: return shadePressed(actionId, done = false, why = "its notification is gone")
@@ -2107,10 +2127,44 @@ object NotificationSource : IslandAdapter {
         if (button == item.open.reply?.actionId) return onceUnlocked(actionId, "open", item.key, wait = lockScreen.locked, ::openPosted)
         if (lockScreen.locked && shown.needsUnlock) return refuse("needs the phone unlocked")
         if (button == NotificationCards.ACTION_COPY_CODE) return copyCode(packageName, item.key, parts.otpCode, afterUnlock = false)
+        if (stillWaits(sentFromShade, item.key, parts.postTimeMillis)) return refuse("still waiting for its app")
         val action = actionIndex(button)?.let(parts.actions::getOrNull) ?: return refuse("no such action")
         if (!NotificationCards.isSameButton(item.open, button, parts)) return refuse("another button is there now")
         val context = service ?: appContext ?: return refuse("no context")
-        return pressed(packageName, item.key, button, parts, sent = IslandIntents.send(context, action.actionIntent))
+        val sent = IslandIntents.send(context, action.actionIntent)
+        if (sent) sentFromRow(item.key, parts.postTimeMillis)
+        return pressed(packageName, item.key, button, parts, sent)
+    }
+
+    /**
+     * A button or an answer of the expanded notification [key], posted at [postedAt], went to its
+     * app, which may not take the same twice. The row folds, and until the app posts it again none
+     * of its buttons is sent and it takes no answer, for [IslandRuntime.PENDING_MAX_MS] at most:
+     * the app may never answer. The card takes no press at all for [IslandRuntime.PENDING_MIN_MS],
+     * so the second half of a double tap does not land on what moved up under the finger.
+     */
+    private fun sentFromRow(key: String, postedAt: Long) {
+        remember(sentFromShade, key, postedAt)
+        shadeSettlesAt = SystemClock.uptimeMillis() + IslandRuntime.PENDING_MIN_MS
+        // A post that arrived in that time was drawn with its buttons still waiting.
+        handler.postDelayed(::refreshShade, IslandRuntime.PENDING_MIN_MS)
+        shade?.takeIf { it.expanded == key }?.fold()
+        refreshShade()
+    }
+
+    private fun shadeSettles(): Boolean = SystemClock.uptimeMillis() < shadeSettlesAt
+
+    /** Notes in [presses] that [key] was pressed, for as long as a press waits at the most. */
+    private fun remember(presses: HashMap<String, Sent>, key: String, postedAt: Long) {
+        val sent = Sent(postedAt)
+        presses[key] = sent
+        handler.postDelayed({ if (presses.remove(key, sent)) refreshShade() }, IslandRuntime.PENDING_MAX_MS)
+    }
+
+    /** Whether the press in [presses] on [key] waits for an answer, which is any post but the one it was for, [postedAt]. */
+    private fun stillWaits(presses: Map<String, Sent>, key: String, postedAt: Long): Boolean {
+        val sent = presses[key] ?: return false
+        return sent.postedAt == postedAt || SystemClock.uptimeMillis() - sent.at < IslandRuntime.PENDING_MIN_MS
     }
 
     /**
@@ -2121,10 +2175,12 @@ object NotificationSource : IslandAdapter {
     private fun replyFromShade(actionId: String, text: String, fromChoice: Boolean): Boolean {
         val shade = shade ?: return false
         if (catchUpWithLock()) return shadePressed(actionId, done = false, why = "the phone locked or unlocked under it")
+        if (shadeSettles()) return shadePressed(actionId, done = false, why = "the card folded a moment ago")
         val item = shade.button(actionId)?.first ?: return shadePressed(actionId, done = false, why = "not on the card")
         val (extracted, ranking) = postedNow(item.key) ?: return shadePressed(actionId, done = false, why = "its notification is gone")
         val parts = extracted.parts
         val refuse = { why: String -> replied(extracted.facts.packageName, item.key, fromChoice, sent = false, why = why) }
+        if (stillWaits(sentFromShade, item.key, parts.postTimeMillis)) return refuse("still waiting for its app")
         val context = service ?: appContext ?: return refuse("no context")
         if (isLocked(context)) return refuse("the phone is locked")
         val offered = NotificationCards.replyOf(parts, lockScreen, replyOptions(ranking)) ?: return refuse("no longer offered")
@@ -2142,8 +2198,7 @@ object NotificationSource : IslandAdapter {
         val sent = sendAnswer(context, action, input, answer, fromChoice)
         if (sent) {
             shade.answered(item)
-            shade.fold()
-            refreshShade()
+            sentFromRow(item.key, parts.postTimeMillis)
             if (unread.remove(item.key)) publishUnread()
         }
         return replied(extracted.facts.packageName, item.key, fromChoice, sent)
@@ -2184,9 +2239,14 @@ object NotificationSource : IslandAdapter {
         return true
     }
 
-    private fun clear(keys: List<String>): Boolean {
-        keys.forEach(::cancel)
-        return keys.isNotEmpty()
+    /** Clears each of [items] once: a second swipe before Android has taken them away does nothing. */
+    private fun clear(items: List<NotificationShade.Item>): Boolean {
+        val left = items.filterNot { stillWaits(clearedFromShade, it.key, it.postedAt) }
+        left.forEach {
+            remember(clearedFromShade, it.key, it.postedAt)
+            cancel(it.key)
+        }
+        return left.isNotEmpty()
     }
 
     /** One line per press on the notifications card: which row by its number, and whether it did anything. */
