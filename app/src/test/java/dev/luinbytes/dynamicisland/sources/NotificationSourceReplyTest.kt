@@ -86,7 +86,7 @@ class NotificationSourceReplyTest {
     private fun lockedBeforeThePost() {
         lock(true)
         post(message(), id = 99)
-        engine.clearAlerts()
+        engine.dismissAlerts { true }
         IslandLog.clear()
     }
 
@@ -407,7 +407,7 @@ class NotificationSourceReplyTest {
         assertTrue(open())
         assertFalse(NotificationSource.performAction(id, "action:0"))
         val posted = StatusBarNotification(chat, chat, 1, null, 10_001, 0, 0, notification, Process.myUserHandle(), postTime)
-        NotificationSource.onNotificationRemoved(posted, null, 0)
+        NotificationSource.onNotificationRemoved(posted, 0)
         lock(false)
         unlocks.single().second()
         assertTrue(sent().none { it.action == "Pay" })

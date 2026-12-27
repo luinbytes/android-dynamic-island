@@ -53,12 +53,7 @@ enum class LandscapeMode {
     SLIM,
 
     /** The pill floats under the top edge, as on a phone with no camera there. */
-    FULL;
-
-    companion object {
-        /** What the older "Hide in landscape" switch meant: on hid, off showed the floating pill. */
-        fun fromOlderSwitch(hide: Boolean): LandscapeMode = if (hide) HIDE else FULL
-    }
+    FULL,
 }
 
 /**
@@ -83,11 +78,6 @@ enum class IslandMotion {
     val calm: Boolean get() = this >= REDUCED
 
     val still: Boolean get() = this == STILL
-
-    companion object {
-        /** What the older "Reduce motion" switch meant. */
-        fun fromOlderSwitch(reduce: Boolean): IslandMotion = if (reduce) REDUCED else FULL
-    }
 }
 
 /** How the battery of Island's own status bar is drawn. */
@@ -262,12 +252,6 @@ data class IslandSettings(
     /** Apps whose every ongoing notification is shown, beyond the automatic rules. */
     val alwaysShowPackages: Set<String> = emptySet(),
 ) {
-    /**
-     * True when the Island steps aside whole while an app is fullscreen. "Important only" does
-     * not: there the engine keeps out everything under a priority floor and the rest still shows.
-     */
-    val hideInFullscreen: Boolean get() = fullscreenMode == FullscreenMode.HIDE
-
     /**
      * True when nothing at all shows on a phone turned on its side. [LandscapeMode.SLIM] is not
      * that, although it too shows nothing on a phone without a punch hole on the short edge.
@@ -445,7 +429,7 @@ object IslandSettingsStore {
     private fun landscapeMode(p: SharedPreferences, fallback: LandscapeMode): LandscapeMode {
         if (p.contains(Keys.LANDSCAPE_MODE)) return enumOr(p.getString(Keys.LANDSCAPE_MODE, null), fallback)
         if (!p.contains(Keys.HIDE_LANDSCAPE)) return fallback
-        val mode = LandscapeMode.fromOlderSwitch(p.getBoolean(Keys.HIDE_LANDSCAPE, true))
+        val mode = if (p.getBoolean(Keys.HIDE_LANDSCAPE, true)) LandscapeMode.HIDE else LandscapeMode.FULL
         IslandLog.log("settings", "landscape choice taken from the older switch: $mode")
         // Saved at once, so the older switch is read this one time only.
         p.edit().putString(Keys.LANDSCAPE_MODE, mode.name).apply()
@@ -459,7 +443,7 @@ object IslandSettingsStore {
     private fun motion(p: SharedPreferences, fallback: IslandMotion): IslandMotion {
         if (p.contains(Keys.MOTION)) return enumOr(p.getString(Keys.MOTION, null), fallback)
         if (!p.contains(Keys.REDUCE_MOTION)) return fallback
-        val motion = IslandMotion.fromOlderSwitch(p.getBoolean(Keys.REDUCE_MOTION, false))
+        val motion = if (p.getBoolean(Keys.REDUCE_MOTION, false)) IslandMotion.REDUCED else IslandMotion.FULL
         IslandLog.log("settings", "motion choice taken from the older switch: $motion")
         // Saved at once, so the older switch is read this one time only.
         p.edit().putString(Keys.MOTION, motion.name).apply()

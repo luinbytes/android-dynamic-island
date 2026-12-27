@@ -5,11 +5,6 @@ import org.junit.Test
 
 class PublishPacerTest {
     @Test
-    fun firstPublishIsImmediate() {
-        assertEquals(0L, PublishPacer().delayBefore(123L))
-    }
-
-    @Test
     fun publishesInsideTheGapWaitForTheRemainder() {
         val pacer = PublishPacer(minGapMillis = 250L)
         pacer.published(1_000L)

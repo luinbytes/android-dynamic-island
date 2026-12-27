@@ -147,7 +147,7 @@ class NotificationSourceUnreadTest {
     private fun remove(key: String) {
         val posted = stillPosted.remove(key)!!
         listener.cancelNotification(key)
-        NotificationSource.onNotificationRemoved(posted, null, NotificationListenerService.REASON_APP_CANCEL)
+        NotificationSource.onNotificationRemoved(posted, NotificationListenerService.REASON_APP_CANCEL)
         pass(10L)
     }
 
@@ -528,7 +528,6 @@ class NotificationSourceUnreadTest {
             revision = 1,
             publisherId = "com.example.music",
             startedAtMillis = 1L,
-            updatedAtMillis = 1L,
             content = IslandContent(
                 template = IslandTemplate.MEDIA,
                 icon = IslandIcon.Glyph(IslandGlyph.MUSIC),

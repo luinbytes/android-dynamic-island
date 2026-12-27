@@ -99,13 +99,11 @@ class SystemMotionTest {
         val changes = ArrayList<Boolean>()
         SystemMotion.onChange = { changes += SystemMotion.reduced }
         SystemMotion.start(app)
-        SystemMotion.refresh()
         assertTrue("animations were already removed when the app started", SystemMotion.reduced)
 
         Settings.Global.putFloat(resolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f)
         resolver.notifyChange(Settings.Global.getUriFor(Settings.Global.ANIMATOR_DURATION_SCALE), null)
         shadowOf(Looper.getMainLooper()).idle()
-        SystemMotion.refresh()
         assertFalse(SystemMotion.reduced)
 
         Settings.Global.putFloat(resolver, Settings.Global.ANIMATOR_DURATION_SCALE, 0f)
@@ -136,6 +134,5 @@ class SystemMotionTest {
     fun theNoteOnTheMotionPageHasNoDashes() {
         val note = SystemMotion.FORCED_NOTE
         assertFalse(note.contains(" - ") || note.contains('–') || note.contains('—'))
-        assertTrue(note.startsWith("Reduced for now"))
     }
 }

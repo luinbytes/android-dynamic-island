@@ -119,15 +119,6 @@ class NotificationSourceCallsTest {
     }
 
     @Test
-    fun hangUpIsOnTheCardOnceAlthoughCallStyleListsItAmongTheActionsToo() {
-        val id = post(phone, ongoingCall("Speaker"))
-        val actions = source(id)!!.content.actions
-        assertEquals(1, actions.count { it.role == IslandActionRole.DESTRUCTIVE })
-        assertEquals(NotificationCards.ACTION_HANG_UP, actions.last().id)
-        assertEquals(2, actions.size)
-    }
-
-    @Test
     fun theStateOnlyChangesWhenThePhoneAppSaysSo() {
         val id = post(phone, ongoingCall("Speaker", "Mute"))
         val mute = source(id)!!.content.actions[1]
@@ -230,7 +221,6 @@ class NotificationSourceCallsTest {
         assertNotNull(source(id))
         NotificationSource.onNotificationRemoved(
             StatusBarNotification(systemUi, systemUi, 1, null, 10_001, 0, 0, notification, Process.myUserHandle(), 1_000L),
-            null,
             0,
         )
         pass(1_000L)

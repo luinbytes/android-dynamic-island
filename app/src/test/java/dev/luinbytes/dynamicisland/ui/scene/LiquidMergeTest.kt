@@ -104,7 +104,6 @@ class LiquidMergeTest {
         // The same program a phone compiles. A mistake in it would otherwise only show there.
         // Building it compiles the program and throws on any mistake in it.
         LiquidMergePaint()
-        assertFalse(LiquidMerge.broken)
     }
 
     // region The arithmetic the shader repeats

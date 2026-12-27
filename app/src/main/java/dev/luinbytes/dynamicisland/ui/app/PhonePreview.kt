@@ -1,5 +1,6 @@
 package dev.luinbytes.dynamicisland.ui.app
 
+import android.text.format.DateFormat
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -31,6 +32,7 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -58,9 +60,7 @@ import dev.luinbytes.dynamicisland.geometry.IslandReach
 import dev.luinbytes.dynamicisland.geometry.RectPx
 import dev.luinbytes.dynamicisland.ui.scene.IslandScene
 import dev.luinbytes.dynamicisland.ui.scene.IslandSceneActions
-import java.text.SimpleDateFormat
 import java.util.Date
-import java.util.Locale
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -342,7 +342,8 @@ private fun statusBarCenterY(display: DisplaySpec): Float =
 
 @Composable
 private fun StatusClock(display: DisplaySpec, cutout: CutoutInfo) {
-    val time = remember { SimpleDateFormat("H:mm", Locale.getDefault()).format(Date()) }
+    val context = LocalContext.current
+    val time = remember { DateFormat.format(if (DateFormat.is24HourFormat(context)) "H:mm" else "h:mm", Date()).toString() }
     val sensor = cutout.sensor
     val startPx = if (cutout.side == CutoutSide.LEFT && sensor != null) sensor.right + display.dp(10f) else display.dp(22f)
     val sizeDp = 13f

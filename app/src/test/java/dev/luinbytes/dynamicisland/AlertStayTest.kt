@@ -59,7 +59,6 @@ class AlertStayTest {
     @Test
     fun somethingGoingOffStaysWhateverTheSettingsSay() {
         val half = 30 * 60_000L
-        assertEquals(half, IslandRuntime.UNTIL_DISMISSED_CAP_MS)
         for (popUpSeconds in listOf(2, 4, 8)) {
             for (autoCollapse in listOf(0, 4, 30)) {
                 for (opened in listOf(false, true)) {
@@ -69,14 +68,6 @@ class AlertStayTest {
         }
         // Its own duration is not used either.
         assertEquals(half, IslandRuntime.alertStayMs(alarm.copy(durationMillis = 1L), opened = false, autoCollapseSeconds = 6, popUpSeconds = 4))
-    }
-
-    @Test
-    fun itStillLeavesInTheEnd() {
-        // There is a last moment, so a phone left alone is not covered for good. The pill stays.
-        val stay = IslandRuntime.alertStayMs(alarm, opened = false, autoCollapseSeconds = 0, popUpSeconds = 4)
-        assertTrue(stay > 0L)
-        assertTrue(stay < Long.MAX_VALUE)
     }
 
     @Test

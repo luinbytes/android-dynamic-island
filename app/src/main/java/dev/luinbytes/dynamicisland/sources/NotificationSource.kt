@@ -344,11 +344,7 @@ object NotificationSource : IslandAdapter {
         if (lockChanged) reconcile()
     }
 
-    fun onNotificationRemoved(
-        sbn: StatusBarNotification,
-        @Suppress("UNUSED_PARAMETER") rankingMap: NotificationListenerService.RankingMap?,
-        reason: Int,
-    ) {
+    fun onNotificationRemoved(sbn: StatusBarNotification, reason: Int) {
         val key = sbn.key
         if (key in records || key in popUps) {
             IslandLog.log("notif", "removed ${sbn.packageName} ${IslandLog.keyHash(key)} systemReason=$reason")
@@ -528,7 +524,7 @@ object NotificationSource : IslandAdapter {
         val settings = IslandSettingsStore.settings
         when (val decision = NotificationAdmission.decide(facts, settings, isNewPost, ownPackage(), lockScreen)) {
             is Decision.Activity -> {
-                val record = records[key] ?: Record(key, packageName, sbn.postTime).also {
+                val record = records[key] ?: Record(key, packageName, elapsedAt(sbn.postTime)).also {
                     logDecision(
                         packageName,
                         key,
@@ -827,10 +823,21 @@ object NotificationSource : IslandAdapter {
         }
         val since = record.staleSince
         if (since != null && !record.parked && now - since >= NotificationAdmission.PARK_AFTER_STALE_MS) park(record)
-        val lookAgain = verdict.recheckAtElapsed
-            ?: since?.plus(NotificationAdmission.PARK_AFTER_STALE_MS)?.takeUnless { record.parked }
+        // A dimmed activity still has its countdown to look at, but never later than it is parked.
+        val lookAgain = if (record.parked) {
+            null
+        } else {
+            listOfNotNull(verdict.recheckAtElapsed, since?.plus(NotificationAdmission.PARK_AFTER_STALE_MS)).minOrNull()
+        }
         if (lookAgain != null) handler.postDelayed(record.recheck, (lookAgain - now).coerceAtLeast(0L) + RECHECK_SLACK_MS)
     }
+
+    /**
+     * The wall clock time [millis] on the clock that every other source dates its start with, so
+     * that the engine can tell which of two activities is newer.
+     */
+    private fun elapsedAt(millis: Long): Long =
+        SystemClock.elapsedRealtime() - (System.currentTimeMillis() - millis).coerceAtLeast(0L)
 
     /** The age of [record] against the clock, outside a post: its timer fired or the screen came on. */
     private fun reviewStaleness(record: Record) {
@@ -846,7 +853,6 @@ object NotificationSource : IslandAdapter {
         handler.removeCallbacks(record.flush)
         record.flushQueued = false
         record.published = null
-        record.publishedKind = null
         IslandLog.log("notif", "still not updating ${record.packageName} ${IslandLog.keyHash(record.key)}, left the Island until its app updates it")
         // Not a hide: nothing is "hidden by you", and the next real update brings it back.
         IslandStateEngine.discard(SOURCE_PREFIX + record.key)
@@ -972,7 +978,6 @@ object NotificationSource : IslandAdapter {
                 revision = record.revision,
                 publisherId = record.packageName,
                 startedAtMillis = record.startedAtMillis,
-                updatedAtMillis = System.currentTimeMillis(),
                 content = record.content,
                 priority = priority,
             ),
@@ -1337,7 +1342,6 @@ object NotificationSource : IslandAdapter {
         handler.removeCallbacks(record.flush)
         handler.removeCallbacks(record.recheck)
         ImageSlot.entries.forEach { icons?.cancel(it.idPrefix + key) }
-        if (record.alerting) IslandStateEngine.dismissAlert(ALERT_PREFIX + key)
         IslandStateEngine.discard(SOURCE_PREFIX + key)
     }
 
@@ -1817,7 +1821,6 @@ object NotificationSource : IslandAdapter {
                 revision = ++unreadRevision,
                 publisherId = ownPackage().ifBlank { "unread" },
                 startedAtMillis = unreadSince,
-                updatedAtMillis = System.currentTimeMillis(),
                 content = content,
             ),
         )
@@ -1993,7 +1996,6 @@ object NotificationSource : IslandAdapter {
                     revision = ++shadeRevision,
                     publisherId = ownPackage().ifBlank { "notifications" },
                     startedAtMillis = 0L,
-                    updatedAtMillis = 0L,
                     content = content,
                 ),
             )

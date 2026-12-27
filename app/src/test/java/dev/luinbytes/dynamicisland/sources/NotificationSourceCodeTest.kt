@@ -130,7 +130,7 @@ class NotificationSourceCodeTest {
     fun aCodePopUpOffersCopyAtAGlanceAndStaysLongerThanAMessage() {
         post(message("Running ten minutes late"), id = 2)
         val messageStay = engine.snapshot.alert!!.durationMillis
-        engine.clearAlerts()
+        engine.dismissAlerts { true }
 
         post(message())
         val alert = engine.snapshot.alert!!
@@ -230,7 +230,7 @@ class NotificationSourceCodeTest {
         val id = post(message())
         lock(true)
         assertFalse(NotificationSource.performAction(id, copy))
-        engine.clearAlerts()
+        engine.dismissAlerts { true }
 
         lock(false)
         unlocks.single().second()
@@ -243,7 +243,7 @@ class NotificationSourceCodeTest {
         lock(true)
         assertFalse(NotificationSource.performAction(id, copy))
         val key = id.removePrefix("notif:")
-        NotificationSource.onNotificationRemoved(stillPosted.remove(key)!!, null, NotificationListenerService.REASON_CANCEL)
+        NotificationSource.onNotificationRemoved(stillPosted.remove(key)!!, NotificationListenerService.REASON_CANCEL)
 
         lock(false)
         unlocks.single().second()
@@ -255,7 +255,7 @@ class NotificationSourceCodeTest {
         IslandSettingsStore.setForTest(IslandSettings(haptics = false, copyCodes = false))
         post(message("Running ten minutes late"), id = 2)
         val messageStay = engine.snapshot.alert!!.durationMillis
-        engine.clearAlerts()
+        engine.dismissAlerts { true }
 
         val id = post(message())
         val alert = engine.snapshot.alert!!

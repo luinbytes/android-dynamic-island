@@ -117,7 +117,7 @@ class SoftPaddingTest {
         }
         // One cut to its content ends where that content does, however lopsided that is.
         val popUp = IslandGeometry.layout(phone, off, LayoutRequest(IslandPresentation.ALERT, leadingDp = 40f, trailingDp = 120f, bodyHeightDp = 60f, hugWidthDp = 120f))
-        assertEquals(popUp.pill.left + IslandSizing.cardPadDp(phone) * d + 40f * d + IslandSizing.HEADER_GAP_DP * d, popUp.sensor!!.left, 0.5f)
+        assertEquals(popUp.pill.left + IslandSizing.CARD_PAD_DP * d + 40f * d + IslandSizing.HEADER_GAP_DP * d, popUp.sensor!!.left, 0.5f)
     }
 
     @Test

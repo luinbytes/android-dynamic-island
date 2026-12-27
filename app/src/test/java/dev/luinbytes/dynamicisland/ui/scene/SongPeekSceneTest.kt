@@ -44,7 +44,6 @@ class SongPeekSceneTest {
         for (display in DevicePresets.all) {
             val pillLayout = IslandLayouts.target(pill(), display, IslandSettings())
             val layout = IslandLayouts.target(peek(), display, IslandSettings())
-            if (!layout.visible) continue
             val stage = resolveStage(peek(), layout, locked = false)!!
             val where = display.name
             assertTrue(where, stage.isWing)

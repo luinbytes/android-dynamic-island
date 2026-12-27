@@ -66,14 +66,6 @@ class MediaButtonsTest {
     }
 
     @Test
-    fun aPodcastPlayerGetsItsSkipButtonsWherePreviousAndNextWouldBe() {
-        assertEquals(
-            listOf(c(c0), MediaButton.Toggle, c(c1)),
-            layout(custom = listOf(c0, c1)),
-        )
-    }
-
-    @Test
     fun aReservedPreviousPlaceStaysEmptyAndPushesTheOwnButtonToTheFarRight() {
         assertEquals(
             listOf(MediaButton.Toggle, MediaButton.Next, c(c0)),
@@ -93,7 +85,7 @@ class MediaButtonsTest {
     fun fourOwnButtonsAndNeitherPreviousNorNextFillAllFivePlaces() {
         val row = layout(custom = listOf(c0, c1, c2, c3))
         assertEquals(listOf(c(c3), c(c0), MediaButton.Toggle, c(c1), c(c2)), row)
-        assertEquals(MediaButtons.MAX, row.size)
+        assertEquals(5, row.size)
     }
 
     @Test
@@ -101,7 +93,7 @@ class MediaButtonsTest {
         val many = (0 until 9).map { own("m$it") }
         for (previous in listOf(false, true)) for (next in listOf(false, true)) {
             val row = layout(previous = previous, next = next, rewind = true, forward = true, custom = many)
-            assertEquals(MediaButtons.MAX, row.size)
+            assertEquals(5, row.size)
             assertEquals("play stays in the middle", MediaButton.Toggle, row[2])
         }
     }

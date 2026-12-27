@@ -19,10 +19,8 @@ import dev.luinbytes.dynamicisland.core.IslandPresentation
 import dev.luinbytes.dynamicisland.core.IslandSelectionOrigin
 import dev.luinbytes.dynamicisland.core.IslandSettings
 import dev.luinbytes.dynamicisland.core.IslandSnapshot
-import dev.luinbytes.dynamicisland.core.IslandStateEngine
 import dev.luinbytes.dynamicisland.core.PRIVATE_EVENT_TITLE
 import dev.luinbytes.dynamicisland.geometry.DevicePresets
-import dev.luinbytes.dynamicisland.geometry.DisplaySpec
 import dev.luinbytes.dynamicisland.geometry.IslandLayouts
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -48,7 +46,7 @@ class GlanceSceneTest {
     @get:Rule
     val chain: RuleChain = compose.registered()
 
-    private var display by mutableStateOf<DisplaySpec>(DevicePresets.centerHole)
+    private val display = DevicePresets.centerHole
     private var snapshot by mutableStateOf(idle(null))
     private var settings by mutableStateOf(IslandSettings())
     private var locked by mutableStateOf(false)
@@ -182,7 +180,6 @@ class GlanceSceneTest {
 
         fun idle(glance: IslandGlance?) = IslandSnapshot(
             version = 1L,
-            policyVersion = IslandStateEngine.POLICY_VERSION,
             sourcesById = emptyMap(),
             visibleIds = emptyList(),
             selectedId = null,

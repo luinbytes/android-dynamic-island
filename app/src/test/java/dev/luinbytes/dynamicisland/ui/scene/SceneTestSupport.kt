@@ -48,7 +48,6 @@ import dev.luinbytes.dynamicisland.core.IslandSettings
 import dev.luinbytes.dynamicisland.core.IslandSnapshot
 import dev.luinbytes.dynamicisland.core.IslandSource
 import dev.luinbytes.dynamicisland.core.IslandSourceKind
-import dev.luinbytes.dynamicisland.core.IslandStateEngine
 import dev.luinbytes.dynamicisland.core.IslandSwipe
 import dev.luinbytes.dynamicisland.core.IslandTemplate
 import dev.luinbytes.dynamicisland.geometry.DisplaySpec
@@ -197,7 +196,6 @@ internal object Cases {
         revision = 1L,
         publisherId = "test",
         startedAtMillis = 0L,
-        updatedAtMillis = 0L,
         content = content,
     )
 
@@ -210,7 +208,6 @@ internal object Cases {
         val sources = contents.mapIndexed { i, c -> source("case:$i", IslandSourceKind.OTHER, c) }
         return IslandSnapshot(
             version = 1L,
-            policyVersion = IslandStateEngine.POLICY_VERSION,
             sourcesById = sources.associateBy { it.id },
             visibleIds = sources.map { it.id },
             selectedId = sources.firstOrNull()?.id,
@@ -398,7 +395,7 @@ internal object Cases {
         detail = messageWithActions.copy(sensitive = false, accessory = IslandAccessory.None),
     )
     val pausedTimer = IslandSamples.timer().copy(
-        accessory = IslandAccessory.Frozen("1:08:42"),
+        accessory = IslandAccessory.Label("1:08:42"),
         actions = listOf(
             IslandAction("resume", "Resume", IslandGlyph.PLAY, IslandActionRole.PRIMARY),
             IslandAction("clear", "Cancel", IslandGlyph.CLOSE),

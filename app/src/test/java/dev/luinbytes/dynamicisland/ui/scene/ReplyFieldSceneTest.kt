@@ -280,4 +280,17 @@ class ReplyFieldSceneTest {
         custom.single().action()
         assertEquals(1, closes)
     }
+
+    @Test
+    fun theFieldEndsShortOfTheCircleByTheDeclaredGap() {
+        start()
+        show(opened(IslandSamples.messageToAnswer(), composing = true))
+        val target = bounds(REPLY_CLOSE_SPOKEN)!!
+        val d = display.density
+        val circleStart = target.center.x - IslandCards.PILL_BUTTON_DP * d / 2f
+        // The text ends before its container does, by the padding and the room kept for the caret.
+        val text = compose.onNodeWithTag(REPLY_FIELD_TAG, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        val containerEnd = text.right + (IslandCards.REPLY_FIELD_PAD_DP + ReplyCaretRoom.value) * d
+        assertEquals(IslandCards.REPLY_FIELD_GAP_DP, (circleStart - containerEnd) / d, 0.5f)
+    }
 }

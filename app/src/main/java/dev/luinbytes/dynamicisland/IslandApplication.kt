@@ -25,7 +25,6 @@ import dev.luinbytes.dynamicisland.core.IslandAppRegistry
 import dev.luinbytes.dynamicisland.core.IslandHaptic
 import dev.luinbytes.dynamicisland.core.IslandSettings
 import dev.luinbytes.dynamicisland.core.IslandLog
-import dev.luinbytes.dynamicisland.core.IslandPresentation
 import dev.luinbytes.dynamicisland.core.IslandSettingsStore
 import dev.luinbytes.dynamicisland.core.IslandSnapshot
 import dev.luinbytes.dynamicisland.core.IslandStateEngine
@@ -254,6 +253,9 @@ object IslandRuntime {
         return opened
     }
 
+    /** False when the owner of [sourceId] never has anything to open, so there is nothing to unlock the phone for. */
+    fun opens(sourceId: String): Boolean = ownerOf(sourceId)?.opens != false
+
     /** Opens the card with the phone's notifications. False when there is none to show. */
     fun openNotifications(): Boolean = guarded { NotificationSource.openNotifications() } == true
 
@@ -385,10 +387,19 @@ object IslandRuntime {
      */
     fun requestUnlock(what: String, orElse: (() -> Unit)? = null, then: () -> Unit): Boolean {
         unlockRequest?.let { IslandLog.log("unlock", "${it.what} gave way to a newer request") }
+        val promptShown = unlockRequest?.promptShown == true
         clearUnlockRequest()
         val request = UnlockRequest(what, then, orElse)
         unlockRequest = request
         unlockRequests++
+        if (promptShown) {
+            // The prompt is up already and answers for whatever waits when the phone unlocks.
+            // Starting it again would not bring up another, so nothing would report it as shown.
+            request.promptShown = true
+            IslandLog.log("unlock", "$what waits for the prompt that is on screen")
+            handler.postDelayed(unlockTimeout, UNLOCK_TIMEOUT_MS)
+            return true
+        }
         val started = startUnlockPrompt()
         IslandLog.log(
             "unlock",

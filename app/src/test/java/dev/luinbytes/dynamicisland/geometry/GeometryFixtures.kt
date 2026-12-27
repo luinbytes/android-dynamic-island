@@ -69,10 +69,6 @@ internal object GeometryFixtures {
         }
     }
 
-    val portraitPresets: List<DisplaySpec> get() = DevicePresets.all
-
-    val landscapePresets: List<DisplaySpec> get() = DevicePresets.all.map(DevicePresets::landscape)
-
     /**
      * Seeded, so a failure reproduces. Widths cover 480 to 2160 px and densities 1.5 to 4.0, with
      * the density capped so the display is at least 300 dp wide: no phone is narrower than that.

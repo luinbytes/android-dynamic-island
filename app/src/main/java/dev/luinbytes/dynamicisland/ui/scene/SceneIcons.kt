@@ -122,14 +122,14 @@ private fun rememberLoadedIcon(icon: IslandIcon, size: Dp): LoadedIcon {
     val context = LocalContext.current.applicationContext
     val sizePx = with(LocalDensity.current) { size.toPx() }.roundToInt().coerceIn(1, 512)
     val key = IconLoader.cacheKey(icon, sizePx)
-    var state by remember { mutableStateOf(LoadedIcon(key?.let(IconLoader::cached), failed = false)) }
+    var state by remember { mutableStateOf(LoadedIcon(key?.let(IconLoader.cache::get), failed = false)) }
     LaunchedEffect(icon, sizePx) {
-        val cached = key?.let(IconLoader::cached)
+        val cached = key?.let(IconLoader.cache::get)
         state = if (cached != null) {
             LoadedIcon(cached, failed = false)
         } else {
             val loaded = withContext(Dispatchers.IO) { IconLoader.load(context, icon, sizePx) }
-            if (loaded != null && key != null) IconLoader.store(key, loaded)
+            if (loaded != null && key != null) IconLoader.cache.put(key, loaded)
             LoadedIcon(loaded, failed = loaded == null)
         }
     }
@@ -139,14 +139,8 @@ private fun rememberLoadedIcon(icon: IslandIcon, size: Dp): LoadedIcon {
 internal object IconLoader {
     private const val CACHE_KB = 4 * 1024
 
-    private val cache = object : LruCache<String, ImageBitmap>(CACHE_KB) {
+    val cache: LruCache<String, ImageBitmap> = object : LruCache<String, ImageBitmap>(CACHE_KB) {
         override fun sizeOf(key: String, value: ImageBitmap): Int = max(1, value.width * value.height * 4 / 1024)
-    }
-
-    fun cached(key: String): ImageBitmap? = cache.get(key)
-
-    fun store(key: String, bitmap: ImageBitmap) {
-        cache.put(key, bitmap)
     }
 
     /** Package plus resource identifies an icon. Icons made from raw bitmaps have no stable key. */

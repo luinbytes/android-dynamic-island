@@ -15,7 +15,6 @@ import java.util.Collections
  * ID. Tombstones are bounded: the oldest are forgotten once [MAX_TOMBSTONES] is exceeded.
  */
 object IslandStateEngine {
-    const val POLICY_VERSION: String = "android-v4"
     const val MAX_VISIBLE_SOURCES: Int = 3
     private const val MAX_TOMBSTONES = 512
     private const val MAX_QUEUED_ALERTS = 4
@@ -52,8 +51,6 @@ object IslandStateEngine {
 
     /** Sources below this priority are kept out of the Island for now. See [setFloor]. */
     private var floor = 0
-    /** Sources kept out of the Island by ID for now. See [setWithheld]. */
-    private var withheld: Set<String> = emptySet()
     /** What the user had chosen when the display filter took it away, to give it back afterwards. */
     private var parkedSelectionId: String? = null
     /** What the last "groups" log line said, so it is written only when the grouping changes. */
@@ -183,25 +180,22 @@ object IslandStateEngine {
     }
 
     /**
-     * Selects a currently eligible source manually, or restores automatic selection with null.
+     * Selects a currently eligible source manually.
      * An open card closes when the selection moves, unless [keepExpanded], in which case the
      * newly selected source takes the card over in the same step.
      */
-    fun select(id: String?, keepExpanded: Boolean = false): Boolean {
+    fun select(id: String, keepExpanded: Boolean = false): Boolean {
         threadGuard()
         val eligibleIds = orderedEligibleSources().map { it.id }
-        if (id != null && id !in eligibleIds) return false
-
-        val newId = id ?: eligibleIds.firstOrNull()
-        val newOrigin = if (id == null) IslandSelectionOrigin.AUTOMATIC else IslandSelectionOrigin.USER
-        if (selectedSourceId == newId && selectionOrigin == newOrigin) return false
+        if (id !in eligibleIds) return false
+        if (selectedSourceId == id && selectionOrigin == IslandSelectionOrigin.USER) return false
 
         IslandLog.log(
             "engine",
-            "select ${IslandLog.ref(newId)} origin=$newOrigin was=${IslandLog.ref(selectedSourceId)} keepExpanded=$keepExpanded",
+            "select ${IslandLog.ref(id)} origin=USER was=${IslandLog.ref(selectedSourceId)} keepExpanded=$keepExpanded",
         )
-        selectedSourceId = newId
-        selectionOrigin = newOrigin
+        selectedSourceId = id
+        selectionOrigin = IslandSelectionOrigin.USER
         // A new choice replaces the one the display filter was keeping for later.
         parkedSelectionId = null
         if (expandedSourceId != selectedSourceId) {
@@ -245,7 +239,12 @@ object IslandStateEngine {
         )
         // The card answers its own pop ups and ordinary news is let go. A ringing alarm or a
         // call of another activity is neither: it stays, covers the card and gives it back.
-        if (expanded) alertQueue.removeAll { it.sourceId == sourceId || !it.urgent }
+        if (expanded) {
+            alertQueue.removeAll { it.sourceId == sourceId || !it.urgent }
+            // A card that was open beside the activity would be drawn over the activity's own.
+            notifications = null
+            glanceOpen = false
+        }
         publish()
         return true
     }
@@ -298,7 +297,7 @@ object IslandStateEngine {
     private fun glanceBlocker(): String? = when {
         glance == null -> "there is no glance"
         floor > 0 -> "the floor is up"
-        sourceRecords.values.any { it.lifecycle.isEligible() && (it.id in hiddenIds || it.id !in withheld) } ->
+        sourceRecords.values.any { it.lifecycle.isEligible() } ->
             "an activity is on the Island or hidden"
         else -> null
     }
@@ -402,8 +401,6 @@ object IslandStateEngine {
         return true
     }
 
-    val hiddenSourceIds: Set<String> get() = hiddenIds.keys.toSet()
-
     /**
      * The display filter, part one: only sources with at least [minPriority] may show, and only
      * [IslandAlert.urgent] pop ups, until the floor is lowered again. Zero lets everything show.
@@ -437,22 +434,6 @@ object IslandStateEngine {
 
     /** The priority floor in force. See [setFloor]. */
     val priorityFloor: Int get() = floor
-
-    /**
-     * The display filter, part two: the sources with these IDs stay out of the Island until the
-     * set changes, on the same terms as [setFloor]. An ID that names no source is harmless.
-     */
-    fun setWithheld(ids: Set<String>): Boolean {
-        threadGuard()
-        if (ids == withheld) return false
-        withheld = ids.toSet()
-        IslandLog.log("engine", "withheld ${withheld.map { IslandLog.ref(it) }}")
-        publish()
-        return true
-    }
-
-    /** The IDs kept out by [setWithheld]. */
-    val withheldIds: Set<String> get() = withheld
 
     /**
      * A button was pressed and the press went to another app. Until that app answers, the button
@@ -504,7 +485,6 @@ object IslandStateEngine {
      * second half of a double tap must not land on it: Answer must not become Hang up.
      */
     fun buttonsJustChanged(sourceId: String): Boolean {
-        if (pendingMarks.isEmpty()) return false
         return pendingMarks.values.any { it.sourceId == sourceId && it.answered }
     }
 
@@ -513,16 +493,6 @@ object IslandStateEngine {
         threadGuard()
         if (pendingMarks.remove(pendingKey(sourceId, actionId)) == null) return false
         IslandLog.log("engine", "button $actionId on ${IslandLog.ref(sourceId)} free again: stopped waiting")
-        publish()
-        return true
-    }
-
-    /** Stops waiting for every pressed button. */
-    fun clearPending(): Boolean {
-        threadGuard()
-        if (pendingMarks.isEmpty()) return false
-        IslandLog.log("engine", "stopped waiting for ${pendingMarks.size} pressed buttons")
-        pendingMarks.clear()
         publish()
         return true
     }
@@ -686,30 +656,12 @@ object IslandStateEngine {
         return true
     }
 
-    /** Ends every alert tied to a source, for example when its notification is removed. */
-    fun dismissAlertsFor(sourceId: String): Boolean {
-        threadGuard()
-        if (!alertQueue.removeAll { it.sourceId == sourceId }) return false
-        IslandLog.log("alert", "dismissed all for ${IslandLog.ref(sourceId)} left=${alertQueue.size}")
-        publish()
-        return true
-    }
-
     /** Ends every alert that [predicate] picks out, showing or queued. */
     fun dismissAlerts(predicate: (IslandAlert) -> Boolean): Boolean {
         threadGuard()
         val before = alertQueue.size
         if (!alertQueue.removeAll(predicate)) return false
         IslandLog.log("alert", "dismissed ${before - alertQueue.size} by rule, left=${alertQueue.size}")
-        publish()
-        return true
-    }
-
-    fun clearAlerts(): Boolean {
-        threadGuard()
-        if (alertQueue.isEmpty()) return false
-        IslandLog.log("alert", "cleared ${alertQueue.size}")
-        alertQueue.clear()
         publish()
         return true
     }
@@ -734,7 +686,6 @@ object IslandStateEngine {
         notifications = null
         beside = emptySet()
         floor = 0
-        withheld = emptySet()
         parkedSelectionId = null
         loggedGroups = ""
         pendingMarks.clear()
@@ -743,8 +694,6 @@ object IslandStateEngine {
 
     private fun terminalize(id: String, revision: Long, lifecycle: IslandLifecycle): Boolean {
         val previous = sourceRecords[id]
-        if (id in terminalIds) return false
-        if (previous != null && revision <= previous.revision) return false
 
         IslandLog.log("engine", "ended ${IslandLog.ref(id)} as $lifecycle known=${previous != null}")
         terminalIds += id
@@ -794,7 +743,6 @@ object IslandStateEngine {
 
     /** Forgets the pressed buttons of a source that is gone. The caller publishes. */
     private fun dropPending(sourceId: String, why: String) {
-        if (pendingMarks.isEmpty()) return
         if (pendingMarks.values.removeAll { it.sourceId == sourceId }) {
             IslandLog.log("engine", "buttons on ${IslandLog.ref(sourceId)} free again: $why")
         }
@@ -908,7 +856,6 @@ object IslandStateEngine {
         val previousVersion = observableSnapshot.value.version
         val published = IslandSnapshot(
             version = previousVersion + 1L,
-            policyVersion = POLICY_VERSION,
             sourcesById = Collections.unmodifiableMap(LinkedHashMap(sourceRecords)),
             visibleIds = Collections.unmodifiableList(ArrayList(visible)),
             selectedId = selectedId,
@@ -930,15 +877,15 @@ object IslandStateEngine {
     }
 
     /**
-     * Ordering policy [POLICY_VERSION]: higher priority first, then the most recently started,
+     * Ordering policy: higher priority first, then the most recently started,
      * then ID for stability. A user selection is retained while its source stays eligible, so a
      * new event never silently replaces what the user chose. This is the full list, for
      * selecting and for swiping through; which of it takes a place is decided in [publish].
-     * Sources under the priority floor or withheld by ID are left out ([setFloor], [setWithheld]).
+     * Sources under the priority floor are left out ([setFloor]).
      */
     private fun orderedEligibleSources(): List<IslandSource> = sourceRecords.values
         .asSequence()
-        .filter { it.lifecycle.isEligible() && it.id !in hiddenIds && it.priority >= floor && it.id !in withheld }
+        .filter { it.lifecycle.isEligible() && it.id !in hiddenIds && it.priority >= floor }
         .sortedWith(
             compareByDescending<IslandSource> { it.priority }
                 .thenByDescending { it.startedAtMillis }
@@ -961,7 +908,7 @@ object IslandStateEngine {
     private fun isFilteredOut(id: String): Boolean {
         val source = sourceRecords[id] ?: return false
         if (!source.lifecycle.isEligible() || id in hiddenIds) return false
-        return source.priority < floor || id in withheld
+        return source.priority < floor
     }
 
     /** Gives the user's choice back once the display filter lets it show again. */
@@ -1085,7 +1032,6 @@ object IslandStateEngine {
 
     private fun emptySnapshot(version: Long) = IslandSnapshot(
         version = version,
-        policyVersion = POLICY_VERSION,
         sourcesById = emptyMap(),
         visibleIds = emptyList(),
         selectedId = null,

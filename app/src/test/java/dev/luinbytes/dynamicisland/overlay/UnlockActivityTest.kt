@@ -121,6 +121,9 @@ class UnlockActivityTest {
         assertTrue(entry, entry.contains("android:excludeFromRecents=\"true\""))
         assertTrue(entry, entry.contains("android:noHistory=\"true\""))
         assertTrue(entry, entry.contains("android:taskAffinity=\"\""))
+        for (change in listOf("orientation", "screenSize", "smallestScreenSize", "screenLayout", "uiMode")) {
+            assertTrue("started again by $change, which drops what waits", entry.substringAfter("configChanges=\"").substringBefore('"').split('|').contains(change))
+        }
         assertFalse("no new permission for it", manifest.contains("DISABLE_KEYGUARD") || manifest.contains("USE_FULL_SCREEN_INTENT"))
     }
 }

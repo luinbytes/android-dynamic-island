@@ -317,7 +317,6 @@ object ScreenshotSource : IslandAdapter {
     internal fun resetForTest() {
         appContext?.let(::stopListening)
         appContext = null
-        shown = null
         clockForTest = null
         ioForTest = null
         thumbnailForTest = null

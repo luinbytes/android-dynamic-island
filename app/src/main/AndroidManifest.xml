@@ -82,7 +82,7 @@
         android:name=".IslandApplication"
         android:allowBackup="false"
         android:dataExtractionRules="@xml/data_extraction_rules"
-        android:fullBackupContent="@xml/backup_rules"
+        android:fullBackupContent="false"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher_round"
         android:label="@string/app_name"
@@ -104,9 +104,12 @@
             An empty, see through screen that asks Android for its own unlock prompt when
             something on a locked phone has to open an app. Android shows that prompt only to a
             screen. Not exported, no label, kept out of recents, gone as soon as it is answered.
+            It draws nothing, so turning or folding the phone need not start it again, which
+            would drop what waits for the unlock.
         -->
         <activity
             android:name=".overlay.UnlockActivity"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|uiMode|density|fontScale|locale|layoutDirection|keyboard|keyboardHidden|navigation"
             android:excludeFromRecents="true"
             android:exported="false"
             android:noHistory="true"

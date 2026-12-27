@@ -2,6 +2,7 @@ package dev.luinbytes.dynamicisland.core
 
 import android.app.Application
 import dev.luinbytes.dynamicisland.IslandRuntime
+import dev.luinbytes.dynamicisland.sources.DeviceSource
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -89,7 +90,7 @@ class IslandUnlockTest {
     )
 
     private fun start(id: String) = engine.upsert(
-        IslandSource(id, IslandSourceKind.OTHER, IslandLifecycle.ACTIVE, 1L, "test", 0L, 0L, content(id)),
+        IslandSource(id, IslandSourceKind.OTHER, IslandLifecycle.ACTIVE, 1L, "test", 0L, content(id)),
     )
 
     private fun popUp(id: String, sourceId: String?, reply: IslandReply? = null) = engine.postAlert(
@@ -253,7 +254,7 @@ class IslandUnlockTest {
     fun aButtonThatWaitsForTheUnlockIsNeitherPressedNorLeftWaitingForItsApp() {
         engine.upsert(
             IslandSource(
-                "case:a", IslandSourceKind.OTHER, IslandLifecycle.ACTIVE, 1L, "test", 0L, 0L,
+                "case:a", IslandSourceKind.OTHER, IslandLifecycle.ACTIVE, 1L, "test", 0L,
                 content("case:a").copy(actions = listOf(IslandAction("action:0", "Pay"))),
             ),
         )
@@ -305,4 +306,27 @@ class IslandUnlockTest {
     }
 
     // endregion
+
+    @Test
+    fun aRequestMadeWhileThePromptIsUpIsServedByThatPrompt() {
+        val ran = ArrayList<String>()
+        IslandRuntime.unlockThen("first") { ran += "first" }
+        IslandRuntime.onUnlockPromptShown()
+        assertTrue(IslandRuntime.unlockThen("second", orElse = { ran += "behind the lock screen" }) { ran += "second" })
+        assertEquals("the prompt is not started again", 1, prompts)
+        pass(IslandRuntime.UNLOCK_NO_SHOW_MS + 5_000L)
+        assertTrue("and still waits for a slow PIN", IslandRuntime.awaitingUnlock)
+        IslandRuntime.onUnlockResult(true, "unlocked")
+        assertEquals(listOf("second"), ran)
+    }
+
+    @Test
+    fun aPillWithNothingToOpenExpandsInsteadOfAskingForTheUnlock() {
+        IslandRuntime.adaptersForTest = listOf(DeviceSource)
+        IslandSettingsStore.setForTest(IslandSettings(haptics = false, tapAction = IslandTapAction.OPEN_APP))
+        start("system:torch")
+        IslandInteractor.tap()
+        assertEquals(0, prompts)
+        assertEquals("system:torch", snapshot.expandedSourceId)
+    }
 }

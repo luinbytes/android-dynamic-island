@@ -107,6 +107,7 @@ internal class SensorUse(private val holdMs: Long = HOLD_MS) {
             MediaRecorder.AudioSource.VOICE_RECOGNITION,
             MediaRecorder.AudioSource.VOICE_COMMUNICATION,
             MediaRecorder.AudioSource.UNPROCESSED,
+            MediaRecorder.AudioSource.VOICE_PERFORMANCE,
         )
     }
 }
@@ -157,9 +158,6 @@ internal class DeviceSignals(
 
     /** True while [start] gathers the first values, so they arrive as one snapshot. */
     private var starting = false
-    private var receiverRegistered = false
-    private var torchRegistered = false
-    private var audioRegistered = false
     private var audioEnumerated = false
     private var torchCameraId: String? = null
     private var torchMaxLevel = 1
@@ -301,9 +299,8 @@ internal class DeviceSignals(
             } else {
                 appContext.registerReceiver(receiver, filter)
             }
-            receiverRegistered = true
         } catch (_: RuntimeException) {
-            receiverRegistered = false
+            // These signals stay as first read on devices that refuse the receiver.
         }
         torchCameraId = findBackTorch()
         torchMaxLevel = torchCameraId?.let(::readTorchMaxLevel) ?: 1
@@ -311,7 +308,6 @@ internal class DeviceSignals(
         if (torchCameraId != null) {
             try {
                 cameraManager.registerTorchCallback(torchCallback, mainHandler)
-                torchRegistered = true
             } catch (_: RuntimeException) {
                 publish(current.copy(torchAvailable = null, torchEnabled = null))
             }
@@ -369,43 +365,6 @@ internal class DeviceSignals(
         connectivityWanted = enabled
         if (!started) return
         if (enabled) startConnectivity() else stopConnectivity()
-    }
-
-    fun stop() {
-        check(Looper.myLooper() == Looper.getMainLooper())
-        if (!started) return
-        started = false
-        if (receiverRegistered) {
-            try {
-                appContext.unregisterReceiver(receiver)
-            } catch (_: RuntimeException) {
-                // Android may have already detached the receiver.
-            }
-            receiverRegistered = false
-        }
-        if (torchRegistered) {
-            try {
-                cameraManager.unregisterTorchCallback(torchCallback)
-            } catch (_: RuntimeException) {
-                // The camera service may be restarting; there is nothing left to detach.
-            } finally {
-                torchRegistered = false
-            }
-        }
-        if (audioRegistered) {
-            try {
-                audioManager.unregisterAudioDeviceCallback(audioCallback)
-            } catch (_: RuntimeException) {
-                // The audio service may be restarting; there is nothing left to detach.
-            }
-            audioRegistered = false
-        }
-        outputs.clear()
-        audioEnumerated = false
-        unregisterConnectivity()
-        unregisterSensors()
-        sensorsReported = false
-        accessoryBattery.watch(false)
     }
 
     private fun startSensors() {
@@ -566,10 +525,8 @@ internal class DeviceSignals(
                 BluetoothAdapter.STATE_OFF -> false
                 else -> null
             }
-        } catch (_: SecurityException) {
-            // A build that still wants a permission for this. Bluetooth then stays unknown.
-            null
         } catch (_: RuntimeException) {
+            // A build that still wants a permission for this. Bluetooth then stays unknown.
             null
         }
     }
@@ -665,8 +622,6 @@ internal class DeviceSignals(
             true
         } catch (_: CameraAccessException) {
             false
-        } catch (_: IllegalArgumentException) {
-            false
         } catch (_: RuntimeException) {
             false
         }
@@ -704,9 +659,8 @@ internal class DeviceSignals(
                 describe(device)?.let { outputs[device.id] = it }
             }
             audioManager.registerAudioDeviceCallback(audioCallback, mainHandler)
-            audioRegistered = true
         } catch (_: RuntimeException) {
-            audioRegistered = false
+            // The outputs stay as first read on devices that refuse the callback.
         }
         publishOutputs()
     }
@@ -714,26 +668,25 @@ internal class DeviceSignals(
     /** Null for anything that is not an external output a person would recognise by name. */
     private fun describe(device: AudioDeviceInfo): AudioOutputChange? {
         if (!device.isSink) return null
-        val wired = when (device.type) {
+        when (device.type) {
             AudioDeviceInfo.TYPE_WIRED_HEADSET,
             AudioDeviceInfo.TYPE_WIRED_HEADPHONES,
-            AudioDeviceInfo.TYPE_USB_HEADSET -> true
-            AudioDeviceInfo.TYPE_BLUETOOTH_A2DP -> false
+            AudioDeviceInfo.TYPE_USB_HEADSET,
+            AudioDeviceInfo.TYPE_BLUETOOTH_A2DP -> Unit
             else -> {
                 val lowEnergy = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
                     (device.type == AudioDeviceInfo.TYPE_BLE_HEADSET || device.type == AudioDeviceInfo.TYPE_BLE_SPEAKER)
                 if (!lowEnergy) return null
-                false
             }
         }
         // The words come from the same rules the music card names its output by.
         val route = MediaRoute.describeOutput(device.type, device.productName?.toString(), Build.MODEL)
-        val name = route.name ?: if (wired) MediaRoute.HEADPHONES else MediaRoute.BLUETOOTH
+        val name = route.name ?: return null
         return AudioOutputChange(
             name = name,
             kind = if (route.kind == OutputKind.SPEAKER) AudioOutputKind.SPEAKER else AudioOutputKind.HEADPHONES,
             connected = true,
-            named = route.name != null && route.name != MediaRoute.HEADPHONES && route.name != MediaRoute.BLUETOOTH,
+            named = name != MediaRoute.HEADPHONES && name != MediaRoute.BLUETOOTH,
         )
     }
 

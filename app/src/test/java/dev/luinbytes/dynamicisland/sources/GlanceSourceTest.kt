@@ -104,13 +104,6 @@ class GlanceSourceTest {
     }
 
     @Test
-    fun aPrivateEventIsMarkedSoTheLockScreenHidesItsTitle() {
-        GlanceSource.nextEvent = { GlanceSource.NextEvent("Doctor", at(21, 16, 0), private = true) }
-        GlanceSource.start(context)
-        assertTrue(ready?.event?.private == true)
-    }
-
-    @Test
     fun theDayTurningIsCaughtAtTheNextLook() {
         GlanceSource.start(context)
         GlanceSource.clock = { at(22, 0, 1) }

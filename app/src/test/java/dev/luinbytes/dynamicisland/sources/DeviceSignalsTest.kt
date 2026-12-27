@@ -3,14 +3,12 @@ package dev.luinbytes.dynamicisland.sources
 import android.app.Application
 import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothManager
-import android.content.Context
 import android.content.Intent
 import android.net.wifi.WifiManager
 import android.os.Looper
 import android.os.PowerManager
 import android.provider.Settings
 import dev.luinbytes.dynamicisland.sources.device.FocusLevel
-import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -50,11 +48,6 @@ class DeviceSignalsTest {
     }
 
     private fun wifi(state: Int) = Intent(WifiManager.WIFI_STATE_CHANGED_ACTION).putExtra(WifiManager.EXTRA_WIFI_STATE, state)
-
-    @After
-    fun tearDown() {
-        signals.stop()
-    }
 
     @Test
     fun theFirstSnapshotCarriesWhereTheSwitchesStandAndIsDeliveredOnce() {
@@ -162,15 +155,6 @@ class DeviceSignalsTest {
         val after = seen.size
         send(wifi(WifiManager.WIFI_STATE_DISABLED))
         assertEquals(after, seen.size)
-    }
-
-    @Test
-    fun stoppingDetachesEverything() {
-        signals.watchConnectivity(true)
-        signals.start()
-        signals.stop()
-        assertTrue(actions().none { it == WifiManager.WIFI_STATE_CHANGED_ACTION || it == BluetoothAdapter.ACTION_STATE_CHANGED })
-        assertFalse(Intent.ACTION_AIRPLANE_MODE_CHANGED in actions())
     }
 
     @Test

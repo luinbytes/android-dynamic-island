@@ -34,7 +34,6 @@ class UnreadStackEngineTest {
         revision = 1L,
         publisherId = id,
         startedAtMillis = startedAt,
-        updatedAtMillis = startedAt,
         content = content(if (kind == IslandSourceKind.UNREAD) IslandTemplate.UNREAD else IslandTemplate.STATUS),
     )
 

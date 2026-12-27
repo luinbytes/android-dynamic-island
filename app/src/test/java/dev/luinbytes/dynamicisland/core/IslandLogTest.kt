@@ -56,7 +56,6 @@ class IslandLogTest {
         revision = revision,
         publisherId = "com.example.chat",
         startedAtMillis = 0L,
-        updatedAtMillis = 0L,
         content = content(title, SUBTITLE),
     )
 
@@ -84,17 +83,6 @@ class IslandLogTest {
         assertEquals(IslandLog.CAPACITY, lines.size)
         assertTrue(lines.first().endsWith("[test] line $extra"))
         assertTrue(lines.last().endsWith("[test] line ${IslandLog.CAPACITY + extra - 1}"))
-    }
-
-    @Test
-    fun aPartlyFilledBufferReadsOldestFirst() {
-        IslandLog.log("a", "first")
-        IslandLog.log("b", "second")
-
-        val lines = IslandLog.lines()
-        assertEquals(2, lines.size)
-        assertTrue(lines[0].endsWith("[a] first"))
-        assertTrue(lines[1].endsWith("[b] second"))
     }
 
     @Test
@@ -368,7 +356,7 @@ class IslandLogTest {
         engine.openAlert(alertId)
         engine.postAlert(IslandAlert("second", content(TITLE, SUBTITLE)))
         engine.dismissAlert(alertId)
-        engine.clearAlerts()
+        engine.dismissAlerts { true }
         engine.discard(id)
         engine.transition("other:b", 9L, IslandLifecycle.ENDED)
         stop()
@@ -404,7 +392,6 @@ class IslandLogTest {
         engine.upsert(secretSource("notif:0|com.example.chat|8|$TAG|10123"))
         engine.setFloor(IslandPriority.NAVIGATION)
         engine.postAlert(IslandAlert("notif-alert:0|com.example.chat|7|$TAG|10123", content(TITLE, SUBTITLE)))
-        engine.setWithheld(setOf("notif:0|com.example.chat|7|$TAG|10123"))
         engine.setFloor(0)
 
         val log = IslandLog.lines().joinToString("\n")
@@ -413,7 +400,6 @@ class IslandLogTest {
         assertTrue(log, log.contains("groups sharing one place: app:com.example.chat=2"))
         assertTrue(log, log.contains("floor 0 to 70"))
         assertTrue(log, log.contains("below the floor 70"))
-        assertTrue(log, log.contains("[engine] withheld [notif:#"))
         assertTrue(log, log.contains("floor 70 to 0"))
     }
 

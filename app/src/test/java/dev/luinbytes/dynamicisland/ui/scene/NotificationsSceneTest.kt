@@ -148,7 +148,7 @@ class NotificationsSceneTest {
     private fun open(vararg items: NotificationShade.Item, locked: Boolean = false): IslandSnapshot {
         shade.show(items.toList(), locked)
         val content = shade.content!!
-        val source = IslandSource("notif:all", IslandSourceKind.SYSTEM, IslandLifecycle.ACTIVE, 1L, "test", 0L, 0L, content)
+        val source = IslandSource("notif:all", IslandSourceKind.SYSTEM, IslandLifecycle.ACTIVE, 1L, "test", 0L, content)
         return IslandSamples.snapshot(SampleState.IDLE).copy(notifications = source).withRestCard(source)
     }
 

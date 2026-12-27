@@ -30,13 +30,9 @@ import java.util.Collections
 internal class MediaSourceAdapter(
     context: Context,
     private val notificationListener: ComponentName,
-    private val listener: Listener,
+    /** A complete, priority-ordered snapshot of currently observed session tokens. */
+    private val onSnapshot: (List<MediaSessionFacts>, MediaAccessState) -> Unit,
 ) {
-    internal interface Listener {
-        /** A complete, priority-ordered snapshot of currently observed session tokens. */
-        fun onSnapshot(sessions: List<MediaSessionFacts>, access: MediaAccessState)
-    }
-
     private val manager = context.applicationContext
         .getSystemService(MediaSessionManager::class.java)
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -159,7 +155,6 @@ internal class MediaSourceAdapter(
      * active and must advertise ACTION_SEEK_TO at the moment of the call. Main thread only.
      */
     fun seekTo(token: MediaSession.Token, positionMs: Long): Boolean {
-        if (positionMs < 0L) return false
         return dispatch(token, PlaybackState.ACTION_SEEK_TO) { controller ->
             controller.transportControls.seekTo(positionMs)
             true
@@ -243,7 +238,6 @@ internal class MediaSourceAdapter(
                 publishSnapshot()
                 return false
             }
-            if (sessions[token] !== record) return false
 
             val currentState = controller.playbackState
             if (currentState == null || (actionBit != null && currentState.actions and actionBit == 0L)) {
@@ -343,14 +337,10 @@ internal class MediaSourceAdapter(
         source: MediaController = record.controller,
         reloadMetadata: Boolean = true,
     ) {
-        if (sessions[record.token] !== record) return
         // Metadata carries the cover bitmap across processes, so it is only re-read when the
         // session says it changed or the session list is reconciled, not on every position update.
         if (reloadMetadata) record.metadata = source.metadata
-        val candidate = readFacts(source, record)
-        val previous = record.facts
-        if (previous?.copy(revision = 0L) == candidate) return
-        record.facts = candidate.copy(revision = (previous?.revision ?: 0L) + 1L)
+        record.facts = readFacts(source, record)
     }
 
     private fun readFacts(
@@ -378,7 +368,6 @@ internal class MediaSourceAdapter(
             artist = metadata.text(MediaMetadata.METADATA_KEY_ARTIST),
             album = metadata.text(MediaMetadata.METADATA_KEY_ALBUM),
             displaySubtitle = metadata.text(MediaMetadata.METADATA_KEY_DISPLAY_SUBTITLE),
-            displayDescription = metadata.text(MediaMetadata.METADATA_KEY_DISPLAY_DESCRIPTION),
             mediaId = metadata.text(MediaMetadata.METADATA_KEY_MEDIA_ID),
             durationMs = metadata.long(MediaMetadata.METADATA_KEY_DURATION),
             artworkUri = metadata.text(MediaMetadata.METADATA_KEY_DISPLAY_ICON_URI)
@@ -397,10 +386,9 @@ internal class MediaSourceAdapter(
             volumeMax = playbackInfo?.takeIf(::isRemote)?.maxVolume,
             volume = playbackInfo?.takeIf(::isRemote)?.currentVolume,
             playbackActions = immutableActions(actions),
-            customActions = Collections.unmodifiableList(customActions),
+            customActions = customActions,
             reservePrevious = controller.reserves(RESERVE_PREVIOUS),
             reserveNext = controller.reserves(RESERVE_NEXT),
-            revision = 0L,
         )
     }
 
@@ -442,10 +430,7 @@ internal class MediaSourceAdapter(
 
     private fun publishSnapshot() {
         val snapshot = activeOrder.mapNotNull { sessions[it]?.facts }
-        listener.onSnapshot(
-            Collections.unmodifiableList(snapshot),
-            accessState,
-        )
+        onSnapshot(snapshot, accessState)
     }
 
     private fun onMain(block: () -> Unit) {
@@ -574,22 +559,11 @@ internal class MediaSourceAdapter(
                 if (bits has PlaybackState.ACTION_PLAY) add(MediaTransportAction.PLAY)
                 if (bits has PlaybackState.ACTION_PAUSE) add(MediaTransportAction.PAUSE)
                 if (bits has PlaybackState.ACTION_PLAY_PAUSE) add(MediaTransportAction.PLAY_PAUSE)
-                if (bits has PlaybackState.ACTION_STOP) add(MediaTransportAction.STOP)
                 if (bits has PlaybackState.ACTION_SKIP_TO_NEXT) add(MediaTransportAction.NEXT)
                 if (bits has PlaybackState.ACTION_SKIP_TO_PREVIOUS) add(MediaTransportAction.PREVIOUS)
                 if (bits has PlaybackState.ACTION_FAST_FORWARD) add(MediaTransportAction.FAST_FORWARD)
                 if (bits has PlaybackState.ACTION_REWIND) add(MediaTransportAction.REWIND)
                 if (bits has PlaybackState.ACTION_SEEK_TO) add(MediaTransportAction.SEEK_TO)
-                if (bits has PlaybackState.ACTION_SKIP_TO_QUEUE_ITEM) add(MediaTransportAction.SKIP_TO_QUEUE_ITEM)
-                if (bits has PlaybackState.ACTION_PLAY_FROM_MEDIA_ID) add(MediaTransportAction.PLAY_FROM_MEDIA_ID)
-                if (bits has PlaybackState.ACTION_PLAY_FROM_SEARCH) add(MediaTransportAction.PLAY_FROM_SEARCH)
-                if (bits has PlaybackState.ACTION_PLAY_FROM_URI) add(MediaTransportAction.PLAY_FROM_URI)
-                if (bits has PlaybackState.ACTION_PREPARE) add(MediaTransportAction.PREPARE)
-                if (bits has PlaybackState.ACTION_PREPARE_FROM_MEDIA_ID) add(MediaTransportAction.PREPARE_FROM_MEDIA_ID)
-                if (bits has PlaybackState.ACTION_PREPARE_FROM_SEARCH) add(MediaTransportAction.PREPARE_FROM_SEARCH)
-                if (bits has PlaybackState.ACTION_PREPARE_FROM_URI) add(MediaTransportAction.PREPARE_FROM_URI)
-                if (bits has PlaybackState.ACTION_SET_RATING) add(MediaTransportAction.SET_RATING)
-                if (bits has PlaybackState.ACTION_SET_PLAYBACK_SPEED) add(MediaTransportAction.SET_PLAYBACK_SPEED)
             }
             return Collections.unmodifiableSet(actions)
         }
@@ -608,7 +582,6 @@ internal data class MediaSessionFacts(
     val artist: String?,
     val album: String?,
     val displaySubtitle: String?,
-    val displayDescription: String?,
     /** The player's own name for the item. Compared only, to tell one track from the next. */
     val mediaId: String? = null,
     val durationMs: Long?,
@@ -637,8 +610,6 @@ internal data class MediaSessionFacts(
     val volumeControl: Int? = null,
     val volumeMax: Int? = null,
     val volume: Int? = null,
-    /** Monotonic revision for changed facts during this active token's lifetime. */
-    val revision: Long,
 )
 
 /** A button the session publishes itself, beyond the standard ones: like, shuffle, skip 30 seconds. */
@@ -660,20 +631,9 @@ internal enum class MediaTransportAction {
     PLAY,
     PAUSE,
     PLAY_PAUSE,
-    STOP,
     NEXT,
     PREVIOUS,
     FAST_FORWARD,
     REWIND,
     SEEK_TO,
-    SKIP_TO_QUEUE_ITEM,
-    PLAY_FROM_MEDIA_ID,
-    PLAY_FROM_SEARCH,
-    PLAY_FROM_URI,
-    PREPARE,
-    PREPARE_FROM_MEDIA_ID,
-    PREPARE_FROM_SEARCH,
-    PREPARE_FROM_URI,
-    SET_RATING,
-    SET_PLAYBACK_SPEED,
 }

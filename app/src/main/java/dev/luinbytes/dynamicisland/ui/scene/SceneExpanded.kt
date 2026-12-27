@@ -93,38 +93,6 @@ internal fun CardContent(
     /** A slider of those controls was set. */
     onSlider: (String, Int) -> Unit = { _, _ -> },
 ) {
-    CompositionLocalProvider(LocalStaleStage provides stage.stale) {
-        CardRows(stage, origin, onAction, onSeek, onLevel, onReply, onReplyTyping, onReplyClose, onHold, onSlider)
-    }
-}
-
-/**
- * The answer being typed on one pop up or expanded notification, and what its reply field reports.
- * [draft] lives in the composition of that pop up or card and nowhere else: it is not in the
- * engine, not in the snapshot and not in the debug report, and it goes when the pop up or card goes.
- */
-internal class ReplyDraft(
-    val draft: TextFieldValue,
-    /** True while the field is on screen. */
-    val composing: Boolean,
-    val onDraft: (TextFieldValue) -> Unit,
-    val onSend: (String, String, Boolean) -> Unit,
-    val onClose: () -> Unit,
-)
-
-@Composable
-private fun CardRows(
-    stage: Stage,
-    origin: Offset,
-    onAction: (String) -> Unit,
-    onSeek: (Long) -> Unit,
-    onLevel: (Int) -> Unit = {},
-    onReply: (String, String, Boolean) -> Unit = { _, _, _ -> },
-    onReplyTyping: (Boolean) -> Unit = {},
-    onReplyClose: () -> Unit = {},
-    onHold: (String) -> Unit = {},
-    onSlider: (String, Int) -> Unit = { _, _ -> },
-) {
     val plan = stage.plan ?: return
     val content = stage.content
     val accent = Color(content.accent)
@@ -160,40 +128,56 @@ private fun CardRows(
         },
         onClose = onReplyClose,
     )
-    Box(Modifier.fillMaxSize()) {
-        // The sound output is named on its own button, so its note in the header is only shown whole.
-        CardHeader(plan, layout, origin, accent, essential = content.appLabel.isNullOrBlank(), wholeNote = content.output != null)
-        Column(Modifier.placeAt(layout.body, origin)) {
-            val bodyWidthDp = layout.body.width / layout.density
-            // The plan keeps the room of open controls among the lines, and they are drawn under the switches.
-            val (room, rows) = plan.rows.partition { it.kind == CardRowKind.STATUS_LINE && plan.glance?.lines?.getOrNull(it.item)?.kind == IslandGlance.LineKind.PANEL }
-            for (row in rows) {
-                if (row.gapBeforeDp > 0f) Spacer(Modifier.height(row.gapBeforeDp.dp))
-                Box(Modifier.fillMaxWidth().height(row.heightDp.dp), contentAlignment = Alignment.CenterStart) {
-                    CardRowContent(row, plan, content, accent, bodyWidthDp, stage.pending, onAction, onSeek, onLevel, reply, onHold)
-                }
-                val panel = plan.glance?.status?.panel?.takeIf { row.kind == CardRowKind.SWITCHES && room.isNotEmpty() } ?: continue
-                val line = room.first()
-                Spacer(Modifier.height(line.gapBeforeDp.dp))
-                Box(Modifier.fillMaxWidth().height((room.sumOf { (it.gapBeforeDp + it.heightDp).toDouble() } - line.gapBeforeDp).dp)) {
-                    SwitchPanel(panel, accent, line.heightDp.dp, line.gapBeforeDp.dp, onAction, onSlider)
+    CompositionLocalProvider(LocalStaleStage provides stage.stale) {
+        Box(Modifier.fillMaxSize()) {
+            // The sound output is named on its own button, so its note in the header is only shown whole.
+            CardHeader(plan, layout, origin, accent, essential = content.appLabel.isNullOrBlank(), wholeNote = content.output != null)
+            Column(Modifier.placeAt(layout.body, origin)) {
+                val bodyWidthDp = layout.body.width / layout.density
+                // The plan keeps the room of open controls among the lines, and they are drawn under the switches.
+                val (room, rows) = plan.rows.partition { it.kind == CardRowKind.STATUS_LINE && plan.glance?.lines?.getOrNull(it.item)?.kind == IslandGlance.LineKind.PANEL }
+                for (row in rows) {
+                    if (row.gapBeforeDp > 0f) Spacer(Modifier.height(row.gapBeforeDp.dp))
+                    Box(Modifier.fillMaxWidth().height(row.heightDp.dp), contentAlignment = Alignment.CenterStart) {
+                        CardRowContent(row, plan, content, accent, bodyWidthDp, stage.pending, onAction, onSeek, onLevel, reply, onHold)
+                    }
+                    val panel = plan.glance?.status?.panel?.takeIf { row.kind == CardRowKind.SWITCHES && room.isNotEmpty() } ?: continue
+                    val line = room.first()
+                    Spacer(Modifier.height(line.gapBeforeDp.dp))
+                    Box(Modifier.fillMaxWidth().height((room.sumOf { (it.gapBeforeDp + it.heightDp).toDouble() } - line.gapBeforeDp).dp)) {
+                        SwitchPanel(panel, accent, line.heightDp.dp, line.gapBeforeDp.dp, onAction, onSlider)
+                    }
                 }
             }
-        }
-        if (plan.hasMore) {
-            // There is more to read: the same small handle a sheet has says it can be pulled.
-            val d = layout.density
-            val pill = layout.pill
-            val handle = RectPx(
-                pill.centerX - GrabberWidthDp / 2f * d,
-                pill.bottom - (GrabberRiseDp + GrabberHeightDp) * d,
-                pill.centerX + GrabberWidthDp / 2f * d,
-                pill.bottom - GrabberRiseDp * d,
-            )
-            Box(Modifier.placeAt(handle, origin).background(SceneColors.Ink.copy(alpha = 0.3f), CircleShape))
+            if (plan.hasMore) {
+                // There is more to read: the same small handle a sheet has says it can be pulled.
+                val d = layout.density
+                val pill = layout.pill
+                val handle = RectPx(
+                    pill.centerX - GrabberWidthDp / 2f * d,
+                    pill.bottom - (GrabberRiseDp + GrabberHeightDp) * d,
+                    pill.centerX + GrabberWidthDp / 2f * d,
+                    pill.bottom - GrabberRiseDp * d,
+                )
+                Box(Modifier.placeAt(handle, origin).background(SceneColors.Ink.copy(alpha = 0.3f), CircleShape))
+            }
         }
     }
 }
+
+/**
+ * The answer being typed on one pop up or expanded notification, and what its reply field reports.
+ * [draft] lives in the composition of that pop up or card and nowhere else: it is not in the
+ * engine, not in the snapshot and not in the debug report, and it goes when the pop up or card goes.
+ */
+internal class ReplyDraft(
+    val draft: TextFieldValue,
+    /** True while the field is on screen. */
+    val composing: Boolean,
+    val onDraft: (TextFieldValue) -> Unit,
+    val onSend: (String, String, Boolean) -> Unit,
+    val onClose: () -> Unit,
+)
 
 private const val GrabberWidthDp = 24f
 private const val GrabberHeightDp = 3f
@@ -279,12 +263,11 @@ private fun CardHeader(
     val holeStart = (leading.right - row.left).roundToInt()
     val holeEnd = (trailing.left - row.left).roundToInt()
     val quiet = SceneType.Header.copy(color = SceneColors.InkTertiary)
-    val named = !plan.labelInBody
-    val noteText = plan.note?.takeIf { named }
+    val noteText = plan.note
     Layout(
         content = {
-            if (named) IslandIconView(plan.icon, accent, IslandSizing.HEADER_ICON_DP.dp) else Box(Modifier)
-            FadingText(if (named) plan.label else "", SceneType.Header, words = true)
+            IslandIconView(plan.icon, accent, IslandSizing.HEADER_ICON_DP.dp)
+            FadingText(plan.label, SceneType.Header, words = true)
             SceneText("  \u00B7  ", quiet)
             WordText(noteText.orEmpty(), quiet)
             HeaderValue(plan, accent)
@@ -314,7 +297,7 @@ private fun CardHeader(
 
         val startEnd = if (split) holeStart else valueLeft - if (valueShown > 0) valueGap else 0
         val room = startEnd - icon.width - iconGap + edge
-        val wanted = if (!named || plan.label.isBlank()) 0 else measurables[1].maxIntrinsicWidth(height)
+        val wanted = if (plan.label.isBlank()) 0 else measurables[1].maxIntrinsicWidth(height)
         var label = when {
             wanted == 0 || room <= 0 -> null
             wanted <= room || essential || room >= MinLabelRoom.roundToPx() ->
@@ -428,7 +411,7 @@ private fun CardRowContent(
         CardRowKind.LABEL -> LabelRow(plan, accent)
         CardRowKind.MEDIA -> MediaRow(plan, content, accent, onAction)
         CardRowKind.SEEK -> (content.progress as? IslandProgress.Playback)?.let { SeekRow(it, onSeek) }
-        CardRowKind.TRANSPORT -> TransportRow(content.actions, bodyWidthDp, onAction)
+        CardRowKind.TRANSPORT -> TransportRow(content.actions, onAction)
         CardRowKind.TIMER -> TimerRow(content, accent, pending, onAction)
         CardRowKind.CALL -> CallRow(plan, content, accent, bodyWidthDp, pending, onAction)
         CardRowKind.TEXT -> TextRow(plan, accent)
@@ -439,7 +422,7 @@ private fun CardRowContent(
                 VolumeRow(level, onLevel)
             } else {
                 val button = content.actions.firstOrNull()
-                BrightnessRow(level, button, accent, onLevel, onAction, pending = button != null && button.id in pending)
+                BrightnessRow(level, button, accent, onLevel, onAction)
             }
         }
         CardRowKind.CHIPS -> content.reply?.let { reply ->
@@ -629,7 +612,7 @@ internal fun transportOffsets(count: Int, primary: Int, bodyWidthDp: Float, targ
 }
 
 @Composable
-private fun TransportRow(all: List<IslandAction>, bodyWidthDp: Float, onAction: (String) -> Unit) {
+private fun TransportRow(all: List<IslandAction>, onAction: (String) -> Unit) {
     val actions = all.take(5)
     val primary = actions.indexOfFirst { it.role == IslandActionRole.PRIMARY }
     Layout(
@@ -637,11 +620,9 @@ private fun TransportRow(all: List<IslandAction>, bodyWidthDp: Float, onAction: 
         modifier = Modifier.fillMaxSize(),
     ) { measurables, constraints ->
         val placeables = measurables.map { it.measure(Constraints()) }
-        // The width the row really got, which is the body width but for rounding.
-        val widthDp = if (constraints.hasBoundedWidth) constraints.maxWidth.toDp().value else bodyWidthDp
-        val offsets = transportOffsets(placeables.size, primary, widthDp, TouchTarget.value)
-        val height = if (constraints.hasBoundedHeight) constraints.maxHeight else placeables.maxOfOrNull { it.height } ?: 0
-        layout(constraints.maxWidth.takeIf { constraints.hasBoundedWidth } ?: bodyWidthDp.dp.roundToPx(), height) {
+        val offsets = transportOffsets(placeables.size, primary, constraints.maxWidth.toDp().value, TouchTarget.value)
+        val height = constraints.maxHeight
+        layout(constraints.maxWidth, height) {
             placeables.forEachIndexed { i, placeable ->
                 placeable.placeRelative(offsets[i].dp.roundToPx(), (height - placeable.height) / 2)
             }
@@ -678,8 +659,6 @@ private fun TimerRow(content: IslandContent, accent: Color, pending: Set<String>
             when {
                 accessory is IslandAccessory.Countdown -> CountdownText(accessory.endElapsedRealtime, style)
                 accessory is IslandAccessory.Stopwatch -> StopwatchText(accessory.startElapsedRealtime, style)
-                // A paused clock is grey, here and in the pill, so it reads as stopped at a glance.
-                accessory is IslandAccessory.Frozen -> SceneText(accessory.text, style.copy(color = SceneColors.InkSecondary))
                 accessory is IslandAccessory.Label -> SceneText(accessory.text, style)
                 progress is IslandProgress.Timed -> CountdownText(progress.endElapsedRealtime, style)
                 else -> content.subtitle?.let { SceneText(it, SceneType.Title.copy(color = accent)) }

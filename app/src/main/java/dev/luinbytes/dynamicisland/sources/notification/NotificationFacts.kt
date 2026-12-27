@@ -41,7 +41,6 @@ data class NotificationFacts(
     val showChronometer: Boolean = false,
     val chronometerCountDown: Boolean = false,
     val whenMillis: Long = 0L,
-    val showWhen: Boolean = false,
     val isGroupSummary: Boolean = false,
     val hasMediaSession: Boolean = false,
     /** What the posting app declared. Use [effectiveVisibility] to decide what may be shown. */
@@ -249,7 +248,6 @@ data class ReplyFacts(
     val choiceCount: Int = 0,
     val allowGenerated: Boolean = true,
     val editBeforeSend: Boolean = false,
-    val semantic: Int = NotificationButton.SEMANTIC_NONE,
     val contextual: Boolean = false,
 )
 
@@ -275,9 +273,6 @@ data class LockScreenFacts(
     /** Off when the lock screen leaves out silent notifications. Asked only where notifications are listed. */
     val showSilent: Boolean = true,
 ) {
-    /** The user chose to hide sensitive content, so every card is redacted on the lock screen. */
-    val hidesPrivateContent: Boolean get() = !allowPrivateContent
-
     /** These choices as the device's admins narrow them, see [DevicePolicyManager.getKeyguardDisabledFeatures]. */
     fun under(keyguardDisabled: Int): LockScreenFacts = copy(
         showNotifications = showNotifications && keyguardDisabled and DevicePolicyManager.KEYGUARD_DISABLE_SECURE_NOTIFICATIONS == 0,
@@ -395,14 +390,17 @@ internal fun String?.orNullIfBlank(): String? = this?.takeIf { it.isNotBlank() }
 
 /**
  * A hash of [text] with every run of digits read as one sign and every run of spaces as one
- * space, so "12 min away" and "9 min away" are the same and "Arrived" is something else.
+ * space, so "12 min away" and "9 min away" are the same and "Arrived" is something else. A point
+ * or comma between two digits is part of the number, so "1.5 km" and "1 km" are the same too.
  */
 internal fun skeletonHash(text: String?): Int {
     if (text.isNullOrBlank()) return 0
     var hash = 17
     var last = ' '
-    for (raw in text.trim()) {
+    val trimmed = text.trim()
+    for ((index, raw) in trimmed.withIndex()) {
         val c = when {
+            (raw == '.' || raw == ',') && last == '#' && trimmed.getOrNull(index + 1)?.isDigit() == true -> '#'
             raw.isDigit() -> '#'
             raw.isWhitespace() -> ' '
             else -> raw

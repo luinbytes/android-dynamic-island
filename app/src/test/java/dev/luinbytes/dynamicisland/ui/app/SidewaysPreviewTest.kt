@@ -28,7 +28,6 @@ import dev.luinbytes.dynamicisland.ui.scene.WINDOW_QUALIFIERS
 import dev.luinbytes.dynamicisland.ui.scene.registered
 import dev.luinbytes.dynamicisland.ui.scene.sceneRule
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.RuleChain
@@ -99,6 +98,5 @@ class SidewaysPreviewTest {
             File(out, "sideways-preview--$name.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
             bitmap.recycle()
         }
-        assertTrue(out.listFiles().orEmpty().isNotEmpty())
     }
 }

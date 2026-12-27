@@ -109,9 +109,7 @@ fun IslandApp() {
         // The actions come before the launcher, so an answer that was waiting for a recreated
         // activity, and is handed over the moment the launcher registers, always finds them.
         val actions = remember { AccessActions(context, notify, keepRunningWaits) }
-        val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-            actions.onNotificationPermissionResult(granted)
-        }
+        val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { actions.onNotificationPermissionResult() }
         actions.requestNotificationPermission = {
             try {
                 permission.launch(Manifest.permission.POST_NOTIFICATIONS)

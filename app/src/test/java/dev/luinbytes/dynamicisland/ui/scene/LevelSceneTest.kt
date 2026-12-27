@@ -14,13 +14,11 @@ import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
-import dev.luinbytes.dynamicisland.core.IslandLevel
 import dev.luinbytes.dynamicisland.core.IslandPresentation
 import dev.luinbytes.dynamicisland.core.IslandSettings
 import dev.luinbytes.dynamicisland.core.IslandSnapshot
 import dev.luinbytes.dynamicisland.core.IslandSwipe
 import dev.luinbytes.dynamicisland.geometry.DevicePresets
-import dev.luinbytes.dynamicisland.geometry.DisplaySpec
 import dev.luinbytes.dynamicisland.geometry.IslandLayouts
 import dev.luinbytes.dynamicisland.geometry.RectPx
 import org.junit.Assert.assertEquals
@@ -67,9 +65,8 @@ class LevelSceneTest {
         override fun onReach(bounds: RectPx?) = recorded.onReach(bounds)
     }
 
-    private fun start(initial: IslandSnapshot, on: DisplaySpec = DevicePresets.centerHole) {
+    private fun start(initial: IslandSnapshot) {
         compose.mainClock.autoAdvance = false
-        display = on
         snapshot = initial
         compose.setContent { SceneFrame(display, snapshot, settings, actions, locked, backdrop = false) }
         rest()

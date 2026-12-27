@@ -88,8 +88,6 @@ internal data class GestureRules(
      * Without it a finger resting at the commit point would cross it with every tremble.
      */
     val hysteresis: Float,
-    /** The share of the travel past which letting go completes a pull or a push. */
-    val commitFraction: Float = COMMIT_FRACTION,
     /**
      * The longest pull that is ever needed to open something. A tall card has a long way to
      * grow, and a share of that way alone would ask more of the finger the taller the card is.
@@ -117,6 +115,7 @@ internal data class GestureRules(
         const val FLING_Y_DP_PER_S = 600f
         const val BAND_DP = 48f
         const val HYSTERESIS_DP = 8f
+        /** The share of the travel past which letting go completes a pull or a push. */
         const val COMMIT_FRACTION = 0.4f
         const val COMMIT_PULL_DP = 40f
 
@@ -131,9 +130,6 @@ internal data class GestureRules(
 
         /** The least height of the pill's touch target. */
         const val MIN_TARGET_DP = 48f
-
-        /** Taps are ignored for this long after a card has finished opening under a finger. */
-        const val TAP_GUARD_MS = 250L
 
         private const val RUBBER_PULL = 0.55f
 
@@ -211,7 +207,7 @@ internal sealed interface GestureEnd {
  * - Sideways on a pop up is a tracked [DragKind.SLIDE] that dismisses.
  *
  * Commit or cancel, decided when the finger lifts:
- * - A pull or a push completes past [GestureRules.commitFraction] of its travel, or on a fling in
+ * - A pull or a push completes past [GestureRules.COMMIT_FRACTION] of its travel, or on a fling in
  *   its direction. A fling up also needs [GestureRules.swipeY] of travel: it takes something
  *   away, and the twitch of a finger leaving the glass must not. A pull with nowhere to go ([GestureContext.pullTravel] of zero) never
  *   completes; on [GestureSurface.REST], where there is nothing to measure, it completes
@@ -343,7 +339,7 @@ internal class IslandGesture(private val rules: GestureRules, private val contex
         val travel = context.pullTravel
         return if (travel > 0f) {
             val progress = travelled / travel
-            Drag(DragKind.PULL, min(progress, 1f), rules.rubberBand(travelled - travel), arm(progress, min(rules.commitFraction, rules.commitPull / travel), rules.hysteresis / travel))
+            Drag(DragKind.PULL, min(progress, 1f), rules.rubberBand(travelled - travel), arm(progress, min(GestureRules.COMMIT_FRACTION, rules.commitPull / travel), rules.hysteresis / travel))
         } else {
             Drag(DragKind.PULL, 0f, rules.rubberBand(travelled), canPull && arm(travelled, rules.swipeY, rules.hysteresis))
         }
@@ -353,7 +349,7 @@ internal class IslandGesture(private val rules: GestureRules, private val contex
         val travel = context.pushTravel
         if (!canPush || travel <= 0f) return Drag(DragKind.PUSH, 0f, 0f, false)
         val progress = min(max(0f, -dy - rules.slop) / travel, 1f)
-        return Drag(DragKind.PUSH, progress, 0f, arm(progress, rules.commitFraction, rules.hysteresis / travel))
+        return Drag(DragKind.PUSH, progress, 0f, arm(progress, GestureRules.COMMIT_FRACTION, rules.hysteresis / travel))
     }
 
     private fun slide(dx: Float): Drag {
@@ -462,10 +458,10 @@ internal fun opensIntoCard(from: Stage?, fromOpened: Boolean, to: Stage?, toOpen
  * "Decline" or "Cancel" must not take the tail end of the gesture, or the second tap of a double
  * tap, for a press.
  *
- * Taps are refused from the moment the expansion is committed until [quietMs] after the card has
+ * Taps are refused from the moment the expansion is committed until [QUIET_MS] after the card has
  * come to rest. Times are any one monotonic clock, in milliseconds.
  */
-internal class TapGuard(private val quietMs: Long = GestureRules.TAP_GUARD_MS) {
+internal class TapGuard {
     private var openingSince = Long.MIN_VALUE
     private var quietUntil = Long.MIN_VALUE
 
@@ -478,7 +474,7 @@ internal class TapGuard(private val quietMs: Long = GestureRules.TAP_GUARD_MS) {
     fun onSettled(now: Long) {
         if (openingSince == Long.MIN_VALUE) return
         openingSince = Long.MIN_VALUE
-        quietUntil = now + quietMs
+        quietUntil = now + QUIET_MS
     }
 
     fun allows(now: Long): Boolean {
@@ -489,5 +485,6 @@ internal class TapGuard(private val quietMs: Long = GestureRules.TAP_GUARD_MS) {
 
     private companion object {
         const val MAX_OPENING_MS = 1_200L
+        const val QUIET_MS = 250L
     }
 }

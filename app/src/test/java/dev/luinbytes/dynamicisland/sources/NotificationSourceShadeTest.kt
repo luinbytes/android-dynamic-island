@@ -145,7 +145,7 @@ class NotificationSourceShadeTest {
     private fun removedSince(before: List<StatusBarNotification>) {
         for (gone in before.filter { old -> listener.activeNotifications.none { it.key == old.key } }) {
             StatusBarReplacement.onRemoved(gone, null)
-            NotificationSource.onNotificationRemoved(gone, null, NotificationListenerService.REASON_LISTENER_CANCEL)
+            NotificationSource.onNotificationRemoved(gone, NotificationListenerService.REASON_LISTENER_CANCEL)
         }
         settle()
     }
@@ -369,7 +369,7 @@ class NotificationSourceShadeTest {
         expand("Mia")
         press(button("Mia", "Reply"))
         val timer = IslandSource(
-            "timer:1", IslandSourceKind.TIMER, IslandLifecycle.ACTIVE, 1L, "test", 0L, 0L,
+            "timer:1", IslandSourceKind.TIMER, IslandLifecycle.ACTIVE, 1L, "test", 0L,
             IslandContent(IslandTemplate.STATUS, IslandIcon.Glyph(IslandGlyph.APP), 0, "Timer"),
         )
         engine.upsert(timer)
@@ -736,7 +736,7 @@ class NotificationSourceShadeTest {
         IslandInteractor.tapClock()
         engine.upsert(
             IslandSource(
-                "timer:1", IslandSourceKind.TIMER, IslandLifecycle.ACTIVE, 1L, "test", 0L, 0L,
+                "timer:1", IslandSourceKind.TIMER, IslandLifecycle.ACTIVE, 1L, "test", 0L,
                 IslandContent(IslandTemplate.STATUS, IslandIcon.Glyph(IslandGlyph.APP), 0, "Timer"),
             ),
         )

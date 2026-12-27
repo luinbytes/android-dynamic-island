@@ -27,8 +27,6 @@ internal data class Stage(
     /** The activity that buttons and seeking act on. Null for a pop up with no activity behind it. */
     val sourceId: String?,
     val content: IslandContent,
-    /** True when [content] had its private details removed for the lock screen. */
-    val redacted: Boolean,
     val layout: IslandLayout,
     /** What a card or pop up shows and in which rows. Null for the compact pill. */
     val plan: CardPlan? = null,
@@ -74,7 +72,7 @@ internal data class Stage(
  * second kind, so [IslandSnapshot.queuedCount] alone would leave them out of the "+N".
  */
 internal fun undrawnActivities(snapshot: IslandSnapshot, placedBubbles: Int): Int =
-    snapshot.queuedCount + (snapshot.bubbleIds.size - placedBubbles.coerceAtLeast(0)).coerceAtLeast(0)
+    snapshot.queuedCount + snapshot.bubbleIds.size - placedBubbles
 
 /** The plan the layout was sized for: same content, same width, same text scale. */
 private fun planFor(
@@ -123,7 +121,6 @@ internal fun resolveStage(snapshot: IslandSnapshot, target: IslandLayout, locked
                 id = alert.id,
                 sourceId = alert.sourceId,
                 content = content,
-                redacted = redacted,
                 layout = target,
                 plan = planFor(content, redacted, snapshot.presentation, target, snapshot.alertOpened, composing),
                 // A pop up for a running activity, such as a ringing call, shows that activity's buttons.
@@ -144,7 +141,6 @@ internal fun resolveStage(snapshot: IslandSnapshot, target: IslandLayout, locked
                 id = source.id,
                 sourceId = source.id,
                 content = content,
-                redacted = redacted,
                 layout = target,
                 plan = if (compact) null else planFor(content, redacted, snapshot.presentation, target, composing = composing),
                 // With at least one bubble placed, the last bubble wears the count instead.
@@ -174,8 +170,8 @@ private fun slimStage(snapshot: IslandSnapshot, target: IslandLayout, locked: Bo
             id = alert.id,
             sourceId = alert.sourceId,
             content = shown.forDisplay(locked),
-            redacted = locked && shown.sensitive,
             layout = target,
+            announce = alert.announce,
         )
     }
     // The glance is a card, and the capsule has no card to show.
@@ -186,7 +182,6 @@ private fun slimStage(snapshot: IslandSnapshot, target: IslandLayout, locked: Bo
         id = source.id,
         sourceId = source.id,
         content = source.content.forDisplay(locked),
-        redacted = locked && source.content.sensitive,
         layout = target,
         stale = source.lifecycle == IslandLifecycle.STALE,
     )
@@ -260,7 +255,6 @@ private fun spoken(battery: IslandGlance.Battery): String {
 /** The words of a value that stands still, a battery's level among them. Clocks, rings and glyphs have none worth saying. */
 private fun spoken(value: IslandAccessory): String? = when (value) {
     is IslandAccessory.Label -> value.text
-    is IslandAccessory.Frozen -> value.text
     is IslandAccessory.Battery -> IslandCards.percentLabel(value.fraction)
     else -> null
 }

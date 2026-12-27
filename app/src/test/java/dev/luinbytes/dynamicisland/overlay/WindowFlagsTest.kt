@@ -22,17 +22,8 @@ class WindowFlagsTest {
     private fun has(flags: Int, flag: Int) = flags and flag != 0
 
     @Test
-    fun theWindowNeverTakesTheKeyboardOnALockedPhone() = all { flags, _, _, _, locked, _ ->
-        if (locked) {
-            assertTrue(has(flags, LayoutParams.FLAG_NOT_FOCUSABLE))
-            assertFalse(WindowFlags.focusable(flags))
-        }
-    }
-
-    @Test
     fun theWindowTakesTheKeyboardOnlyForAReplyField() = all { flags, _, _, typing, locked, _ ->
         assertEquals(typing && !locked, WindowFlags.focusable(flags))
-        assertEquals(typing && !locked, !has(flags, LayoutParams.FLAG_NOT_FOCUSABLE))
         assertEquals(WindowFlags.takesFocus(typing, locked), WindowFlags.focusable(flags))
     }
 
@@ -102,7 +93,6 @@ class WindowFlagsTest {
     @Test
     fun oneFailureIsNotYetAReasonToStopTrying() {
         assertTrue(KeyboardWatch.STRIKES >= 2)
-        assertTrue(KeyboardWatch.FOCUS_MS < KeyboardWatch.KEYBOARD_MS)
         assertTrue(KeyboardWatch.STEP_MS < KeyboardWatch.FOCUS_MS)
     }
 

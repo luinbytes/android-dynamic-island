@@ -420,7 +420,6 @@ class IslandSceneGalleryTest {
             Shot("x2-bubble-stopwatch", several(IslandSamples.timer(), IslandSamples.call(), IslandSamples.media())),
             Shot("x3-bubble-label", several(IslandSamples.media(), IslandSamples.delivery().copy(accessory = IslandAccessory.Label("5 min")))),
             Shot("x4-bubble-percent", several(IslandSamples.media(), IslandSamples.download().copy(accessory = IslandAccessory.Label("54%")))),
-            Shot("x5-bubble-paused", several(IslandSamples.media(), IslandSamples.timer().copy(accessory = IslandAccessory.Frozen("4:10")))),
             Shot("x6-bubble-long-label-stays-round", several(IslandSamples.media(), IslandSamples.delivery().copy(accessory = IslandAccessory.Label("Gate 12")))),
             Shot("x7-bubble-locked-private", several(IslandSamples.media(), IslandSamples.timer().copy(sensitive = true)), locked = true),
             Shot("x8-bubble-large-text", several(IslandSamples.media(), IslandSamples.timer(), IslandSamples.download()), fontScale = 1.15f),

@@ -456,10 +456,6 @@ object IslandCards {
     fun notesBelow(notes: List<NoteCard>, endDp: Float): Int =
         notes.indices.filter { notesDp(notes.take(it + 1)) > endDp + 1f }.sumOf { notes[it].row.count }
 
-    /** How tall a row of the unread stack's card is. */
-    fun unreadRowDp(fontScale: Float): Float =
-        max(UNREAD_ROW_DP, (IslandSizing.TEXT_LINE_SP + IslandSizing.HEADER_LINE_SP) * IslandSizing.fontScale(fontScale))
-
     /** How wide one ready answer is drawn, in dp. */
     fun replyChipWidthDp(text: String, fontScale: Float = 1f, measure: TextWidth = TextWidth.Estimate): Float =
         2f * REPLY_CHIP_PAD_DP + measure.widthDp(text, REPLY_CHIP_SP, IslandSizing.fontScale(fontScale), true, false) + MEASURE_SLACK_DP
@@ -702,7 +698,7 @@ object IslandCards {
                 // A name over its last line, as many as the pill shows faces of. The header
                 // says how many there are in all.
                 val lines = (IslandSizing.TEXT_LINE_SP + IslandSizing.HEADER_LINE_SP) * scale
-                val height = unreadRowDp(fontScale)
+                val height = max(UNREAD_ROW_DP, lines)
                 val slack = (height - max(UNREAD_FACE_DP, lines)) / 2f
                 repeat(content.unread.size.coerceAtMost(IslandSizing.UNREAD_SHOWN)) { item ->
                     rows.add(CardRowKind.UNREAD, height, slack, UNREAD_ROW_GAP_DP, item)
@@ -765,7 +761,6 @@ object IslandCards {
                         (if (picture != null) AVATAR_DP + AVATAR_GAP_DP else 0f)
                     // A pop up is a glance; the card has room for a message to run on.
                     val allowed = when {
-                        text == null -> 0
                         opened -> if (chips.isEmpty()) OPENED_TEXT_LINES else OPENED_TEXT_LINES_WITH_CHIPS
                         longText != null -> 2
                         template == IslandTemplate.MESSAGE && mode == IslandPresentation.EXPANDED -> 2

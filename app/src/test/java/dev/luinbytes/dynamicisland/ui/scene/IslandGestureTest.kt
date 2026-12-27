@@ -487,7 +487,6 @@ class IslandGestureTest {
         assertEquals(24f, dense.slop, 0f)
         assertEquals(168f, dense.deliberateX, 0f)
         assertEquals(24f, dense.hysteresis, 0f)
-        assertEquals(0.4f, dense.commitFraction, 0f)
     }
 
     @Test
@@ -575,7 +574,7 @@ class IslandGestureTest {
     fun aCardCountsAsJustOpenedHoweverItWasOpened() {
         val layout = IslandLayouts.home(DevicePresets.centerHole, IslandSettings())
         val content = IslandContent(IslandTemplate.STATUS, IslandIcon.Glyph(IslandGlyph.TIMER), IslandPalette.TIMER, "Timer")
-        fun stage(family: StageFamily, id: String = "a") = Stage(family, id, id, content, redacted = false, layout = layout)
+        fun stage(family: StageFamily, id: String = "a") = Stage(family, id, id, content, layout = layout)
         val pill = stage(StageFamily.COMPACT)
         val card = stage(StageFamily.EXPANDED)
         val popUp = stage(StageFamily.ALERT, "x")

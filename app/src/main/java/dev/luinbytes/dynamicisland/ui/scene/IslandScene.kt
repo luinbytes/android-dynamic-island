@@ -91,14 +91,10 @@ interface IslandSceneActions {
     fun onBubbleTap(sourceId: String)
 
     /** A touch on the clock's bubble of the phone's status bar, or on what the resting pill has left of the camera. */
-    fun onClockTap() {
-        onSwipe(IslandSwipe.DOWN)
-    }
+    fun onClockTap() {}
 
     /** The same on the battery's bubble. */
-    fun onStatusTap() {
-        onSwipe(IslandSwipe.DOWN)
-    }
+    fun onStatusTap() {}
 
     /**
      * A swipe that is complete. Down and up arrive when the finger lifts after a drag the body
@@ -908,11 +904,8 @@ private fun Modifier.islandGestures(
                             change.consume()
                             // A swipe the host drops changes nothing: no goal is on its way,
                             // so the body is not left waiting for one behind a preview.
-                            // The part of the status bar the finger came down on says which card.
-                            committed = if (opensCard != null) false.also { opensCard() } else actions.value.onSwipe(end.direction)
-                            if (opensCard != null) {
-                                IslandLog.log("gesture", "swipe ${end.direction} on ${bubble ?: "the left of the pill"} opens its card")
-                            } else if (!committed) {
+                            committed = actions.value.onSwipe(end.direction)
+                            if (!committed) {
                                 IslandLog.log("gesture", "swipe ${end.direction} dropped by the host, springing back")
                             } else if (end.direction == IslandSwipe.DOWN && touched.opened != null) {
                                 guard.onExpanding(SystemClock.uptimeMillis())
@@ -933,7 +926,7 @@ private fun Modifier.islandGestures(
                     change.consume()
                     reach()
                     pressed.value = false
-                    motion.dragTo(from.dragged(drag, touched.opened, touched.closed, touched.leaving, rules.commitFraction))
+                    motion.dragTo(from.dragged(drag, touched.opened, touched.closed, touched.leaving, GestureRules.COMMIT_FRACTION))
                     preview.value = drag.kind.takeIf { drag.armed }
                 }
                 if (step.swipe != null) {
@@ -1043,6 +1036,7 @@ private fun Modifier.islandSemantics(
     if (stage.layout.isVertical) {
         // The slim capsule does one thing, for a finger and for a screen reader alike.
         stateDescription = if (stage.stale) "Slim, $STALE_DESCRIPTION" else "Slim"
+        if (stage.announce) liveRegion = LiveRegionMode.Polite
         onClick("Open") {
             actions.value.onOpen()
             true

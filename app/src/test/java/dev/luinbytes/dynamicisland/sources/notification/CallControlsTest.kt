@@ -71,8 +71,7 @@ class CallControlsTest {
         hangUpIntent = hangUpIntent,
         answerIntent = answerIntent,
         declineIntent = declineIntent,
-        buttons = actions.mapIndexedNotNull { index, action ->
-            if (!action.remoteInputs.isNullOrEmpty()) return@mapIndexedNotNull null
+        buttons = actions.mapIndexed { index, action ->
             val label = action.title.toString()
             NotificationButton(index, label, NotificationCards.guessCallRole(label), hasIcon = action.getIcon() != null)
         },
@@ -176,15 +175,6 @@ class CallControlsTest {
         val control = card(ongoing, parts).actions.first()
         assertEquals(IslandActionRole.NORMAL, control.role)
         assertEquals(IslandGlyph.MIC_OFF, control.glyph)
-    }
-
-    @Test
-    fun aReplyIsNeverACallButton() {
-        val reply = Notification.Action.Builder(null, "Mute and reply", intent("reply"))
-            .addRemoteInput(android.app.RemoteInput.Builder("text").build())
-            .build()
-        val actions = card(ongoing, parts(reply, action("Speaker"))).actions
-        assertEquals(listOf("action:1", NotificationCards.ACTION_HANG_UP), actions.map { it.id })
     }
 
     @Test

@@ -614,7 +614,6 @@ object IslandOverlay {
             add("landscape=${display.isLandscape}")
             if (display.isLandscape) {
                 // Explains a capsule beside the camera, or its absence.
-                val settings = IslandSettingsStore.settings
                 val side = IslandGeometry.sideCutout(display)
                 add(
                     "in landscape: mode=${settings.landscapeMode} rotation=${display.rotation} " +
@@ -694,9 +693,6 @@ object IslandOverlay {
         val refused = keyboardRefusedBy?.get() ?: return null
         return if (refused === current.host) "the ${current.host.layer} layer gave the Island no keyboard before" else null
     }
-
-    /** True when the layer the Island is on has been found not to give it the keyboard. See [replyBlockedReason]. */
-    val keyboardUnavailable: Boolean get() = replyBlockedReason() != null
 
     /** Forgets that a layer refused the keyboard, so the next Reply tries again. */
     fun retryReplyKeyboard() {
@@ -821,9 +817,8 @@ object IslandOverlay {
             CutoutKind.WIDE_NOTCH -> "Wide notch"
             CutoutKind.CORNER_HOLE -> if (cutout.side == CutoutSide.LEFT) "Left corner punch hole" else "Right corner punch hole"
         }
-        val density = display.density.takeIf { it > 0f } ?: 1f
-        val width = (home.pill.width / density).roundToInt()
-        val height = (home.pill.height / density).roundToInt()
+        val width = (home.pill.width / display.density).roundToInt()
+        val height = (home.pill.height / display.density).roundToInt()
         val shape = if (centred) "$camera, Island centred" else camera
         return "$shape, ${display.widthPx} x ${display.heightPx}, pill $width x $height dp"
     }

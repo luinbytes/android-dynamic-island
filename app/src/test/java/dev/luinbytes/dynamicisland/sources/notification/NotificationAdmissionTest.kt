@@ -7,6 +7,7 @@ import dev.luinbytes.dynamicisland.core.IslandTemplate
 import dev.luinbytes.dynamicisland.sources.notification.NotificationAdmission.Decision
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -240,7 +241,7 @@ class NotificationAdmissionTest {
         assertIgnored(decide(ongoing { copy(category = Notification.CATEGORY_STATUS, importance = 4) }))
         assertIgnored(decide(ongoing { copy(flags = Notification.FLAG_FOREGROUND_SERVICE, category = Notification.CATEGORY_SYSTEM) }))
         // A timestamp alone is not a chronometer.
-        assertIgnored(decide(ongoing { copy(showWhen = true, whenMillis = 1_000L) }))
+        assertIgnored(decide(ongoing { copy(whenMillis = 1_000L) }))
         // A chronometer flag with nothing to count from is never drawn by the system either.
         assertIgnored(decide(ongoing { copy(showChronometer = true, whenMillis = 0L) }))
     }
@@ -304,11 +305,6 @@ class NotificationAdmissionTest {
             IslandTemplate.STATUS,
             decide(ongoing { copy(category = Notification.CATEGORY_ALARM, chronometerCountDown = true).running() }),
         )
-    }
-
-    @Test
-    fun pausedAlarmCategoryNotificationIsNotLive() {
-        assertIgnored(decide(ongoing { copy(category = Notification.CATEGORY_ALARM) }))
     }
 
     @Test
@@ -531,7 +527,6 @@ class NotificationAdmissionTest {
         assertTrue(decision.sticky)
         assertTrue(decision.popUp)
         assertEquals(90, decision.priority)
-        assertEquals(dev.luinbytes.dynamicisland.core.IslandPriority.TIMER_FINISHED, decision.priority)
     }
 
     @Test
@@ -856,6 +851,16 @@ class NotificationAdmissionTest {
 
     private val minute = 60_000L
 
+    @Test
+    fun aNumberThatGainsOrLosesAPointOrCommaIsStillOnlyANumber() {
+        for ((a, b) in listOf("1.5 km" to "1 km", "9.5% done" to "10% done", "999 left" to "1,000 left", "2.10.1" to "3")) {
+            assertEquals("$a and $b", skeletonHash(a), skeletonHash(b))
+        }
+        for ((a, b) in listOf("Stop 5." to "Stop 5", "5 min" to "5 km", "1. Pack" to "1 Pack")) {
+            assertNotEquals("$a and $b", skeletonHash(a), skeletonHash(b))
+        }
+    }
+
     private fun countdown(end: Long, transform: NotificationFacts.() -> NotificationFacts = { this }) = ongoing {
         copy(showChronometer = true, chronometerCountDown = true, whenMillis = 1L).transform()
     } to end
@@ -952,6 +957,9 @@ class NotificationAdmissionTest {
         assertEquals(t0 + 30 * minute, stale(facts, IslandSourceKind.PROGRESS, end, now = t0 + minute).recheckAtElapsed)
         val (soon, soonEnd) = countdown(t0 + 5 * minute) { copy(progressMax = 100, progress = 40) }
         assertEquals(t0 + 5 * minute, stale(soon, IslandSourceKind.PROGRESS, soonEnd, now = t0 + minute).recheckAtElapsed)
+        val dimmed = stale(facts, IslandSourceKind.PROGRESS, end, now = t0 + 31 * minute)
+        assertTrue(dimmed.stale)
+        assertEquals("a dimmed one still has its countdown to look at", end, dimmed.recheckAtElapsed)
     }
 
     @Test

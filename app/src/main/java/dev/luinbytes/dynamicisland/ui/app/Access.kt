@@ -180,12 +180,6 @@ class AccessActions(
         IslandLayer.ACCESSIBILITY -> openAccessibility()
     }
 
-    fun openSpecial(access: SpecialAccess) = when (access) {
-        SpecialAccess.OVERLAY -> openOverlay()
-        SpecialAccess.ACCESSIBILITY -> openAccessibility()
-        SpecialAccess.LISTENER -> openListener()
-    }
-
     /**
      * Turns the keep-alive service on or off. Its whole point is a notification the user can see,
      * and from Android 13 that needs a permission nothing else may have asked for yet.
@@ -206,7 +200,7 @@ class AccessActions(
      * The runtime prompt answered. Only "Keep running in the background" asks, for the one
      * notification Island posts itself.
      */
-    fun onNotificationPermissionResult(@Suppress("UNUSED_PARAMETER") granted: Boolean) {
+    fun onNotificationPermissionResult() {
         AppAccess.refresh(context)
         if (keepRunningWaits.value) {
             // The service keeps Island alive either way; without the permission Android only hides its notification.
