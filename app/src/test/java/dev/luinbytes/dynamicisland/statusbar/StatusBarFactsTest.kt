@@ -23,6 +23,34 @@ class StatusBarFactsTest {
         assertEquals(setOf(BarItem.AIRPLANE, BarItem.BATTERY), mobile.copy(airplane = true).items)
 
     @Test
+    fun withNoServiceTheSignalStandsAloneAndAirplaneModeStillWins() {
+        val lost = mobile.copy(noService = true, roaming = true)
+        assertEquals(setOf(BarItem.SIGNAL, BarItem.BATTERY), lost.items)
+        assertEquals(setOf(BarItem.SIGNAL, BarItem.BATTERY), BarFacts(noService = true, battery = BarBattery(30)).items)
+        assertEquals(setOf(BarItem.AIRPLANE, BarItem.BATTERY), lost.copy(airplane = true).items)
+    }
+
+    @Test
+    fun roamingShowsBesideTheSignalOnWifiToo() {
+        assertEquals(setOf(BarItem.SIGNAL, BarItem.ROAMING, BarItem.NETWORK, BarItem.BATTERY), mobile.copy(roaming = true).items)
+        assertEquals(setOf(BarItem.WIFI, BarItem.SIGNAL, BarItem.ROAMING, BarItem.BATTERY), mobile.copy(roaming = true, wifi = 2).items)
+    }
+
+    @Test
+    fun hotspotAndDataSaverShowWhileTheyAreOn() {
+        assertFalse(BarItem.HOTSPOT in mobile.items || BarItem.DATA_SAVER in mobile.items)
+        assertTrue(mobile.copy(hotspot = true, dataSaver = true).items.containsAll(listOf(BarItem.HOTSPOT, BarItem.DATA_SAVER)))
+    }
+
+    @Test
+    fun theConnectionOutlastsEveryOtherIconButTheBattery() {
+        val all = mobile.copy(roaming = true, hotspot = true, dataSaver = true, vpn = true, alarm = true, bluetooth = true, doNotDisturb = true, ringer = BarRinger.SILENT)
+        val offers = StatusBarPlan.request(all.copy(apps = listOf("a")), activity = false, fontScale = 1f).ends
+        assertEquals(listOf(BarItem.NETWORK, BarItem.ROAMING, BarItem.SIGNAL, BarItem.BATTERY), offers.first { it.items.size == 4 }.items)
+        assertEquals(BarItem.HOTSPOT, offers.first { it.items.size == 5 }.items.first())
+    }
+
+    @Test
     fun aChargingBatteryIsNotLow() {
         assertTrue(BarBattery(20).low)
         assertFalse(BarBattery(21).low)

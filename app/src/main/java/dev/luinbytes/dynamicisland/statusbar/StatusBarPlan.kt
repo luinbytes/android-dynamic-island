@@ -7,14 +7,17 @@ import dev.luinbytes.dynamicisland.geometry.IslandSizing
  * there is not room for all: the lowest number stays longest.
  */
 enum class BarItem(val rank: Int) {
-    ALARM(8),
-    DO_NOT_DISTURB(6),
-    BLUETOOTH(7),
-    RINGER(5),
-    VPN(9),
+    ALARM(10),
+    DO_NOT_DISTURB(8),
+    BLUETOOTH(9),
+    RINGER(7),
+    DATA_SAVER(12),
+    VPN(11),
+    HOTSPOT(6),
     AIRPLANE(1),
     WIFI(2),
-    NETWORK(4),
+    NETWORK(5),
+    ROAMING(4),
     SIGNAL(3),
     BATTERY(0),
 }
@@ -42,6 +45,9 @@ internal object StatusBarPlan {
     const val WIFI_DP = 17f
     const val BATTERY_DP = 24f
     const val BOLT_DP = 7f
+
+    /** What a phone's own bar writes beside the signal abroad. */
+    const val ROAMING = "R"
 
     private val BESIDE_ACTIVITY = setOf(BarItem.BATTERY, BarItem.AIRPLANE, BarItem.WIFI, BarItem.NETWORK)
 
@@ -83,6 +89,7 @@ internal object StatusBarPlan {
 
     fun widthDp(item: BarItem, facts: BarFacts, fontScale: Float): Float = when (item) {
         BarItem.NETWORK -> text(facts.network, fontScale)
+        BarItem.ROAMING -> text(ROAMING, fontScale)
         BarItem.SIGNAL -> SIGNAL_DP
         BarItem.WIFI -> WIFI_DP
         BarItem.BATTERY -> BATTERY_DP + if (facts.battery?.charging == true) BOLT_DP else 0f

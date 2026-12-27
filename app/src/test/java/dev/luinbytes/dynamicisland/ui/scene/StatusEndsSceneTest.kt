@@ -87,6 +87,14 @@ class StatusEndsSceneTest {
     }
 
     @Test
+    fun aScreenReaderHearsWhatTheIconsSay() {
+        val abroad = BarFacts("22:41", BarBattery(48), wifi = 2, wifiOnline = false, signal = 3, roaming = true, hotspot = true, dataSaver = true)
+        compose.setContent { SceneFrame(display, IslandSamples.snapshot(SampleState.IDLE), IslandSettings(), RecordingActions(), backdrop = false, status = abroad.copy(apps = listOf("a"))) }
+        compose.onNodeWithContentDescription("Roaming, Wi-Fi without internet, Hotspot on, Data Saver on, Battery 48%").assertExists()
+        assertEquals("No mobile service, Battery 48%", endSpoken(BarFacts(noService = true, battery = BarBattery(48))))
+    }
+
+    @Test
     fun theRestingPillAnswersAsAStatusBar() {
         val actions = RecordingActions()
         val glance = IslandGlance(date = "Sun 27 Dec", batteries = listOf(IslandGlance.Battery(IslandGlance.Device.PHONE, 48)))
@@ -127,6 +135,8 @@ class StatusEndsSceneTest {
             IslandSamples.snapshot(SampleState.COMPACT_MEDIA) to busy,
             IslandSamples.snapshot(SampleState.COMPACT_TIMER) to busy.copy(battery = BarBattery(64)),
             IslandSamples.snapshot(SampleState.MULTIPLE) to busy.copy(battery = BarBattery(12)),
+            IslandSamples.snapshot(SampleState.IDLE) to busy.copy(bluetooth = false, hotspot = true, network = "4G"),
+            IslandSamples.snapshot(SampleState.IDLE) to busy.copy(bluetooth = false, noService = true, wifi = 3, wifiOnline = false, dataSaver = true, battery = BarBattery(48)),
         )
         val row = 200
         compose.mainClock.autoAdvance = false

@@ -12,6 +12,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.pm.PackageManager
 import android.media.AudioManager
 import android.net.ConnectivityManager
 import android.net.Network
@@ -26,6 +27,7 @@ import android.os.PowerManager
 import android.provider.Settings
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
+import android.telephony.ServiceState
 import android.telephony.SignalStrength
 import android.telephony.SubscriptionManager
 import android.telephony.TelephonyCallback
@@ -52,6 +54,11 @@ internal object StatusBarSource {
     /** Sent when mobile data moves to the other SIM. The platform has no public name for it. */
     private const val DATA_SIM_CHANGED = "android.intent.action.ACTION_DEFAULT_DATA_SUBSCRIPTION_CHANGED"
 
+    /** Sent, and kept for late listeners, when the Wi-Fi hotspot goes on or off. The platform has no public name for it either. */
+    private const val HOTSPOT_CHANGED = "android.net.wifi.WIFI_AP_STATE_CHANGED"
+    private const val HOTSPOT_STATE = "wifi_state"
+    private const val HOTSPOT_ON = 13
+
     private val handler = Handler(Looper.getMainLooper())
 
     var facts = BarFacts()
@@ -66,6 +73,7 @@ internal object StatusBarSource {
         this.onChange = onChange
         val filter = IntentFilter().apply {
             addAction(Intent.ACTION_BATTERY_CHANGED)
+            addAction(HOTSPOT_CHANGED)
             STATE_CHANGES.forEach(::addAction)
         }
         // Every one of these is sent by the system alone. Bluetooth's come from another process of it.
@@ -122,6 +130,7 @@ internal object StatusBarSource {
         PowerManager.ACTION_POWER_SAVE_MODE_CHANGED,
         AudioManager.RINGER_MODE_CHANGED_ACTION,
         NotificationManager.ACTION_INTERRUPTION_FILTER_CHANGED,
+        ConnectivityManager.ACTION_RESTRICT_BACKGROUND_CHANGED,
         AlarmManager.ACTION_NEXT_ALARM_CLOCK_CHANGED,
         BluetoothAdapter.ACTION_STATE_CHANGED,
         BluetoothAdapter.ACTION_CONNECTION_STATE_CHANGED,
@@ -139,6 +148,7 @@ internal object StatusBarSource {
                     val rssi = intent.getIntExtra(WifiManager.EXTRA_NEW_RSSI, Int.MIN_VALUE)
                     if (rssi != Int.MIN_VALUE && facts.wifi != null) update { it.copy(wifi = wifiLevel(context, rssi)) }
                 }
+                HOTSPOT_CHANGED -> update { it.copy(hotspot = intent.getIntExtra(HOTSPOT_STATE, 0) == HOTSPOT_ON) }
                 DATA_SIM_CHANGED -> {
                     stopMobile()
                     watchMobile(context)
@@ -167,6 +177,7 @@ internal object StatusBarSource {
             val audio = context.getSystemService(AudioManager::class.java)
             val filter = context.getSystemService(NotificationManager::class.java)?.currentInterruptionFilter
             val alarm = context.getSystemService(AlarmManager::class.java)?.nextAlarmClock
+            val saver = context.getSystemService(ConnectivityManager::class.java)?.restrictBackgroundStatus
             val now = Date()
             val pattern = if (DateFormat.is24HourFormat(context)) "H:mm" else "h:mm"
             update { facts ->
@@ -182,6 +193,7 @@ internal object StatusBarSource {
                     },
                     doNotDisturb = filter != null && filter > NotificationManager.INTERRUPTION_FILTER_ALL,
                     alarm = alarm != null,
+                    dataSaver = saver != null && saver != ConnectivityManager.RESTRICT_BACKGROUND_STATUS_DISABLED,
                 )
             }
         }
@@ -217,12 +229,12 @@ internal object StatusBarSource {
             wifiNetworks += network
             val rssi = capabilities.signalStrength
             val level = if (rssi == NetworkCapabilities.SIGNAL_STRENGTH_UNSPECIFIED) facts.wifi ?: MAX_LEVEL else wifiLevel(context, rssi)
-            update { it.copy(wifi = level) }
+            update { it.copy(wifi = level, wifiOnline = capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)) }
         }
 
         override fun onLost(network: Network) {
             wifiNetworks -= network
-            if (wifiNetworks.isEmpty()) update { it.copy(wifi = null) }
+            if (wifiNetworks.isEmpty()) update { it.copy(wifi = null, wifiOnline = true) }
         }
     }
 
@@ -269,24 +281,44 @@ internal object StatusBarSource {
             update { it.copy(network = networkName(info.networkType, info.overrideNetworkType)) }
     }
 
-    private var mobile: Pair<TelephonyManager, MobileCallback>? = null
+    /** On its own, so a phone that keeps this from Island still shows its bars. */
+    private class ServiceCallback :
+        TelephonyCallback(),
+        TelephonyCallback.ServiceStateListener {
+        override fun onServiceStateChanged(state: ServiceState) =
+            update { it.copy(noService = state.state != ServiceState.STATE_IN_SERVICE, roaming = state.roaming) }
+    }
+
+    private var mobile: Pair<TelephonyManager, List<TelephonyCallback>>? = null
 
     /** The SIM that carries mobile data. A second SIM has no bars of its own here. */
     private fun watchMobile(context: Context) {
         guarded("mobile") {
             val sim = SubscriptionManager.getDefaultDataSubscriptionId()
-            if (sim == SubscriptionManager.INVALID_SUBSCRIPTION_ID) return
+            if (sim == SubscriptionManager.INVALID_SUBSCRIPTION_ID) {
+                update { it.copy(noService = context.packageManager.hasSystemFeature(PackageManager.FEATURE_TELEPHONY)) }
+                return
+            }
             val telephony = context.getSystemService(TelephonyManager::class.java)?.createForSubscriptionId(sim) ?: return
-            val callback = MobileCallback()
-            telephony.registerTelephonyCallback(context.mainExecutor, callback)
-            mobile = telephony to callback
+            val callbacks = ArrayList<TelephonyCallback>()
+            mobile = telephony to callbacks
+            MobileCallback().let {
+                telephony.registerTelephonyCallback(context.mainExecutor, it)
+                callbacks += it
+            }
+            guarded("service") {
+                ServiceCallback().let {
+                    telephony.registerTelephonyCallback(context.mainExecutor, it)
+                    callbacks += it
+                }
+            }
         }
     }
 
     private fun stopMobile() {
-        mobile?.let { (telephony, callback) -> guarded("mobile") { telephony.unregisterTelephonyCallback(callback) } }
+        mobile?.let { (telephony, callbacks) -> callbacks.forEach { guarded("mobile") { telephony.unregisterTelephonyCallback(it) } } }
         mobile = null
-        update { it.copy(signal = null, network = "") }
+        update { it.copy(signal = null, network = "", noService = false, roaming = false) }
     }
 
     // endregion
