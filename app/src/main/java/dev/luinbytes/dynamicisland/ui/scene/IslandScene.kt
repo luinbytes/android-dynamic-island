@@ -88,8 +88,13 @@ interface IslandSceneActions {
     fun onLongPress()
     fun onBubbleTap(sourceId: String)
 
-    /** A tap on the clock's side of the resting pill that carries the phone's status bar. */
+    /** A tap on the clock's side of the phone's status bar, on the resting pill or beside one. */
     fun onClockTap() {
+        onSwipe(IslandSwipe.DOWN)
+    }
+
+    /** The same on the battery's side. */
+    fun onStatusTap() {
         onSwipe(IslandSwipe.DOWN)
     }
 
@@ -245,7 +250,7 @@ private class GestureModel(
     val reach: RectPx,
     /** Where the body comes to rest. It can still be on its way there when a finger lands. */
     val target: RectPx,
-    /** The bubbles beside the body, which answer their own taps. */
+    /** The bubbles and the capsules of the status bar beside the body, which answer their own taps. */
     val bubbles: List<RectPx>,
     /** Between the two ends of a resting pill that carries the phone's status bar. */
     val middle: Float = target.centerX,
@@ -474,7 +479,7 @@ private fun SceneRoot(
                 status,
                 origin,
                 onClock = { currentActions.value.onClockTap() },
-                onStatus = { currentActions.value.onSwipe(IslandSwipe.DOWN) },
+                onStatus = { currentActions.value.onStatusTap() },
             )
         }
         // Where the phone can draw it, a bubble comes out of the body like a drop and goes back the same way.
@@ -488,7 +493,15 @@ private fun SceneRoot(
             locked,
             merging,
         ) { id -> currentActions.value.onBubbleTap(id) }
-        StatusCapsules(shownStatus?.takeIf { it.padPx != null }, status, target.pill.centerX, origin, merging)
+        StatusCapsules(
+            shownStatus?.takeIf { it.padPx != null },
+            status,
+            target.pill.centerX,
+            origin,
+            merging,
+            onClock = { currentActions.value.onClockTap() },
+            onStatus = { currentActions.value.onStatusTap() },
+        )
     }
 }
 
@@ -607,7 +620,7 @@ private fun gestureModel(
         reach = bounds.let { if (surface == GestureSurface.POP_UP) it.inset(-rules.maxSlide, 0f) else it }
             .let { it.copy(bottom = it.bottom + rules.band) },
         target = target.pill,
-        bubbles = target.bubbles,
+        bubbles = target.bubbles + target.status?.capsules.orEmpty(),
     )
 }
 

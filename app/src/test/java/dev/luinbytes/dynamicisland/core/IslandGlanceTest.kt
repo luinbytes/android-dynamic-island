@@ -248,4 +248,72 @@ class IslandGlanceTest {
         assertFalse(low(21))
         assertFalse(low(5, charging = true))
     }
+
+    @Test
+    fun theBatteryBesideAnActivityOpensItOverTheActivityAndGivesThePillBack() {
+        ready()
+        start("case:a")
+        start("case:b")
+        val pill = snapshot
+        IslandInteractor.tapStatus()
+        assertTrue(snapshot.glanceOpen)
+        assertEquals("a swipe up leads back to the pill", pill.presentation, snapshot.pushedClosed()?.presentation)
+        assertEquals(pill.selectedId, snapshot.pushedClosed()?.selectedId)
+
+        start("case:a")
+        ready(2L, glance.copy(date = "Tue 22 Dec"))
+        assertTrue("what was live already may go on", snapshot.glanceOpen)
+        IslandInteractor.swipe(IslandSwipe.LEFT)
+        assertTrue(snapshot.glanceOpen)
+
+        IslandInteractor.swipe(IslandSwipe.UP)
+        assertFalse(snapshot.glanceOpen)
+        assertEquals(pill.presentation, snapshot.presentation)
+        assertEquals("a sideways swipe on the card moved nothing", pill.selectedId, snapshot.selectedId)
+        assertNull(snapshot.behindRestCard)
+    }
+
+    @Test
+    fun somethingNewStillClosesACardOpenedBesideAnActivity() {
+        ready()
+        start("case:a")
+        IslandInteractor.tapStatus()
+        start("case:new")
+        assertFalse(snapshot.glanceOpen)
+
+        IslandInteractor.tapStatus()
+        popUp("alert:a")
+        assertFalse(snapshot.glanceOpen)
+        assertEquals(IslandPresentation.ALERT, snapshot.presentation)
+        IslandInteractor.tapStatus()
+        assertFalse("never over a pop up", snapshot.glanceOpen)
+    }
+
+    @Test
+    fun theActivityMayEndUnderTheCard() {
+        ready()
+        start("case:a")
+        IslandInteractor.tapStatus()
+        engine.discard("case:a")
+        assertTrue(snapshot.glanceOpen)
+        assertNull("nothing to go back to", snapshot.pushedClosed())
+        engine.collapse()
+        assertEquals(IslandPresentation.IDLE, snapshot.presentation)
+    }
+
+    @Test
+    fun theNotificationsOpenBesideAnActivityOnlyFromTheClock() {
+        val card = glance.source(1L).copy(id = "notif:all")
+        start("case:a")
+        assertFalse(engine.setNotifications(card))
+        assertTrue(engine.besideActivity { engine.setNotifications(card) })
+        assertEquals("notif:all", snapshot.expandedSourceId)
+        assertTrue("and stay as they change", engine.setNotifications(card.copy(revision = 2L)))
+        popUp("alert:a")
+        assertEquals(IslandPresentation.ALERT, snapshot.presentation)
+        engine.clearAlerts()
+        assertEquals("a pop up gives them back", "notif:all", snapshot.expandedSourceId)
+        start("case:new")
+        assertFalse(engine.notificationsOpen)
+    }
 }

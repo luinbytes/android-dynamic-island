@@ -603,8 +603,8 @@ object IslandRuntime {
             handler.removeCallbacks(autoCollapse)
             handler.removeCallbacks(expireAlert)
             handler.removeCallbacks(replyIdle)
-            // A finger on the resting camera may be about to pull the glance open: it says now.
-            if (IslandStateEngine.snapshot.presentation == IslandPresentation.IDLE) guarded { GlanceSource.refresh() }
+            // A finger on the resting camera, or beside a pill, may be about to open the glance: it says now.
+            if (IslandStateEngine.snapshot.expandedSourceId == null) guarded { GlanceSource.refresh() }
         }
         // Lifting publishes whatever waited, and with it the timers for what shows now.
         IslandStateEngine.setHeld(down)

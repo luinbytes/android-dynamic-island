@@ -82,6 +82,7 @@ internal class RecordingActions : IslandSceneActions {
     val events = ArrayList<String>()
     override fun onTap() { events += "tap"; order += "tap" }
     override fun onClockTap() { events += "clock" }
+    override fun onStatusTap() { events += "status" }
     override fun onLongPress() { events += "longPress"; order += "longPress" }
     override fun onBubbleTap(sourceId: String) { events += "bubble:$sourceId" }
     /** False plays a host that drops swipes: what the finger landed on is gone by the time they arrive. */

@@ -74,6 +74,12 @@ object IslandStateEngine {
     /** True while the glance is pulled open. See [setExpanded]. */
     private var glanceOpen = false
 
+    /** True inside [besideActivity]. */
+    private var openingBeside = false
+
+    /** The activities that were there when a card was opened beside them. They do not close it; a new one does. */
+    private var beside: Set<String> = emptySet()
+
     /** The notifications card while it is open. Never one of [sourceRecords]. See [setNotifications]. */
     private var notifications: IslandSource? = null
 
@@ -297,7 +303,9 @@ object IslandStateEngine {
     private fun setGlanceOpen(open: Boolean): Boolean {
         if (open == glanceOpen) return false
         if (open) {
-            val blocker = glanceBlocker() ?: "a pop up is showing".takeIf { snapshot.presentation != IslandPresentation.IDLE }
+            val blocker = if (mayOpenBeside()) null else {
+                glanceBlocker() ?: "a pop up is showing".takeIf { snapshot.presentation != IslandPresentation.IDLE }
+            }
             if (blocker != null) return refused("glance", glance?.id ?: "none", blocker)
         }
         glanceOpen = open
@@ -310,21 +318,44 @@ object IslandStateEngine {
      * The card with the phone's notifications. Like the glance it is not an activity: no place in
      * the pill, never selected, hidden or counted. Unlike the glance nothing is kept ready, so
      * there is a source only while the card is open: a first [source] opens it, another redraws
-     * it, null closes it. It opens from the resting Island alone, and closes by itself when an
-     * activity takes the Island or the floor goes up. A pop up only covers it.
+     * it, null closes it. It opens from the resting Island or [besideActivity], and closes by
+     * itself when a new activity takes the Island or the floor goes up. A pop up only covers it.
      */
     fun setNotifications(source: IslandSource?): Boolean {
         threadGuard()
         if (source != null) validate(source)
         if (source == notifications) return false
         if ((source == null) != (notifications == null)) {
-            if (source != null && (floor > 0 || snapshot.presentation != IslandPresentation.IDLE)) {
+            if (source != null && (floor > 0 || snapshot.presentation != IslandPresentation.IDLE) && !mayOpenBeside()) {
                 return refused("notifications", source.id, "the Island is not at rest")
             }
             IslandLog.log("engine", "notifications open=${source != null}")
         }
         notifications = source
         publish()
+        return true
+    }
+
+    /**
+     * Lets [open] open the glance or the notifications although an activity has the pill, as a
+     * tap on the clock or the battery beside that pill does. The activity stays where it is and
+     * its pill is back when the card closes.
+     */
+    fun besideActivity(open: () -> Boolean): Boolean {
+        threadGuard()
+        openingBeside = true
+        return try {
+            open()
+        } finally {
+            openingBeside = false
+        }
+    }
+
+    /** Also notes which activities those are. Nothing covers a card, a pop up or another app's fullscreen. */
+    private fun mayOpenBeside(): Boolean {
+        val pill = snapshot.presentation == IslandPresentation.COMPACT || snapshot.presentation == IslandPresentation.MULTIPLE
+        if (!openingBeside || floor > 0 || !pill) return false
+        beside = orderedEligibleSources().mapTo(HashSet()) { it.id }
         return true
     }
 
@@ -687,6 +718,7 @@ object IslandStateEngine {
         glance = null
         glanceOpen = false
         notifications = null
+        beside = emptySet()
         floor = 0
         withheld = emptySet()
         parkedSelectionId = null
@@ -825,12 +857,16 @@ object IslandStateEngine {
             else -> IslandPresentation.MULTIPLE
         }
 
+        // An activity a card was opened beside does not want the Island back; a new one does.
+        val undisturbed = beside.isNotEmpty() && eligible.all { it.id in beside }
+
         // The glance stays open while nothing else wants the Island. A finger on it keeps it
         // for as long as it is down, unless the glance itself is gone or the floor went up.
         if (glanceOpen) {
             val blocker = when {
                 glance == null || floor > 0 -> glanceBlocker()
                 held -> null
+                undisturbed && alert == null && visible.isNotEmpty() -> null
                 presentation != IslandPresentation.IDLE -> "$presentation took the Island"
                 else -> glanceBlocker()
             }
@@ -840,10 +876,11 @@ object IslandStateEngine {
             }
         }
         val ready = glance?.takeIf { floor == 0 }
-        if (notifications != null && (floor > 0 || visible.isNotEmpty() && !held)) {
+        if (notifications != null && (floor > 0 || visible.isNotEmpty() && !held && !undisturbed)) {
             notifications = null
             IslandLog.log("engine", "notifications closed: ${if (floor > 0) "the floor is up" else "an activity took the Island"}")
         }
+        if (!glanceOpen && notifications == null) beside = emptySet()
         // A pop up covers the notifications and gives them back when it goes.
         val card = if (glanceOpen) ready else notifications?.takeIf { alert == null }
 
@@ -866,7 +903,7 @@ object IslandStateEngine {
             unreadId = riding?.id,
             glance = ready,
             notifications = notifications,
-        ).let { if (card != null) it.withRestCard(card) else it }
+        ).let { if (card != null) it.withRestCard(card).copy(behindRestCard = it.takeIf { visible.isNotEmpty() }) else it }
         observableSnapshot.value = published
         listeners.toList().forEach { it(published) }
     }

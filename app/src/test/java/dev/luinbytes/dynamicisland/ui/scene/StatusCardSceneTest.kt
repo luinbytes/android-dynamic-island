@@ -172,7 +172,7 @@ class StatusCardSceneTest {
         start()
         val end = compose.onNodeWithContentDescription("Vibrate, Battery 48%")
         assertEquals(OPEN_STATUS_CARD, end.fetchSemanticsNode().config[SemanticsActions.OnClick].label)
-        assertEquals(listOf("swipe:DOWN"), after { end.performSemanticsAction(SemanticsActions.OnClick) })
+        assertEquals(listOf("status"), after { end.performSemanticsAction(SemanticsActions.OnClick) })
     }
 
     /** For looking at. Run with `-Pisland.gallery` and open `build/island-status-bar/status-card.png`. */

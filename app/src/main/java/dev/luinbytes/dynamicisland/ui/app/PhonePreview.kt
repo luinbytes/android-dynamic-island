@@ -69,6 +69,7 @@ import kotlin.math.roundToInt
 private object LiveActions : IslandSceneActions {
     override fun onTap() = IslandInteractor.tap()
     override fun onClockTap() = IslandInteractor.tapClock()
+    override fun onStatusTap() = IslandInteractor.tapStatus()
     override fun onLongPress() = IslandInteractor.longPress()
     override fun onBubbleTap(sourceId: String) = IslandInteractor.tapBubble(sourceId)
     override fun onSwipe(direction: IslandSwipe) = IslandInteractor.swipe(direction)

@@ -670,13 +670,19 @@ data class IslandSnapshot(
      * activity and takes no place. See [IslandStateEngine.setNotifications].
      */
     val notifications: IslandSource? = null,
+    /**
+     * What an open glance or notifications card closes back to, when it was opened from beside the
+     * pill of an activity. Null when it was opened from the resting Island. See
+     * [IslandStateEngine.besideActivity].
+     */
+    val behindRestCard: IslandSnapshot? = null,
 ) {
     val selected: IslandSource? get() = selectedId?.let(sourcesById::get)
 
     /** True while the glance is the card that is open. */
     val glanceOpen: Boolean get() = glance != null && expandedSourceId == glance.id
 
-    /** True while the open card is one the resting Island opened, with no activity behind it. */
+    /** True while the open card is the glance or the notifications, which belong to no activity. */
     val restCardOpen: Boolean
         get() = expandedSourceId != null && (expandedSourceId == glance?.id || expandedSourceId == notifications?.id)
 
@@ -763,10 +769,11 @@ data class IslandSnapshot(
 
     /**
      * The snapshot a swipe up on an open card leads to, or null when a swipe up takes the Island
-     * away. The glance and the notifications have no pill to close to: they go back into the camera.
+     * away. The glance and the notifications go back into the camera, or to the pill they were
+     * opened beside.
      */
     fun pushedClosed(): IslandSnapshot? = when (presentation) {
-        IslandPresentation.EXPANDED -> if (restCardOpen) null else copy(
+        IslandPresentation.EXPANDED -> if (restCardOpen) behindRestCard else copy(
             presentation = if (visibleIds.size > 1) IslandPresentation.MULTIPLE else IslandPresentation.COMPACT,
             expandedSourceId = null,
         )

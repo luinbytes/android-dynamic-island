@@ -26,6 +26,10 @@ enum class IslandSwipe { LEFT, RIGHT, UP, DOWN }
  * pull down, a swipe sideways and a touch and hold each bring back what was hidden, or open the
  * glance when nothing was, which there is the status card with its switches. None opens the phone's own shade, which a pull beside the pill does.
  *
+ * While something is live the clock and the battery sit in a capsule on each side of its pill. A
+ * tap on one opens the same card as its end of the resting pill, see [tapClock] and [tapStatus],
+ * over the activity, whose pill is back when the card closes.
+ *
  * The glance ([IslandSnapshot.glance]) is an open card like any other once it is open: a tap
  * opens the Island app, a swipe up or a touch outside closes it. So are the notifications
  * ([IslandSnapshot.notifications]), whose rows answer their own taps and swipes.
@@ -109,14 +113,34 @@ object IslandInteractor {
         }
     }
 
-    /** A tap on the clock's side of the resting status bar: the phone's notifications, or what a pull opens when there are none. */
+    /** A tap on the clock's side of the status bar: the phone's notifications, or what [tapStatus] opens when there are none. */
     fun tapClock() {
         val snapshot = IslandStateEngine.snapshot
         if (!stillUnderFinger("tap on the clock", snapshot)) return
         IslandRuntime.noteInteraction()
         note("tap on the clock", snapshot)
-        if (snapshot.presentation == IslandPresentation.IDLE && IslandRuntime.openNotifications()) feedback() else swipe(IslandSwipe.DOWN)
+        when {
+            snapshot.presentation == IslandPresentation.IDLE && IslandRuntime.openNotifications() -> feedback()
+            isPill(snapshot) && IslandStateEngine.besideActivity(IslandRuntime::openNotifications) -> feedback()
+            else -> tapStatus()
+        }
     }
+
+    /** A tap on the battery's side of the status bar: what a pull opens at rest, and beside an activity the status card. */
+    fun tapStatus() {
+        val snapshot = IslandStateEngine.snapshot
+        if (!stillUnderFinger("tap on the status", snapshot)) return
+        if (!isPill(snapshot)) {
+            swipe(IslandSwipe.DOWN)
+            return
+        }
+        IslandRuntime.noteInteraction()
+        note("tap on the status", snapshot)
+        if (IslandStateEngine.besideActivity { IslandStateEngine.setExpanded(IslandGlance.ID, true) }) feedback()
+    }
+
+    private fun isPill(snapshot: IslandSnapshot): Boolean =
+        snapshot.presentation == IslandPresentation.COMPACT || snapshot.presentation == IslandPresentation.MULTIPLE
 
     /** Touch and hold expands a pill or a pop up, whatever a tap is set to do. */
     fun longPress() {
@@ -234,8 +258,9 @@ object IslandInteractor {
             IslandPresentation.EXPANDED -> when (direction) {
                 IslandSwipe.UP -> IslandStateEngine.collapse()
                 // The card stays open and shows the next activity; with only one there is nothing to do.
-                IslandSwipe.LEFT -> if (IslandStateEngine.cycle(1, keepExpanded = true)) feedback()
-                IslandSwipe.RIGHT -> if (IslandStateEngine.cycle(-1, keepExpanded = true)) feedback()
+                // The glance and the notifications have no neighbours, also beside an activity.
+                IslandSwipe.LEFT -> if (!snapshot.restCardOpen && IslandStateEngine.cycle(1, keepExpanded = true)) feedback()
+                IslandSwipe.RIGHT -> if (!snapshot.restCardOpen && IslandStateEngine.cycle(-1, keepExpanded = true)) feedback()
                 IslandSwipe.DOWN -> Unit
             }
             IslandPresentation.COMPACT, IslandPresentation.MULTIPLE -> when (direction) {
