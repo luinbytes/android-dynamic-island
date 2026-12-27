@@ -1,26 +1,24 @@
 package dev.luinbytes.dynamicisland.ui.scene
 
-import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
-import androidx.compose.animation.core.AnimationSpec
 import androidx.compose.animation.core.VisibilityThreshold
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkHorizontally
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
@@ -29,7 +27,6 @@ import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -44,11 +41,9 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.scale
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.PathParser
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
@@ -63,7 +58,6 @@ import dev.luinbytes.dynamicisland.geometry.IslandLayout
 import dev.luinbytes.dynamicisland.geometry.RectPx
 import dev.luinbytes.dynamicisland.geometry.StatusSlots
 import dev.luinbytes.dynamicisland.statusbar.AppStack
-import dev.luinbytes.dynamicisland.statusbar.BarBattery
 import dev.luinbytes.dynamicisland.statusbar.BarFacts
 import dev.luinbytes.dynamicisland.statusbar.BarItem
 import dev.luinbytes.dynamicisland.statusbar.BarRinger
@@ -85,25 +79,17 @@ private data class Resting(val content: RestingContent, val layout: IslandLayout
  * the apps from the clock's bubble, and of the clock from the pill.
  */
 @Composable
-internal fun RestingStatus(layout: IslandLayout, facts: BarFacts?, origin: Offset) {
+internal fun RestingStatus(layout: IslandLayout, facts: BarFacts?, origin: Offset, motion: BodyMotion) {
     val content = layout.takeIf { it.visible }?.status?.resting
-    AnimatedContent(
-        targetState = if (content != null && facts != null) Resting(content, layout, facts) else null,
-        modifier = Modifier.fillMaxSize().clearAndSetSemantics {},
-        contentKey = { it?.content?.javaClass },
-        contentAlignment = Alignment.TopStart,
-        transitionSpec = { fadeIn(tween(STATUS_FADE_MS, STATUS_ENTER_DELAY_MS)) togetherWith fadeOut(tween(STATUS_FADE_MS)) using null },
-        label = "resting",
-    ) { shown ->
-        Box(Modifier.fillMaxSize())
-        if (shown == null) return@AnimatedContent
+    val resting = if (content != null && facts != null) Resting(content, layout, facts) else null
+    Handover(resting, keyOf = { it.content.javaClass }, layoutOf = { it.layout }, motion, origin, Modifier.clearAndSetSemantics {}) { shown ->
         Box(Modifier.placeAt(shown.layout.leading, origin), Alignment.Center) {
             when (val carried = shown.content) {
                 is AppStack -> Row(verticalAlignment = Alignment.CenterVertically) { Apps(carried, shown.facts) }
                 is RestingClock -> SceneText(shown.facts.time, SceneType.Compact)
             }
         }
-        val clock = shown.content as? RestingClock ?: return@AnimatedContent
+        val clock = shown.content as? RestingClock ?: return@Handover
         // Held at the camera, so an icon that comes or goes moves only those further out.
         val beforeCamera = shown.layout.sensor?.let { it.centerX > shown.layout.trailing.centerX } == true
         Box(Modifier.placeAt(shown.layout.trailing, origin), if (beforeCamera) Alignment.CenterEnd else Alignment.CenterStart) {
@@ -126,30 +112,30 @@ internal fun StatusCapsules(
     facts: BarFacts?,
     pillCenterX: Float,
     origin: Offset,
+    body: BodyMotion,
+    goal: IslandLayout,
     liquid: LiquidBody?,
     onClock: () -> Unit,
     onStatus: () -> Unit,
 ) {
-    StatusCapsule(slots?.startCapsule, slots?.start, facts, pillCenterX, origin, liquid, ::startSpoken, facts.clockOpens(), onClock) { start, says ->
+    StatusCapsule(slots?.startCapsule, slots?.start, facts, pillCenterX, origin, body, goal, liquid, ::startSpoken, facts.clockOpens(), onClock, fixed = true) { start, says ->
         SceneText(says.time, SceneType.Compact)
-        start.apps?.let {
-            Spacer(Modifier.width(StatusBarPlan.CLOCK_GAP_DP.dp))
-            Apps(it, says)
+        Lingering(start.apps?.let { it to says }, Orientation.Horizontal, fadeIn(tween(STATUS_FADE_MS))) { (apps, facts) ->
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Spacer(Modifier.width(StatusBarPlan.CLOCK_GAP_DP.dp))
+                Apps(apps, facts)
+            }
         }
     }
     // The pill speaks for what it has taken off the bubble.
     val spoken: (BarFacts) -> String = { endSpoken(it, if (slots?.resting is RestingClock) it.items - it.extras else it.items) }
-    StatusCapsule(slots?.endCapsule, slots?.end, facts, pillCenterX, origin, liquid, spoken, OPEN_STATUS_CARD, onStatus) { end, says ->
+    StatusCapsule(slots?.endCapsule, slots?.end, facts, pillCenterX, origin, body, goal, liquid, spoken, OPEN_STATUS_CARD, onStatus, fixed = false) { end, says ->
         StatusItems(end.items, says)
     }
 }
 
 /** What a touch on the clock opens, for a screen reader. */
 internal fun BarFacts?.clockOpens(): String = if (this?.apps.isNullOrEmpty()) OPEN_STATUS_CARD else OPEN_NOTIFICATIONS
-
-/** The motion of a capsule's sides, and of the icons in it that make room for each other. */
-private const val SLIDE_DAMPING = 0.86f
-private const val SLIDE_STIFFNESS = 520f
 
 /** The [items] in a row. One that comes or goes fades, while its room opens or closes in step with the capsule around it. */
 @Composable
@@ -184,62 +170,35 @@ private fun <T : Any> StatusCapsule(
     facts: BarFacts?,
     pillCenterX: Float,
     origin: Offset,
+    body: BodyMotion,
+    goal: IslandLayout,
     liquid: LiquidBody?,
     spoken: (BarFacts) -> String,
     opens: String,
     onPress: () -> Unit,
+    fixed: Boolean,
     content: @Composable RowScope.(T, BarFacts) -> Unit,
 ) {
-    var last by remember { mutableStateOf<Triple<RectPx, T, BarFacts>?>(null) }
-    val now = if (rect != null && part != null && facts != null) Triple(rect, part, facts) else null
-    SideEffect { if (now != null) last = now }
-    val calm = LocalMotion.current.calm
-    val scale by animateFloatAsState(
-        if (now != null) 1f else 0f,
-        if (calm) tween(STATUS_FADE_MS) else spring(dampingRatio = 0.82f, stiffness = 420f),
-        label = "status capsule",
-    )
-    val gone by remember { derivedStateOf { scale <= 0.001f } }
-    val (at, shown, says) = now ?: last?.takeIf { !gone } ?: return
-    val slide: AnimationSpec<Float> = if (calm) snap() else spring(SLIDE_DAMPING, SLIDE_STIFFNESS)
-    val left by animateFloatAsState(at.left, slide, label = "status left")
-    val width by animateFloatAsState(at.width, slide, label = "status width")
-    fun drawn() = RectPx(left, at.top, left + width, at.bottom)
-    val keyline = with(LocalDensity.current) { 1.dp.toPx() }
-    val density = LocalDensity.current.density
-    val joining by remember { derivedStateOf { LiquidMerge.joining(scale) } }
-    Box(
-        Modifier
-            .placeAt(drawn(), origin)
-            .clearAndSetSemantics {
-                contentDescription = spoken(says)
-                if (now == null) return@clearAndSetSemantics
-                role = Role.Button
-                onClick(opens) {
-                    onPress()
-                    true
-                }
-            }
-            .graphicsLayer {
-                val s = scale.coerceAtLeast(0f)
-                scaleX = s
-                scaleY = s
-                val joined = liquid != null && joining && LiquidMerge.beside(liquid.shape().rect, drawn(), density)
-                alpha = if (joined) (s * 6f).coerceIn(0f, 1f) else s.coerceIn(0f, 1f)
-                transformOrigin = TransformOrigin(if (at.centerX >= pillCenterX) 0f else 1f, 0.5f)
-            }
-            .drawBehind { capsule(keyline) }
-            .clip(CircleShape),
-        Alignment.Center,
-    ) { Row(verticalAlignment = Alignment.CenterVertically) { content(shown, says) } }
-    if (liquid != null && joining) {
-        LiquidJoint(
-            liquid = liquid,
-            bubble = { LiquidMerge.scaled(drawn(), scale, pillCenterX) },
-            rowHeight = { at.height },
-            scale = { scale },
-            origin = origin,
-        )
+    // Keep the last thing shown so the capsule can still be drawn while it goes.
+    val held = remember { arrayOfNulls<Pair<T, BarFacts>>(1) }
+    val now = if (rect != null && part != null && facts != null) part to facts else null
+    if (now != null) held[0] = now
+    val motion = besideMotion(rect.takeIf { now != null }, body, goal)
+    val (shown, says) = held[0] ?: return
+    if (motion == null) return
+    val speaks = Modifier.clearAndSetSemantics {
+        contentDescription = spoken(says)
+        if (now == null) return@clearAndSetSemantics
+        role = Role.Button
+        onClick(opens) {
+            onPress()
+            true
+        }
+    }
+    Beside(motion, pillCenterX, origin, liquid, speaks.clip(CircleShape)) {
+        // Laid out once for where the capsule is going, its content is uncovered as the capsule grows.
+        val room = if (fixed) Modifier.fillMaxWidth().wrapContentWidth(Alignment.Start, unbounded = true).width(with(LocalDensity.current) { motion.rest.width.toDp() }) else Modifier
+        Row(Modifier.fillMaxHeight().then(room), Arrangement.Center, Alignment.CenterVertically) { content(shown, says) }
     }
 }
 

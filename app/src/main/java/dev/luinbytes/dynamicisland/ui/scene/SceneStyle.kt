@@ -3,7 +3,7 @@ package dev.luinbytes.dynamicisland.ui.scene
 import android.content.Context
 import android.os.Build
 import androidx.annotation.RequiresApi
-import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.runtime.LaunchedEffect
@@ -15,8 +15,11 @@ import androidx.compose.ui.layout.FirstBaseline
 import androidx.compose.ui.layout.LastBaseline
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -56,7 +59,7 @@ import dev.luinbytes.dynamicisland.geometry.RectPx
 import kotlin.math.min
 import kotlin.math.roundToInt
 
-/** How much the scene moves. Calm means no overshoot, no blur, no bouncing bars. See [IslandMotion]. */
+/** How much the scene moves. Calm means no overshoot, no zoom, no bouncing bars. See [IslandMotion]. */
 internal val LocalMotion = staticCompositionLocalOf { IslandMotion.FULL }
 
 /** Ink on the black body. These never change: the body is always black. */
@@ -185,32 +188,6 @@ internal fun SceneText(
     )
 }
 
-/**
- * Running text that is cut short between words: "save me a seat near the window if…" and
- * never "if y…". It is measured once, and a second time only when it does not fit.
- */
-@Composable
-internal fun WordText(
-    text: String,
-    style: TextStyle,
-    modifier: Modifier = Modifier,
-    maxLines: Int = 1,
-    minKept: Float = MIN_LINE_KEPT,
-) {
-    val measurer = rememberTextMeasurer(cacheSize = 4)
-    val laidOut = remember { mutableStateOf<TextLayoutResult?>(null) }
-    Layout(
-        content = {},
-        modifier = modifier
-            .clearAndSetSemantics { }
-            .drawBehind { laidOut.value?.let { drawText(it) } },
-    ) { _, constraints ->
-        val result = measureAtWords(measurer, text, style, maxLines, constraints.maxWidth, minKept)
-        laidOut.value = result
-        layout(constraints.constrainWidth(result.size.width), constraints.constrainHeight(result.size.height)) { }
-    }
-}
-
 /** Lays [text] out in [maxWidth] pixels and [maxLines] lines, moving a cut inside a word back to the space before it. */
 internal fun measureAtWords(
     measurer: TextMeasurer,
@@ -268,10 +245,18 @@ internal fun trimToWord(text: String, lineStart: Int, cut: Int, minKept: Float =
     return "$kept\u2026"
 }
 
+/** What a [FadingText] shows, and what it showed before while that still fades. */
+private class FadeState {
+    var text: String? = null
+    var layout by mutableStateOf<TextLayoutResult?>(null)
+    var before by mutableStateOf<TextLayoutResult?>(null)
+    val shown = Animatable(1f)
+}
+
 /**
- * Text that fades to its new value instead of jumping, for a track or status that changes.
- * With [words] it is running text, cut short between words and not inside one, unless that
- * would keep less than [minKept] of the line.
+ * Running text that is cut short between words, "save me a seat near the window if…" and never
+ * "if y…", unless that would keep less than [minKept] of the line. It fades to a new value
+ * instead of jumping, except with calm motion.
  */
 @Composable
 internal fun FadingText(
@@ -279,15 +264,36 @@ internal fun FadingText(
     style: TextStyle,
     modifier: Modifier = Modifier,
     maxLines: Int = 1,
-    words: Boolean = false,
     minKept: Float = MIN_LINE_KEPT,
 ) {
-    if (LocalMotion.current.calm) {
-        if (words) WordText(text, style, modifier, maxLines, minKept) else SceneText(text, style, modifier, maxLines)
-    } else {
-        Crossfade(targetState = text, modifier = modifier, animationSpec = tween(220), label = "text") {
-            if (words) WordText(it, style, maxLines = maxLines, minKept = minKept) else SceneText(it, style, maxLines = maxLines)
-        }
+    val calm = LocalMotion.current.calm
+    val measurer = rememberTextMeasurer(cacheSize = 4)
+    val state = remember { FadeState() }
+    LaunchedEffect(text) {
+        val changed = state.text != null && state.text != text
+        state.text = text
+        if (!changed || calm) return@LaunchedEffect
+        state.shown.snapTo(0f)
+        state.shown.animateTo(1f, tween(220))
+        state.before = null
+    }
+    Layout(
+        content = {},
+        modifier = modifier
+            .clearAndSetSemantics { }
+            .drawBehind {
+                val now = state.layout ?: return@drawBehind
+                val before = state.before
+                val part = if (before == null) 1f else state.shown.value
+                if (before != null) drawText(before, alpha = 1f - part)
+                drawText(now, alpha = part)
+            },
+    ) { _, constraints ->
+        val result = measureAtWords(measurer, text, style, maxLines, constraints.maxWidth, minKept)
+        val last = Snapshot.withoutReadObservation { state.layout }
+        if (!calm && last != null && last.layoutInput.text.text != result.layoutInput.text.text) state.before = last
+        state.layout = result
+        layout(constraints.constrainWidth(result.size.width), constraints.constrainHeight(result.size.height)) { }
     }
 }
 
@@ -479,7 +485,11 @@ internal fun RollingText(text: String, style: TextStyle, modifier: Modifier = Mo
 }
 
 /** Places the element at a layout rectangle given in display pixels. */
-internal fun Modifier.placeAt(rect: RectPx, origin: Offset): Modifier = layout { measurable, constraints ->
+internal fun Modifier.placeAt(rect: RectPx, origin: Offset): Modifier = placeAt(origin) { rect }
+
+/** The same for one that moves: [at] is read as it is laid out, so moving it composes nothing. */
+internal fun Modifier.placeAt(origin: Offset, at: () -> RectPx): Modifier = layout { measurable, constraints ->
+    val rect = at()
     val width = rect.width.roundToInt().coerceAtLeast(0)
     val height = rect.height.roundToInt().coerceAtLeast(0)
     val x = (rect.left - origin.x).roundToInt()

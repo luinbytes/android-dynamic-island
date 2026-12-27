@@ -4,8 +4,6 @@ import android.os.Build
 import dev.luinbytes.dynamicisland.core.IslandLifecycle
 import androidx.compose.ui.draw.alpha
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.VectorConverter
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -25,7 +23,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -36,10 +33,8 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
@@ -49,7 +44,6 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -64,7 +58,6 @@ import dev.luinbytes.dynamicisland.geometry.IslandLayout
 import dev.luinbytes.dynamicisland.geometry.IslandSizing
 import dev.luinbytes.dynamicisland.geometry.RectPx
 import kotlin.math.max
-import kotlin.math.roundToInt
 
 /** The icon that stands for an activity when there is only room for one small thing. */
 @Composable
@@ -122,7 +115,7 @@ internal fun CompactContent(stage: Stage, origin: Offset, onUnreadTap: (String) 
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     icon()
                     Spacer(Modifier.width(IslandSizing.WING_ICON_GAP_DP.dp))
-                    FadingText(label, SceneType.Compact, Modifier.weight(1f, fill = false), words = true)
+                    FadingText(label, SceneType.Compact, Modifier.weight(1f, fill = false))
                 }
             }
         }
@@ -238,7 +231,7 @@ internal fun WingContent(stage: Stage, origin: Offset, onAction: (String) -> Uni
                 }
                 if (plan.label.isNotBlank()) {
                     Spacer(Modifier.width(IslandSizing.WING_ICON_GAP_DP.dp))
-                    FadingText(plan.label, SceneType.Compact, Modifier.weight(1f, fill = false), words = true)
+                    FadingText(plan.label, SceneType.Compact, Modifier.weight(1f, fill = false))
                 }
             }
         }
@@ -248,8 +241,8 @@ internal fun WingContent(stage: Stage, origin: Offset, onAction: (String) -> Uni
             // Cut short, never shrunk, like the name of any other wing.
             Box(Modifier.placeAt(layout.trailing, origin), contentAlignment = hug(layout.trailing, layout, leading = false)) {
                 Column {
-                    FadingText(title, SceneType.PeekTitle, words = true, minKept = MIN_TITLE_KEPT)
-                    plan.text?.let { FadingText(it, SceneType.PeekText, words = true) }
+                    FadingText(title, SceneType.PeekTitle, minKept = MIN_TITLE_KEPT)
+                    plan.text?.let { FadingText(it, SceneType.PeekText) }
                 }
             }
         } else if (chip != null && !layout.trailing.isEmpty) {
@@ -306,7 +299,10 @@ internal fun BubbleLayer(
     origin: Offset,
     showing: Boolean,
     locked: Boolean,
-    liquid: LiquidBody? = null,
+    body: BodyMotion,
+    /** Where the body is going, which may be a card that covers the bubbles. */
+    goal: IslandLayout,
+    liquid: LiquidBody?,
     onBubbleTap: (String) -> Unit,
 ) {
     val ids = snapshot.bubbleIds
@@ -331,7 +327,7 @@ internal fun BubbleLayer(
         } else {
             null
         }
-        Bubble(data, origin, target.pill.centerX, liquid, onBubbleTap)
+        Bubble(data, origin, target.pill.centerX, body, goal, liquid, onBubbleTap)
     }
 }
 
@@ -348,110 +344,40 @@ internal fun DrawScope.capsule(keyline: Float) {
 }
 
 @Composable
-private fun Bubble(data: BubbleData?, origin: Offset, pillCenterX: Float, liquid: LiquidBody?, onTap: (String) -> Unit) {
-    // Keep the last thing shown so the shape can still be drawn while it shrinks away.
+private fun Bubble(
+    data: BubbleData?,
+    origin: Offset,
+    pillCenterX: Float,
+    body: BodyMotion,
+    goal: IslandLayout,
+    liquid: LiquidBody?,
+    onTap: (String) -> Unit,
+) {
+    // Keep the last thing shown so the shape can still be drawn while it goes.
     val held = remember { arrayOfNulls<BubbleData>(1) }
     if (data != null) held[0] = data
-    val shown = data ?: held[0]
+    val motion = besideMotion(data?.rect, body, goal)
+    val shown = held[0]
+    if (motion == null || shown == null) return
     val reduceMotion = LocalMotion.current.calm
     val still = LocalMotion.current.still
-    val scale = remember { Animatable(0f) }
-    val position = remember { Animatable(Offset.Zero, Offset.VectorConverter) }
-    // A circle that becomes a capsule, or the other way round, grows and shrinks sideways.
-    val breadth = remember { Animatable(0f) }
-    LaunchedEffect(data != null) {
-        scale.animateTo(
-            targetValue = if (data != null) 1f else 0f,
-            animationSpec = if (reduceMotion) tween(160) else spring(dampingRatio = 0.82f, stiffness = 420f),
-        )
-    }
-    val topLeft = data?.rect?.let { Offset(it.left, it.top) }
-    LaunchedEffect(topLeft) {
-        if (topLeft == null) return@LaunchedEffect
-        if (scale.value <= 0.01f) {
-            position.snapTo(topLeft)
-        } else {
-            position.animateTo(topLeft, if (reduceMotion) tween(160) else spring(dampingRatio = 0.86f, stiffness = 520f))
-        }
-    }
-    val wide = data?.rect?.width
-    LaunchedEffect(wide) {
-        if (wide == null) return@LaunchedEffect
-        // Without motion the new width is simply there, and what is in it fades over.
-        if (scale.value <= 0.01f || reduceMotion) {
-            breadth.snapTo(wide)
-        } else {
-            breadth.animateTo(wide, spring(dampingRatio = 0.86f, stiffness = 520f))
-        }
-    }
-    val gone by remember { derivedStateOf { scale.value <= 0.001f } }
-    if (shown == null || (data == null && gone)) return
-    // On its way in or out the bubble is drawn joined to the body, where the phone can do that.
-    val joining by remember { derivedStateOf { LiquidMerge.joining(scale.value) } }
-    val joined = liquid != null && joining
-    val density = LocalDensity.current.density
-    // Only the bubble right beside the body: one further out has nothing to be joined to.
-    fun beside(): Boolean = liquid != null && LiquidMerge.beside(liquid.shape().rect, shown.rect, density)
-
     val currentData by rememberUpdatedState(shown)
     val currentOnTap by rememberUpdatedState(onTap)
     val accent = Color(shown.content.accent)
     // The round part of the bubble: all of a circle, and the ends of a capsule.
     val sizeDp = with(LocalDensity.current) { shown.rect.height.toDp() }
-    val keyline = with(LocalDensity.current) { 1.dp.toPx() }
-    Box(
-        modifier = Modifier
-            .layout { measurable, constraints ->
-                // Never narrower than it is tall: a capsule closes into a circle, not into a sliver.
-                val tall = shown.rect.height.roundToInt().coerceAtLeast(0)
-                val across = max(breadth.value, shown.rect.height).roundToInt().coerceAtLeast(0)
-                val placeable = measurable.measure(Constraints.fixed(across, tall))
-                val width = if (constraints.hasBoundedWidth) constraints.maxWidth else across
-                val height = if (constraints.hasBoundedHeight) constraints.maxHeight else tall
-                layout(width, height) {
-                    placeable.place(
-                        (position.value.x - origin.x).roundToInt(),
-                        (position.value.y - origin.y).roundToInt(),
-                    )
-                }
+    val interaction = remember { MutableInteractionSource() }
+    val answers = if (data == null) {
+        Modifier
+    } else {
+        Modifier
+            .clickable(interaction, indication = null, role = Role.Button, onClickLabel = "Show") { currentOnTap(currentData.sourceId) }
+            .semantics {
+                contentDescription = currentData.label
+                if (currentData.stale) stateDescription = STALE_DESCRIPTION
             }
-            .graphicsLayer {
-                val s = scale.value.coerceAtLeast(0f)
-                scaleX = s
-                scaleY = s
-                // Joined to the body it is as solid as the body. On its own it fades as it scales.
-                alpha = if (joined && beside()) (s * 6f).coerceIn(0f, 1f) else s.coerceIn(0f, 1f)
-                // Grow out of the side of the body the bubble sits next to.
-                val towardsPill = if (shown.rect.centerX >= pillCenterX) 0f else 1f
-                transformOrigin = TransformOrigin(towardsPill, 0.5f)
-            }
-            .drawBehind {
-                if (size.width <= size.height) {
-                    drawCircle(Color.Black)
-                    drawCircle(SceneColors.Keyline, radius = size.minDimension / 2f - keyline / 2f, style = Stroke(keyline))
-                } else {
-                    capsule(keyline)
-                }
-            }
-            .then(
-                if (data != null) {
-                    Modifier
-                        .clickable(
-                            interactionSource = remember { MutableInteractionSource() },
-                            indication = null,
-                            role = Role.Button,
-                            onClickLabel = "Show",
-                        ) { currentOnTap(currentData.sourceId) }
-                        .semantics {
-                            contentDescription = currentData.label
-                            if (currentData.stale) stateDescription = STALE_DESCRIPTION
-                        }
-                } else {
-                    Modifier
-                },
-            ),
-        contentAlignment = Alignment.Center,
-    ) {
+    }
+    Beside(motion, pillCenterX, origin, liquid, answers) {
         // Only what is in the bubble dims on a still Island: its black stays as solid as the body's.
         Box(Modifier.fillMaxSize().resting(stale = false, still = still), contentAlignment = Alignment.Center) {
             val reading = shown.reading
@@ -461,20 +387,6 @@ private fun Bubble(data: BubbleData?, origin: Offset, pillCenterX: Float, liquid
                 BubbleGlyph(shown, accent, sizeDp, still)
             }
         }
-    }
-    if (joined && liquid != null) {
-        LiquidJoint(
-            liquid = liquid,
-            // Where the bubble is right now, not where it is heading.
-            bubble = {
-                val at = position.value
-                val whole = RectPx(at.x, at.y, at.x + max(breadth.value, shown.rect.height), at.y + shown.rect.height)
-                LiquidMerge.scaled(whole, scale.value, pillCenterX)
-            },
-            rowHeight = { shown.rect.height },
-            scale = { scale.value },
-            origin = origin,
-        )
     }
 }
 
@@ -486,7 +398,7 @@ internal const val LIQUID_JOINT_TAG = "liquid-joint"
  * takes no touches and is gone the moment the bubble is free. See [LiquidMerge].
  */
 @Composable
-internal fun LiquidJoint(liquid: LiquidBody, bubble: () -> RectPx, rowHeight: () -> Float, scale: () -> Float, origin: Offset) {
+internal fun LiquidJoint(liquid: LiquidBody, bubble: BesideMotion, pillCenterX: Float, origin: Offset) {
     val density = LocalDensity.current.density
     val paint = remember { arrayOfNulls<Any>(1) }
     Box(
@@ -499,13 +411,13 @@ internal fun LiquidJoint(liquid: LiquidBody, bubble: () -> RectPx, rowHeight: ()
                 val presence = liquid.presence().coerceIn(0f, 1f)
                 // A body that hangs from the display edge has a square top the joint is not made for.
                 if (presence <= 0.01f || body.topRadius <= 0.5f) return@drawBehind
-                val s = scale()
-                val drop = bubble()
+                val s = bubble.scale
+                val drop = LiquidMerge.scaled(bubble.rect, s, pillCenterX)
                 if (drop.isEmpty) return@drawBehind
                 if (!LiquidMerge.beside(body.rect, drop, density)) return@drawBehind
                 val gap = max(0f, max(drop.left - body.rect.right, body.rect.left - drop.right))
                 // Only a body that is a pill, or nearly one again, has a side for a drop to come out of.
-                val pillLike = LiquidMerge.pillLike(body.rect.height, rowHeight())
+                val pillLike = LiquidMerge.pillLike(body.rect.height, bubble.rest.height)
                 if (pillLike <= 0.01f) return@drawBehind
                 try {
                     val shader = paint[0] as? LiquidMergePaint ?: LiquidMergePaint().also { paint[0] = it }

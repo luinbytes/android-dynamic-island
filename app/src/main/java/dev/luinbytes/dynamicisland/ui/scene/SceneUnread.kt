@@ -193,7 +193,7 @@ internal fun UnreadRow(row: IslandUnread, onOpen: () -> Unit) {
         Face(content, IslandCards.UNREAD_FACE_DP.dp, 14f, logo = true)
         Spacer(Modifier.width(IslandCards.UNREAD_FACE_GAP_DP.dp))
         Column(Modifier.weight(1f).wrapContentHeight(unbounded = true)) {
-            FadingText(content.title.trim(), UnreadName, words = true)
+            FadingText(content.title.trim(), UnreadName)
             line?.let { FadingText(it, UnreadLine) }
         }
     }

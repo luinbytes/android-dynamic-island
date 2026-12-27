@@ -834,7 +834,7 @@ private fun PillLabel(action: IslandAction, ink: Color, textScale: Float = 1f) {
     val type = SceneType.Button.copy(color = ink).let { if (textScale < 1f) it.copy(fontSize = it.fontSize * textScale) else it }
     Layout(
         content = {
-            FadingText(action.label, type, words = true)
+            FadingText(action.label, type)
             if (glyph != null) GlyphImage(glyph, ink, PillGlyph)
         },
     ) { measurables, constraints ->

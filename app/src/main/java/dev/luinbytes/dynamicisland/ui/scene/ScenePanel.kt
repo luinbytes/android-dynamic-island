@@ -153,7 +153,7 @@ private fun PanelRow(row: IslandGlance.Row, bright: Color, modifier: Modifier) =
     val ink = if (row.current) bright else SceneColors.Ink
     GlyphImage(row.glyph, ink, 18.dp)
     Spacer(Modifier.width(10.dp))
-    FadingText(row.name, SceneType.Body.copy(color = ink), Modifier.weight(1f), words = true)
+    FadingText(row.name, SceneType.Body.copy(color = ink), Modifier.weight(1f))
     Spacer(Modifier.width(8.dp))
     SceneText(row.detail, SceneType.Body)
 }

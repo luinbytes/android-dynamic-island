@@ -13,11 +13,13 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.graphics.Path
+import dev.luinbytes.dynamicisland.core.IslandLog
 import dev.luinbytes.dynamicisland.geometry.IslandLayout
 import dev.luinbytes.dynamicisland.geometry.RectPx
 import kotlinx.coroutines.coroutineScope
@@ -27,6 +29,7 @@ import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.sqrt
 
 /** Where the body should come to rest. */
 internal data class BodyGoal(
@@ -94,10 +97,17 @@ internal data class BodyShape(
 
         fun of(layout: IslandLayout) = BodyShape(layout.pill, layout.topRadiusPx, layout.bottomRadiusPx)
     }
+
+    /** Whether a bubble at [bubble] lies wholly under this body, its rounded corners included. */
+    fun covers(bubble: RectPx): Boolean {
+        val corner = max(0f, max(topRadius, bottomRadius) - bubble.height / 2f)
+        return bubble.left >= rect.left + corner && bubble.right <= rect.right - corner &&
+            bubble.top >= rect.top && bubble.bottom <= rect.bottom
+    }
 }
 
 /** Animated as left, top, width, height so a bounce in size never drags the position with it. */
-private val RectConverter = TwoWayConverter<RectPx, AnimationVector4D>(
+internal val RectConverter = TwoWayConverter<RectPx, AnimationVector4D>(
     convertToVector = { AnimationVector4D(it.left, it.top, it.width, it.height) },
     convertFromVector = { RectPx(it.v1, it.v2, it.v1 + it.v3, it.v2 + it.v4) },
 )
@@ -108,7 +118,7 @@ private val RadiiConverter = TwoWayConverter<Offset, AnimationVector2D>(
 )
 
 /** Half a pixel in every animated dimension: the point at which the body counts as at rest. */
-private val RectThreshold = RectPx(0.5f, 0.5f, 1f, 1f)
+internal val RectThreshold = RectPx(0.5f, 0.5f, 1f, 1f)
 
 /**
  * The body's shape over time. Every change retargets the running springs from their current
@@ -130,6 +140,12 @@ internal class BodyMotion(initial: BodyGoal) {
     private var held by mutableStateOf<BodyShape?>(null)
     private val heldAlpha = Animatable(1f)
     private var awaitsGoal = false
+
+    /**
+     * How fast the rectangle is going. A new goal ends the coroutine that ran the spring, and an
+     * [Animatable] whose animation is cancelled forgets its speed.
+     */
+    private var speed = RectPx.Zero
 
     /** True while a finger is moving the body. No spring runs and nothing is reported as settled. */
     var dragging by mutableStateOf(false)
@@ -164,12 +180,14 @@ internal class BodyMotion(initial: BodyGoal) {
      * The finger let go, after a drag or not. A dragged body stays as it was left until
      * [animateTo] takes it from there. When the drag was [committed] the goal is about to change,
      * so [awaitGoal] gives the new one a moment to arrive rather than starting back towards the
-     * old one.
+     * old one. The body goes on at the [fling] the finger left it with, in pixels a second.
      */
-    fun release(committed: Boolean) {
+    fun release(committed: Boolean, fling: Offset = Offset.Zero) {
         if (dragging) {
             dragging = false
             awaitsGoal = committed
+            // Up and down the finger holds the bottom edge, and sideways the whole body.
+            speed = RectPx(fling.x, 0f, fling.x, fling.y)
         }
         releases++
     }
@@ -216,8 +234,12 @@ internal class BodyMotion(initial: BodyGoal) {
         )
     }
 
-    /** Runs until the body has come to rest at [goal]. Cancelling it leaves the motion mid-flight. */
-    suspend fun animateTo(goal: BodyGoal, reduceMotion: Boolean, overshootPx: Float) {
+    /**
+     * Runs until the body has come to rest at [goal]. Cancelling it leaves the motion mid-flight.
+     * [since] is when the goal became known, for the debug log to tell how long the first frame took.
+     */
+    suspend fun animateTo(goal: BodyGoal, reduceMotion: Boolean, overshootPx: Float, since: Long = System.nanoTime()) {
+        val flung = held != null
         held?.let { left ->
             // Carry on from where the finger left the body.
             rect.snapTo(left.rect)
@@ -249,18 +271,61 @@ internal class BodyMotion(initial: BodyGoal) {
             // Shrink into the camera first, then let go of the last of the black.
             else -> tween(200, delayMillis = 110)
         }
+        val start = if (flung) speed.heldTo(from, goal.rect, sqrt(stiffness)) else speed
+        val pace = FramePace(since)
         coroutineScope {
-            launch { rect.animateTo(goal.rect, rectSpec) }
+            val watch = launch { while (true) withFrameNanos(pace::frame) }
+            launch {
+                rect.animateTo(goal.rect, rectSpec, start) { speed = velocity }
+                speed = RectPx.Zero
+                watch.cancel()
+            }
             launch { radii.animateTo(Offset(goal.topRadius, goal.bottomRadius), radiiSpec) }
             launch { presenceAnim.animateTo(goal.presence, presenceSpec) }
             launch { heldAlpha.animateTo(1f, tween(160)) }
         }
+        pace.log()
     }
 
     private companion object {
         /** Longer than the host takes to hand the scene the target a committed drag leads to. */
         const val COMMIT_WAIT_MS = 250L
     }
+}
+
+/**
+ * This speed of a finger, held to what a spring of [frequency] can take up on the way from
+ * [from] to [to]: a faster one would only press the body flat against its limit.
+ */
+private fun RectPx.heldTo(from: RectPx, to: RectPx, frequency: Float): RectPx {
+    fun held(speed: Float, way: Float): Float {
+        val most = abs(way) * frequency
+        return speed.coerceIn(-most, most)
+    }
+    val left = held(left, to.left - from.left)
+    val top = held(top, to.top - from.top)
+    return RectPx(left, top, left + held(width, to.width - from.width), top + held(height, to.height - from.height))
+}
+
+/** Counts the frames of one movement of the body, so a debug report shows whether it was smooth. */
+private class FramePace(private val since: Long) {
+    private var frames = 0
+    private var last = since
+    private var first = 0L
+    private var longest = 0L
+
+    fun frame(now: Long) {
+        val gap = now - last
+        if (frames++ == 0) first = gap else longest = max(longest, gap)
+        last = now
+    }
+
+    fun log() {
+        if (frames == 0) return
+        IslandLog.log("motion", "moved in ${ms(last - since)}ms, $frames frames, first after ${ms(first)}ms, longest gap ${ms(longest)}ms")
+    }
+
+    private fun ms(nanos: Long) = nanos / 1_000_000L
 }
 
 /** The body as a bubble that is joining or leaving it sees it, frame by frame. */
@@ -383,7 +448,7 @@ internal object LiquidMerge {
     fun failed(reason: String) {
         if (broken) return
         broken = true
-        dev.luinbytes.dynamicisland.core.IslandLog.log("scene", "liquid merge off: shader failed ($reason), bubbles scale in plainly")
+        IslandLog.log("scene", "liquid merge off: shader failed ($reason), bubbles scale in plainly")
     }
 
     const val AGSL = """
