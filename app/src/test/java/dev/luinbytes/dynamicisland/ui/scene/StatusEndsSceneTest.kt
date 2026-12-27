@@ -119,7 +119,11 @@ class StatusEndsSceneTest {
         assertEquals(emptyList<String>(), gesture { up() })
         assertEquals(listOf("swipe:LEFT"), gesture { swipe(battery, clock, durationMillis = 100L) })
         assertEquals("a push up is nothing", emptyList<String>(), gesture { swipe(clock, clock.copy(y = 5f), durationMillis = 100L) })
-        assertEquals("a pull that Android takes away", listOf("swipe:DOWN"), gesture { down(clock); moveBy(Offset(0f, 40f)); cancel() })
+        assertEquals("a pull that Android takes away", listOf("swipe:DOWN"), gesture { down(battery); moveBy(Offset(0f, 40f)); cancel() })
+        assertEquals("on the clock's side every touch is for the notifications", listOf("clock"), gesture { down(clock); moveBy(Offset(0f, 70f)) })
+        assertEquals(emptyList<String>(), gesture { up() })
+        assertEquals(listOf("clock"), gesture { swipe(clock, battery, durationMillis = 100L) })
+        assertEquals(listOf("clock"), gesture { down(clock); moveBy(Offset(0f, 40f)); cancel() })
         assertEquals("a touch that Android takes away", emptyList<String>(), gesture { down(clock); cancel() })
     }
 

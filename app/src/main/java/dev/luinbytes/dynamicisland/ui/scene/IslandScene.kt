@@ -815,6 +815,8 @@ private fun Modifier.islandGestures(
         val tapOnly = touched.context.surface == GestureSurface.SLIM
         pressed.value = owned
         val onBar = touched.context.surface == GestureSurface.STATUS_BAR
+        // Every touch that starts left of the camera is for the clock's card, whichever way it goes on.
+        val clockSide = onBar && downAt.x < touched.middle
         // What is never dragged needs no room.
         if (owned && !tapOnly && !onBar) reach()
         try {
@@ -837,7 +839,7 @@ private fun Modifier.islandGestures(
                     logEnd()
                     if (held) {
                         if (touched.opened != null) guard.onExpanding(SystemClock.uptimeMillis())
-                        actions.value.onLongPress()
+                        if (clockSide) actions.value.onClockTap() else actions.value.onLongPress()
                     }
                     break
                 }
@@ -851,7 +853,7 @@ private fun Modifier.islandGestures(
                     val pulled = gesture.wasPull(at.x, at.y)
                     gesture.onCancel()
                     ending = "${if (pulled) "commit: pull" else "cancel"}, the system took the touch, dx=${at.x.toInt()} dy=${at.y.toInt()}"
-                    if (pulled) actions.value.onSwipe(IslandSwipe.DOWN)
+                    if (pulled) { if (clockSide) actions.value.onClockTap() else actions.value.onSwipe(IslandSwipe.DOWN) }
                     break
                 }
                 // The seek bar took the drag, or a button took the tap.
@@ -892,7 +894,7 @@ private fun Modifier.islandGestures(
                             // The slim capsule has nothing to expand into: its tap opens the app.
                             when {
                                 tapOnly -> actions.value.onOpen()
-                                onBar && downAt.x < touched.middle -> actions.value.onClockTap()
+                                clockSide -> actions.value.onClockTap()
                                 // A tap on the rest of the status bar asks for the same as a pull: the Island opens.
                                 onBar -> actions.value.onSwipe(IslandSwipe.DOWN)
                                 else -> actions.value.onTap()
@@ -902,8 +904,11 @@ private fun Modifier.islandGestures(
                             change.consume()
                             // A swipe the host drops changes nothing: no goal is on its way,
                             // so the body is not left waiting for one behind a preview.
-                            committed = actions.value.onSwipe(end.direction)
-                            if (!committed) {
+                            // The side of the status bar the finger came down on says which card: its clock's or its battery's.
+                            committed = if (clockSide) false.also { actions.value.onClockTap() } else actions.value.onSwipe(end.direction)
+                            if (clockSide) {
+                                IslandLog.log("gesture", "swipe ${end.direction} on the clock's side opens the notifications")
+                            } else if (!committed) {
                                 IslandLog.log("gesture", "swipe ${end.direction} dropped by the host, springing back")
                             } else if (end.direction == IslandSwipe.DOWN && touched.opened != null) {
                                 guard.onExpanding(SystemClock.uptimeMillis())
@@ -934,7 +939,7 @@ private fun Modifier.islandGestures(
                     logEnd()
                     if (owned) {
                         change.consume()
-                        actions.value.onSwipe(step.swipe)
+                        if (clockSide) actions.value.onClockTap() else actions.value.onSwipe(step.swipe)
                     }
                     break
                 }
