@@ -114,6 +114,21 @@ class IslandGlanceTest {
     }
 
     @Test
+    fun aSidewaysSwipeOnTheStatusBarBringsBackWhatWasHiddenOrOpensTheGlance() {
+        ready()
+        start("case:a")
+        engine.setHidden("case:a", true)
+        IslandInteractor.swipe(IslandSwipe.RIGHT)
+        assertEquals("case:a", snapshot.selectedId)
+        assertEquals(IslandPresentation.COMPACT, snapshot.presentation)
+
+        engine.reset()
+        ready()
+        IslandInteractor.swipe(IslandSwipe.LEFT)
+        assertTrue(snapshot.glanceOpen)
+    }
+
+    @Test
     fun itGoesTheMomentSomethingLiveArrives() {
         ready()
         open()

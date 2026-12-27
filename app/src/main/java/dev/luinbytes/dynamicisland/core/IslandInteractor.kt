@@ -1,8 +1,12 @@
 package dev.luinbytes.dynamicisland.core
 
 import dev.luinbytes.dynamicisland.IslandRuntime
+import dev.luinbytes.dynamicisland.statusbar.StatusBarControl
 
 enum class IslandSwipe { LEFT, RIGHT, UP, DOWN }
+
+/** The two parts of the phone's own shade. */
+enum class IslandPanel { NOTIFICATIONS, QUICK_SETTINGS }
 
 /**
  * Turns gestures into state changes. The overlay and the in-app preview both call this, so a
@@ -20,6 +24,11 @@ enum class IslandSwipe { LEFT, RIGHT, UP, DOWN }
  * | Swipe up | Hide | Collapse | Dismiss | | |
  * | Swipe sideways | Next or previous; hide when it is the only one | Next or previous, still open | Dismiss | | |
  * | Touch outside | | Collapse | Dismiss, once pulled open to its full text | | |
+ *
+ * The resting pill that carries the phone's status bar answers as a status bar, whatever is
+ * hidden: a tap on its left end and a pull down open the notifications, a tap on its right end
+ * opens Quick Settings ([openPanel]). A swipe sideways brings back what was hidden, or opens the
+ * glance when nothing was, as a touch and hold does.
  *
  * The glance ([IslandSnapshot.glance]) is an open card like any other once it is open: a tap
  * opens the Island app, a swipe up or a touch outside closes it.
@@ -229,11 +238,22 @@ object IslandInteractor {
                 IslandSwipe.UP -> hideSelected(snapshot)
                 IslandSwipe.DOWN -> pullOpen()
             }
-            IslandPresentation.IDLE -> if (direction == IslandSwipe.DOWN) {
+            // Sideways comes only from the status bar on the resting pill, whose pull opens the shade.
+            IslandPresentation.IDLE -> if (direction != IslandSwipe.UP) {
                 if (snapshot.idleBecauseHidden) restoreHidden(snapshot) else pullOpen()
             }
         }
         return true
+    }
+
+    /** Opens [panel] of the phone's own shade from the status bar on the resting pill. */
+    fun openPanel(panel: IslandPanel) {
+        val snapshot = IslandStateEngine.snapshot
+        if (!stillUnderFinger("open $panel", snapshot)) return
+        IslandRuntime.noteInteraction()
+        note("open $panel", snapshot)
+        feedback()
+        StatusBarControl.openPanel(panel)
     }
 
     /**
