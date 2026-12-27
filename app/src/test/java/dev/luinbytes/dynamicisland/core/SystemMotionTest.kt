@@ -2,6 +2,7 @@ package dev.luinbytes.dynamicisland.core
 
 import android.app.Application
 import android.content.Intent
+import android.os.Looper
 import android.os.PowerManager
 import android.provider.Settings
 import androidx.test.core.app.ApplicationProvider
@@ -15,7 +16,6 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
-import android.os.Looper
 
 /** What the phone says (animations removed, Battery Saver) makes what is drawn calmer, and never what is stored. */
 @RunWith(RobolectricTestRunner::class)
@@ -133,7 +133,7 @@ class SystemMotionTest {
     }
 
     @Test
-    fun theNoteOnTheLookScreenHasNoDashes() {
+    fun theNoteOnTheMotionPageHasNoDashes() {
         val note = SystemMotion.FORCED_NOTE
         assertFalse(note.contains(" - ") || note.contains('–') || note.contains('—'))
         assertTrue(note.startsWith("Reduced for now"))

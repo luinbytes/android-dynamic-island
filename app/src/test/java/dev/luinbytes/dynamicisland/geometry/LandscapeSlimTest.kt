@@ -14,7 +14,7 @@ import kotlin.math.abs
 import kotlin.math.max
 
 /**
- * "In landscape": Hide, Slim and Full on a phone turned on its side, with the camera on the left
+ * "Phone turned sideways": Hide, Slim and Full on a phone turned on its side, with the camera on the left
  * edge and on the right, for every preset and several hundred generated displays.
  */
 class LandscapeSlimTest {

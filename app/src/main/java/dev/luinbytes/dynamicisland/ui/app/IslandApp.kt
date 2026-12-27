@@ -59,8 +59,8 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.unit.dp
 import dev.luinbytes.dynamicisland.R
 import dev.luinbytes.dynamicisland.core.IslandSettingsStore
@@ -70,8 +70,7 @@ import kotlinx.coroutines.launch
 
 enum class Tab(val label: String, @param:DrawableRes val icon: Int) {
     HOME("Home", R.drawable.ic_nav_home),
-    ACTIVITIES("Activities", R.drawable.ic_nav_activities),
-    LOOK("Look", R.drawable.ic_nav_look),
+    SETTINGS("Settings", R.drawable.ic_nav_settings),
     SETUP("Setup", R.drawable.ic_nav_setup),
 }
 
@@ -153,21 +152,27 @@ fun IslandApp() {
 @Composable
 private fun MainScreens() {
     var tab by rememberSaveable { mutableStateOf(Tab.HOME) }
+    // The page that is open over the Settings or the Setup tab, whichever it was opened from.
+    var page by rememberSaveable { mutableStateOf<SettingsPage?>(null) }
     val stateHolder = rememberSaveableStateHolder()
-    BackHandler(enabled = tab != Tab.HOME) { tab = Tab.HOME }
+    val show = { nextTab: Tab, nextPage: SettingsPage? ->
+        tab = nextTab
+        page = nextPage
+    }
+    BackHandler(enabled = tab != Tab.HOME) { if (page != null) page = null else tab = Tab.HOME }
 
     Box(Modifier.fillMaxSize()) {
         AnimatedContent(
-            targetState = tab,
+            targetState = tab to page,
             transitionSpec = { fadeIn(tween(180, delayMillis = 60)) togetherWith fadeOut(tween(90)) },
-            label = "tab",
-        ) { current ->
-            stateHolder.SaveableStateProvider(current.name) {
-                when (current) {
-                    Tab.HOME -> HomeScreen()
-                    Tab.ACTIVITIES -> ActivitiesScreen()
-                    Tab.LOOK -> LookScreen(onOpenSetup = { tab = Tab.SETUP })
-                    Tab.SETUP -> SetupScreen()
+            label = "screen",
+        ) { (currentTab, currentPage) ->
+            stateHolder.SaveableStateProvider(currentPage?.name ?: currentTab.label) {
+                when {
+                    currentPage != null -> SettingsPageScreen(currentPage, onBack = { page = null }, onOpenSetup = { show(Tab.SETUP, null) })
+                    currentTab == Tab.HOME -> HomeScreen()
+                    currentTab == Tab.SETTINGS -> SettingsScreen(onOpen = { found -> show(if (found == null) Tab.SETUP else Tab.SETTINGS, found) })
+                    else -> SetupScreen(onOpen = { page = it })
                 }
             }
         }
@@ -179,7 +184,7 @@ private fun MainScreens() {
                 .height(132.dp)
                 .background(Brush.verticalGradient(listOf(Color.Transparent, Ink.Black))),
         )
-        NavPill(tab, onSelect = { tab = it }, modifier = Modifier.align(Alignment.BottomCenter))
+        NavPill(tab, onSelect = { show(it, null) }, modifier = Modifier.align(Alignment.BottomCenter))
     }
 }
 

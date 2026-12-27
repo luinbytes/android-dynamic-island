@@ -21,7 +21,7 @@ sealed interface UploadResult {
     data class Failed(val reason: String) : UploadResult
 }
 
-/** Where the Setup tab's debug report stands: shared as a link, or copied whole. */
+/** Where the Diagnostics page's debug report stands: shared as a link, or copied whole. */
 sealed interface ReportShare {
     data object Idle : ReportShare
     data object Uploading : ReportShare

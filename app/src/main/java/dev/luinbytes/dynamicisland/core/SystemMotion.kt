@@ -31,11 +31,11 @@ object SystemMotion {
     private val handler = Handler(Looper.getMainLooper())
     private var appContext: Context? = null
 
-    /** True while the phone has animations turned off. Compose state: the Look screen follows it. */
+    /** True while the phone has animations turned off. Compose state: the Colour and motion page follows it. */
     var reduced by mutableStateOf(false)
         private set
 
-    /** True while Battery Saver is on. Compose state: the Look screen follows it. */
+    /** True while Battery Saver is on. Compose state: the Colour and motion page follows it. */
     var powerSave by mutableStateOf(false)
         private set
 
@@ -128,7 +128,7 @@ object SystemMotion {
     /** Animations are off when the animator scale is zero or the platform says animators are disabled. */
     internal fun systemReduced(scale: Float, animatorsEnabled: Boolean): Boolean = scale == 0f || !animatorsEnabled
 
-    /** Why the Island moves as Reduced although Full is chosen on the Look screen. */
+    /** Why the Island moves as Reduced although Full is chosen on the Colour and motion page. */
     const val FORCED_NOTE = "Reduced for now, because animations are turned off in Android settings"
 
     /** Stands in for the phone's state in tests. */

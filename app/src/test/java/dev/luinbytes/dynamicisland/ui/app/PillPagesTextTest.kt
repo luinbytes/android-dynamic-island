@@ -9,8 +9,8 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** The words under "In fullscreen apps" on the Look tab. */
-class LookScreenTextTest {
+/** The words on the pages under "The pill". */
+class PillPagesTextTest {
     @Test
     fun importantOnlySaysWhatItKeepsAndWhatWaits() {
         val text = fullscreenDescription(FullscreenMode.IMPORTANT, sideways = false)
@@ -20,7 +20,7 @@ class LookScreenTextTest {
 
     @Test
     fun aPhoneThatHidesInLandscapeIsToldThatComesFirst() {
-        val note = "In landscape is set to Hide and still hides everything"
+        val note = "Phone turned sideways is set to Hide and still hides everything"
         assertTrue(fullscreenDescription(FullscreenMode.IMPORTANT, sideways = true).contains(note))
         assertTrue(fullscreenDescription(FullscreenMode.SHOW, sideways = true).contains(note))
         // Hide already hides everything, and a tablet or a phone with the switch off has no such rule.
@@ -73,7 +73,6 @@ class LookScreenTextTest {
         val reversed = DevicePresets.landscapeReversed(upright)
         assertEquals(reversed, sideways(reversed))
     }
-
 
     @Test
     fun aPositionSliderSaysWhichWayAndNeverAUnitOrASign() {

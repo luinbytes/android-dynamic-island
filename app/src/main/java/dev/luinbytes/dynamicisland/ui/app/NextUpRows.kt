@@ -42,7 +42,7 @@ internal fun rememberCalendarAsk(onRefused: () -> Unit): () -> Unit {
 }
 
 /**
- * The Next up switch, and under it one switch for each calendar the calendar app shows. Every
+ * The Next up switch, and under it a drop down of the calendars the calendar app shows. Every
  * calendar counts until the user turns it off here.
  */
 @Composable
@@ -53,7 +53,7 @@ internal fun NextUpSection(settings: IslandSettings) {
     var refused by rememberSaveable { mutableStateOf(false) }
     val ask = rememberCalendarAsk(onRefused = { refused = true })
     SwitchRow(
-        "Next up",
+        Setting.NEXT_UP.title,
         settings.nextUp,
         { wanted ->
             when {
@@ -86,18 +86,16 @@ internal fun NextUpSection(settings: IslandSettings) {
         InlineNote("No calendars on this phone yet. Events from a calendar you add will count.", Modifier.gutter())
         return
     }
-    for (calendar in shown) {
-        SwitchRow(
-            calendar.name,
-            calendar.id !in settings.nextUpSkippedCalendars,
-            { on ->
+    TickRow(
+        Setting.CALENDARS.title,
+        shown.map { calendar ->
+            Tick(calendar.name, calendar.id !in settings.nextUpSkippedCalendars, calendar.account) { on ->
                 IslandSettingsStore.update {
                     it.copy(
                         nextUpSkippedCalendars = if (on) it.nextUpSkippedCalendars - calendar.id else it.nextUpSkippedCalendars + calendar.id,
                     )
                 }
-            },
-            description = calendar.account,
-        )
-    }
+            }
+        },
+    )
 }
