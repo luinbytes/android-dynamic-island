@@ -454,6 +454,8 @@ object DeviceSource : IslandAdapter {
 
     override fun open(sourceId: String): Boolean = false
 
+    override val opens: Boolean get() = false
+
     override fun diagnostics(): List<DiagnosticLine> {
         val s = state
         return listOf(

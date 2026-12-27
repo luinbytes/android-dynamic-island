@@ -280,7 +280,7 @@ object NotificationAdmission {
             if (nowElapsed - lastChangeElapsed >= STALE_AFTER_NO_PROGRESS_MS) stale = true
             lookAgainAt(lastChangeElapsed + STALE_AFTER_NO_PROGRESS_MS)
         }
-        return Staleness(clockPassed, stale, recheck.takeUnless { stale })
+        return Staleness(clockPassed, stale, recheck)
     }
 
     const val STALE_AFTER_COUNTDOWN_MS = 120_000L

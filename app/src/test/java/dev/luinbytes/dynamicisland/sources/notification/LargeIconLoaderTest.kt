@@ -39,4 +39,14 @@ class LargeIconLoaderTest {
         val pixels = Bitmap.createBitmap(2, 2, Bitmap.Config.ARGB_8888)
         assertFalse(loader.sameIcon(Icon.createWithBitmap(pixels), Icon.createWithBitmap(pixels)))
     }
+
+    /** Android 8 has the type and the link of an icon, but not in public. */
+    @Test
+    @Config(sdk = [27])
+    fun theSameLinkIsTheSamePictureOnAndroid8Too() {
+        val link = "content://maps.example/arrow/1"
+        assertTrue(loader.sameIcon(Icon.createWithContentUri(link), Icon.createWithContentUri(link)))
+        assertFalse(loader.sameIcon(Icon.createWithContentUri(link), Icon.createWithContentUri("content://maps.example/arrow/2")))
+        assertFalse(loader.sameIcon(Icon.createWithContentUri(link), Icon.createWithResource("com.example", 7)))
+    }
 }

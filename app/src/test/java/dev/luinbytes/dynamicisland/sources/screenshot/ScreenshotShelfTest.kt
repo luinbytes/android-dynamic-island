@@ -42,6 +42,10 @@ class ScreenshotShelfTest {
     fun theSizeReadsTheWayTheFilesAppSaysIt() {
         assertEquals("1 KB", ScreenshotShelf.sizeLabel(12L))
         assertEquals("860 KB", ScreenshotShelf.sizeLabel(860_400L))
+        assertEquals("999 KB", ScreenshotShelf.sizeLabel(999_499L))
+        assertEquals("1.0 MB", ScreenshotShelf.sizeLabel(999_500L))
+        assertEquals("9.9 MB", ScreenshotShelf.sizeLabel(9_949_999L))
+        assertEquals("10 MB", ScreenshotShelf.sizeLabel(9_950_000L))
         assertEquals("1.2 MB", ScreenshotShelf.sizeLabel(1_234_567L))
         assertEquals("9.9 MB", ScreenshotShelf.sizeLabel(9_940_000L))
         assertEquals("14 MB", ScreenshotShelf.sizeLabel(14_200_000L))

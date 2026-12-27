@@ -1024,6 +1024,7 @@ private fun Modifier.islandSemantics(
     if (stage.layout.isVertical) {
         // The slim capsule does one thing, for a finger and for a screen reader alike.
         stateDescription = if (stage.stale) "Slim, $STALE_DESCRIPTION" else "Slim"
+        if (stage.announce) liveRegion = LiveRegionMode.Polite
         onClick("Open") {
             actions.value.onOpen()
             true

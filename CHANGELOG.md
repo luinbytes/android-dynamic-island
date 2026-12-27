@@ -10,6 +10,22 @@ What's new. The first part of each section is for everyone; "Technical notes" is
 - Fixed: a call on a locked phone showed no Answer, Decline or Hang up on the Island when its app keeps calls private, which most do. The buttons are there now, and the caller's name stays hidden.
 - Fixed: Copy code could offer part of a phone number, such as "Call 800 555 1234", instead of the real code.
 - Fixed: Copy code no longer offers discount codes such as SAVE20.
+- Fixed: Copy code missed a code written as "Your account code is: 482913".
+- Fixed: with "When you tap the Island" set to open the app, a tap on the flashlight, charging or Do Not Disturb pill of a locked phone asked for the PIN and then did nothing. It opens the card now, as on an unlocked phone.
+- Fixed: tapping something else on the Island while the unlock prompt was up could lose it after a slow PIN. Turning or folding the phone during the prompt lost the tap too.
+- Fixed: pulling down an activity's pop up over the notifications card brought the notifications back in place of the activity's card.
+- Fixed: a download or Live Update that had run for an hour kept the pill over something that had only just started. Of two that matter as much, the newer one gets it.
+- Fixed: an activity its app had stopped updating could show 0:00 for up to half an hour after its countdown ended.
+- Fixed: a number that only gained or lost a decimal point or comma, such as 1.5 km to 1 km, opened the Island as if something new had happened.
+- Fixed: "Show a test activity" did nothing when you had just swiped the last one away.
+- Fixed: Home did not ask for notification access when only alarms or screen recording needed it, and a note under a switch that was on said "so this stays off".
+- Fixed: the phone drawn in the app always used a 24 hour clock. It follows the phone's setting.
+- Fixed: a screenshot's size could read "1000 KB" or "10.0 MB".
+- Fixed: the gap between the reply field and its round button was wider than meant.
+- Fixed: on a phone turned sideways with Slim on, TalkBack did not read out charging and the phone's other pop ups.
+- Fixed: a value on a card could sit under Android's microphone dot while a karaoke or live music app recorded.
+- Fixed: on Android 8, the picture of a notification that updates every second might never appear.
+- Fixed: setting up a new phone from this one copied Island's settings and its list of apps, which Island means to leave behind.
 - On the System layer the Island now steps aside while Android's own notification shade or Quick Settings is open, where the pill sat on top of the shade's clock and icons. It is back when the shade has closed. Calls, ringing alarms, finished timers and directions still show. The lock screen keeps its pill. Not tried on a phone yet.
 - For that, the Island system layer may now see which windows are open and how big they are. It does not read what is on your screen or what you type. Android only allows this together with reading the screen, so its accessibility settings may say that Island can. The texts about the service in Android's settings and in the app say what it does now. If the Island stops showing above the status bar after this update, turn Island system layer off and on again in Accessibility settings.
 - Fixed: a double tap on the pill that carries the status bar opened the status card and then, with the second tap, the Island app. The second tap is now ignored while the card arrives.

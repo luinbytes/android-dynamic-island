@@ -159,7 +159,7 @@ private fun MasterSwitch(settings: IslandSettings) {
 private fun Attention(settings: IslandSettings, access: Access) {
     val actions = LocalAccessActions.current
     val needsListener = settings.mediaEnabled || settings.liveNotificationsEnabled ||
-        settings.notificationAlertsEnabled || settings.callsEnabled
+        settings.notificationAlertsEnabled || settings.callsEnabled || settings.alarmsEnabled || settings.recordingActivity
 
     Column(Modifier.fillMaxWidth().padding(top = 8.dp)) {
         if (!access.layerGranted(settings.layer)) {
@@ -187,7 +187,7 @@ private fun Attention(settings: IslandSettings, access: Access) {
         if (needsListener && !access.listener) {
             AttentionRow(
                 "Allow notification access",
-                "Needed for music, calls, live activities and pop ups.",
+                "Needed for music, calls, live activities, pop ups, alarms and screen recording.",
                 actions::openListener,
             )
         }

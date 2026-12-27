@@ -135,4 +135,11 @@ class OtpExtractorTest {
         assertEquals("FR4NC", OtpCode("FR4NC").shown)
         assertEquals("1234567", OtpCode("1234567").shown)
     }
+
+    @Test
+    fun aColonAfterIsChangesNothing() {
+        assertEquals("482913", code("Your account code is: 482913"))
+        assertEquals("2024", code("Your PIN code is: 2024"))
+        assertEquals("482913", code("Cuenta de Ana, tu código es: 482913"))
+    }
 }

@@ -171,6 +171,7 @@ private fun slimStage(snapshot: IslandSnapshot, target: IslandLayout, locked: Bo
             sourceId = alert.sourceId,
             content = shown.forDisplay(locked),
             layout = target,
+            announce = alert.announce,
         )
     }
     // The glance is a card, and the capsule has no card to show.
