@@ -27,8 +27,8 @@ internal enum class GestureSurface {
 
     /**
      * The resting pill that carries the phone's status bar. A tap, a pull down and a swipe
-     * sideways are each complete without the body following the finger: what they open is the
-     * phone's own shade, or a card once the finger has said so. A hold opens the glance.
+     * sideways are each complete without the body following the finger, and each opens the
+     * Island, as a hold does. None opens the phone's own shade.
      */
     STATUS_BAR,
 
@@ -298,8 +298,7 @@ internal class IslandGesture(private val rules: GestureRules, private val contex
 
     /**
      * True when a touch on the status bar that Android takes away at ([dx], [dy]) was already a
-     * pull down. Android may read the top of the screen itself, and what it does with a pull
-     * there is what this one asks for.
+     * pull down. The pull then still opens the Island.
      */
     fun wasPull(dx: Float, dy: Float): Boolean =
         !over && context.surface == GestureSurface.STATUS_BAR && dy >= rules.slop && dy > abs(dx)

@@ -42,7 +42,6 @@ import dev.luinbytes.dynamicisland.core.IslandLayer
 import dev.luinbytes.dynamicisland.core.IslandPresentation
 import dev.luinbytes.dynamicisland.core.IslandSettings
 import dev.luinbytes.dynamicisland.core.IslandSnapshot
-import dev.luinbytes.dynamicisland.core.IslandPanel
 import dev.luinbytes.dynamicisland.core.IslandSwipe
 import dev.luinbytes.dynamicisland.geometry.DisplaySpec
 import dev.luinbytes.dynamicisland.geometry.GeometryTuning
@@ -799,7 +798,6 @@ internal class IslandWindow(
     private val sceneActions = object : IslandSceneActions {
         override fun onTap() = IslandInteractor.tap()
         override fun onLongPress() = IslandInteractor.longPress()
-        override fun onPanel(panel: IslandPanel) = IslandInteractor.openPanel(panel)
         override fun onBubbleTap(sourceId: String) = IslandInteractor.tapBubble(sourceId)
         override fun onSwipe(direction: IslandSwipe) = IslandInteractor.swipe(direction)
         override fun onAction(sourceId: String, actionId: String) {

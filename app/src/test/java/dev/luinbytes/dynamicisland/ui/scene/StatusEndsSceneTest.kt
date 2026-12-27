@@ -111,13 +111,13 @@ class StatusEndsSceneTest {
         }
         val clock = Offset(480f, 100f)
         val battery = Offset(900f, 100f)
-        assertEquals(listOf("panel:NOTIFICATIONS"), gesture { click(clock) })
-        assertEquals(listOf("panel:QUICK_SETTINGS"), gesture { click(battery) })
-        assertEquals("before the finger lifts", listOf("panel:NOTIFICATIONS"), gesture { down(battery); moveBy(Offset(0f, 70f)) })
+        assertEquals("a tap opens the Island, never the phone's shade", listOf("swipe:DOWN"), gesture { click(clock) })
+        assertEquals(listOf("swipe:DOWN"), gesture { click(battery) })
+        assertEquals("before the finger lifts", listOf("swipe:DOWN"), gesture { down(battery); moveBy(Offset(0f, 70f)) })
         assertEquals(emptyList<String>(), gesture { up() })
         assertEquals(listOf("swipe:LEFT"), gesture { swipe(battery, clock, durationMillis = 100L) })
         assertEquals("a push up is nothing", emptyList<String>(), gesture { swipe(clock, clock.copy(y = 5f), durationMillis = 100L) })
-        assertEquals("a pull that Android takes away", listOf("panel:NOTIFICATIONS"), gesture { down(clock); moveBy(Offset(0f, 40f)); cancel() })
+        assertEquals("a pull that Android takes away", listOf("swipe:DOWN"), gesture { down(clock); moveBy(Offset(0f, 40f)); cancel() })
         assertEquals("a touch that Android takes away", emptyList<String>(), gesture { down(clock); cancel() })
     }
 
