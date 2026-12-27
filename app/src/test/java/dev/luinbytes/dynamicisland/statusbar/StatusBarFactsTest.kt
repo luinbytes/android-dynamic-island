@@ -51,6 +51,25 @@ class StatusBarFactsTest {
     }
 
     @Test
+    fun theUserTakesIconsOffButNeverTheOnesTheBarCannotDoWithout() {
+        val full = mobile.copy(alarm = true, vpn = true)
+        val hidden = BarItem.named(setOf("ALARM", "NETWORK", "BATTERY", "GONE_IN_THIS_VERSION"))
+        assertEquals(setOf(BarItem.ALARM, BarItem.NETWORK), hidden)
+        assertEquals(setOf(BarItem.VPN, BarItem.SIGNAL, BarItem.BATTERY), full.shown(apps = true, batteryNumber = true, hidden).items)
+        assertEquals(full, full.shown(apps = true, batteryNumber = true, emptySet()))
+    }
+
+    @Test
+    fun withoutNotificationIconsThePillStillHoldsTheRestOfTheBar() {
+        val busy = mobile.copy(apps = listOf("a", "b")).shown(apps = false, batteryNumber = false, emptySet())
+        val request = StatusBarPlan.request(busy, activity = false, fontScale = 1f)
+        assertEquals(listOf(0), request.starts.map(StatusStart::faces))
+        assertEquals(0, request.starts.single().more)
+        assertTrue(request.ends.first().items.containsAll(listOf(BarItem.NETWORK, BarItem.SIGNAL, BarItem.BATTERY)))
+        assertFalse(busy.battery!!.numbered)
+    }
+
+    @Test
     fun aChargingBatteryIsNotLow() {
         assertTrue(BarBattery(20).low)
         assertFalse(BarBattery(21).low)

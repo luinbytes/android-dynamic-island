@@ -166,7 +166,7 @@ private fun EndRow(end: StatusEnd, facts: BarFacts, modifier: Modifier = Modifie
 }
 
 private fun startSpoken(facts: BarFacts): String =
-    if (facts.apps.isEmpty()) facts.time else "${facts.time}, notifications from ${facts.apps.size} apps"
+    if (facts.apps.isEmpty() || !facts.showApps) facts.time else "${facts.time}, notifications from ${facts.apps.size} apps"
 
 internal fun endSpoken(facts: BarFacts): String = buildList {
     val items = facts.items
@@ -321,6 +321,7 @@ private fun BatteryPill(battery: BarBattery) {
                 clipRect(right = size.width * share) { drawRoundRect(fill, cornerRadius = corner) }
             },
         ) {
+            if (!battery.numbered) return@Box
             // Twice, so the number reads on the filled part and on the empty part.
             Box(Modifier.fillMaxSize().drawWithContent { clipRect(left = size.width * share) { this@drawWithContent.drawContent() } }, Alignment.Center) {
                 SceneText(battery.percent.toString(), number)

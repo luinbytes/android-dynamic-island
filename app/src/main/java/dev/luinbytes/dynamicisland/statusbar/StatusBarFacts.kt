@@ -4,7 +4,7 @@ import android.telephony.TelephonyDisplayInfo
 import android.telephony.TelephonyManager
 
 /** The battery as the status bar shows it. */
-data class BarBattery(val percent: Int, val charging: Boolean = false, val saver: Boolean = false) {
+data class BarBattery(val percent: Int, val charging: Boolean = false, val saver: Boolean = false, /** The percentage is written in it. */ val numbered: Boolean = true) {
     val low: Boolean get() = percent <= 20 && !charging
 }
 
@@ -33,7 +33,16 @@ data class BarFacts(
     val dataSaver: Boolean = false,
     /** The package of each app with a notification, the most important first. */
     val apps: List<String> = emptyList(),
+    /** False keeps the [apps] off the pill. They still count for how much of the bar it holds. */
+    val showApps: Boolean = true,
+    /** What the user took off the bar. */
+    val hidden: Set<BarItem> = emptySet(),
 ) {
+    /** This as the user's settings want it shown. */
+    fun shown(apps: Boolean, batteryNumber: Boolean, hidden: Set<BarItem>): BarFacts =
+        if (apps == showApps && hidden == this.hidden && battery?.numbered != !batteryNumber) this
+        else copy(showApps = apps, hidden = hidden, battery = battery?.copy(numbered = batteryNumber))
+
     /** This, less the apps in [packages], which the Island already shows. */
     fun without(packages: Set<String>): BarFacts = if (apps.none(packages::contains)) this else copy(apps = apps - packages)
 
@@ -61,6 +70,7 @@ data class BarFacts(
                 if (wifi == null && network.isNotEmpty()) add(BarItem.NETWORK)
             }
             if (battery != null) add(BarItem.BATTERY)
+            removeAll(hidden)
         }
 }
 

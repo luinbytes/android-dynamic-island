@@ -159,6 +159,14 @@ data class IslandSettings(
      * itself, in place of the phone's. Needs Shizuku, so off until the user asks for it.
      */
     val replaceStatusBar: Boolean = false,
+    /** The battery of Island's status bar has its percentage written in it. */
+    val statusBarBatteryNumber: Boolean = true,
+    /** Island's status bar shows the apps with notifications beside its clock. */
+    val statusBarApps: Boolean = true,
+    /** The clock of Island's status bar counts seconds. */
+    val statusBarSeconds: Boolean = false,
+    /** The icons the user took off Island's status bar, by the name of their `BarItem`. */
+    val statusBarHiddenIcons: Set<String> = emptySet(),
     /** Keeps the Island out of screenshots and screen recordings. */
     val hideFromCapture: Boolean = false,
     /** Runs a foreground service so aggressive battery managers do not stop the Island. */
@@ -350,6 +358,10 @@ object IslandSettingsStore {
             fullscreenMode = fullscreenMode(p, d.fullscreenMode),
             showOnLockScreen = p.getBoolean(Keys.LOCK_SCREEN, d.showOnLockScreen),
             replaceStatusBar = p.getBoolean(Keys.REPLACE_STATUS_BAR, d.replaceStatusBar),
+            statusBarBatteryNumber = p.getBoolean(Keys.STATUS_BAR_BATTERY_NUMBER, d.statusBarBatteryNumber),
+            statusBarApps = p.getBoolean(Keys.STATUS_BAR_APPS, d.statusBarApps),
+            statusBarSeconds = p.getBoolean(Keys.STATUS_BAR_SECONDS, d.statusBarSeconds),
+            statusBarHiddenIcons = p.getStringSet(Keys.STATUS_BAR_HIDDEN_ICONS, emptySet())?.toSet().orEmpty(),
             hideFromCapture = p.getBoolean(Keys.HIDE_CAPTURE, d.hideFromCapture),
             persistentService = p.getBoolean(Keys.PERSISTENT, d.persistentService),
             mediaEnabled = p.getBoolean(Keys.MEDIA, d.mediaEnabled),
@@ -455,6 +467,10 @@ object IslandSettingsStore {
             .putString(Keys.FULLSCREEN_MODE, s.fullscreenMode.name)
             .putBoolean(Keys.LOCK_SCREEN, s.showOnLockScreen)
             .putBoolean(Keys.REPLACE_STATUS_BAR, s.replaceStatusBar)
+            .putBoolean(Keys.STATUS_BAR_BATTERY_NUMBER, s.statusBarBatteryNumber)
+            .putBoolean(Keys.STATUS_BAR_APPS, s.statusBarApps)
+            .putBoolean(Keys.STATUS_BAR_SECONDS, s.statusBarSeconds)
+            .putStringSet(Keys.STATUS_BAR_HIDDEN_ICONS, s.statusBarHiddenIcons)
             .putBoolean(Keys.HIDE_CAPTURE, s.hideFromCapture)
             .putBoolean(Keys.PERSISTENT, s.persistentService)
             .putBoolean(Keys.MEDIA, s.mediaEnabled)
@@ -527,6 +543,10 @@ object IslandSettingsStore {
         const val FULLSCREEN_MODE = "fullscreen_mode"
         const val LOCK_SCREEN = "show_on_lock_screen"
         const val REPLACE_STATUS_BAR = "replace_status_bar"
+        const val STATUS_BAR_BATTERY_NUMBER = "status_bar_battery_number"
+        const val STATUS_BAR_APPS = "status_bar_apps"
+        const val STATUS_BAR_SECONDS = "status_bar_seconds"
+        const val STATUS_BAR_HIDDEN_ICONS = "status_bar_hidden_icons"
         const val HIDE_CAPTURE = "hide_from_capture"
         const val PERSISTENT = "persistent_service"
         const val MEDIA = "media"

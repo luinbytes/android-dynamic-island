@@ -87,6 +87,10 @@ class IslandSettingsStoreTest {
             connectivityAlerts = true,
             recordingActivity = false,
             replaceStatusBar = true,
+            statusBarBatteryNumber = false,
+            statusBarApps = false,
+            statusBarSeconds = true,
+            statusBarHiddenIcons = setOf("ALARM", "VPN"),
         )
         IslandSettingsStore.update { changed }
 

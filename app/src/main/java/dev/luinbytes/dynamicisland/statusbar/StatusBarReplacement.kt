@@ -43,7 +43,8 @@ internal object StatusBarReplacement {
      */
     fun sync(context: Context, drawable: Boolean, screenOn: Boolean, locked: Boolean, landscape: Boolean, barHidden: Boolean): BarFacts? {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return null
-        val on = IslandSettingsStore.settings.let { it.enabled && it.replaceStatusBar }
+        val settings = IslandSettingsStore.settings
+        val on = settings.enabled && settings.replaceStatusBar
         if (on) {
             StatusBarSource.start(context, onChange)
         } else {
@@ -64,7 +65,9 @@ internal object StatusBarReplacement {
         val carries = replaces && StatusBarControl.hidden
         if (carries != carrying) IslandLog.log("statusbar", if (carries) "the pill carries the status bar" else "the phone's own bar shows")
         carrying = carries
-        return if (carries) StatusBarSource.facts else null
+        StatusBarSource.countSeconds(carries && settings.statusBarSeconds)
+        if (!carries) return null
+        return StatusBarSource.facts.shown(settings.statusBarApps, settings.statusBarBatteryNumber, BarItem.named(settings.statusBarHiddenIcons))
     }
 
     /** The Island's window could not be shown, so the phone gets its own bar back until the screen has been off. */

@@ -6,20 +6,26 @@ import dev.luinbytes.dynamicisland.geometry.IslandSizing
  * The phone's state right of the camera, in drawing order. [rank] says who stays when
  * there is not room for all: the lowest number stays longest.
  */
-enum class BarItem(val rank: Int) {
-    ALARM(10),
-    DO_NOT_DISTURB(8),
-    BLUETOOTH(9),
-    RINGER(7),
-    DATA_SAVER(12),
-    VPN(11),
-    HOTSPOT(6),
+enum class BarItem(val rank: Int, /** What the settings call it, or null when the user cannot take it off the bar. */ val optional: String? = null) {
+    ALARM(10, "Alarm"),
+    DO_NOT_DISTURB(8, "Do Not Disturb"),
+    BLUETOOTH(9, "Bluetooth"),
+    RINGER(7, "Vibrate and silent"),
+    DATA_SAVER(12, "Data Saver"),
+    VPN(11, "VPN"),
+    HOTSPOT(6, "Hotspot"),
     AIRPLANE(1),
     WIFI(2),
-    NETWORK(5),
+    NETWORK(5, "5G and 4G"),
     ROAMING(4),
     SIGNAL(3),
     BATTERY(0),
+    ;
+
+    companion object {
+        /** The items [names] name. A name from another version of Island names none. */
+        fun named(names: Set<String>): Set<BarItem> = if (names.isEmpty()) emptySet() else entries.filterTo(HashSet()) { it.optional != null && it.name in names }
+    }
 }
 
 /** What shows left of the camera: the clock, then [faces] overlapping app icons, then "+[more]". */
@@ -62,6 +68,7 @@ internal object StatusBarPlan {
     fun request(facts: BarFacts, activity: Boolean, fontScale: Float): StatusRequest {
         val count = facts.apps.size
         val most = when {
+            !facts.showApps -> 0
             activity -> minOf(count, 1)
             count <= RESTING_FACES -> count
             else -> RESTING_FACES - 1

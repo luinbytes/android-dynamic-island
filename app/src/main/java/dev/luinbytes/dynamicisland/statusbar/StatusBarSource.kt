@@ -27,6 +27,8 @@ import android.os.PowerManager
 import android.provider.Settings
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
+import android.telephony.AccessNetworkConstants
+import android.telephony.NetworkRegistrationInfo
 import android.telephony.ServiceState
 import android.telephony.SignalStrength
 import android.telephony.SubscriptionManager
@@ -50,6 +52,7 @@ import java.util.Date
 @SuppressLint("StaticFieldLeak")
 internal object StatusBarSource {
     private const val MAX_LEVEL = 4
+    private const val SECOND_MS = 1_000L
 
     /** Sent when mobile data moves to the other SIM. The platform has no public name for it. */
     private const val DATA_SIM_CHANGED = "android.intent.action.ACTION_DEFAULT_DATA_SUBSCRIPTION_CHANGED"
@@ -91,6 +94,8 @@ internal object StatusBarSource {
     fun stop() {
         val context = context ?: return
         this.context = null
+        seconds = false
+        handler.removeCallbacks(everySecond)
         guarded("receiver") { context.unregisterReceiver(receiver) }
         val connectivity = context.getSystemService(ConnectivityManager::class.java)
         guarded("wifi") { connectivity?.unregisterNetworkCallback(wifiCallback) }
@@ -178,11 +183,9 @@ internal object StatusBarSource {
             val filter = context.getSystemService(NotificationManager::class.java)?.currentInterruptionFilter
             val alarm = context.getSystemService(AlarmManager::class.java)?.nextAlarmClock
             val saver = context.getSystemService(ConnectivityManager::class.java)?.restrictBackgroundStatus
-            val now = Date()
-            val pattern = if (DateFormat.is24HourFormat(context)) "H:mm" else "h:mm"
             update { facts ->
                 facts.copy(
-                    time = DateFormat.format(pattern, now).toString(),
+                    time = clock(context),
                     battery = facts.battery?.copy(saver = powerSaving()),
                     airplane = Settings.Global.getInt(context.contentResolver, Settings.Global.AIRPLANE_MODE_ON, 0) != 0,
                     bluetooth = bluetoothConnected(context),
@@ -197,6 +200,30 @@ internal object StatusBarSource {
                 )
             }
         }
+    }
+
+    private fun clock(context: Context): String {
+        val pattern = (if (DateFormat.is24HourFormat(context)) "H:mm" else "h:mm") + if (seconds) ":ss" else ""
+        return DateFormat.format(pattern, Date()).toString()
+    }
+
+    private var seconds = false
+
+    private val everySecond = object : Runnable {
+        override fun run() {
+            val context = context ?: return
+            update { it.copy(time = clock(context)) }
+            if (seconds) handler.postDelayed(this, SECOND_MS - System.currentTimeMillis() % SECOND_MS)
+        }
+    }
+
+    /** Whether the clock counts seconds. Asked for only while the pill shows it, since it wakes Island every second. */
+    fun countSeconds(on: Boolean) {
+        if (on == seconds) return
+        seconds = on
+        handler.removeCallbacks(everySecond)
+        // Not from inside the overlay's pass that asked: a new time asks for another pass.
+        handler.post(everySecond)
     }
 
     /** False too without the Nearby devices permission, which Android asks for to say what is connected. */
@@ -286,7 +313,14 @@ internal object StatusBarSource {
         TelephonyCallback(),
         TelephonyCallback.ServiceStateListener {
         override fun onServiceStateChanged(state: ServiceState) =
-            update { it.copy(noService = state.state != ServiceState.STATE_IN_SERVICE, roaming = state.roaming) }
+            update { it.copy(noService = !inService(state), roaming = state.roaming) }
+
+        /** A SIM for data alone never registers for calls, and its bars are as real. */
+        @Suppress("DEPRECATION")
+        private fun inService(state: ServiceState): Boolean = state.state == ServiceState.STATE_IN_SERVICE ||
+            state.networkRegistrationInfoList.any {
+                it.domain == NetworkRegistrationInfo.DOMAIN_PS && it.transportType == AccessNetworkConstants.TRANSPORT_TYPE_WWAN && it.isRegistered
+            }
     }
 
     private var mobile: Pair<TelephonyManager, List<TelephonyCallback>>? = null

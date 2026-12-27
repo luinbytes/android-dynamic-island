@@ -5,15 +5,26 @@ import android.content.ActivityNotFoundException
 import android.content.Context
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.unit.dp
 import dev.luinbytes.dynamicisland.core.IslandSettings
 import dev.luinbytes.dynamicisland.core.IslandSettingsStore
 import dev.luinbytes.dynamicisland.sources.device.AccessoryBattery
+import dev.luinbytes.dynamicisland.statusbar.BarItem
 import dev.luinbytes.dynamicisland.statusbar.ShizukuState
 import dev.luinbytes.dynamicisland.statusbar.StatusBarControl
 import dev.luinbytes.dynamicisland.statusbar.StatusBarReplacement
@@ -85,6 +96,55 @@ internal fun StatusBarSection(settings: IslandSettings) {
             else -> null
         },
     )
+    if (on && StatusBarReplacement.supported) StatusBarChoices(settings)
+}
+
+/** What the pill shows of the status bar. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun StatusBarChoices(settings: IslandSettings) {
+    val update = { change: (IslandSettings) -> IslandSettings -> IslandSettingsStore.update(change) }
+    SwitchRow(
+        "Battery percentage",
+        settings.statusBarBatteryNumber,
+        { wanted -> update { it.copy(statusBarBatteryNumber = wanted) } },
+        description = "The number inside the battery.",
+    )
+    SwitchRow(
+        "Notification icons",
+        settings.statusBarApps,
+        { wanted -> update { it.copy(statusBarApps = wanted) } },
+        description = "The apps with notifications, beside the clock.",
+    )
+    SwitchRow(
+        "Seconds on the clock",
+        settings.statusBarSeconds,
+        { wanted -> update { it.copy(statusBarSeconds = wanted) } },
+        description = "Uses a little more battery.",
+    )
+    Text("Icons to show", style = Type.Row, color = Ink.Text, modifier = Modifier.gutter().padding(top = 12.dp))
+    Text(
+        "Each shows only while it applies. Battery, signal, Wi-Fi and airplane mode always show.",
+        style = Type.Small,
+        color = Ink.Muted,
+        modifier = Modifier.gutter().padding(top = 2.dp, bottom = 10.dp),
+    )
+    FlowRow(
+        Modifier.fillMaxWidth().gutter(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        for (item in BarItem.entries) {
+            val label = item.optional ?: continue
+            val shown = item.name !in settings.statusBarHiddenIcons
+            Chip(
+                label,
+                onClick = { update { it.copy(statusBarHiddenIcons = if (shown) it.statusBarHiddenIcons + item.name else it.statusBarHiddenIcons - item.name) } },
+                modifier = Modifier.semantics { stateDescription = if (shown) "Shown" else "Hidden" },
+                selected = shown,
+            )
+        }
+    }
 }
 
 private fun openShizuku(context: Context, notify: (String) -> Unit) {
