@@ -61,7 +61,7 @@ enum class LandscapeMode {
  * before it gives up, and more, so "at least this calm" is a comparison.
  */
 enum class IslandMotion {
-    /** Springs, blur, rolling digits and dancing bars. */
+    /** Springs, rolling digits and dancing bars. */
     FULL,
 
     /** Fades between states instead of stretching and bouncing. Bars rest, digits change in place. */
@@ -74,7 +74,7 @@ enum class IslandMotion {
      */
     STILL;
 
-    /** Fades instead of springs, no blur, no rolling, no bouncing bars. */
+    /** Fades instead of springs, no rolling, no bouncing bars. */
     val calm: Boolean get() = this >= REDUCED
 
     val still: Boolean get() = this == STILL

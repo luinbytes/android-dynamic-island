@@ -44,6 +44,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -56,6 +57,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalViewConfiguration
@@ -130,7 +132,8 @@ private const val WHOLE = 10_000f
 internal fun NotificationList(notes: List<NoteCard>, listDp: Float, clear: IslandAction?, typed: ReplyDraft, onAction: (String) -> Unit) {
     val density = LocalDensity.current
     val scroll = rememberScrollState()
-    val shownDp by animateFloatAsState(listDp, growth(), label = "list")
+    val shownDp = animateFloatAsState(listDp, growth(), label = "list")
+    val ready = readyCards(notes, listDp)
     val open = notes.indexOfFirst { it.row.open }
     val latest by rememberUpdatedState(notes to listDp)
     val grows = growth<Float>()
@@ -160,13 +163,17 @@ internal fun NotificationList(notes: List<NoteCard>, listDp: Float, clear: Islan
             Column(
                 Modifier
                     .fillMaxWidth()
-                    .height(shownDp.dp)
+                    .tall { shownDp.value }
                     // A card on its way out leaves under the Island's edge, not across the screen.
                     .clipToBounds()
                     .verticalScroll(scroll, enabled = IslandCards.notesDp(notes) > listDp + 0.5f),
                 verticalArrangement = Arrangement.spacedBy(IslandCards.NOTE_GAP_DP.dp),
             ) {
-                for (note in notes) key(note.row.id) { NotificationCard(note, typed, onAction) }
+                notes.forEachIndexed { index, note ->
+                    key(note.row.id) {
+                        if (index < ready) NotificationCard(note, typed, onAction) else Spacer(Modifier.height(note.heightDp.dp))
+                    }
+                }
             }
         }
         if (clear != null || IslandCards.notesDp(notes) > listDp + 0.5f) {
@@ -177,6 +184,35 @@ internal fun NotificationList(notes: List<NoteCard>, listDp: Float, clear: Islan
             }
         }
     }
+}
+
+/**
+ * How many of [notes] are composed yet. Every card in the frame that opens the Island held that
+ * frame up for longer than the whole movement takes, so they come one a frame: first the ones in
+ * sight, before they have faded in, and the rest once the Island is open.
+ */
+@Composable
+private fun readyCards(notes: List<NoteCard>, listDp: Float): Int {
+    var ready by remember { mutableIntStateOf(if (notes.any { it.row.open }) Int.MAX_VALUE else 1) }
+    LaunchedEffect(Unit) {
+        val inSight = notes.size - IslandCards.notesBelow(notes, listDp) + 1
+        while (ready < notes.size) {
+            if (ready == inSight) delay(OPENING_MS)
+            withFrameNanos { ready++ }
+        }
+        ready = Int.MAX_VALUE
+    }
+    return ready
+}
+
+/** As long as the Island takes to open. */
+private const val OPENING_MS = 350L
+
+/** As tall as [dp] says, read as it is laid out, so growing composes nothing. */
+private fun Modifier.tall(dp: () -> Float): Modifier = layout { measurable, constraints ->
+    val height = dp().dp.roundToPx().coerceAtLeast(0)
+    val placeable = measurable.measure(constraints.copy(minHeight = height, maxHeight = height))
+    layout(placeable.width, height) { placeable.place(0, 0) }
 }
 
 /** "+3 more": the notifications under the last card that shows whole. On its own, so a scroll draws nothing else again. */
@@ -207,7 +243,7 @@ private fun NotificationCard(note: NoteCard, typed: ReplyDraft, onAction: (Strin
     var settling by remember { mutableStateOf<Job?>(null) }
     val clearable = row.clearable && !note.composing
     val clears by rememberUpdatedState(clearable)
-    val heightDp by animateFloatAsState(note.heightDp, growth(), label = "card")
+    val heightDp = animateFloatAsState(note.heightDp, growth(), label = "card")
     val more = when {
         note.stacked -> "Show all ${row.count}"
         row.open -> "Collapse"
@@ -216,7 +252,7 @@ private fun NotificationCard(note: NoteCard, typed: ReplyDraft, onAction: (Strin
     Column(
         Modifier
             .fillMaxWidth()
-            .height(heightDp.dp)
+            .tall { heightDp.value }
             .onSizeChanged { width = it.width.coerceAtLeast(1) }
             .draggable(
                 state = rememberDraggableState { by -> slide += if (clears) by else by * STUCK },
@@ -272,8 +308,8 @@ private fun NotificationCard(note: NoteCard, typed: ReplyDraft, onAction: (Strin
             Spacer(Modifier.width(IslandCards.UNREAD_FACE_GAP_DP.dp))
             Column(Modifier.weight(1f).heightIn(min = note.topDp.dp), Arrangement.Center) {
                 if (note.headed) NoteHeader(note)
-                FadingText(row.content.title.trim(), NoteTitle, maxLines = note.titleLines, words = true)
-                note.text?.let { FadingText(it, SceneType.Body, maxLines = note.textLines, words = true) }
+                FadingText(row.content.title.trim(), NoteTitle, maxLines = note.titleLines)
+                note.text?.let { FadingText(it, SceneType.Body, maxLines = note.textLines) }
             }
             More("$more, ${row.content.title.trim()}", up = row.open, Modifier.height(note.topDp.dp)) { act(row.moreId) }
         }
@@ -312,10 +348,10 @@ private fun Modifier.tucked(): Modifier = drawBehind {
 /** "WhatsApp · 2m · 3": the app, how long ago, and how many there are. */
 @Composable
 private fun NoteHeader(note: NoteCard) = Row(verticalAlignment = Alignment.CenterVertically) {
-    note.app?.let { FadingText(it, SceneType.Header, Modifier.weight(1f, fill = false), words = true) }
+    note.app?.let { FadingText(it, SceneType.Header, Modifier.weight(1f, fill = false)) }
     note.note?.let {
         if (note.app != null) SceneText(DOT, SceneType.Header)
-        FadingText(it, SceneType.Header, Modifier.weight(1f, fill = false), words = true)
+        FadingText(it, SceneType.Header, Modifier.weight(1f, fill = false))
     }
     note.postedAtMillis?.let {
         if (note.app != null || note.note != null) SceneText(DOT, SceneType.Header)

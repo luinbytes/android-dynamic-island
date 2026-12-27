@@ -25,6 +25,14 @@ android {
         }
     }
 
+    // The build that goes on phones. Android runs a debuggable app far slower, and leaves the
+    // baseline profile out of its APK.
+    buildTypes {
+        debug {
+            isDebuggable = false
+        }
+    }
+
     buildFeatures {
         compose = true
         // The two interfaces between the app and the helper Shizuku runs for it.

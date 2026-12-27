@@ -3,17 +3,11 @@ package dev.luinbytes.dynamicisland.ui.scene
 import dev.luinbytes.dynamicisland.core.IslandLog
 import android.os.Build
 import android.os.SystemClock
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.EnterExitState
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -30,14 +24,12 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
+import androidx.compose.ui.FrameRateCategory
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.BlurEffect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -66,6 +58,7 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.preferredFrameRate
 import androidx.compose.ui.unit.dp
 import dev.luinbytes.dynamicisland.core.IslandPresentation
 import dev.luinbytes.dynamicisland.core.IslandSettings
@@ -300,12 +293,13 @@ private fun SceneRoot(
     val currentReduceMotion by rememberUpdatedState(reduceMotion)
     val currentOnSettled by rememberUpdatedState(onSettled)
     val overshootPx = with(LocalDensity.current) { 2.5.dp.toPx() }
+    val since = remember(goal) { System.nanoTime() }
     // Every touch that ends settles again, moved or not: the host made room for it and wants it back.
     LaunchedEffect(goal, target, motion.dragging, motion.releases) {
         // The finger has the body. It is handed back, and settles, when the finger lifts.
         if (motion.dragging) return@LaunchedEffect
         motion.awaitGoal()
-        motion.animateTo(goal, currentReduceMotion, overshootPx)
+        motion.animateTo(goal, currentReduceMotion, overshootPx, since)
         guard.onSettled(SystemClock.uptimeMillis())
         currentOnSettled(target)
     }
@@ -453,6 +447,8 @@ private fun SceneRoot(
             // read one level up, by islandGestures, where no press scale bends their positions.
             Box(
                 Modifier
+                    // Asks for the display's full rate for as long as this moves with the body.
+                    .preferredFrameRate(FrameRateCategory.High)
                     .layout { measurable, constraints ->
                         val body = motion.current()
                         val width = body.width.roundToInt().coerceAtLeast(0)
@@ -480,8 +476,8 @@ private fun SceneRoot(
                         },
                     ),
             )
-            StageHost(shownStage, origin, reduceMotion, currentStage, currentActions, guard)
-            RestingStatus(shownLayout, status, origin)
+            StageHost(shownStage, origin, motion, currentStage, currentActions, guard)
+            RestingStatus(shownLayout, status, origin, motion)
         }
         // Where the phone can draw it, a bubble comes out of the body like a drop and goes back the same way.
         val liquid = remember(motion) { LiquidBody({ motion.shape() }, { motion.presence }) }
@@ -492,6 +488,8 @@ private fun SceneRoot(
             origin,
             showing,
             locked,
+            motion,
+            shownLayout,
             merging,
         ) { id -> currentActions.value.onBubbleTap(id) }
         StatusCapsules(
@@ -499,6 +497,8 @@ private fun SceneRoot(
             status,
             target.pill.centerX,
             origin,
+            motion,
+            shownLayout,
             merging,
             onClock = { currentActions.value.onClockTap() },
             onStatus = { currentActions.value.onStatusTap() },
@@ -615,86 +615,37 @@ private fun gestureModel(
     )
 }
 
-/** Swaps what the body shows, fading and settling the new content in as the body arrives. */
+/** What the body shows, handed over from one stage to the next. */
 @Composable
 private fun StageHost(
     stage: Stage?,
     origin: Offset,
-    reduceMotion: Boolean,
+    motion: BodyMotion,
     currentStage: State<Stage?>,
     actions: State<IslandSceneActions>,
     guard: TapGuard,
-) {
-    val enterMs = if (reduceMotion) 160 else 230
-    val enterDelay = if (reduceMotion) 0 else 80
-    val exitMs = if (reduceMotion) 120 else 170
-    AnimatedContent(
-        targetState = stage,
-        modifier = Modifier.fillMaxSize(),
-        contentKey = { it?.key },
-        contentAlignment = Alignment.TopStart,
-        transitionSpec = {
-            fadeIn(tween(enterMs, enterDelay)) togetherWith fadeOut(tween(exitMs)) using null
-        },
-        label = "stage",
-    ) { shown ->
-        if (shown == null) {
-            Box(Modifier.fillMaxSize())
-            return@AnimatedContent
-        }
-        val settle by transition.animateFloat(
-            transitionSpec = {
-                if (targetState == EnterExitState.Visible) tween(enterMs, enterDelay) else tween(exitMs)
-            },
-            label = "settle",
-        ) { if (it == EnterExitState.Visible) 1f else 0f }
-        val blurPx = with(LocalDensity.current) { 10.dp.toPx() }
-        Box(
-            Modifier
-                .fillMaxSize()
-                .graphicsLayer {
-                    if (reduceMotion) return@graphicsLayer
-                    val scale = 0.92f + 0.08f * settle
-                    scaleX = scale
-                    scaleY = scale
-                    if (size.width > 0f && size.height > 0f) {
-                        val pill = shown.layout.pill
-                        transformOrigin = TransformOrigin(
-                            (pill.centerX - origin.x) / size.width,
-                            (pill.centerY - origin.y) / size.height,
-                        )
-                    }
-                    val blur = blurPx * (1f - settle)
-                    renderEffect = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && blur > 0.5f) {
-                        BlurEffect(blur, blur, TileMode.Decal)
-                    } else {
-                        null
-                    }
-                },
-        ) {
-            // Buttons act on the activity that is current when they are pressed, not the one
-            // that was showing when this card was first composed.
-            // A card that has just opened under a finger ignores that finger's last moments.
-            fun sourceId(): String? = (currentStage.value?.takeIf { it.key == shown.key }?.sourceId ?: shown.sourceId)
-                .takeIf { guard.allows(SystemClock.uptimeMillis()) }
-            when {
-                shown.layout.isVertical -> SlimContent(shown, origin)
-                shown.family == StageFamily.COMPACT -> CompactContent(shown, origin) { id -> actions.value.onBubbleTap(id) }
-                shown.isWing -> WingContent(shown, origin) { actionId -> sourceId()?.let { actions.value.onAction(it, actionId) } }
-                else -> CardContent(
-                    stage = shown,
-                    origin = origin,
-                    onAction = { actionId -> sourceId()?.let { actions.value.onAction(it, actionId) } },
-                    onSeek = { positionMs -> sourceId()?.let { actions.value.onSeek(it, positionMs) } },
-                    onLevel = { value -> sourceId()?.let { actions.value.onLevel(it, value) } },
-                    onHold = { actionId -> sourceId()?.let { actions.value.onHold(it, actionId) } },
-                    onSlider = { sliderId, value -> sourceId()?.let { actions.value.onSlider(it, sliderId, value) } },
-                    onReply = { actionId, text, fromChoice -> sourceId()?.let { actions.value.onReply(it, actionId, text, fromChoice) } },
-                    onReplyTyping = { hasText -> actions.value.onReplyTyping(hasText) },
-                    onReplyClose = { actions.value.onReplyClose() },
-                )
-            }
-        }
+) = Handover(stage, keyOf = { it.key }, layoutOf = { it.layout }, motion, origin) { shown ->
+    // Buttons act on the activity that is current when they are pressed, not the one
+    // that was showing when this card was first composed.
+    // A card that has just opened under a finger ignores that finger's last moments.
+    fun sourceId(): String? = (currentStage.value?.takeIf { it.key == shown.key }?.sourceId ?: shown.sourceId)
+        .takeIf { guard.allows(SystemClock.uptimeMillis()) }
+    when {
+        shown.layout.isVertical -> SlimContent(shown, origin)
+        shown.family == StageFamily.COMPACT -> CompactContent(shown, origin) { id -> actions.value.onBubbleTap(id) }
+        shown.isWing -> WingContent(shown, origin) { actionId -> sourceId()?.let { actions.value.onAction(it, actionId) } }
+        else -> CardContent(
+            stage = shown,
+            origin = origin,
+            onAction = { actionId -> sourceId()?.let { actions.value.onAction(it, actionId) } },
+            onSeek = { positionMs -> sourceId()?.let { actions.value.onSeek(it, positionMs) } },
+            onLevel = { value -> sourceId()?.let { actions.value.onLevel(it, value) } },
+            onHold = { actionId -> sourceId()?.let { actions.value.onHold(it, actionId) } },
+            onSlider = { sliderId, value -> sourceId()?.let { actions.value.onSlider(it, sliderId, value) } },
+            onReply = { actionId, text, fromChoice -> sourceId()?.let { actions.value.onReply(it, actionId, text, fromChoice) } },
+            onReplyTyping = { hasText -> actions.value.onReplyTyping(hasText) },
+            onReplyClose = { actions.value.onReplyClose() },
+        )
     }
 }
 
@@ -787,6 +738,7 @@ private fun Modifier.islandGestures(
         // The debug log hears where a touch starts, which way it goes and how it ends. Never each move.
         var dragLogged = false
         var ending = "left unfinished"
+        var fling = Offset.Zero
         var endLogged = false
         // Said before the gesture acts, so the report reads in the order things happened.
         fun logEnd() {
@@ -876,6 +828,7 @@ private fun Modifier.islandGestures(
                 }
                 if (!change.pressed) {
                     val speed = velocity.calculateVelocity()
+                    fling = if (gesture.drag?.kind == DragKind.SLIDE) Offset(speed.x, 0f) else Offset(0f, speed.y)
                     val wasArmed = gesture.drag?.armed == true
                     val end = gesture.onLift(dx, dy, speed.x, speed.y)
                     val allowed = end != GestureEnd.Tap || (owned && guard.allows(SystemClock.uptimeMillis()))
@@ -945,7 +898,7 @@ private fun Modifier.islandGestures(
             pressed.value = false
             // A completed drag keeps what it showed until the real thing arrives in its place.
             if (!committed) preview.value = null
-            motion.release(committed)
+            motion.release(committed, fling)
             logEnd()
             room.giveBack(actions.value)
         }

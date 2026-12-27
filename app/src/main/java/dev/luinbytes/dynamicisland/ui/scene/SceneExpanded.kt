@@ -3,6 +3,7 @@ package dev.luinbytes.dynamicisland.ui.scene
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -12,6 +13,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.wrapContentHeight
@@ -132,7 +134,7 @@ internal fun CardContent(
         Box(Modifier.fillMaxSize()) {
             // The sound output is named on its own button, so its note in the header is only shown whole.
             CardHeader(plan, layout, origin, accent, essential = content.appLabel.isNullOrBlank(), wholeNote = content.output != null)
-            Column(Modifier.placeAt(layout.body, origin)) {
+            Column(Modifier.stretchAt(layout.body, origin)) {
                 val bodyWidthDp = layout.body.width / layout.density
                 // The plan keeps the room of open controls among the lines, and they are drawn under the switches.
                 val (room, rows) = plan.rows.partition { it.kind == CardRowKind.STATUS_LINE && plan.glance?.lines?.getOrNull(it.item)?.kind == IslandGlance.LineKind.PANEL }
@@ -141,11 +143,13 @@ internal fun CardContent(
                     Box(Modifier.fillMaxWidth().height(row.heightDp.dp), contentAlignment = Alignment.CenterStart) {
                         CardRowContent(row, plan, content, accent, bodyWidthDp, stage.pending, onAction, onSeek, onLevel, reply, onHold)
                     }
-                    val panel = plan.glance?.status?.panel?.takeIf { row.kind == CardRowKind.SWITCHES && room.isNotEmpty() } ?: continue
-                    val line = room.first()
-                    Spacer(Modifier.height(line.gapBeforeDp.dp))
-                    Box(Modifier.fillMaxWidth().height((room.sumOf { (it.gapBeforeDp + it.heightDp).toDouble() } - line.gapBeforeDp).dp)) {
-                        SwitchPanel(panel, accent, line.heightDp.dp, line.gapBeforeDp.dp, onAction, onSlider)
+                    if (row.kind != CardRowKind.SWITCHES) continue
+                    Lingering(plan.glance?.status?.panel?.takeIf { room.isNotEmpty() }?.let { it to room }, Orientation.Vertical) { (panel, lines) ->
+                        val gap = lines.first().gapBeforeDp
+                        val height = lines.sumOf { (it.gapBeforeDp + it.heightDp).toDouble() } - gap
+                        Box(Modifier.padding(top = gap.dp).fillMaxWidth().height(height.dp)) {
+                            SwitchPanel(panel, accent, lines.first().heightDp.dp, gap.dp, onAction, onSlider)
+                        }
                     }
                 }
             }
@@ -260,27 +264,29 @@ private fun CardHeader(
     if (plan.labelInBody || (plan.glance != null && plan.glance.status == null) || leading.isEmpty || trailing.isEmpty) return
     val row = leading.union(trailing)
     val split = trailing.left - leading.right > (IslandSizing.HEADER_GAP_DP + 1f) * layout.density
-    val holeStart = (leading.right - row.left).roundToInt()
-    val holeEnd = (trailing.left - row.left).roundToInt()
     val quiet = SceneType.Header.copy(color = SceneColors.InkTertiary)
     val noteText = plan.note
     Layout(
         content = {
             IslandIconView(plan.icon, accent, IslandSizing.HEADER_ICON_DP.dp)
-            FadingText(plan.label, SceneType.Header, words = true)
+            FadingText(plan.label, SceneType.Header)
             SceneText("  \u00B7  ", quiet)
-            WordText(noteText.orEmpty(), quiet)
+            FadingText(noteText.orEmpty(), quiet)
             HeaderValue(plan, accent)
             // Never placed: how wide the shortest cut of the note worth showing is.
             SceneText(noteText?.let { shortestNote(it) }.orEmpty(), quiet)
             // The note in the name's place, for a card whose note is its name. See below.
-            FadingText(noteText?.takeIf { plan.noteNames }.orEmpty(), SceneType.Header, words = true)
+            FadingText(noteText?.takeIf { plan.noteNames }.orEmpty(), SceneType.Header)
         },
-        modifier = Modifier.placeAt(row, origin),
+        modifier = Modifier.stretchAt(row, origin),
     ) { measurables, constraints ->
         val loose = Constraints()
         val width = constraints.maxWidth
         val height = constraints.maxHeight
+        // The camera stands still while the ends of the row stretch with the card.
+        val stretch = (width - row.width) / 2f
+        val holeStart = (leading.right - row.left + stretch).roundToInt()
+        val holeEnd = (trailing.left - row.left + stretch).roundToInt()
         val icon = measurables[0].measure(loose)
         val value = measurables[4].measure(loose)
         val valueGap = HeaderValueGap.roundToPx()
@@ -378,7 +384,7 @@ private fun LabelRow(plan: CardPlan, accent: Color) {
         Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
             IslandIconView(plan.icon, accent, IslandSizing.HEADER_ICON_DP.dp, Modifier.offset(x = -IconEdge))
             Spacer(Modifier.width(HeaderIconGap - IconEdge))
-            FadingText(plan.label, SceneType.Header, Modifier.weight(1f, fill = false), words = true)
+            FadingText(plan.label, SceneType.Header, Modifier.weight(1f, fill = false))
             plan.note?.let {
                 val quiet = SceneType.Header.copy(color = SceneColors.InkTertiary)
                 SceneText("  \u00B7  ", quiet)
@@ -490,7 +496,7 @@ private fun StatusLine(line: IslandGlance.Line, bar: BarFacts) = Row(Modifier.fi
         }
     }
     Spacer(Modifier.width(IslandCards.STATUS_MARK_GAP_DP.dp))
-    FadingText(line.name, SceneType.Body.copy(color = SceneColors.Ink), Modifier.weight(1f), words = true)
+    FadingText(line.name, SceneType.Body.copy(color = SceneColors.Ink), Modifier.weight(1f))
     line.detail?.let {
         Spacer(Modifier.width(IslandCards.LABEL_VALUE_GAP_DP.dp))
         SceneText(it, SceneType.Body)
@@ -501,13 +507,13 @@ private fun StatusLine(line: IslandGlance.Line, bar: BarFacts) = Row(Modifier.fi
 @Composable
 private fun DayRow(plan: CardPlan) {
     Column(Modifier.wrapContentHeight(unbounded = true)) {
-        plan.title?.let { FadingText(it, SceneType.Title, words = true, minKept = MIN_TITLE_KEPT) }
+        plan.title?.let { FadingText(it, SceneType.Title, minKept = MIN_TITLE_KEPT) }
         plan.text?.let { event ->
             Spacer(Modifier.height(IslandCards.GLANCE_LINE_GAP_DP.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 GlyphImage(IslandGlyph.CALENDAR, SceneColors.InkSecondary, IslandCards.GLANCE_GLYPH_DP.dp)
                 Spacer(Modifier.width(IslandCards.GLANCE_EVENT_GAP_DP.dp))
-                FadingText(event, SceneType.Body, words = true)
+                FadingText(event, SceneType.Body)
             }
         }
     }
@@ -548,8 +554,8 @@ private fun TitleLines(plan: CardPlan, modifier: Modifier = Modifier) {
     // Unbounded: the row is exactly as tall as these lines, and a pixel lost to rounding must
     // not cost the text its second line.
     Column(modifier.wrapContentHeight(unbounded = true)) {
-        plan.title?.let { FadingText(it, SceneType.Title, words = true, minKept = MIN_TITLE_KEPT) }
-        plan.text?.let { FadingText(it, SceneType.Body, maxLines = plan.textLines.coerceAtLeast(1), words = true) }
+        plan.title?.let { FadingText(it, SceneType.Title, minKept = MIN_TITLE_KEPT) }
+        plan.text?.let { FadingText(it, SceneType.Body, maxLines = plan.textLines.coerceAtLeast(1)) }
     }
 }
 
