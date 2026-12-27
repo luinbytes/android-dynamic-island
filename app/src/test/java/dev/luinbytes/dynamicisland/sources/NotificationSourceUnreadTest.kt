@@ -473,7 +473,10 @@ class NotificationSourceUnreadTest {
         engine.select(stackId)
         engine.setExpanded(stackId, true)
 
+        // As from a finger: the press arrives before the lift.
+        IslandInteractor.touch(true)
         assertTrue(IslandInteractor.action(stackId, stack()!!.actions.first().id))
+        IslandInteractor.touch(false)
 
         assertTrue(engine.snapshot.alertOpened)
         assertTrue(engine.snapshot.composing)

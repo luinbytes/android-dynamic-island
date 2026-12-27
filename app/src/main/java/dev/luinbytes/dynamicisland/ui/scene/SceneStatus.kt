@@ -42,8 +42,11 @@ import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.PathParser
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -64,16 +67,19 @@ private const val STATUS_FADE_MS = 160
 /**
  * The phone's status bar at the two ends of the resting pill: the clock and the apps with notifications
  * at the near end, signal, battery and the rest at the far end. Null [slots] fade it away.
+ *
+ * @param onClock what a screen reader's press on the near end does. A finger's is read with every
+ * other touch on the pill.
  */
 @Composable
-internal fun StatusEnds(slots: StatusSlots?, facts: BarFacts?, origin: Offset) {
+internal fun StatusEnds(slots: StatusSlots?, facts: BarFacts?, origin: Offset, onClock: () -> Unit) {
     var last by remember { mutableStateOf<Pair<StatusSlots, BarFacts>?>(null) }
     val now = if (slots != null && facts != null) slots to facts else null
     SideEffect { if (now != null) last = now }
     val alpha by animateFloatAsState(if (now != null) 1f else 0f, tween(STATUS_FADE_MS), label = "status")
     val (shown, says) = now ?: last?.takeIf { alpha > 0f } ?: return
     Box(Modifier.fillMaxSize().graphicsLayer { this.alpha = alpha }) {
-        shown.start?.let { StartRow(it, says, Modifier.placeAt(shown.startRect, origin)) }
+        shown.start?.let { StartRow(it, says, Modifier.placeAt(shown.startRect, origin), onClock) }
         shown.end?.let { EndRow(it, says, Modifier.placeAt(shown.endRect, origin)) }
     }
 }
@@ -141,8 +147,17 @@ private fun <T> StatusCapsule(rect: RectPx?, says: T, pillCenterX: Float, origin
 }
 
 @Composable
-private fun StartRow(start: StatusStart, facts: BarFacts, modifier: Modifier = Modifier) = Row(
-    modifier.clearAndSetSemantics { contentDescription = startSpoken(facts) },
+private fun StartRow(start: StatusStart, facts: BarFacts, modifier: Modifier = Modifier, onClick: (() -> Unit)? = null) = Row(
+    modifier.clearAndSetSemantics {
+        contentDescription = startSpoken(facts)
+        if (onClick != null && facts.apps.isNotEmpty()) {
+            role = Role.Button
+            onClick("Open notifications") {
+                onClick()
+                true
+            }
+        }
+    },
     verticalAlignment = Alignment.CenterVertically,
 ) {
     SceneText(facts.time, SceneType.Compact)

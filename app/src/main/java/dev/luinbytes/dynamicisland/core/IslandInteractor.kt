@@ -21,12 +21,14 @@ enum class IslandSwipe { LEFT, RIGHT, UP, DOWN }
  * | Swipe sideways | Next or previous; hide when it is the only one | Next or previous, still open | Dismiss | | |
  * | Touch outside | | Collapse | Dismiss, once pulled open to its full text | | |
  *
- * On the resting pill that carries the phone's status bar every touch is the Island's: a tap, a
+ * On the resting pill that carries the phone's status bar every touch is the Island's: a tap on
+ * the clock's side opens the phone's notifications on the Island, see [tapClock]. Any other tap, a
  * pull down, a swipe sideways and a touch and hold each bring back what was hidden, or open the
  * glance when nothing was. None opens the phone's own shade, which a pull beside the pill does.
  *
  * The glance ([IslandSnapshot.glance]) is an open card like any other once it is open: a tap
- * opens the Island app, a swipe up or a touch outside closes it.
+ * opens the Island app, a swipe up or a touch outside closes it. So are the notifications
+ * ([IslandSnapshot.notifications]), whose rows answer their own taps and swipes.
  *
  * While the reply field of a pop up is open ([IslandSnapshot.composing]) the pop up answers
  * differently, because every key on the keyboard is a touch outside the Island: a tap and a
@@ -105,6 +107,15 @@ object IslandInteractor {
             }
             IslandPresentation.IDLE -> restoreHidden(snapshot)
         }
+    }
+
+    /** A tap on the clock's side of the resting status bar: the phone's notifications, or what a pull opens when there are none. */
+    fun tapClock() {
+        val snapshot = IslandStateEngine.snapshot
+        if (!stillUnderFinger("tap on the clock", snapshot)) return
+        IslandRuntime.noteInteraction()
+        note("tap on the clock", snapshot)
+        if (snapshot.presentation == IslandPresentation.IDLE && IslandRuntime.openNotifications()) feedback() else swipe(IslandSwipe.DOWN)
     }
 
     /** Touch and hold expands a pill or a pop up, whatever a tap is set to do. */
@@ -352,8 +363,9 @@ object IslandInteractor {
         IslandLog.log("gesture", "button $actionId on ${IslandLog.ref(sourceId)} performed=$performed waiting=$waiting")
         IslandRuntime.haptic(if (performed) IslandHaptic.CONFIRM else IslandHaptic.NONE)
         // A press that brought up a message pulled open, such as Reply on the unread stack,
-        // goes on to its reply field, as that message's own Reply button would.
-        if (performed && opensReplyField(snapshot, IslandStateEngine.snapshot)) beginReply()
+        // goes on to its reply field, as that message's own Reply button would. A row of the
+        // notifications card only asked to see the message.
+        if (performed && !snapshot.restCardOpen && opensReplyField(snapshot, IslandStateEngine.snapshot)) beginReply()
         return performed
     }
 

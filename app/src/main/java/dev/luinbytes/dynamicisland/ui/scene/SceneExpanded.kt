@@ -195,6 +195,7 @@ private fun HeaderValue(plan: CardPlan, accent: Color) {
         plan.value != IslandAccessory.None && LocalStaleStage.current ->
             Box(Modifier.alpha(STALE_ALPHA)) { AccessoryView(plan.value, accent) }
         plan.value != IslandAccessory.None -> AccessoryView(plan.value, accent)
+        plan.clock -> SceneText(LocalBarTime.current, quiet)
         !plan.ago -> Box(Modifier)
         posted != null -> AgoText(posted, quiet)
         // Nothing says when: a pop up is on screen because it happened just now.
@@ -359,7 +360,7 @@ private fun LabelRow(plan: CardPlan, accent: Color) {
                 SceneText(it, quiet, Modifier.weight(1f, fill = false))
             }
         }
-        if (plan.value != IslandAccessory.None || plan.ago) {
+        if (plan.value != IslandAccessory.None || plan.ago || plan.clock) {
             Spacer(Modifier.width(IslandCards.LABEL_VALUE_GAP_DP.dp))
             // At its own height: a ring is a little taller than the line and may reach past it.
             Box(Modifier.wrapContentHeight(unbounded = true)) { HeaderValue(plan, accent) }
@@ -412,6 +413,7 @@ private fun CardRowContent(
             }
         }
         CardRowKind.UNREAD -> content.unread.getOrNull(row.item)?.let { unread -> UnreadRow(unread) { onAction(unread.id) } }
+        CardRowKind.NOTIFICATIONS -> NotificationList(content, row.item, onAction)
         CardRowKind.BATTERY -> (content.accessory as? IslandAccessory.Battery)?.let { battery ->
             BatteryReading(
                 battery,

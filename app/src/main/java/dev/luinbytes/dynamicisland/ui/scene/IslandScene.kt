@@ -88,6 +88,11 @@ interface IslandSceneActions {
     fun onLongPress()
     fun onBubbleTap(sourceId: String)
 
+    /** A tap on the clock's side of the resting pill that carries the phone's status bar. */
+    fun onClockTap() {
+        onSwipe(IslandSwipe.DOWN)
+    }
+
     /**
      * A swipe that is complete. Down and up arrive when the finger lifts after a drag the body
      * followed; sideways on a pill or a card arrives as soon as the finger has gone far enough.
@@ -212,6 +217,7 @@ fun IslandScene(
         LocalDensity provides density,
         LocalSceneTones provides tones,
         LocalMotion provides settings.motion,
+        LocalBarTime provides status?.time.orEmpty(),
         // Leading and trailing are physical sides of the camera, not reading directions.
         LocalLayoutDirection provides LayoutDirection.Ltr,
     ) {
@@ -241,6 +247,8 @@ private class GestureModel(
     val target: RectPx,
     /** The bubbles beside the body, which answer their own taps. */
     val bubbles: List<RectPx>,
+    /** Between the two ends of a resting pill that carries the phone's status bar. */
+    val middle: Float = target.centerX,
 )
 
 /** What the body showed at the last composition, to tell a card that has just opened from one that was there. */
@@ -461,7 +469,7 @@ private fun SceneRoot(
                     ),
             )
             StageHost(shownStage, origin, reduceMotion, currentStage, currentActions, guard)
-            StatusEnds(shownStatus?.takeIf { it.padPx == null }, status, origin)
+            StatusEnds(shownStatus?.takeIf { it.padPx == null }, status, origin, onClock = { currentActions.value.onClockTap() })
         }
         // Where the phone can draw it, a bubble comes out of the body like a drop and goes back the same way.
         val liquid = remember(motion) { LiquidBody({ motion.shape() }, { motion.presence }) }
@@ -502,7 +510,9 @@ private fun restModel(target: IslandLayout, reach: IslandReach, rules: GestureRu
     val opened = reach.opened?.layout
     val pullTravel = opened?.let { max(it.pill.bottom - target.pill.bottom, GestureRules.MIN_PULL_TRAVEL_DP * density) } ?: 0f
     val bounds = opened?.bounds?.union(target.bounds) ?: target.bounds
+    val ends = target.status?.takeIf { it.start != null && it.end != null }
     return GestureModel(
+        middle = ends?.let { (it.startRect.right + it.endRect.left) / 2f } ?: target.pill.centerX,
         key = REST_KEY,
         context = GestureContext(if (bar) GestureSurface.STATUS_BAR else GestureSurface.REST, pullTravel = pullTravel, holdOpens = opened != null),
         opened = opened?.let(BodyShape::of),
@@ -863,7 +873,8 @@ private fun Modifier.islandGestures(
                             // The slim capsule has nothing to expand into: its tap opens the app.
                             when {
                                 tapOnly -> actions.value.onOpen()
-                                // A tap on the status bar asks for the same as a pull: the Island opens.
+                                onBar && downAt.x < touched.middle -> actions.value.onClockTap()
+                                // A tap on the rest of the status bar asks for the same as a pull: the Island opens.
                                 onBar -> actions.value.onSwipe(IslandSwipe.DOWN)
                                 else -> actions.value.onTap()
                             }

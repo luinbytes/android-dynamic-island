@@ -77,8 +77,8 @@ class StatusBarFactsTest {
     }
 
     @Test
-    fun eachAppOnceInTheOrderOfTheShade() {
-        val shown = BarNotifications.apps(
+    fun whatCountsInTheOrderOfTheShade() {
+        val shown = BarNotifications.shown(
             listOf(
                 BarNotification("a1", "chat", importance = 4),
                 BarNotification("b1", "mail", importance = 2),
@@ -88,7 +88,7 @@ class StatusBarFactsTest {
                 BarNotification("e1", "music", importance = 2, media = true),
             ),
         )
-        assertEquals(listOf("chat", "mail"), shown)
+        assertEquals(listOf("a1", "b1", "a2"), shown.map { it.key })
     }
 
     @Test

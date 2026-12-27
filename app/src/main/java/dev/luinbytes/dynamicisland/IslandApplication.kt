@@ -253,6 +253,9 @@ object IslandRuntime {
         return opened
     }
 
+    /** Opens the card with the phone's notifications. False when there is none to show. */
+    fun openNotifications(): Boolean = guarded { NotificationSource.openNotifications() } == true
+
     fun seek(sourceId: String, positionMs: Long): Boolean {
         if (sourceId !in IslandStateEngine.snapshot.sourcesById) return false
         return guarded { ownerOf(sourceId)?.seek(sourceId, positionMs) } == true

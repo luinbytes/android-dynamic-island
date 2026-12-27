@@ -66,6 +66,12 @@ enum class CardRowKind {
      */
     UNREAD,
 
+    /**
+     * The rows of the notifications card, [CardRow.item] of them at a time, and under them how many
+     * more there are and Clear all. The rows scroll, so all of it is one row to the plan.
+     */
+    NOTIFICATIONS,
+
     /** A headset's battery, large: its ring with the percentage beside it. See [IslandAccessory.Battery]. */
     BATTERY,
 
@@ -147,6 +153,8 @@ data class CardPlan(
      * the next event, and its batteries are drawn from here.
      */
     val glance: IslandGlance? = null,
+    /** True when the trailing end of the header tells the time, as the pill did before the card opened. */
+    val clock: Boolean = false,
 ) {
     val isWing: Boolean get() = rows.isEmpty()
 
@@ -315,6 +323,20 @@ object IslandCards {
 
     /** Between the faces of two conversations on that card, to the eye. */
     const val UNREAD_ROW_GAP_DP = 4f
+
+    /**
+     * The most rows the notifications card shows at a time. With them it is taller than
+     * [MAX_BODY_DP], which costs the window a resize as it opens and is worth it: the window
+     * would otherwise be that large all day.
+     */
+    const val NOTIFICATIONS_SHOWN = 5
+
+    /** The row under the notifications, with the line above it. */
+    const val NOTIFICATIONS_FOOTER_DP = TOUCH_ROW_DP + 1f
+
+    /** How tall a row of the unread stack's card and of the notifications card is. */
+    fun unreadRowDp(fontScale: Float): Float =
+        max(UNREAD_ROW_DP, (IslandSizing.TEXT_LINE_SP + IslandSizing.HEADER_LINE_SP) * IslandSizing.fontScale(fontScale))
 
     /** Between a face on that card and the name beside it. */
     const val UNREAD_FACE_GAP_DP = 10f
@@ -546,7 +568,7 @@ object IslandCards {
                 // A name over its last line, as many as the pill shows faces of. The header
                 // says how many there are in all.
                 val lines = (IslandSizing.TEXT_LINE_SP + IslandSizing.HEADER_LINE_SP) * scale
-                val height = max(UNREAD_ROW_DP, lines)
+                val height = unreadRowDp(fontScale)
                 val slack = (height - max(UNREAD_FACE_DP, lines)) / 2f
                 repeat(content.unread.size.coerceAtMost(IslandSizing.UNREAD_SHOWN)) { item ->
                     rows.add(CardRowKind.UNREAD, height, slack, UNREAD_ROW_GAP_DP, item)
@@ -554,6 +576,19 @@ object IslandCards {
                 if (content.actions.isNotEmpty()) {
                     rows.add(CardRowKind.ACTIONS, TOUCH_ROW_DP, (TOUCH_ROW_DP - PILL_BUTTON_DP) / 2f)
                 }
+            }
+
+            IslandTemplate.NOTIFICATIONS -> {
+                val shown = content.unread.size.coerceIn(1, NOTIFICATIONS_SHOWN)
+                val footer = content.actions.isNotEmpty() || content.unread.size > shown
+                rows.add(CardRowKind.RULE, HAIRLINE_DP)
+                rows.add(
+                    CardRowKind.NOTIFICATIONS,
+                    shown * unreadRowDp(fontScale) + (shown - 1) * UNREAD_ROW_GAP_DP + if (footer) NOTIFICATIONS_FOOTER_DP else 0f,
+                    if (footer) (TOUCH_ROW_DP - PILL_BUTTON_DP) / 2f else 0f,
+                    gapDp = IslandSizing.ROW_GAP_DP,
+                    item = shown,
+                )
             }
 
             IslandTemplate.PROGRESS, IslandTemplate.STATUS, IslandTemplate.MESSAGE -> {
@@ -627,6 +662,7 @@ object IslandCards {
             chip = chip, labelInBody = labelInBody, postedAtMillis = known.takeIf { ago }, ago = ago, hasMore = hasMore,
             chips = chips,
             noteNames = noteNames,
+            clock = template == IslandTemplate.NOTIFICATIONS,
         )
     }
 
@@ -884,6 +920,7 @@ object IslandCards {
                     IslandTemplate.CALL -> IslandGlyph.PHONE
                     IslandTemplate.MESSAGE, IslandTemplate.UNREAD -> IslandGlyph.MESSAGE
                     IslandTemplate.PROGRESS, IslandTemplate.STATUS -> IslandGlyph.APP
+                    IslandTemplate.NOTIFICATIONS -> IslandGlyph.BELL
                 },
             )
 

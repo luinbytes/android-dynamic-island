@@ -102,6 +102,7 @@ internal object StatusBarSource {
         guarded("vpn") { connectivity?.unregisterNetworkCallback(vpnCallback) }
         stopMobile()
         notifications.clear()
+        keys = emptyList()
         wifiNetworks.clear()
         vpnNetworks.clear()
         facts = BarFacts()
@@ -362,6 +363,10 @@ internal object StatusBarSource {
     private var listener: NotificationListenerService? = null
     private val notifications = LinkedHashMap<String, BarNotification>()
 
+    /** The notifications behind [BarFacts.apps], the most important first. */
+    var keys: List<String> = emptyList()
+        private set
+
     fun onListener(service: NotificationListenerService?) {
         listener = service
         notifications.clear()
@@ -418,8 +423,9 @@ internal object StatusBarSource {
 
     private fun publishApps(ranking: NotificationListenerService.RankingMap?) {
         val order = ranking?.orderedKeys.orEmpty().withIndex().associate { (index, key) -> key to index }
-        val apps = BarNotifications.apps(notifications.values.sortedBy { order[it.key] ?: Int.MAX_VALUE })
-        update { it.copy(apps = apps) }
+        val shown = BarNotifications.shown(notifications.values.sortedBy { order[it.key] ?: Int.MAX_VALUE })
+        keys = shown.map(BarNotification::key)
+        update { it.copy(apps = shown.map(BarNotification::app).distinct()) }
     }
 
     // endregion
