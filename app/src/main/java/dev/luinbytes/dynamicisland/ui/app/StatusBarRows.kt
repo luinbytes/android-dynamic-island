@@ -11,8 +11,6 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -36,8 +34,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
@@ -90,9 +86,8 @@ internal fun StatusBarSection(settings: IslandSettings) {
     }
     val on = settings.replaceStatusBar
 
-    SectionTitle("Status bar")
     SwitchRow(
-        "Replace the status bar",
+        Setting.REPLACE_STATUS_BAR.title,
         on,
         { wanted ->
             val set = { IslandSettingsStore.update { it.copy(replaceStatusBar = wanted) } }
@@ -114,7 +109,7 @@ internal fun StatusBarSection(settings: IslandSettings) {
                 { InlineNote("Allow Island in Shizuku", onClick = { askShizuku {} }) }
             }
             StatusBarControl.failure != null -> {
-                { InlineNote("This phone did not let Island hide its status bar. Setup, Share debug report says why") }
+                { InlineNote("This phone did not let Island hide its status bar. The debug report under Setup, Diagnostics says why") }
             }
             !AccessoryBattery.permitted(context) -> {
                 {
@@ -141,54 +136,41 @@ internal fun StatusBarSection(settings: IslandSettings) {
 }
 
 /** What the pill shows of the status bar. */
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun StatusBarChoices(settings: IslandSettings) {
     val update = { change: (IslandSettings) -> IslandSettings -> IslandSettingsStore.update(change) }
     BatteryStylePicker(settings) { style -> update { it.copy(statusBarBatteryStyle = style) } }
     val numberOnly = settings.statusBarBatteryStyle.numberOnly
     SwitchRow(
-        "Battery percentage",
+        Setting.BATTERY_PERCENTAGE.title,
         numberOnly || settings.statusBarBatteryNumber,
         { wanted -> update { it.copy(statusBarBatteryNumber = wanted) } },
         description = if (numberOnly) "This battery style is only the number, so it always shows." else "The number in or beside the battery.",
         enabled = !numberOnly,
     )
     SwitchRow(
-        "Notification icons",
+        Setting.NOTIFICATION_ICONS.title,
         settings.statusBarApps,
         { wanted -> update { it.copy(statusBarApps = wanted) } },
         description = "The apps with notifications, beside the clock.",
     )
     SwitchRow(
-        "Seconds on the clock",
+        Setting.CLOCK_SECONDS.title,
         settings.statusBarSeconds,
         { wanted -> update { it.copy(statusBarSeconds = wanted) } },
         description = "Uses a little more battery.",
     )
-    Text("Icons to show", style = Type.Row, color = Ink.Text, modifier = Modifier.gutter().padding(top = 12.dp))
-    Text(
-        "Each shows only while it applies. Battery, signal, Wi-Fi and airplane mode always show.",
-        style = Type.Small,
-        color = Ink.Muted,
-        modifier = Modifier.gutter().padding(top = 2.dp, bottom = 10.dp),
+    TickRow(
+        Setting.STATUS_ICONS.title,
+        BarItem.entries.mapNotNull { item ->
+            item.optional?.let { label ->
+                Tick(label, item.name !in settings.statusBarHiddenIcons) { shown ->
+                    update { it.copy(statusBarHiddenIcons = if (shown) it.statusBarHiddenIcons - item.name else it.statusBarHiddenIcons + item.name) }
+                }
+            }
+        },
+        note = "Each shows only while it applies. Battery, signal, Wi-Fi and airplane mode always show.",
     )
-    FlowRow(
-        Modifier.fillMaxWidth().gutter(),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        for (item in BarItem.entries) {
-            val label = item.optional ?: continue
-            val shown = item.name !in settings.statusBarHiddenIcons
-            Chip(
-                label,
-                onClick = { update { it.copy(statusBarHiddenIcons = if (shown) it.statusBarHiddenIcons + item.name else it.statusBarHiddenIcons - item.name) } },
-                modifier = Modifier.semantics { stateDescription = if (shown) "Shown" else "Hidden" },
-                selected = shown,
-            )
-        }
-    }
 }
 
 /** What the settings call each way to draw the battery. A screen reader says the same. */
@@ -205,7 +187,7 @@ internal val BatteryStyle.label: String
 /** Every battery style as the pill would draw it, to pick one from. */
 @Composable
 internal fun BatteryStylePicker(settings: IslandSettings, onSelect: (BatteryStyle) -> Unit) {
-    Text("Battery style", style = Type.Row, color = Ink.Text, modifier = Modifier.gutter().padding(top = 12.dp, bottom = 10.dp))
+    Text(Setting.BATTERY_STYLE.title, style = Type.Row, color = Ink.Text, modifier = Modifier.gutter().padding(top = 12.dp, bottom = 10.dp))
     val columns = if (LocalDensity.current.fontScale > 1.3f) 2 else 3
     Column(Modifier.fillMaxWidth().gutter().selectableGroup(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         for (styles in BatteryStyle.entries.chunked(columns)) {

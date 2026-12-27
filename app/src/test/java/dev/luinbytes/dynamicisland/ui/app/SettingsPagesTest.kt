@@ -152,6 +152,19 @@ class SettingsPagesTest {
     }
 
     @Test
+    fun hidingAStatusIconKeepsTheOthers() {
+        IslandSettingsStore.update { it.copy(replaceStatusBar = true) }
+        compose.setContent { IslandApp() }
+        openPage(SettingsPage.STATUS_BAR)
+        tap(Setting.STATUS_ICONS.title)
+        tap("Alarm")
+        assertEquals(setOf("ALARM"), settings.statusBarHiddenIcons)
+        press("None")
+        press("All")
+        assertEquals(emptySet<String>(), settings.statusBarHiddenIcons)
+    }
+
+    @Test
     fun suggestedRepliesNeedReply() {
         compose.setContent { IslandApp() }
         openPage(SettingsPage.MESSAGES)

@@ -107,6 +107,7 @@ enum class Setting(val title: String, val page: SettingsPage?, val words: String
     LIQUID_BUBBLES("Liquid bubbles", SettingsPage.COLOUR, "animation drop merge"),
 
     REPLACE_STATUS_BAR("Replace the status bar", SettingsPage.STATUS_BAR, "shizuku clock signal wifi"),
+    BATTERY_STYLE("Battery style", SettingsPage.STATUS_BAR, "ring badge line number icon classic look"),
     BATTERY_PERCENTAGE("Battery percentage", SettingsPage.STATUS_BAR, "number"),
     NOTIFICATION_ICONS("Notification icons", SettingsPage.STATUS_BAR, "apps clock"),
     CLOCK_SECONDS("Seconds on the clock", SettingsPage.STATUS_BAR, "time"),
@@ -174,7 +175,7 @@ enum class Setting(val title: String, val page: SettingsPage?, val words: String
 
     /** False while its page leaves it out: this Android cannot do it, or what it belongs to is off. */
     fun offered(settings: IslandSettings): Boolean = when (this) {
-        BATTERY_PERCENTAGE, NOTIFICATION_ICONS, CLOCK_SECONDS, STATUS_ICONS -> settings.replaceStatusBar
+        BATTERY_STYLE, BATTERY_PERCENTAGE, NOTIFICATION_ICONS, CLOCK_SECONDS, STATUS_ICONS -> settings.replaceStatusBar
         HEADPHONE_BATTERY -> AccessoryBattery.supported
         SCREENSHOTS -> ScreenshotSource.supported
         CALENDARS -> settings.nextUp
