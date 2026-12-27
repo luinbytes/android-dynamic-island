@@ -110,7 +110,8 @@ private fun SystemLayerRow(settings: IslandSettings, access: Access, stuck: Spec
     AccessRow(
         title = "Island system layer",
         detail = "An accessibility service that lets the System layer draw above the status bar and on the lock screen. " +
-            "It reads nothing on your screen.",
+            "It sees which windows are open, to step aside for Android's notification shade. " +
+            "It does not read what is on your screen or what you type.",
         state = onOff(access.accessibility),
         ok = access.accessibility.takeIf { it || settings.layer == IslandLayer.ACCESSIBILITY },
         button = if (access.accessibility) "Review" else "Turn on",

@@ -235,8 +235,9 @@ private fun GrantPage(layer: IslandLayer, granted: Boolean) {
         IslandLayer.ACCESSIBILITY -> PageText(
             "Turn on the Island system layer",
             "In Accessibility settings, open Island system layer and turn it on, then come back here.",
-            "Island uses this service only to place its window above the status bar and on the lock screen. " +
-                "It reads nothing on your screen, does not watch what you do, and collects nothing.",
+            "Island uses this service to place its window above the status bar and on the lock screen, and to see " +
+                "which windows are open, so it can step aside for Android's notification shade. " +
+                "It does not read what is on your screen or what you type, and collects nothing.",
             "Android shows the same warning for every accessibility service, whatever it does.",
         )
     }

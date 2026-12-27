@@ -2,21 +2,30 @@ package dev.luinbytes.dynamicisland.overlay
 
 import dev.luinbytes.dynamicisland.core.IslandLog
 import android.accessibilityservice.AccessibilityService
+import android.accessibilityservice.AccessibilityServiceInfo
 import android.content.Intent
 import android.view.accessibility.AccessibilityEvent
 
 /**
- * Exists only to draw the Island above the status bar and on the lock screen. It requests no
- * event types and cannot read window content.
+ * Exists to draw the Island above the status bar and on the lock screen, and to notice Android's
+ * own shade so that the Island can step aside for it.
+ *
+ * For that it hears one kind of event, that the set of open windows changed, which carries no
+ * text and names no app, and looks at the list of windows ([WindowList]). Android only gives the
+ * list to a service that may also read what is in the windows. Island never does: nothing here
+ * may ask for a window's root, a node or an event's source.
  */
 class IslandAccessibilityService : AccessibilityService() {
     override fun onServiceConnected() {
         super.onServiceConnected()
-        IslandLog.log("accessibility", "service connected")
+        val seesWindows = (serviceInfo?.capabilities ?: 0) and AccessibilityServiceInfo.CAPABILITY_CAN_RETRIEVE_WINDOW_CONTENT != 0
+        IslandLog.log("accessibility", "service connected, seesWindows=$seesWindows")
         IslandOverlay.onAccessibilityService(this)
     }
 
-    override fun onAccessibilityEvent(event: AccessibilityEvent?) = Unit
+    override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        if (event?.eventType == AccessibilityEvent.TYPE_WINDOWS_CHANGED) IslandOverlay.onWindowsChanged(this)
+    }
 
     override fun onInterrupt() = Unit
 
