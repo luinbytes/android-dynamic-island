@@ -70,7 +70,6 @@ import androidx.compose.ui.unit.dp
 import dev.luinbytes.dynamicisland.core.IslandPresentation
 import dev.luinbytes.dynamicisland.core.IslandSettings
 import dev.luinbytes.dynamicisland.core.IslandSnapshot
-import dev.luinbytes.dynamicisland.core.IslandPanel
 import dev.luinbytes.dynamicisland.core.IslandSwipe
 import dev.luinbytes.dynamicisland.core.IslandTapAction
 import dev.luinbytes.dynamicisland.geometry.IslandLayout
@@ -88,9 +87,6 @@ interface IslandSceneActions {
     fun onTap()
     fun onLongPress()
     fun onBubbleTap(sourceId: String)
-
-    /** The resting pill carries the phone's status bar and was asked for a part of the phone's shade. */
-    fun onPanel(panel: IslandPanel) {}
 
     /**
      * A swipe that is complete. Down and up arrive when the finger lifts after a drag the body
@@ -245,8 +241,6 @@ private class GestureModel(
     val target: RectPx,
     /** The bubbles beside the body, which answer their own taps. */
     val bubbles: List<RectPx>,
-    /** Between the two ends of a resting pill that carries the phone's status bar. */
-    val middle: Float = target.centerX,
 )
 
 /** What the body showed at the last composition, to tell a card that has just opened from one that was there. */
@@ -508,9 +502,7 @@ private fun restModel(target: IslandLayout, reach: IslandReach, rules: GestureRu
     val opened = reach.opened?.layout
     val pullTravel = opened?.let { max(it.pill.bottom - target.pill.bottom, GestureRules.MIN_PULL_TRAVEL_DP * density) } ?: 0f
     val bounds = opened?.bounds?.union(target.bounds) ?: target.bounds
-    val ends = target.status?.takeIf { it.start != null && it.end != null }
     return GestureModel(
-        middle = ends?.let { (it.startRect.right + it.endRect.left) / 2f } ?: target.pill.centerX,
         key = REST_KEY,
         context = GestureContext(if (bar) GestureSurface.STATUS_BAR else GestureSurface.REST, pullTravel = pullTravel, holdOpens = opened != null),
         opened = opened?.let(BodyShape::of),
@@ -830,7 +822,7 @@ private fun Modifier.islandGestures(
                     val pulled = gesture.wasPull(at.x, at.y)
                     gesture.onCancel()
                     ending = "${if (pulled) "commit: pull" else "cancel"}, the system took the touch, dx=${at.x.toInt()} dy=${at.y.toInt()}"
-                    if (pulled) actions.value.onPanel(IslandPanel.NOTIFICATIONS)
+                    if (pulled) actions.value.onSwipe(IslandSwipe.DOWN)
                     break
                 }
                 // The seek bar took the drag, or a button took the tap.
@@ -871,9 +863,8 @@ private fun Modifier.islandGestures(
                             // The slim capsule has nothing to expand into: its tap opens the app.
                             when {
                                 tapOnly -> actions.value.onOpen()
-                                onBar -> actions.value.onPanel(
-                                    if (downAt.x < touched.middle) IslandPanel.NOTIFICATIONS else IslandPanel.QUICK_SETTINGS,
-                                )
+                                // A tap on the status bar asks for the same as a pull: the Island opens.
+                                onBar -> actions.value.onSwipe(IslandSwipe.DOWN)
                                 else -> actions.value.onTap()
                             }
                         }
@@ -913,11 +904,7 @@ private fun Modifier.islandGestures(
                     logEnd()
                     if (owned) {
                         change.consume()
-                        if (onBar && step.swipe == IslandSwipe.DOWN) {
-                            actions.value.onPanel(IslandPanel.NOTIFICATIONS)
-                        } else {
-                            actions.value.onSwipe(step.swipe)
-                        }
+                        actions.value.onSwipe(step.swipe)
                     }
                     break
                 }
@@ -969,8 +956,8 @@ internal const val GLANCE_SPOKEN = "Glance: date, next event and batteries"
 private fun Modifier.statusBarSemantics(glance: Boolean, actions: State<IslandSceneActions>): Modifier = semantics {
     contentDescription = STATUS_BAR_SPOKEN
     role = Role.Button
-    onClick("Open notifications") {
-        actions.value.onPanel(IslandPanel.NOTIFICATIONS)
+    onClick("Open the Island") {
+        actions.value.onSwipe(IslandSwipe.DOWN)
         true
     }
     if (glance) {
@@ -979,12 +966,6 @@ private fun Modifier.statusBarSemantics(glance: Boolean, actions: State<IslandSc
             true
         }
     }
-    customActions = listOf(
-        CustomAccessibilityAction("Open Quick Settings") {
-            actions.value.onPanel(IslandPanel.QUICK_SETTINGS)
-            true
-        },
-    )
 }
 
 internal const val STATUS_BAR_SPOKEN = "Status bar"

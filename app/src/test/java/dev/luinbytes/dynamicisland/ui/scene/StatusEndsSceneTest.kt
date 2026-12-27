@@ -87,6 +87,14 @@ class StatusEndsSceneTest {
     }
 
     @Test
+    fun aScreenReaderHearsWhatTheIconsSay() {
+        val abroad = BarFacts("22:41", BarBattery(48), wifi = 2, wifiOnline = false, signal = 3, roaming = true, hotspot = true, dataSaver = true)
+        compose.setContent { SceneFrame(display, IslandSamples.snapshot(SampleState.IDLE), IslandSettings(), RecordingActions(), backdrop = false, status = abroad.copy(apps = listOf("a"))) }
+        compose.onNodeWithContentDescription("Roaming, Wi-Fi without internet, Hotspot on, Data Saver on, Battery 48%").assertExists()
+        assertEquals("No mobile service, Battery 48%", endSpoken(BarFacts(noService = true, battery = BarBattery(48))))
+    }
+
+    @Test
     fun theRestingPillAnswersAsAStatusBar() {
         val actions = RecordingActions()
         val glance = IslandGlance(date = "Sun 27 Dec", batteries = listOf(IslandGlance.Battery(IslandGlance.Device.PHONE, 48)))
@@ -103,13 +111,13 @@ class StatusEndsSceneTest {
         }
         val clock = Offset(480f, 100f)
         val battery = Offset(900f, 100f)
-        assertEquals(listOf("panel:NOTIFICATIONS"), gesture { click(clock) })
-        assertEquals(listOf("panel:QUICK_SETTINGS"), gesture { click(battery) })
-        assertEquals("before the finger lifts", listOf("panel:NOTIFICATIONS"), gesture { down(battery); moveBy(Offset(0f, 70f)) })
+        assertEquals("a tap opens the Island, never the phone's shade", listOf("swipe:DOWN"), gesture { click(clock) })
+        assertEquals(listOf("swipe:DOWN"), gesture { click(battery) })
+        assertEquals("before the finger lifts", listOf("swipe:DOWN"), gesture { down(battery); moveBy(Offset(0f, 70f)) })
         assertEquals(emptyList<String>(), gesture { up() })
         assertEquals(listOf("swipe:LEFT"), gesture { swipe(battery, clock, durationMillis = 100L) })
         assertEquals("a push up is nothing", emptyList<String>(), gesture { swipe(clock, clock.copy(y = 5f), durationMillis = 100L) })
-        assertEquals("a pull that Android takes away", listOf("panel:NOTIFICATIONS"), gesture { down(clock); moveBy(Offset(0f, 40f)); cancel() })
+        assertEquals("a pull that Android takes away", listOf("swipe:DOWN"), gesture { down(clock); moveBy(Offset(0f, 40f)); cancel() })
         assertEquals("a touch that Android takes away", emptyList<String>(), gesture { down(clock); cancel() })
     }
 
@@ -127,6 +135,8 @@ class StatusEndsSceneTest {
             IslandSamples.snapshot(SampleState.COMPACT_MEDIA) to busy,
             IslandSamples.snapshot(SampleState.COMPACT_TIMER) to busy.copy(battery = BarBattery(64)),
             IslandSamples.snapshot(SampleState.MULTIPLE) to busy.copy(battery = BarBattery(12)),
+            IslandSamples.snapshot(SampleState.IDLE) to busy.copy(bluetooth = false, hotspot = true, network = "4G"),
+            IslandSamples.snapshot(SampleState.IDLE) to busy.copy(bluetooth = false, noService = true, wifi = 3, wifiOnline = false, dataSaver = true, battery = BarBattery(48)),
         )
         val row = 200
         compose.mainClock.autoAdvance = false

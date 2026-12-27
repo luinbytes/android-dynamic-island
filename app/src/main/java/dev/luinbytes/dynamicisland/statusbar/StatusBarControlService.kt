@@ -11,7 +11,7 @@ import kotlin.system.exitProcess
 
 /**
  * Runs in a process of its own that Shizuku starts with shell rights, never in the app. It does
- * what an app may not: hide the clock and icons of the phone's status bar, and pull down the shade.
+ * what an app may not: hide the clock and icons of the phone's status bar.
  *
  * Android ties the hiding to [token], an object of this process, and undoes it by itself when
  * the process is gone. This process ends with the app that asked ([owner]), so a crash, an
@@ -44,14 +44,6 @@ internal class StatusBarControlService : IStatusBarControl.Stub() {
     @Synchronized
     override fun restore(): String? = attempt {
         disable(NOTHING)
-    }
-
-    override fun openNotifications(): String? = attempt {
-        statusBar { service -> getMethod("expandNotificationsPanel").invoke(service) }
-    }
-
-    override fun openQuickSettings(): String? = attempt {
-        statusBar { service -> getMethod("expandSettingsPanel", String::class.java).invoke(service, null) }
     }
 
     private inline fun attempt(block: () -> Unit): String? = try {

@@ -166,10 +166,22 @@ private fun EndRow(end: StatusEnd, facts: BarFacts, modifier: Modifier = Modifie
 }
 
 private fun startSpoken(facts: BarFacts): String =
-    if (facts.apps.isEmpty()) facts.time else "${facts.time}, notifications from ${facts.apps.size} apps"
+    if (facts.apps.isEmpty() || !facts.showApps) facts.time else "${facts.time}, notifications from ${facts.apps.size} apps"
 
-private fun endSpoken(facts: BarFacts): String =
-    facts.battery?.let { "Battery ${it.percent}%" + if (it.charging) ", charging" else "" }.orEmpty()
+internal fun endSpoken(facts: BarFacts): String = buildList {
+    val items = facts.items
+    if (BarItem.AIRPLANE in items) add("Airplane mode")
+    if (facts.noService && BarItem.SIGNAL in items) add("No mobile service")
+    if (BarItem.ROAMING in items) add("Roaming")
+    if (BarItem.WIFI in items) add(if (facts.wifiOnline) "Wi-Fi" else "Wi-Fi without internet")
+    if (BarItem.HOTSPOT in items) add("Hotspot on")
+    if (BarItem.DATA_SAVER in items) add("Data Saver on")
+    if (BarItem.VPN in items) add("VPN on")
+    if (BarItem.DO_NOT_DISTURB in items) add("Do Not Disturb on")
+    if (BarItem.RINGER in items) add(if (facts.ringer == BarRinger.VIBRATE) "Vibrate" else "Silent")
+    if (BarItem.ALARM in items) add("Alarm set")
+    facts.battery?.let { add("Battery ${it.percent}%" + if (it.charging) ", charging" else "") }
+}.joinToString(", ")
 
 /** The logos of [apps], each lying partly over the one before, with black around it. */
 @Composable
@@ -197,11 +209,14 @@ private fun StatusItem(item: BarItem, facts: BarFacts) {
         BarItem.DO_NOT_DISTURB -> StatusGlyph(StatusGlyphs.doNotDisturb)
         BarItem.BLUETOOTH -> StatusGlyph(StatusGlyphs.bluetooth)
         BarItem.RINGER -> StatusGlyph(if (facts.ringer == BarRinger.VIBRATE) StatusGlyphs.vibrate else StatusGlyphs.silent)
+        BarItem.DATA_SAVER -> Canvas(Modifier.size(StatusBarPlan.GLYPH_DP.dp)) { dataSaver() }
         BarItem.VPN -> StatusGlyph(StatusGlyphs.key)
+        BarItem.HOTSPOT -> Canvas(Modifier.size(StatusBarPlan.GLYPH_DP.dp)) { hotspot() }
         BarItem.AIRPLANE -> StatusGlyph(StatusGlyphs.airplane)
-        BarItem.WIFI -> Canvas(Modifier.size(StatusBarPlan.WIFI_DP.dp, 13.dp)) { wifi(facts.wifi ?: 0) }
+        BarItem.WIFI -> Canvas(Modifier.size(StatusBarPlan.WIFI_DP.dp, 13.dp)) { wifi(facts.wifi ?: 0, facts.wifiOnline) }
         BarItem.NETWORK -> SceneText(facts.network, SceneType.Compact)
-        BarItem.SIGNAL -> Canvas(Modifier.size(StatusBarPlan.SIGNAL_DP.dp, 12.dp)) { signal(facts.signal ?: 0) }
+        BarItem.ROAMING -> SceneText(StatusBarPlan.ROAMING, SceneType.Compact)
+        BarItem.SIGNAL -> Canvas(Modifier.size(StatusBarPlan.SIGNAL_DP.dp, 12.dp)) { signal(if (facts.noService) 0 else facts.signal ?: 0, crossed = facts.noService) }
         BarItem.BATTERY -> facts.battery?.let { BatteryPill(it) }
     }
 }
@@ -214,7 +229,7 @@ private fun DrawScope.glyph(path: Path) =
 
 private val Faint = Color.White.copy(alpha = 0.35f)
 
-private fun DrawScope.signal(level: Int) {
+private fun DrawScope.signal(level: Int, crossed: Boolean) {
     val bars = 4
     val bar = size.width / (bars + (bars - 1) * 0.6f)
     for (index in 0 until bars) {
@@ -226,10 +241,42 @@ private fun DrawScope.signal(level: Int) {
             cornerRadius = CornerRadius(bar / 3f),
         )
     }
+    if (crossed) {
+        val stroke = bar * 0.55f
+        val from = Offset(size.width * 0.12f, size.height * 0.08f)
+        val to = Offset(size.width * 0.94f, size.height * 0.96f)
+        drawLine(Color.Black, from, to, stroke * 2.6f, StrokeCap.Round)
+        drawLine(SceneColors.Ink, from, to, stroke, StrokeCap.Round)
+    }
 }
 
-/** A dot and three arcs, the outer ones faint when the signal is weak. */
-private fun DrawScope.wifi(level: Int) {
+/** A dot with two open rings around it, as a phone draws the hotspot it is sharing. */
+private fun DrawScope.hotspot() {
+    val centre = Offset(size.width / 2f, size.height * 0.56f)
+    val stroke = size.minDimension / 9f
+    drawCircle(SceneColors.Ink, stroke * 1.2f, centre)
+    for (ring in 1..2) {
+        val r = size.minDimension * (0.1f + 0.17f * ring)
+        drawArc(SceneColors.Ink, 135f, 270f, false, Offset(centre.x - r, centre.y - r), Size(2f * r, 2f * r), style = Stroke(stroke, cap = StrokeCap.Round))
+    }
+}
+
+/** A ring with one part set apart and a plus inside, Android's sign for Data Saver. */
+private fun DrawScope.dataSaver() {
+    val stroke = size.minDimension / 7f
+    val r = size.minDimension / 2f - stroke / 2f
+    val box = Size(2f * r, 2f * r)
+    val corner = Offset(center.x - r, center.y - r)
+    drawArc(SceneColors.Ink, -80f, 250f, false, corner, box, style = Stroke(stroke))
+    drawArc(Faint, 180f, 90f, false, corner, box, style = Stroke(stroke))
+    val arm = size.minDimension * 0.19f
+    drawLine(SceneColors.Ink, Offset(center.x - arm, center.y), Offset(center.x + arm, center.y), stroke * 0.8f)
+    drawLine(SceneColors.Ink, Offset(center.x, center.y - arm), Offset(center.x, center.y + arm), stroke * 0.8f)
+}
+
+/** A dot and three arcs, the outer ones faint when the signal is weak. All faint beside a "!" when it does not reach the internet. */
+private fun DrawScope.wifi(level: Int, online: Boolean) {
+    val level = if (online) level else 0
     val sweep = 90f
     val radius = size.width / 2f / kotlin.math.sin(Math.toRadians(sweep / 2.0)).toFloat()
     val stroke = radius / 6f
@@ -246,6 +293,12 @@ private fun DrawScope.wifi(level: Int) {
             size = Size(2f * r, 2f * r),
             style = Stroke(stroke, cap = StrokeCap.Round),
         )
+    }
+    if (!online) {
+        val mark = size.width * 0.13f
+        val x = size.width - mark / 2f
+        drawLine(SceneColors.Ink, Offset(x, size.height * 0.3f), Offset(x, size.height * 0.68f), mark, StrokeCap.Round)
+        drawCircle(SceneColors.Ink, mark * 0.6f, Offset(x, size.height - mark * 0.6f))
     }
 }
 
@@ -268,6 +321,7 @@ private fun BatteryPill(battery: BarBattery) {
                 clipRect(right = size.width * share) { drawRoundRect(fill, cornerRadius = corner) }
             },
         ) {
+            if (!battery.numbered) return@Box
             // Twice, so the number reads on the filled part and on the empty part.
             Box(Modifier.fillMaxSize().drawWithContent { clipRect(left = size.width * share) { this@drawWithContent.drawContent() } }, Alignment.Center) {
                 SceneText(battery.percent.toString(), number)

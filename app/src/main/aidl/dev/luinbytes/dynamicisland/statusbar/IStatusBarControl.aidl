@@ -13,8 +13,4 @@ interface IStatusBarControl {
 
     /** Gives the phone its own status bar back. Returns null when done, or what went wrong. */
     String restore() = 2;
-
-    /** Pull down the phone's own shade. Return null when done, or what went wrong. */
-    String openNotifications() = 3;
-    String openQuickSettings() = 4;
 }
