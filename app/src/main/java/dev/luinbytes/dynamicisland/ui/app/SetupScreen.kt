@@ -24,6 +24,7 @@ import androidx.compose.ui.unit.dp
 import dev.luinbytes.dynamicisland.IslandRuntime
 import dev.luinbytes.dynamicisland.core.DiagnosticLine
 import dev.luinbytes.dynamicisland.core.IslandLayer
+import dev.luinbytes.dynamicisland.core.IslandLog
 import dev.luinbytes.dynamicisland.core.IslandSettings
 import dev.luinbytes.dynamicisland.core.IslandSettingsStore
 import dev.luinbytes.dynamicisland.core.IslandStateEngine
@@ -33,12 +34,6 @@ import dev.luinbytes.dynamicisland.geometry.IslandGeometry
 import dev.luinbytes.dynamicisland.overlay.IslandKeepAliveService
 import dev.luinbytes.dynamicisland.overlay.IslandOverlay
 import dev.luinbytes.dynamicisland.sources.ScreenshotSource
-
-private fun versionName(context: Context): String = try {
-    context.packageManager.getPackageInfo(context.packageName, 0).versionName.orEmpty()
-} catch (_: Exception) {
-    ""
-}
 
 /**
  * What Android needs to allow, and what keeps Island running.
@@ -275,7 +270,7 @@ internal fun DiagnosticsPage(settings: IslandSettings, header: @Composable () ->
                     when (report) {
                         ReportShare.Uploading -> "Uploading…"
                         is ReportShare.Linked -> "Link copied. It expires in an hour"
-                        ReportShare.UploadFailed -> "Upload failed. Try again"
+                        is ReportShare.UploadFailed -> "Upload failed (${report.summary.take(80)}). Try again"
                         ReportShare.Idle, ReportShare.Copied, ReportShare.CopyFailed -> Setting.DEBUG_REPORT.title
                     },
                     onClick = { ReportUpload.share(context) },
@@ -285,11 +280,14 @@ internal fun DiagnosticsPage(settings: IslandSettings, header: @Composable () ->
                 (report as? ReportShare.Linked)?.let { linked ->
                     Text(linked.url, style = Type.Small, color = Ink.Text, modifier = Modifier.padding(top = 8.dp))
                 }
+                (report as? ReportShare.UploadFailed)?.takeIf { it.reason != it.summary }?.let { failed ->
+                    Text(failed.reason, style = Type.Small, color = Ink.Text, modifier = Modifier.padding(top = 8.dp))
+                }
                 ActionButton(
                     when (report) {
                         ReportShare.Copied -> "Full report copied"
                         ReportShare.CopyFailed -> "Could not copy. Try again"
-                        ReportShare.Idle, ReportShare.Uploading, is ReportShare.Linked, ReportShare.UploadFailed ->
+                        ReportShare.Idle, ReportShare.Uploading, is ReportShare.Linked, is ReportShare.UploadFailed ->
                             "Copy full report instead"
                     },
                     onClick = { ReportUpload.copy(context) },
@@ -298,9 +296,10 @@ internal fun DiagnosticsPage(settings: IslandSettings, header: @Composable () ->
                     enabled = !uploading,
                 )
                 Text(
-                    "Uploads the report to a temporary link that deletes itself after an hour, and copies the link. " +
-                        "Anyone you give the link to can read it. The report holds Island's settings, the checks above " +
-                        "and a log of recent decisions. It names apps but never includes what a notification says.",
+                    "Uploads the report to Litterbox, or to tmpfiles.org if that fails, and copies the link. The file " +
+                        "is deleted after an hour, and anyone you give the link to can read it until then. The report " +
+                        "holds Island's settings, the checks above and a log of recent decisions. It names apps but " +
+                        "never includes what a notification says.",
                     style = Type.Small,
                     color = Ink.Muted,
                     modifier = Modifier.padding(top = 8.dp),
@@ -314,7 +313,7 @@ internal fun DiagnosticsPage(settings: IslandSettings, header: @Composable () ->
 @Composable
 internal fun AboutRows() {
     val context = LocalContext.current
-    val version = remember { versionName(context) }
+    val version = remember { IslandLog.versionName(context) }
     SectionTitle(if (version.isNotEmpty()) "Island $version" else "Island", topGap = 8.dp)
     Column(Modifier.gutter()) {
         for (fact in PrivacyFacts) {
@@ -328,7 +327,7 @@ internal fun AboutRows() {
 
 private val PrivacyFacts = listOf(
     "Island goes online only when you tap Share debug report. It sends that report, which never holds " +
-        "what a notification says, and the host deletes it after an hour.",
+        "what a notification says, to Litterbox, or to tmpfiles.org if that fails. Both delete it after an hour.",
     "Nothing else leaves your phone. There are no accounts, ads or analytics.",
     "What your notifications say is kept in memory only while it is shown, and never saved.",
 )
