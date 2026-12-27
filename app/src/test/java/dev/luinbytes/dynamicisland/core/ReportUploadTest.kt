@@ -5,6 +5,7 @@ import android.content.ClipboardManager
 import android.os.Looper
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -17,19 +18,20 @@ import java.io.BufferedInputStream
 import java.io.DataInputStream
 import java.net.InetAddress
 import java.net.ServerSocket
+import java.net.SocketException
 import java.net.SocketTimeoutException
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
 
-/** What Litterbox is sent for a debug report, which of its answers count as a link, and where the link ends up. */
+/** What each host is sent for a debug report, which answers count as a link, and where the link or the reason ends up. */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], application = Application::class)
 class ReportUploadTest {
 
     @Test
     fun asksLitterboxToKeepTheFileForAnHour() {
-        val form = ReportUpload.multipart(REPORT)
+        val form = ReportUpload.multipart(ReportUpload.LITTERBOX, REPORT)
         val fields = parts(form.contentType, form.body)
 
         assertEquals("fileupload", fields.getValue("reqtype").content)
@@ -37,33 +39,106 @@ class ReportUploadTest {
     }
 
     @Test
-    fun sendsTheReportAsATextFileWordForWord() {
-        val form = ReportUpload.multipart(REPORT)
-        val file = parts(form.contentType, form.body).getValue("fileToUpload")
+    fun asksTmpfilesToKeepTheFileForAnHour() {
+        val form = ReportUpload.multipart(ReportUpload.TMPFILES, REPORT)
 
-        assertTrue(file.headers.any { it.startsWith("Content-Disposition:") && it.contains("filename=\"island-report.txt\"") })
-        assertTrue(file.headers.any { it.startsWith("Content-Type: text/plain") })
-        assertEquals(REPORT, file.content)
+        assertEquals("3600", parts(form.contentType, form.body).getValue("expire").content)
+    }
+
+    @Test
+    fun sendsTheReportAsATextFileWordForWord() {
+        for (host in listOf(ReportUpload.LITTERBOX, ReportUpload.TMPFILES)) {
+            val form = ReportUpload.multipart(host, REPORT)
+            val file = parts(form.contentType, form.body).getValue(host.fileField)
+
+            assertTrue(file.headers.any { it.startsWith("Content-Disposition:") && it.contains("filename=\"island-report.txt\"") })
+            assertTrue(file.headers.any { it.startsWith("Content-Type: text/plain") })
+            assertEquals(REPORT, file.content)
+        }
     }
 
     @Test
     fun postsTheFormAndReturnsTheLinkItGetsBack() {
         OneShotServer(200, "$LINK\n").use { server ->
-            val result = runBlocking { ReportUpload.upload(REPORT, server.endpoint) }
+            val result = runBlocking { ReportUpload.upload(REPORT, AGENT, listOf(litterbox(server.endpoint))) }
             val request = server.received()
 
             assertEquals(UploadResult.Uploaded(LINK), result)
             assertTrue(request.line, request.line.startsWith("POST "))
+            assertEquals(AGENT, request.userAgent)
             assertEquals(REPORT, parts(request.contentType, request.body).getValue("fileToUpload").content)
         }
     }
 
     @Test
-    fun aServerErrorIsAFailureEvenWhenItsReplyLooksLikeALink() {
-        OneShotServer(500, LINK).use { server ->
-            val result = runBlocking { ReportUpload.upload(REPORT, server.endpoint) }
+    fun aFailureGivesTheStatusAndTheStartOfTheReplyOnOneLine() {
+        val reply = "  Uploads paused.\n\n  Storage   issues " + "x".repeat(200)
+        OneShotServer(412, reply).use { server ->
+            val result = runBlocking { ReportUpload.upload(REPORT, AGENT, listOf(litterbox(server.endpoint))) }
 
-            assertTrue("$result", result is UploadResult.Failed)
+            val start = "Uploads paused. Storage issues "
+            assertEquals(
+                UploadResult.Failed("Litterbox HTTP 412", "Litterbox HTTP 412: " + start + "x".repeat(80 - start.length)),
+                result,
+            )
+        }
+    }
+
+    @Test
+    fun aServerErrorIsAFailureAndTheLinkInItsReplyStaysOutOfTheReason() {
+        OneShotServer(500, "see $LINK").use { server ->
+            val result = runBlocking { ReportUpload.upload(REPORT, AGENT, listOf(litterbox(server.endpoint))) }
+
+            assertEquals(UploadResult.Failed("Litterbox HTTP 500", "Litterbox HTTP 500: see <link>"), result)
+        }
+    }
+
+    @Test
+    fun theSecondHostTakesTheReportWhenTheFirstDoesNot() {
+        OneShotServer(412, "Invalid uploader").use { first ->
+            OneShotServer(200, TMPFILES_REPLY).use { second ->
+                val hosts = listOf(litterbox(first.endpoint), tmpfiles(second.endpoint))
+
+                val result = runBlocking { ReportUpload.upload(REPORT, AGENT, hosts) }
+
+                assertEquals(UploadResult.Uploaded(TMPFILES_LINK), result)
+                val request = second.received()
+                assertEquals(REPORT, parts(request.contentType, request.body).getValue("file").content)
+                assertEquals(AGENT, request.userAgent)
+            }
+        }
+    }
+
+    @Test
+    fun theSecondHostIsLeftAloneWhenTheFirstTakesTheReport() {
+        OneShotServer(200, LINK).use { first ->
+            OneShotServer(200, TMPFILES_REPLY).use { second ->
+                val hosts = listOf(litterbox(first.endpoint), tmpfiles(second.endpoint))
+
+                val result = runBlocking { ReportUpload.upload(REPORT, AGENT, hosts) }
+
+                assertEquals(UploadResult.Uploaded(LINK), result)
+                second.assertNoConnection()
+            }
+        }
+    }
+
+    @Test
+    fun whenBothHostsFailTheScreenAndTheLogSayWhyForEach() {
+        val app = RuntimeEnvironment.getApplication()
+        IslandLog.clear()
+        OneShotServer(412, "Uploads paused").use { first ->
+            val hosts = listOf(litterbox(first.endpoint), tmpfiles(closedEndpoint()))
+
+            ReportUpload.share(app, hosts)
+            waitForTheUpload()
+
+            val reason = "Litterbox HTTP 412: Uploads paused; tmpfiles.org ConnectException"
+            assertEquals(
+                ReportShare.UploadFailed("Litterbox HTTP 412, tmpfiles.org ConnectException", reason),
+                ReportUpload.state,
+            )
+            assertTrue(IslandLog.lines().any { it.endsWith("[app] debug report upload failed: $reason") })
         }
     }
 
@@ -74,16 +149,11 @@ class ReportUploadTest {
         OneShotServer(200, "$LINK\n", replyAfter = secondTapDone).use { server ->
             // An upload that is answered at once can finish inside share(), and then a second
             // tap is a new upload. Hold the reply until both taps are in.
-            ReportUpload.share(app, server.endpoint)
-            ReportUpload.share(app, server.endpoint)
+            ReportUpload.share(app, listOf(litterbox(server.endpoint)))
+            ReportUpload.share(app, listOf(litterbox(server.endpoint)))
             assertEquals(ReportShare.Uploading, ReportUpload.state)
             secondTapDone.countDown()
-
-            val deadline = System.currentTimeMillis() + 10_000
-            while (ReportUpload.state == ReportShare.Uploading && System.currentTimeMillis() < deadline) {
-                shadowOf(Looper.getMainLooper()).idle()
-                Thread.sleep(10)
-            }
+            waitForTheUpload()
 
             assertEquals(ReportShare.Linked(LINK), ReportUpload.state)
             val clip = app.getSystemService(ClipboardManager::class.java).primaryClip!!
@@ -93,18 +163,24 @@ class ReportUploadTest {
     }
 
     @Test
-    fun noConnectionIsAFailure() {
-        val closedPort = ServerSocket(0, 1, InetAddress.getLoopbackAddress()).use { it.localPort }
+    fun noConnectionIsAFailureNamedByItsExceptionClass() {
+        val result = runBlocking { ReportUpload.upload(REPORT, AGENT, listOf(litterbox(closedEndpoint()))) }
 
-        val result = runBlocking { ReportUpload.upload(REPORT, "http://127.0.0.1:$closedPort/api.php") }
-
-        assertTrue("$result", result is UploadResult.Failed)
+        assertEquals(UploadResult.Failed("Litterbox ConnectException", "Litterbox ConnectException"), result)
     }
 
     @Test
     fun aLinkOnLitterboxIsAccepted() {
-        assertEquals(UploadResult.Uploaded(LINK), ReportUpload.parse(200, LINK))
-        assertEquals(UploadResult.Uploaded(LINK), ReportUpload.parse(200, "  $LINK\r\n"))
+        assertEquals(UploadResult.Uploaded(LINK), ReportUpload.parse(ReportUpload.LITTERBOX, 200, LINK))
+        assertEquals(UploadResult.Uploaded(LINK), ReportUpload.parse(ReportUpload.LITTERBOX, 200, "  $LINK\r\n"))
+    }
+
+    @Test
+    fun aLinkInTmpfilesJsonIsAcceptedAndMadeSecure() {
+        val plain = TMPFILES_REPLY.replace("https:", "http:")
+
+        assertEquals(UploadResult.Uploaded(TMPFILES_LINK), ReportUpload.parse(ReportUpload.TMPFILES, 200, TMPFILES_REPLY))
+        assertEquals(UploadResult.Uploaded(TMPFILES_LINK), ReportUpload.parse(ReportUpload.TMPFILES, 200, plain))
     }
 
     @Test
@@ -120,9 +196,38 @@ class ReportUploadTest {
             "<html><body>https://litter.catbox.moe/ab12cd.txt</body></html>",
         )
         for (reply in replies) {
-            assertTrue("'$reply'", ReportUpload.parse(200, reply) is UploadResult.Failed)
+            assertTrue("'$reply'", ReportUpload.parse(ReportUpload.LITTERBOX, 200, reply) is UploadResult.Failed)
         }
-        assertTrue(ReportUpload.parse(412, LINK) is UploadResult.Failed)
+        assertTrue(ReportUpload.parse(ReportUpload.LITTERBOX, 412, LINK) is UploadResult.Failed)
+
+        val json = listOf(
+            "",
+            TMPFILES_LINK,
+            """{"status":"error"}""",
+            """{"data":{"url":"https://tmpfiles.org/"}}""",
+            """{"data":{"url":"https://tmpfiles.org.example.com/12/island-report.txt"}}""",
+        )
+        for (reply in json) {
+            assertTrue("'$reply'", ReportUpload.parse(ReportUpload.TMPFILES, 200, reply) is UploadResult.Failed)
+        }
+        assertTrue(ReportUpload.parse(ReportUpload.TMPFILES, 503, TMPFILES_REPLY) is UploadResult.Failed)
+    }
+
+    private fun litterbox(endpoint: String) = ReportUpload.LITTERBOX.copy(endpoint = endpoint)
+
+    private fun tmpfiles(endpoint: String) = ReportUpload.TMPFILES.copy(endpoint = endpoint)
+
+    private fun closedEndpoint(): String {
+        val port = ServerSocket(0, 1, InetAddress.getLoopbackAddress()).use { it.localPort }
+        return "http://127.0.0.1:$port/api.php"
+    }
+
+    private fun waitForTheUpload() {
+        val deadline = System.currentTimeMillis() + 10_000
+        while (ReportUpload.state == ReportShare.Uploading && System.currentTimeMillis() < deadline) {
+            shadowOf(Looper.getMainLooper()).idle()
+            Thread.sleep(10)
+        }
     }
 
     private class Part(val headers: List<String>, val content: String)
@@ -140,7 +245,7 @@ class ReportUploadTest {
         }
     }
 
-    private class Request(val line: String, val contentType: String, val body: ByteArray)
+    private class Request(val line: String, val contentType: String, val userAgent: String, val body: ByteArray)
 
     private class OneShotServer(status: Int, reply: String, replyAfter: CountDownLatch? = null) : AutoCloseable {
         private val socket = ServerSocket(0, 1, InetAddress.getLoopbackAddress())
@@ -150,14 +255,19 @@ class ReportUploadTest {
         private var request: Request? = null
 
         private val worker = thread {
-            socket.accept().use { client ->
+            val accepted = try {
+                socket.accept()
+            } catch (_: SocketException) {
+                return@thread
+            }
+            accepted.use { client ->
                 val input = DataInputStream(BufferedInputStream(client.getInputStream()))
                 val head = StringBuilder()
                 while (!head.endsWith("\r\n\r\n")) head.append(input.readUnsignedByte().toChar())
                 val lines = head.trimEnd().split("\r\n")
                 fun header(name: String) = lines.first { it.startsWith("$name:", ignoreCase = true) }.substringAfter(':').trim()
                 val body = ByteArray(header("Content-Length").toInt()).also(input::readFully)
-                request = Request(lines.first(), header("Content-Type"), body)
+                request = Request(lines.first(), header("Content-Type"), header("User-Agent"), body)
                 replyAfter?.await(10, TimeUnit.SECONDS)
                 val bytes = reply.toByteArray()
                 client.getOutputStream().run {
@@ -179,14 +289,21 @@ class ReportUploadTest {
             assertThrows(SocketTimeoutException::class.java) { socket.accept().close() }
         }
 
+        fun assertNoConnection() {
+            assertNull(request)
+        }
+
         override fun close() {
-            worker.join(5_000)
             socket.close()
+            worker.join(5_000)
         }
     }
 
     private companion object {
         const val LINK = "https://litter.catbox.moe/ab12cd.txt"
+        const val TMPFILES_LINK = "https://tmpfiles.org/12345/island-report.txt"
+        const val TMPFILES_REPLY = """{"status":"success","data":{"url":"https:\/\/tmpfiles.org\/12345\/island-report.txt"}}"""
+        const val AGENT = "Island/1.0.0 (Android)"
 
         val REPORT = listOf(
             "Island debug report",

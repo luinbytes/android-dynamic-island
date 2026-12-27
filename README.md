@@ -95,7 +95,7 @@ Installed from a file rather than a store? Recent Android versions hide these pe
 
 ## Privacy
 
-- Island goes online only when you tap **Share debug report**. It sends that report to Litterbox (litterbox.catbox.moe), which deletes it after an hour, and anyone you give the link to can read it until then. Nothing else leaves your phone.
+- Island goes online only when you tap **Share debug report**. It sends that report to Litterbox (litterbox.catbox.moe), or to tmpfiles.org if Litterbox does not take it. Both delete it after an hour, and anyone you give the link to can read it until then. Nothing else leaves your phone.
 - Notification and media content is kept in memory only while it is on screen.
 - The notifications card reads what is posted when you open it, and lets go of it when it closes. It closes when the phone locks. Opened on the lock screen, it lists only what Android's own lock screen would, and follows the phone's own choice there: with "Sensitive content" shown it says what each one says, and otherwise, for a channel you made private, or for a one time code, it names nothing but the app. Answers and anything that needs the unlock stay off until the phone is unlocked. A device policy that hides or redacts lock screen notifications is obeyed, and what another user of the phone posted, such as a work profile, is left out while locked, because Island cannot read that user's own lock screen rules. Nothing a notification says reaches the debug report.
 - On a locked phone, private notification content is replaced with the app's name.

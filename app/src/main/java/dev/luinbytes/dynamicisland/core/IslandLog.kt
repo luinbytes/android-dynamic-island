@@ -614,11 +614,6 @@ object IslandLog {
 
     /** Everything needed to see what went wrong, as plain text. Never contains notification text. */
     fun report(context: Context): String {
-        val version = try {
-            context.packageManager.getPackageInfo(context.packageName, 0).versionName.orEmpty()
-        } catch (_: Exception) {
-            ""
-        }
         val display = try {
             IslandOverlay.debugLines()
         } catch (error: RuntimeException) {
@@ -628,7 +623,7 @@ object IslandLog {
             header = listOf(
                 "Taken ${SimpleDateFormat("yyyy-MM-dd HH:mm:ss Z", Locale.US).format(Date())}, " +
                     "+${SystemClock.elapsedRealtime()}",
-                "App $version, ${device()}",
+                "App ${versionName(context)}, ${device()}",
             ),
             now = lastHost,
             snapshot = IslandStateEngine.snapshot,
@@ -636,6 +631,13 @@ object IslandLog {
             display = display,
             diagnostics = IslandRuntime.diagnostics(),
         )
+    }
+
+    /** The installed version, or nothing when the phone will not say. */
+    internal fun versionName(context: Context): String = try {
+        context.packageManager.getPackageInfo(context.packageName, 0).versionName.orEmpty()
+    } catch (_: Exception) {
+        ""
     }
 
     /** The report itself, from values, so it can be checked without a phone. */
