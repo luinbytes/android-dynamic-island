@@ -40,11 +40,11 @@ class StatusBarPlanTest {
     }
 
     @Test
-    fun withNothingToShowThePillIsJustTheClockAndTheBattery() {
+    fun withNoNotificationsThePillStillCarriesTheConnection() {
         val layout = layout(quiet, activity = false)
         assertEquals(0, layout.status!!.start!!.faces)
-        assertEquals(listOf(BarItem.BATTERY), layout.status!!.end!!.items)
-        assertTrue("small: ${layout.pill.width / phone.widthPx}", layout.pill.width < phone.widthPx * 0.45f)
+        assertTrue("${layout.status!!.end!!.items}", layout.status!!.end!!.items.containsAll(listOf(BarItem.NETWORK, BarItem.SIGNAL, BarItem.BATTERY)))
+        assertTrue("never the whole width: ${layout.pill.width / phone.widthPx}", layout.pill.width <= phone.widthPx * 0.65f)
     }
 
     @Test

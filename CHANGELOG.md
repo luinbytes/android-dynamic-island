@@ -4,6 +4,7 @@ What's new. The first part of each section is for everyone; "Technical notes" is
 
 ## Unreleased
 
+- The pill that carries the status bar now shows Wi-Fi, signal, 5G and the other status icons even when no app has a notification. Before, it showed only the clock and the battery then.
 - On the System layer the Island now steps aside while Android's own notification shade or Quick Settings is open, where the pill sat on top of the shade's clock and icons. It is back when the shade has closed. Calls, ringing alarms, finished timers and directions still show. The lock screen keeps its pill. Not tried on a phone yet.
 - For that, the Island system layer may now see which windows are open and how big they are. It does not read what is on your screen or what you type. Android only allows this together with reading the screen, so its accessibility settings may say that Island can. The texts about the service in Android's settings and in the app say what it does now. If the Island stops showing above the status bar after this update, turn Island system layer off and on again in Accessibility settings.
 - Fixed: a double tap on the pill that carries the status bar opened the status card and then, with the second tap, the Island app. The second tap is now ignored while the card arrives.
