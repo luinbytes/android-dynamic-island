@@ -174,8 +174,7 @@ ui/app/     the app's own screens
 
 Adapters report facts to the engine. The engine publishes one immutable snapshot per change. The geometry turns a snapshot and a display into a layout. The renderer animates between layouts. Adapters never draw, and the renderer never decides what is shown.
 
-- [Product decisions](docs/product/01-product-decisions.md): the choices this app makes where the research left them open, and why.
-- [Reference specification](REFERENCE_SPEC.md): the research into the iPhone behaviour and Android's platform limits.
+- [Product decisions](docs/product/01-product-decisions.md): the choices this app makes, and why.
 - [Agent workspace](agents/README.md): handoffs and working notes.
 
 <p align="center">

@@ -20,6 +20,8 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performSemanticsAction
@@ -950,6 +952,29 @@ class IslandSceneTest {
         val ringing = IslandAlert("case:ring", Cases.incomingCall(), sourceId = "case:0")
         start(waiting(Cases.snapshot(IslandPresentation.ALERT, listOf(Cases.incomingCall()), alert = ringing), "answer"))
         compose.onNode(hasContentDescription("Answer") and state(PENDING_STATE) and disabledButton).assertExists()
+    }
+
+    @Test
+    fun aPrivateCallKeepsItsButtonsAndHidesTheCallerOnALockedPhone() {
+        val call = Cases.incomingCall().copy(sensitive = true)
+        locked = true
+        start(Cases.snapshot(IslandPresentation.ALERT, listOf(call), alert = IslandAlert("case:ring", call, sourceId = "case:0")))
+        for (shown in listOf(snapshot, Cases.snapshot(IslandPresentation.EXPANDED, listOf(call)))) {
+            snapshot = shown
+            generation++
+            rest()
+            compose.onNodeWithContentDescription("Decline").assertExists()
+            compose.onAllNodesWithText(call.title, substring = true).assertCountEquals(0)
+            compose.onAllNodesWithContentDescription(call.title, substring = true).assertCountEquals(0)
+            compose.onNodeWithContentDescription("Answer").performTouchInput { click() }
+            rest(100L)
+        }
+        assertEquals(listOf("action:case:0:answer", "action:case:0:answer"), actions.events)
+
+        // Without a button there is nothing to open a card for.
+        snapshot = Cases.snapshot(IslandPresentation.EXPANDED, listOf(call.copy(actions = emptyList())))
+        rest()
+        assertTrue(settled.last().body.isEmpty)
     }
 
     @Test

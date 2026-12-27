@@ -147,7 +147,7 @@ class NotificationCodePopUpTest {
             Notification.CATEGORY_CALL, Notification.CATEGORY_NAVIGATION, Notification.CATEGORY_ALARM,
             Notification.CATEGORY_PROGRESS, Notification.CATEGORY_TRANSPORT, Notification.CATEGORY_SERVICE,
             Notification.CATEGORY_SYSTEM, Notification.CATEGORY_STATUS, Notification.CATEGORY_STOPWATCH,
-            Notification.CATEGORY_WORKOUT,
+            Notification.CATEGORY_WORKOUT, Notification.CATEGORY_PROMO,
         )) {
             assertNull(category, notification(category = category).parts.otpCode)
         }
