@@ -390,14 +390,17 @@ internal fun String?.orNullIfBlank(): String? = this?.takeIf { it.isNotBlank() }
 
 /**
  * A hash of [text] with every run of digits read as one sign and every run of spaces as one
- * space, so "12 min away" and "9 min away" are the same and "Arrived" is something else.
+ * space, so "12 min away" and "9 min away" are the same and "Arrived" is something else. A point
+ * or comma between two digits is part of the number, so "1.5 km" and "1 km" are the same too.
  */
 internal fun skeletonHash(text: String?): Int {
     if (text.isNullOrBlank()) return 0
     var hash = 17
     var last = ' '
-    for (raw in text.trim()) {
+    val trimmed = text.trim()
+    for ((index, raw) in trimmed.withIndex()) {
         val c = when {
+            (raw == '.' || raw == ',') && last == '#' && trimmed.getOrNull(index + 1)?.isDigit() == true -> '#'
             raw.isDigit() -> '#'
             raw.isWhitespace() -> ' '
             else -> raw

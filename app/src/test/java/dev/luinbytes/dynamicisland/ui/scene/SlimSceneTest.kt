@@ -6,6 +6,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
@@ -16,8 +17,9 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
-import dev.luinbytes.dynamicisland.core.IslandMotion
 import dev.luinbytes.dynamicisland.core.IslandAccessory
+import dev.luinbytes.dynamicisland.core.IslandAlert
+import dev.luinbytes.dynamicisland.core.IslandMotion
 import dev.luinbytes.dynamicisland.core.IslandPresentation
 import dev.luinbytes.dynamicisland.core.IslandProgress
 import dev.luinbytes.dynamicisland.core.IslandSettings
@@ -355,4 +357,15 @@ class SlimSceneTest {
     }
 
     // endregion
+
+    @Test
+    fun aPopUpOfThePhonesOwnIsReadOutFromTheCapsuleToo() {
+        val charging = IslandAlert("device:charging", IslandSamples.chargingAlert(), announce = true)
+        start(Cases.snapshot(IslandPresentation.ALERT, emptyList(), alert = charging))
+        assertTrue(target().isVertical)
+        compose.onNode(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite)).assertExists()
+        snapshot = Cases.snapshot(IslandPresentation.ALERT, emptyList(), alert = Cases.messageAlert)
+        rest()
+        compose.onNode(SemanticsMatcher.keyIsDefined(SemanticsProperties.LiveRegion)).assertDoesNotExist()
+    }
 }

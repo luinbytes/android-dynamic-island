@@ -65,7 +65,7 @@ internal fun ScreenshotShelfRow(settings: IslandSettings) {
             permitted -> null
             // Android shows the prompt no more once it was turned down: the Settings app is the way left.
             refused -> {
-                { InlineNote("Photos are not allowed, so this stays off. Allow all photos for Island in the Settings app", onClick = actions::openAppInfo) }
+                { InlineNote("Photos are not allowed, so ${withoutPermission(settings.screenshotShelf)}. Allow all photos for Island in the Settings app", onClick = actions::openAppInfo) }
             }
             settings.screenshotShelf -> {
                 { InlineNote("Allow photos", onClick = ask) }

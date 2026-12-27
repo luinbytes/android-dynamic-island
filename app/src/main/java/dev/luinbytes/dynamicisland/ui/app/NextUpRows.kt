@@ -41,6 +41,9 @@ internal fun rememberCalendarAsk(onRefused: () -> Unit): () -> Unit {
     }
 }
 
+/** What a refused permission means under its switch, which may be [on] from when it was still allowed. */
+internal fun withoutPermission(on: Boolean): String = if (on) "this does not work" else "this stays off"
+
 /**
  * The Next up switch, and under it a drop down of the calendars the calendar app shows. Every
  * calendar counts until the user turns it off here.
@@ -69,7 +72,7 @@ internal fun NextUpSection(settings: IslandSettings) {
             permitted -> null
             // Android shows the prompt no more once it was turned down: the Settings app is the way left.
             refused -> {
-                { InlineNote("Calendar is not allowed, so this stays off. Allow it for Island in the Settings app", onClick = actions::openAppInfo) }
+                { InlineNote("Calendar is not allowed, so ${withoutPermission(settings.nextUp)}. Allow it for Island in the Settings app", onClick = actions::openAppInfo) }
             }
             settings.nextUp -> {
                 { InlineNote("Allow Calendar", onClick = ask) }

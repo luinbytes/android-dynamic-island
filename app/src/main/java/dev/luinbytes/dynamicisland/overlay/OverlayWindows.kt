@@ -56,6 +56,15 @@ internal object WindowOps {
     fun remove(host: WindowHost, view: View): Boolean =
         guarded("remove", host) { host.windowManager.removeViewImmediate(view) }
 
+    /** Lets go of a view whose [add] failed. Android 13 and older may still hold it, newer ones refuse, which is no news. */
+    fun discard(host: WindowHost, view: View) {
+        try {
+            host.windowManager.removeViewImmediate(view)
+        } catch (_: RuntimeException) {
+            // It was never added.
+        }
+    }
+
     private inline fun guarded(what: String, host: WindowHost, block: () -> Unit): Boolean = try {
         block()
         true

@@ -115,14 +115,20 @@ internal class LargeIconLoader(private val context: Context, private val mainHan
      */
     internal fun sameIcon(a: Icon, b: Icon): Boolean {
         if (a === b) return true
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return false
         return try {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) {
+                // Only a link is slow enough to matter, and its type and address are there but not public.
+                return typeOf(a) == Icon.TYPE_URI && typeOf(b) == Icon.TYPE_URI &&
+                    legacyUri?.let { uri -> uri.invoke(a) == uri.invoke(b) } == true
+            }
             when {
                 a.type != b.type -> false
                 a.type == Icon.TYPE_URI || a.type == TYPE_URI_ADAPTIVE_BITMAP -> a.uri == b.uri
                 a.type == Icon.TYPE_RESOURCE -> a.resId == b.resId && a.resPackage == b.resPackage
                 else -> false
             }
+        } catch (_: ReflectiveOperationException) {
+            false
         } catch (_: RuntimeException) {
             false
         }
@@ -198,15 +204,16 @@ internal class LargeIconLoader(private val context: Context, private val mainHan
         /** Icon.TYPE_URI_ADAPTIVE_BITMAP, which only has a name from API 30. */
         const val TYPE_URI_ADAPTIVE_BITMAP = 6
 
-        /** Icon.getType as Android 8 has it: present, hidden, and not yet off limits. */
-        val legacyType: Method? by lazy {
-            try {
-                Icon::class.java.getMethod("getType")
-            } catch (_: ReflectiveOperationException) {
-                null
-            } catch (_: RuntimeException) {
-                null
-            }
+        /** Icon.getType and Icon.getUri as Android 8 has them: present, hidden, and not yet off limits. */
+        val legacyType: Method? by lazy { legacyGetter("getType") }
+        val legacyUri: Method? by lazy { legacyGetter("getUri") }
+
+        private fun legacyGetter(name: String): Method? = try {
+            Icon::class.java.getMethod(name)
+        } catch (_: ReflectiveOperationException) {
+            null
+        } catch (_: RuntimeException) {
+            null
         }
     }
 }

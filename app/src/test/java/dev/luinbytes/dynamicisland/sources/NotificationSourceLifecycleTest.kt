@@ -81,11 +81,11 @@ class NotificationSourceLifecycleTest {
         PendingIntent.FLAG_IMMUTABLE,
     )
 
-    private fun sbn(pkg: String, notification: Notification, id: Int = 1) =
-        StatusBarNotification(pkg, pkg, id, null, 10_001, 0, 0, notification, Process.myUserHandle(), 1_000L)
+    private fun sbn(pkg: String, notification: Notification, id: Int = 1, postTime: Long = 1_000L) =
+        StatusBarNotification(pkg, pkg, id, null, 10_001, 0, 0, notification, Process.myUserHandle(), postTime)
 
-    private fun post(pkg: String, notification: Notification, id: Int = 1): String {
-        val posted = sbn(pkg, notification, id)
+    private fun post(pkg: String, notification: Notification, id: Int = 1, postTime: Long = 1_000L): String {
+        val posted = sbn(pkg, notification, id, postTime)
         NotificationSource.onNotificationPosted(posted, null)
         return "notif:" + posted.key
     }
@@ -766,6 +766,33 @@ class NotificationSourceLifecycleTest {
         assertEquals("Uploading", stale.content.subtitle)
         // It is not a hide: nothing is "hidden by you".
         assertTrue(engine.snapshot.hiddenIds.isEmpty())
+    }
+
+    @Test
+    fun aDimmedBarStillLosesItsClockWhenItsCountdownEnds() {
+        NotificationSource.rankingForTest = RankingFacts(importance = 2)
+        val notification = builder("Holiday video", "Uploading").setOngoing(true).setProgress(100, 40, false)
+            .setUsesChronometer(true).setChronometerCountDown(true).setWhen(System.currentTimeMillis() + 45 * minute).build()
+        val id = post(rides, notification)
+        pass(31 * minute)
+        assertEquals(IslandLifecycle.STALE, source(id)!!.lifecycle)
+        assertTrue(source(id)!!.content.accessory is IslandAccessory.Countdown)
+        pass(15 * minute)
+        assertFalse("a dead 0:00", source(id)!!.content.accessory is IslandAccessory.Countdown)
+        pass(15 * minute)
+        assertNull("parked at the same time as without a countdown", source(id))
+    }
+
+    @Test
+    fun anHourOldDownloadGivesThePillToWhatHasJustStarted() {
+        NotificationSource.rankingForTest = RankingFacts(importance = 2)
+        pass(2 * 60 * minute)
+        val download = post(rides, upload(40), postTime = System.currentTimeMillis() - 60 * minute)
+        assertEquals(download, engine.snapshot.selectedId)
+        TestActivitySource.show()
+        assertEquals(source(download)!!.priority, source(TestActivitySource.SOURCE_ID)!!.priority)
+        assertEquals(TestActivitySource.SOURCE_ID, engine.snapshot.selectedId)
+        TestActivitySource.end("test over")
     }
 
     @Test

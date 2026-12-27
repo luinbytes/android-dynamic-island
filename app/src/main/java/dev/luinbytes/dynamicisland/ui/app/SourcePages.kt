@@ -317,7 +317,7 @@ private fun AccessoryBatteryRow(settings: IslandSettings) {
         footer = when {
             permitted || !settings.audioDeviceAlerts -> null
             refused -> {
-                { InlineNote("Nearby devices is not allowed, so this stays off. Allow it for Island in the Settings app", onClick = actions::openAppInfo) }
+                { InlineNote("Nearby devices is not allowed, so ${withoutPermission(on)}. Allow it for Island in the Settings app", onClick = actions::openAppInfo) }
             }
             on -> {
                 { InlineNote("Allow Nearby devices", onClick = request) }

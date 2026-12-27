@@ -109,13 +109,14 @@ class IslandSceneTest {
         fontScale = 2f
         start(IslandSamples.snapshot(SampleState.IDLE), DevicePresets.tallNotch)
         // Start from idle, visit every other state, and end back at idle.
-        var previous = IslandLayouts.target(snapshot, display, settings)
+        val drawnOn = display.copy(fontScale = fontScale)
+        var previous = IslandLayouts.target(snapshot, drawnOn, settings)
         for (sample in SampleState.entries.drop(1) + SampleState.IDLE) {
             settled.clear()
             snapshot = IslandSamples.snapshot(sample)
             rest(600L)
             // Two cards of the same size share a layout, and an unchanged layout is not reported again.
-            val target = IslandLayouts.target(snapshot, display, settings)
+            val target = IslandLayouts.target(snapshot, drawnOn, settings)
             assertEquals("$sample settle count", if (target == previous) 0 else 1, settled.size)
             previous = target
         }

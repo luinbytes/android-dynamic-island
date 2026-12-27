@@ -524,7 +524,7 @@ object NotificationSource : IslandAdapter {
         val settings = IslandSettingsStore.settings
         when (val decision = NotificationAdmission.decide(facts, settings, isNewPost, ownPackage(), lockScreen)) {
             is Decision.Activity -> {
-                val record = records[key] ?: Record(key, packageName, sbn.postTime).also {
+                val record = records[key] ?: Record(key, packageName, elapsedAt(sbn.postTime)).also {
                     logDecision(
                         packageName,
                         key,
@@ -823,10 +823,21 @@ object NotificationSource : IslandAdapter {
         }
         val since = record.staleSince
         if (since != null && !record.parked && now - since >= NotificationAdmission.PARK_AFTER_STALE_MS) park(record)
-        val lookAgain = verdict.recheckAtElapsed
-            ?: since?.plus(NotificationAdmission.PARK_AFTER_STALE_MS)?.takeUnless { record.parked }
+        // A dimmed activity still has its countdown to look at, but never later than it is parked.
+        val lookAgain = if (record.parked) {
+            null
+        } else {
+            listOfNotNull(verdict.recheckAtElapsed, since?.plus(NotificationAdmission.PARK_AFTER_STALE_MS)).minOrNull()
+        }
         if (lookAgain != null) handler.postDelayed(record.recheck, (lookAgain - now).coerceAtLeast(0L) + RECHECK_SLACK_MS)
     }
+
+    /**
+     * The wall clock time [millis] on the clock that every other source dates its start with, so
+     * that the engine can tell which of two activities is newer.
+     */
+    private fun elapsedAt(millis: Long): Long =
+        SystemClock.elapsedRealtime() - (System.currentTimeMillis() - millis).coerceAtLeast(0L)
 
     /** The age of [record] against the clock, outside a post: its timer fired or the screen came on. */
     private fun reviewStaleness(record: Record) {

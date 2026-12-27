@@ -61,6 +61,8 @@ object TestActivitySource : IslandAdapter {
                 content = IslandSamples.testActivity(now),
             ),
         )
+        // The button asks for it by name, so an earlier swipe does not keep it away.
+        IslandStateEngine.setHidden(SOURCE_ID, false)
         handler.removeCallbacks(expire)
         handler.postDelayed(expire, IslandSamples.TEST_ACTIVITY_MS)
     }

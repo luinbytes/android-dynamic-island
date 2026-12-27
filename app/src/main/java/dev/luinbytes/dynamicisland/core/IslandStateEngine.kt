@@ -239,7 +239,12 @@ object IslandStateEngine {
         )
         // The card answers its own pop ups and ordinary news is let go. A ringing alarm or a
         // call of another activity is neither: it stays, covers the card and gives it back.
-        if (expanded) alertQueue.removeAll { it.sourceId == sourceId || !it.urgent }
+        if (expanded) {
+            alertQueue.removeAll { it.sourceId == sourceId || !it.urgent }
+            // A card that was open beside the activity would be drawn over the activity's own.
+            notifications = null
+            glanceOpen = false
+        }
         publish()
         return true
     }

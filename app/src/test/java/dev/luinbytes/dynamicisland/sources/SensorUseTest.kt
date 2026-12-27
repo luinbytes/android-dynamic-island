@@ -82,6 +82,7 @@ class SensorUseTest {
             MediaRecorder.AudioSource.VOICE_RECOGNITION,
             MediaRecorder.AudioSource.VOICE_COMMUNICATION,
             MediaRecorder.AudioSource.UNPROCESSED,
+            MediaRecorder.AudioSource.VOICE_PERFORMANCE,
         )) {
             assertTrue("$source", SensorUse.usesMicrophone(source))
         }

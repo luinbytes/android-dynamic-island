@@ -196,8 +196,8 @@ object IslandInteractor {
                 OpenTarget(IslandPresentation.COMPACT, null, snapshot.selectedId ?: return false)
             IslandPresentation.IDLE -> return false
         }
-        // A pop up with nothing behind it only goes away; there is nothing to unlock for.
-        if (target.sourceId == null || !IslandRuntime.isLocked()) return openTarget(target)
+        // With nothing behind it there is nothing to unlock for: a pop up only goes away, and a pill says no.
+        if (target.sourceId == null || !IslandRuntime.opens(target.sourceId) || !IslandRuntime.isLocked()) return openTarget(target)
         IslandLog.log("gesture", "open ${IslandLog.ref(target.sourceId)} waits for the phone to be unlocked")
         IslandRuntime.haptic(IslandHaptic.LIGHT)
         // Where the prompt cannot start, the app is opened as before there was a prompt. That

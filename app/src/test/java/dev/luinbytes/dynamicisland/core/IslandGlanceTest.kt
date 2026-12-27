@@ -316,4 +316,17 @@ class IslandGlanceTest {
         start("case:new")
         assertFalse(engine.notificationsOpen)
     }
+
+    @Test
+    fun aPopUpPulledDownOverTheNotificationsOpensItsActivity() {
+        start("case:a")
+        assertTrue(engine.besideActivity { engine.setNotifications(glance.source(1L).copy(id = "notif:all")) })
+        engine.postAlert(IslandAlert("update:a", glance.source(1L).content, sourceId = "case:a"))
+        assertEquals("what the drag previews", "case:a", snapshot.pulledOpen(locked = false)?.expandedSourceId)
+        IslandInteractor.touch(true)
+        IslandInteractor.swipe(IslandSwipe.DOWN)
+        IslandInteractor.touch(false)
+        assertEquals("case:a", snapshot.expandedSourceId)
+        assertFalse(engine.notificationsOpen)
+    }
 }

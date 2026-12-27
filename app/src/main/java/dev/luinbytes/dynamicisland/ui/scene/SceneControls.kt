@@ -79,6 +79,7 @@ import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.Role
@@ -682,14 +683,20 @@ internal fun ReplyRow(
                 },
             )
         }
-        Spacer(Modifier.width((IslandCards.REPLY_FIELD_GAP_DP - 2f * ReplyButtonSlackDp).dp))
-        // The circle, not its larger target, ends on the right edge the card's rows share.
-        ReplyRoundButton(hasText, accent, Modifier.offset(x = ReplyButtonSlackDp.dp)) { if (hasText) onSend(draft.text) else onClose() }
+        // The circle, not its larger target, ends on the right edge the card's rows share and
+        // stands REPLY_FIELD_GAP_DP from the field. The target reaches over both.
+        val clearOfTarget = Modifier.layout { measurable, constraints ->
+            val button = measurable.measure(constraints)
+            layout(button.width - (2f * ReplyButtonSlackDp - IslandCards.REPLY_FIELD_GAP_DP).dp.roundToPx(), button.height) {
+                button.place((IslandCards.REPLY_FIELD_GAP_DP - ReplyButtonSlackDp).dp.roundToPx(), 0)
+            }
+        }
+        ReplyRoundButton(hasText, accent, clearOfTarget) { if (hasText) onSend(draft.text) else onClose() }
     }
 }
 
 private val ReplyFieldFade = 14.dp
-private val ReplyCaretRoom = 3.dp
+internal val ReplyCaretRoom = 3.dp
 private val ReplyHintShift = 5.dp
 
 /** Close while the field is empty, send once it is not: a circle as tall as the field beside it, in a 48 dp target. */

@@ -102,7 +102,7 @@ object OtpExtractor {
     private val PHONE_NUMBER =
         Regex("(?<!\\d)(?:\\+?\\d{1,3}[ .-])?(?:\\(\\d{2,4}\\)[ .-]?|\\d{2,4}[ .-])\\d{2,4}[ .-]\\d{3,4}(?!\\d)")
 
-    private val KEYWORD_RIGHT_BEFORE = Regex("(${KEYWORD.pattern})\\s*(is|es|é|:)?\\s*$", RegexOption.IGNORE_CASE)
+    private val KEYWORD_RIGHT_BEFORE = Regex("(${KEYWORD.pattern})\\s*(is|es|é)?\\s*:?\\s*$", RegexOption.IGNORE_CASE)
 
     private val NUMBER_GOES_ON = Regex("^[.,:/]\\d.*", RegexOption.DOT_MATCHES_ALL)
     private val NUMBER_CAME_BEFORE = Regex(".*\\d[.,:/]$", RegexOption.DOT_MATCHES_ALL)

@@ -127,8 +127,9 @@ internal object ScreenshotShelf {
 
     /** How large a file is, the way the phone's Files app says it: "860 KB", "1.2 MB", "14 MB". */
     fun sizeLabel(bytes: Long): String {
-        if (bytes < 1_000_000L) return "${max(1L, (bytes / 1_000.0).roundToLong())} KB"
+        // The unit goes by what is shown: 999,500 bytes would round to "1000 KB" and 9,950,000 to "10.0 MB".
+        if (bytes < 999_500L) return "${max(1L, (bytes / 1_000.0).roundToLong())} KB"
         val megabytes = bytes / 1_000_000.0
-        return if (megabytes < 10.0) String.format(Locale.ROOT, "%.1f MB", megabytes) else "${megabytes.roundToLong()} MB"
+        return if (bytes < 9_950_000L) String.format(Locale.ROOT, "%.1f MB", megabytes) else "${megabytes.roundToLong()} MB"
     }
 }

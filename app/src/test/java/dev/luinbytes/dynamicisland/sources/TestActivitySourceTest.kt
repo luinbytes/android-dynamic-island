@@ -135,4 +135,13 @@ class TestActivitySourceTest {
         assertTrue("a progress bar", CardRowKind.PROGRESS in rows)
         assertEquals("nothing of a timer card", false, CardRowKind.TIMER in rows)
     }
+
+    @Test
+    fun theButtonBringsItBackAfterASwipe() {
+        TestActivitySource.show()
+        engine.setHidden(id, true)
+        assertTrue(engine.snapshot.visibleIds.isEmpty())
+        TestActivitySource.show()
+        assertEquals(listOf(id), engine.snapshot.visibleIds)
+    }
 }

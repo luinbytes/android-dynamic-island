@@ -209,6 +209,9 @@ internal class IslandWindow(
     private var envelope =
         host.layer == IslandLayer.ACCESSIBILITY && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
     private var params: WindowManager.LayoutParams? = null
+
+    /** Whether Android took the window. Where it did not, [params] is set all the same: some versions keep the view. */
+    private var added = false
     private var rect = Rect()
     private var touchRegion: Region? = null
     private var touchable = true
@@ -337,6 +340,7 @@ internal class IslandWindow(
                 val created = buildParams(nextRect).apply { place(nextRect, secure, touches, types, next.locked) }
                 params = created
                 WindowOps.add(host, root, created).also {
+                    added = it
                     if (it) owner.resume()
                     IslandLog.log(
                         "window",
@@ -450,11 +454,11 @@ internal class IslandWindow(
     fun remove() {
         if (removed) return
         removed = true
-        IslandLog.log("window", "remove from ${host.layer} added=${params != null} rect=${rect.toShortString()} settled=$settled")
+        IslandLog.log("window", "remove from ${host.layer} added=$added rect=${rect.toShortString()} settled=$settled")
         // A window that goes while a reply field is open sends the keyboard away first.
         if (typing) hideKeyboard()
         setTyping(false)
-        if (params != null) WindowOps.remove(host, root)
+        if (added) WindowOps.remove(host, root) else if (params != null) WindowOps.discard(host, root)
         try {
             composeView.disposeComposition()
         } catch (error: RuntimeException) {

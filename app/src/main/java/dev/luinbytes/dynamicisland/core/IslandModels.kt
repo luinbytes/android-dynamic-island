@@ -855,6 +855,9 @@ interface IslandSourceOwner {
     /** Opens the activity's destination in its app. Returns false when there is none. */
     fun open(sourceId: String): Boolean
 
+    /** False when [open] never has a destination, whatever the source. */
+    val opens: Boolean get() = true
+
     /** Seeks a [IslandProgress.Playback] source. */
     fun seek(sourceId: String, positionMs: Long): Boolean = false
 
