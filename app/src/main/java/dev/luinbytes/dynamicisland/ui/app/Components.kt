@@ -25,13 +25,10 @@ import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
-import androidx.compose.foundation.lazy.LazyListState
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
@@ -74,8 +71,6 @@ fun Modifier.gutter(): Modifier = padding(horizontal = Gutter)
 @Composable
 fun ScreenList(
     modifier: Modifier = Modifier,
-    state: LazyListState = rememberLazyListState(),
-    bottomClearance: Dp = NavClearance,
     content: LazyListScope.() -> Unit,
 ) {
     val navigationBar = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
@@ -87,9 +82,8 @@ fun ScreenList(
         contentAlignment = Alignment.TopCenter,
     ) {
         LazyColumn(
-            state = state,
             modifier = Modifier.widthIn(max = 640.dp).fillMaxWidth(),
-            contentPadding = PaddingValues(top = 12.dp, bottom = bottomClearance + navigationBar),
+            contentPadding = PaddingValues(top = 12.dp, bottom = NavClearance + navigationBar),
             content = content,
         )
     }
@@ -113,11 +107,6 @@ fun SectionTitle(text: String, modifier: Modifier = Modifier, note: String? = nu
             Text(note, style = Type.Small, color = Ink.Muted, modifier = Modifier.padding(top = 4.dp))
         }
     }
-}
-
-@Composable
-fun Hairline(modifier: Modifier = Modifier) {
-    Box(modifier.fillMaxWidth().gutter().height(1.dp).background(Ink.Line))
 }
 
 @Composable
@@ -304,14 +293,12 @@ fun IconAction(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     tint: Color = Ink.Text,
-    filled: Boolean = false,
     enabled: Boolean = true,
 ) {
     Box(
         modifier
             .size(48.dp)
             .clip(CircleShape)
-            .background(if (filled) Ink.Raised else Color.Transparent)
             .clickable(enabled = enabled, role = Role.Button, onClickLabel = label, onClick = onClick)
             .semantics { contentDescription = label },
         contentAlignment = Alignment.Center,
@@ -331,14 +318,13 @@ fun TuneRow(
     valueText: String,
     onChange: (Float) -> Unit,
     modifier: Modifier = Modifier,
-    enabled: Boolean = true,
     note: String? = null,
 ) {
     fun snapped(raw: Float): Float = ((raw / step).roundToInt() * step).coerceIn(range.start, range.endInclusive)
     Column(modifier.fillMaxWidth().padding(top = 10.dp)) {
         Row(Modifier.fillMaxWidth().gutter().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(title, style = Type.Row, color = if (enabled) Ink.Text else Ink.Muted, modifier = Modifier.weight(1f))
-            if (enabled && snapped(value) != snapped(default)) {
+            Text(title, style = Type.Row, color = Ink.Text, modifier = Modifier.weight(1f))
+            if (snapped(value) != snapped(default)) {
                 ActionButton("Reset", onClick = { onChange(default) }, kind = ButtonKind.QUIET)
             }
             Text(
@@ -350,12 +336,11 @@ fun TuneRow(
             )
         }
         Row(Modifier.fillMaxWidth().padding(horizontal = Gutter - 12.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconAction(R.drawable.ic_remove, "Decrease $title", onClick = { onChange(snapped(value - step)) }, enabled = enabled && value > range.start)
+            IconAction(R.drawable.ic_remove, "Decrease $title", onClick = { onChange(snapped(value - step)) }, enabled = value > range.start)
             Slider(
                 value = value.coerceIn(range.start, range.endInclusive),
                 onValueChange = { onChange(snapped(it)) },
                 valueRange = range,
-                enabled = enabled,
                 modifier = Modifier.weight(1f).semantics {
                     contentDescription = title
                     stateDescription = valueText
@@ -366,7 +351,7 @@ fun TuneRow(
                     inactiveTrackColor = Ink.Line,
                 ),
             )
-            IconAction(R.drawable.ic_add, "Increase $title", onClick = { onChange(snapped(value + step)) }, enabled = enabled && value < range.endInclusive)
+            IconAction(R.drawable.ic_add, "Increase $title", onClick = { onChange(snapped(value + step)) }, enabled = value < range.endInclusive)
         }
         if (note != null) {
             Text(note, style = Type.Small, color = Ink.Muted, modifier = Modifier.gutter().padding(bottom = 4.dp))
@@ -388,6 +373,3 @@ fun Panel(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
 
 @Composable
 fun Gap(height: Dp) = Spacer(Modifier.height(height))
-
-@Composable
-fun GapW(width: Dp) = Spacer(Modifier.width(width))

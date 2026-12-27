@@ -54,7 +54,7 @@ class IslandLevelRoutingTest {
 
     private fun show(id: String, level: IslandLevel?, sensitive: Boolean = false) = engine.upsert(
         IslandSource(
-            id, IslandSourceKind.OTHER, IslandLifecycle.ACTIVE, 1L, "test", 0L, 0L,
+            id, IslandSourceKind.OTHER, IslandLifecycle.ACTIVE, 1L, "test", 0L,
             IslandContent(
                 template = IslandTemplate.STATUS,
                 icon = IslandIcon.Glyph(IslandGlyph.APP),
@@ -102,17 +102,6 @@ class IslandLevelRoutingTest {
         for (value in 1..9) IslandInteractor.level("app:a", value)
         val lines = IslandLog.lines().map { it.toString() }.filter { " level " in it }
         assertEquals("one line for nine steps: $lines", 1, lines.size)
-    }
-
-    @Test
-    fun theOwnerInterfaceRefusesALevelByDefault() {
-        val plain = object : IslandAdapter {
-            override val idPrefix = "plain"
-            override fun start(context: android.content.Context) = Unit
-            override fun performAction(sourceId: String, actionId: String) = false
-            override fun open(sourceId: String) = false
-        }
-        assertFalse(plain.setLevel("plain:a", 1))
     }
 
     // region The flashlight's content

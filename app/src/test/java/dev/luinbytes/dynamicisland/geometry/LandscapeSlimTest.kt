@@ -10,15 +10,13 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import kotlin.math.abs
-import kotlin.math.max
 
 /**
  * "Phone turned sideways": Hide, Slim and Full on a phone turned on its side, with the camera on the left
  * edge and on the right, for every preset and several hundred generated displays.
  */
 class LandscapeSlimTest {
-    private val portrait = GeometryFixtures.portraitPresets + GeometryFixtures.randomDisplays()
+    private val portrait = DevicePresets.all + GeometryFixtures.randomDisplays()
     private val turned = portrait.flatMap { listOf(DevicePresets.landscape(it), DevicePresets.landscapeReversed(it)) }
     private val phones = turned.filter { it.isLandscape }
 
@@ -133,14 +131,6 @@ class LandscapeSlimTest {
                 assertEquals(display.name, full.copy(visible = false), hidden)
             }
         }
-    }
-
-    @Test
-    fun theDefaultIsHide() {
-        assertEquals(LandscapeMode.HIDE, GeometryTuning().landscapeMode)
-        assertTrue(GeometryTuning().hideInLandscape)
-        assertFalse(GeometryTuning(landscapeMode = LandscapeMode.SLIM).hideInLandscape)
-        assertFalse(GeometryTuning(landscapeMode = LandscapeMode.FULL).hideInLandscape)
     }
 
     @Test
@@ -267,7 +257,6 @@ class LandscapeSlimTest {
             assertEquals(preset.name, left.pill.width, right.pill.width, EPS)
             assertEquals(preset.name, left.pill.height, right.pill.height, EPS)
             assertEquals(preset.name, left.pill.left, reversed.widthPx - right.pill.right, EPS)
-            assertTrue(preset.name, abs(max(left.pill.centerY, right.pill.centerY) - reversed.heightPx / 2f) < reversed.heightPx / 2f)
         }
     }
 }

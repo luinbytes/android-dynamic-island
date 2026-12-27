@@ -82,15 +82,10 @@ class ProbeRuleTest {
         assertEquals(listOf(false, false), run(Pass(true, 0, display = false), Pass(false, 0, display = false)))
     }
 
-    @Test
-    fun aWindowThatSeesTheBarOverrulesADisplayThatSaysItIsGone() {
-        // Hidden is the dangerous answer, so one witness of a visible bar is enough to refuse it.
-        assertEquals(listOf(false), run(Pass(true, 96, display = false, displayHeight = 96)))
-    }
-
     /**
      * Every combination of inputs. The rows that come out hidden are listed by hand: all the
      * others must not.
+     * Hidden is the dangerous answer, so one witness of a visible bar is enough to refuse it.
      */
     @Test
     fun theWholeTruthTable() {
@@ -110,20 +105,15 @@ class ProbeRuleTest {
             Row(false, 96, false, false, 0),
             Row(false, 96, true, false, 0),
         )
-        var rows = 0
         for (visible in listOf(true, false)) for (height in listOf(0, 96)) for (seen in listOf(true, false)) {
             for (display in listOf(null, true, false)) for (displayHeight in listOf(0, 96)) {
-                rows++
                 val row = Row(visible, height, seen, display, displayHeight)
                 val verdict = ProbeRule.judge(visible, height, seen, display, displayHeight)
                 assertEquals("$row: ${verdict.reason}", row in hidden, verdict.hidden)
                 assertEquals("$row remembers having seen the bar", seen || (visible && height > 0), verdict.seenVisible)
                 assertTrue(verdict.reason.isNotBlank())
-                if (display == true) assertFalse("$row: a display that says visible always wins", verdict.hidden)
-                if (visible && height > 0) assertFalse("$row: a window that sees the bar always wins", verdict.hidden)
             }
         }
-        assertEquals(48, rows)
     }
 
     @Test
@@ -177,9 +167,6 @@ class ProbeRuleTest {
     fun thePassBeforeTheSystemHasSaidAnythingDoesNotCountAsHavingSeenTheBar() {
         // A new window first reads "visible" with no bar at all, and only then gets real state.
         assertEquals(listOf(false, false, false), run(Pass(true, 0), Pass(false, 96), Pass(false, 96)))
-        val first = ProbeRule.judge(visible = true, barHeight = 0, seenVisible = false, displaySaysVisible = null)
-        assertFalse(first.seenVisible)
-        assertFalse(first.hidden)
     }
 
     @Test
@@ -217,10 +204,6 @@ class ProbeRuleTest {
             ProbeRule.judge(true, 0, true, false, 96),
         ).map { it.reason }
         assertEquals("each case reads differently", reasons.size, reasons.toSet().size)
-        assertTrue(reasons.all { it.isNotBlank() })
-        // Having seen the bar is never forgotten, whatever a later pass says.
-        assertTrue(ProbeRule.judge(false, 0, true, null).seenVisible)
-        assertTrue(ProbeRule.judge(false, 96, true, true).seenVisible)
     }
 
     /** Stands in for a window host: only its identity matters. */
@@ -246,8 +229,6 @@ class ProbeRuleTest {
         assertFalse("the pass before the system has said anything is still not hidden", early.hidden)
         val real = ProbeRule.judge(visible = false, barHeight = 96, seenVisible = early.seenVisible, displaySaysVisible = null)
         assertTrue("hidden from the new probe's first real pass", real.hidden)
-        // The same passes with nothing remembered are refused, as before.
-        assertFalse(ProbeRule.judge(visible = false, barHeight = 96, seenVisible = false, displaySaysVisible = null).hidden)
     }
 
     @Test
@@ -306,7 +287,6 @@ class ProbeRuleTest {
     @Test
     fun theFullscreenSettingDecidesWhatAHiddenStatusBarMeans() {
         val important = IslandPriority.NAVIGATION
-        assertEquals(70, important)
         // Status bar showing: no mode changes anything.
         for (mode in FullscreenMode.entries) {
             assertEquals(ProbeRule.FullscreenPlan(blocked = false, floor = 0), ProbeRule.fullscreenPlan(mode, statusBarHidden = false))

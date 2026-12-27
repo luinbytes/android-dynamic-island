@@ -34,11 +34,4 @@ object IslandAppRegistry {
         seenPackages = next
         prefs?.edit()?.putStringSet(KEY, next)?.apply()
     }
-
-    fun forget(packageName: String) {
-        if (packageName !in seenPackages) return
-        val next = seenPackages - packageName
-        seenPackages = next
-        prefs?.edit()?.putStringSet(KEY, next)?.apply()
-    }
 }

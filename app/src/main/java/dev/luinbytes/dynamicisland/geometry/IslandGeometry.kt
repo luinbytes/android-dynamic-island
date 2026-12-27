@@ -290,9 +290,6 @@ data class GeometryTuning(
      */
     val landscapeMode: LandscapeMode = LandscapeMode.HIDE,
 ) {
-    /** True when nothing at all shows on a phone turned on its side. */
-    val hideInLandscape: Boolean get() = landscapeMode == LandscapeMode.HIDE
-
     companion object {
         fun from(settings: IslandSettings) = GeometryTuning(
             placement = settings.placement,
@@ -331,7 +328,7 @@ data class GeometryTuning(
  *   camera row holds nothing and the pop up is as narrow as the camera and its rows allow.
  * - A card's corners are [IslandSizing.cardRadiusDp] and never more than
  *   [IslandSizing.CARD_RADIUS_HEIGHT_SHARE] of its height. Its header and every row under it
- *   share one left edge and one right edge, [IslandSizing.cardPadDp] in from the card's own.
+ *   share one left edge and one right edge, [IslandSizing.CARD_PAD_DP] in from the card's own.
  * - A card with nothing to put under that row is a wing: the pill widens and stays one row tall.
  * - A phone turned on its side shows nothing ([LandscapeMode.HIDE]), the floating pill of a
  *   display without a camera ([LandscapeMode.FULL]), or the slim upright capsule of [slim]
@@ -484,7 +481,6 @@ object IslandGeometry {
             cutoutPathBounds = display.cutoutPathBounds?.takeUnless { it.isEmpty }?.let(::upright),
         )
         val sensor = refineSensor(standing, upright(bounding))
-        if (sensor.isEmpty) return null
         if (sensor.top < display.dp(SIDE_HOLE_OFF_EDGE_DP)) return null
         if (max(sensor.width, sensor.height) > display.dp(SIDE_HOLE_MAX_DP)) return null
         return SideCutout(turned(sensor), if (left) CutoutSide.LEFT else CutoutSide.RIGHT)
@@ -750,7 +746,7 @@ object IslandGeometry {
         }
         var left = centre - half
         var right = centre + half
-        val pad = IslandSizing.cardPadDp(display) * d
+        val pad = IslandSizing.CARD_PAD_DP * d
         val covered = camera.takeIf { coversSensor }
         val textScale = IslandSizing.fontScale(display.fontScale)
         var header = cardHeader(RectPx(left, top, right, top + rowHeight), covered, pad, d, textScale)

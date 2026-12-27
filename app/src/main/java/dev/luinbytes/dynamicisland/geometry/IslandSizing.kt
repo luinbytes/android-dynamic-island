@@ -78,16 +78,12 @@ object IslandSizing {
     const val CARD_MARGIN_DP = 10f
     const val CARD_MAX_WIDTH_DP = 400f
 
-    /** A pop up is never wider than the card it opens into, and only as wide as its longest line needs. */
-    const val ALERT_MAX_WIDTH_DP = CARD_MAX_WIDTH_DP
-
     /**
      * The roundest a card's corners get, and their radius where the display does not report its
      * own corners. A card is a card, not a pill: display sized corners on a short card would
      * turn its ends into half circles.
      */
     const val MAX_CARD_RADIUS_DP = 28f
-    const val CARD_RADIUS_DP = MAX_CARD_RADIUS_DP
     const val MIN_CARD_RADIUS_DP = 24f
 
     /**
@@ -96,17 +92,8 @@ object IslandSizing {
      */
     const val CARD_RADIUS_HEIGHT_SHARE = 0.32f
 
-    /** The least black either side of the card content. */
+    /** Black either side of the content of a card, the header row included. */
     const val CARD_PAD_DP = 16f
-
-    /** The side padding as a share of the corner radius, so content never sits in the curve's shoulder. */
-    const val CARD_PAD_RADIUS_SHARE = 0.55f
-
-    /**
-     * Black either side of the content of a card on this display. Every row of the card, the
-     * header included, starts and ends at this distance from the card's edges.
-     */
-    fun cardPadDp(display: DisplaySpec): Float = max(CARD_PAD_DP, CARD_PAD_RADIUS_SHARE * cardRadiusDp(display))
 
     /** Black between a pulled in card and the far side of the camera it reaches out to. */
     const val CARD_SENSOR_PAD_DP = 8f
@@ -135,9 +122,6 @@ object IslandSizing {
     /** Black between the sensor and the header content beside it in a card. */
     const val HEADER_GAP_DP = 8f
     const val HEADER_ICON_DP = 16f
-
-    /** Room for the header icon and a name such as "Messages" beside the sensor. */
-    const val HEADER_LABEL_DP = 84f
 
     /** The header row of a card whose sensor leaves no room beside it. */
     const val HANGING_HEADER_DP = 24f
@@ -229,7 +213,7 @@ object IslandSizing {
      * under [CARD_RADIUS_HEIGHT_SHARE] of the height of the card it lays out.
      */
     fun cardRadiusDp(display: DisplaySpec): Float {
-        val corner = display.cornerRadiusPx ?: return CARD_RADIUS_DP
+        val corner = display.cornerRadiusPx ?: return MAX_CARD_RADIUS_DP
         return (corner / display.density - CARD_MARGIN_DP).coerceIn(MIN_CARD_RADIUS_DP, MAX_CARD_RADIUS_DP)
     }
 
@@ -311,8 +295,6 @@ object IslandSizing {
         } else {
             clockWidthDp(nowElapsedRealtime?.let { max(600L, (it - accessory.startElapsedRealtime) / 1000L + 60L) }, fontScale)
         }
-        is IslandAccessory.Frozen ->
-            (textWidthDp(accessory.text, COMPACT_SP, fontScale, medium = true) + 1f).coerceIn(MIN_REGION_DP, MAX_ACCESSORY_DP)
         is IslandAccessory.Ring -> accessory.label?.let {
             (LABELLED_RING_DP + LABELLED_RING_GAP_DP + textWidthDp(it, COMPACT_SP, fontScale, medium = true) + 1f)
                 .coerceAtMost(MAX_ACCESSORY_DP)
@@ -336,7 +318,6 @@ object IslandSizing {
     ): Float {
         val spelled = when (accessory) {
             is IslandAccessory.Countdown, is IslandAccessory.Stopwatch -> true
-            is IslandAccessory.Frozen -> accessory.text.isNotBlank()
             is IslandAccessory.Label -> accessory.text.isNotBlank() && accessory.text.length <= BUBBLE_LABEL_MAX_CHARS
             else -> false
         }

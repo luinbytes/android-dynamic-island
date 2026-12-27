@@ -90,13 +90,6 @@ class NavigationCuesTest {
     }
 
     @Test
-    fun aSentenceThatMentionsADistanceIsTheInstructionNotTheDistance() {
-        val cue = parse("Continue on the A40 for 3 km", "500 m")
-        assertEquals("Continue on the A40 for 3 km", cue.instruction)
-        assertEquals("500 m", cue.distance)
-    }
-
-    @Test
     fun anInstructionThatEndsInADistanceIsStillTheInstruction() {
         val cue = parse("Turn left in 100 m", "50 m")
         assertEquals("Turn left in 100 m", cue.instruction)

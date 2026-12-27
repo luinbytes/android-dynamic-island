@@ -80,7 +80,7 @@ internal fun focusContent(session: FocusSession, endsAt: String, nowMillis: Long
         template = IslandTemplate.STATUS,
         icon = IslandIcon.Glyph(IslandGlyph.MOON),
         accent = IslandPalette.FOCUS,
-        title = FOCUS_TITLE,
+        title = "Do Not Disturb",
         subtitle = "Ends at $endsAt \u00B7 ${MinuteClock.left(left)} left",
         accessory = IslandAccessory.Ring(
             IslandProgress.Timed(
@@ -95,5 +95,3 @@ internal fun focusContent(session: FocusSession, endsAt: String, nowMillis: Long
         ),
     )
 }
-
-internal const val FOCUS_TITLE = "Do Not Disturb"

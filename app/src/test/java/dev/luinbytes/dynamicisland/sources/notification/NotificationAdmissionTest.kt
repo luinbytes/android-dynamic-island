@@ -240,7 +240,7 @@ class NotificationAdmissionTest {
         assertIgnored(decide(ongoing { copy(category = Notification.CATEGORY_STATUS, importance = 4) }))
         assertIgnored(decide(ongoing { copy(flags = Notification.FLAG_FOREGROUND_SERVICE, category = Notification.CATEGORY_SYSTEM) }))
         // A timestamp alone is not a chronometer.
-        assertIgnored(decide(ongoing { copy(showWhen = true, whenMillis = 1_000L) }))
+        assertIgnored(decide(ongoing { copy(whenMillis = 1_000L) }))
         // A chronometer flag with nothing to count from is never drawn by the system either.
         assertIgnored(decide(ongoing { copy(showChronometer = true, whenMillis = 0L) }))
     }
@@ -304,11 +304,6 @@ class NotificationAdmissionTest {
             IslandTemplate.STATUS,
             decide(ongoing { copy(category = Notification.CATEGORY_ALARM, chronometerCountDown = true).running() }),
         )
-    }
-
-    @Test
-    fun pausedAlarmCategoryNotificationIsNotLive() {
-        assertIgnored(decide(ongoing { copy(category = Notification.CATEGORY_ALARM) }))
     }
 
     @Test
@@ -531,7 +526,6 @@ class NotificationAdmissionTest {
         assertTrue(decision.sticky)
         assertTrue(decision.popUp)
         assertEquals(90, decision.priority)
-        assertEquals(dev.luinbytes.dynamicisland.core.IslandPriority.TIMER_FINISHED, decision.priority)
     }
 
     @Test

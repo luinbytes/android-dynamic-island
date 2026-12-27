@@ -17,7 +17,6 @@ internal class HeadsetLevels {
 
     /** [name] reported [percent], while the phone plays through [connected]. */
     fun onLevel(name: String, percent: Int, connected: List<String>, nowMs: Long) {
-        if (percent !in 0..100) return
         val key = key(name)
         if (connected.any { key(it) == key }) levels[key] = percent else early = Early(key, percent, nowMs)
     }

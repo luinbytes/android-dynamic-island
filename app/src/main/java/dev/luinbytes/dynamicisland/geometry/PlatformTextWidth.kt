@@ -17,12 +17,8 @@ internal object PlatformTextWidth {
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
 
     private val usable: Boolean by lazy {
-        try {
-            paint.textSize = 24f
-            paint.measureText("m") > 0f
-        } catch (_: Throwable) {
-            false
-        }
+        paint.textSize = 24f
+        paint.measureText("m") > 0f
     }
 
     private fun face(medium: Boolean, display: Boolean): Typeface? {

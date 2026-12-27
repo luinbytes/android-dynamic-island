@@ -165,13 +165,11 @@ object IslandInteractor {
 
     /**
      * Opens the app behind whatever is showing. A tap on a card or a pop up does this, and so
-     * does the "Open" action a screen reader offers on a pill. Returns false when there is
-     * nothing to open.
+     * does the "Open" action a screen reader offers on a pill.
      */
-    fun open(): Boolean {
+    fun open() {
         val opened = openNow(IslandStateEngine.snapshot)
         IslandLog.log("gesture", "open app result=$opened")
-        return opened
     }
 
     /** What a tap opens: IDs only, so it can still be found after the phone was unlocked. */
@@ -502,11 +500,10 @@ object IslandInteractor {
     /** The reply field changed and holds something ([hasText]) or nothing. Never what it holds. */
     fun typing(hasText: Boolean) = IslandRuntime.noteTyping(hasText)
 
-    fun seek(sourceId: String, positionMs: Long): Boolean {
+    fun seek(sourceId: String, positionMs: Long) {
         IslandRuntime.noteInteraction()
         val sought = IslandRuntime.seek(sourceId, positionMs)
         IslandLog.log("gesture", "seek ${IslandLog.ref(sourceId)} to ${positionMs}ms done=$sought")
-        return sought
     }
 
     /**

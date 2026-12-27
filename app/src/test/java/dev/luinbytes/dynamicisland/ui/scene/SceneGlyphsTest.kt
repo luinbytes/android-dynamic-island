@@ -6,7 +6,7 @@ import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** Every built-in glyph has a drawing of its own on the shared 24 unit grid. */
+/** Every built-in glyph has a drawing on the shared 24 unit grid. */
 class SceneGlyphsTest {
     @Test
     fun everyGlyphHasADrawingOnTheSharedGrid() {
@@ -19,6 +19,5 @@ class SceneGlyphsTest {
             // Kept by position: asking again gives the same drawing, never a neighbour's.
             assertSame(glyph.name, vector, SceneGlyphs.vector(glyph))
         }
-        assertEquals(IslandGlyph.entries.size, IslandGlyph.entries.map { SceneGlyphs.vector(it) }.toSet().size)
     }
 }

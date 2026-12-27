@@ -79,6 +79,8 @@ class DeviceAlertPolicyTest {
         assertEquals(IslandPalette.CHARGE, alert.accent)
         assertEquals(IslandHaptic.LIGHT, alert.haptic)
         assertEquals(DeviceAlertPolicy.ID_POWER, alert.id)
+        assertFalse(policy.awaitingSettle)
+        assertNull(settle())
         // Staying plugged in says nothing more.
         assertTrue(read(percent = 55, powered = true, full = false).isEmpty())
     }
@@ -311,14 +313,6 @@ class DeviceAlertPolicyTest {
     }
 
     // Charging: the plug in banner waits for the battery.
-
-    @Test
-    fun connectingWithTheBatteryAlreadyChargingSaysChargingAtOnce() {
-        read(percent = 54, powered = false, full = false)
-        assertEquals("Charging", read(percent = 54, powered = true, full = false, charging = true).single().title)
-        assertFalse(policy.awaitingSettle)
-        assertNull(settle())
-    }
 
     @Test
     fun connectingBeforeTheBatteryChargesWaitsThenSaysChargingOnce() {
@@ -687,15 +681,6 @@ class DeviceAlertPolicyTest {
         assertEquals("Bluetooth audio", connect("Bluetooth audio", atMs = 50_000L, named = false)!!.title)
         assertNull(policy.onAccessoryBattery("Pixel Buds", 82, on, 51_000L))
         assertNull(policy.onAccessoryBattery("Bluetooth audio", 82, on, 51_500L))
-    }
-
-    @Test
-    fun aLevelOutsideZeroToAHundredIsNotALevel() {
-        connect(atMs = 50_000L)
-        assertNull(policy.onAccessoryBattery("Pixel Buds", -1, on, 51_000L))
-        assertNull(policy.onAccessoryBattery("Pixel Buds", 101, on, 51_000L))
-        assertEquals(0, policy.onAccessoryBattery("Pixel Buds", 0, on, 51_000L)!!.battery)
-        assertEquals(100, policy.onAccessoryBattery("Pixel Buds", 100, on, 51_000L)!!.battery)
     }
 
     @Test

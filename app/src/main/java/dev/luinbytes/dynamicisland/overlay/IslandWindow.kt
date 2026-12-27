@@ -271,9 +271,7 @@ internal class IslandWindow(
         root.setViewTreeViewModelStoreOwner(owner)
         root.setViewTreeSavedStateRegistryOwner(owner)
         // What is typed into the reply field is an answer to someone, not a form to fill in.
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            composeView.importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
-        }
+        composeView.importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
         root.addView(
             composeView,
             ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT),
@@ -336,7 +334,7 @@ internal class IslandWindow(
         val current = params
         val ok = when {
             current == null -> {
-                val created = buildParams(nextRect, secure).apply { place(nextRect, secure, touches, types, next.locked) }
+                val created = buildParams(nextRect).apply { place(nextRect, secure, touches, types, next.locked) }
                 params = created
                 WindowOps.add(host, root, created).also {
                     if (it) owner.resume()
@@ -491,15 +489,8 @@ internal class IslandWindow(
         return union.toWindowRect(overshootPx(frame), frame.display)
     }
 
-    private fun buildParams(rect: Rect, secure: Boolean): WindowManager.LayoutParams {
-        val params = WindowOps.baseParams(
-            host,
-            rect,
-            WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
-                WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH or
-                WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED or
-                if (secure) WindowManager.LayoutParams.FLAG_SECURE else 0,
-        )
+    private fun buildParams(rect: Rect): WindowManager.LayoutParams {
+        val params = WindowOps.baseParams(host, rect, flags = 0)
         params.title = "Island"
         // The keyboard never moves or resizes the Island; it is asked for by the reply field
         // itself and by nothing the window says here.
@@ -855,7 +846,6 @@ internal class IslandWindow(
         fun resume() = registry.handleLifecycleEvent(Lifecycle.Event.ON_RESUME)
 
         fun destroy() {
-            if (registry.currentState == Lifecycle.State.DESTROYED) return
             registry.handleLifecycleEvent(Lifecycle.Event.ON_DESTROY)
             viewModelStore.clear()
         }

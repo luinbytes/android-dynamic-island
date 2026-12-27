@@ -63,11 +63,7 @@ internal class UnreadStack(private val limit: Int = MAX_ROWS) {
 
     fun removeIf(predicate: (Row) -> Boolean): Boolean = rows.values.removeAll(predicate)
 
-    fun clear(): Boolean {
-        if (rows.isEmpty()) return false
-        rows.clear()
-        return true
-    }
+    fun clear() = rows.clear()
 
     /**
      * The stack as the Island shows it: a pill of faces, led by the logo of the app the most

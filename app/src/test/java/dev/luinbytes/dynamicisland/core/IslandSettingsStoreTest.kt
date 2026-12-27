@@ -107,14 +107,12 @@ class IslandSettingsStoreTest {
         // What the version before wrote: every key it knew, and none of the new ones.
         prefs().edit().putBoolean("enabled", true).putBoolean("hide_in_fullscreen", true).commit()
         assertEquals(FullscreenMode.HIDE, load().fullscreenMode)
-        assertTrue(IslandSettingsStore.settings.hideInFullscreen)
         assertTrue(IslandLog.lines().joinToString("\n").contains("fullscreen choice taken from the older switch: HIDE"))
         // Taken over once: the choice now stands on its own key.
         assertEquals("HIDE", prefs().getString("fullscreen_mode", null))
 
         prefs().edit().clear().putBoolean("enabled", true).putBoolean("hide_in_fullscreen", false).commit()
         assertEquals(FullscreenMode.SHOW, load().fullscreenMode)
-        assertFalse(IslandSettingsStore.settings.hideInFullscreen)
 
         // The new settings it never had come up at their defaults.
         val d = IslandSettings()
@@ -164,16 +162,6 @@ class IslandSettingsStoreTest {
         assertTrue(settings.enabled)
         assertEquals(FullscreenMode.HIDE, settings.fullscreenMode)
         assertEquals("HIDE", prefs().getString("fullscreen_mode", null))
-    }
-
-    @Test
-    fun onlyHideTakesTheWholeIslandAwayInFullscreen() {
-        // The rule changed here, as its old name said it would. This pinned "Important only
-        // hides like before" until the engine could filter by importance. It can now, so that
-        // mode no longer hides the whole Island.
-        assertTrue(IslandSettings(fullscreenMode = FullscreenMode.HIDE).hideInFullscreen)
-        assertFalse(IslandSettings(fullscreenMode = FullscreenMode.IMPORTANT).hideInFullscreen)
-        assertFalse(IslandSettings(fullscreenMode = FullscreenMode.SHOW).hideInFullscreen)
     }
 
     @Test

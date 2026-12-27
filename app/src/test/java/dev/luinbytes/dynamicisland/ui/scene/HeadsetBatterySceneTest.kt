@@ -71,19 +71,19 @@ class HeadsetBatterySceneTest {
         return Cases.snapshot(IslandPresentation.ALERT, emptyList(), alert = alert).copy(alertOpened = opened)
     }
 
-    private fun window(height: Int = 300): IntArray {
-        val bitmap = Bitmap.createBitmap(1_200, height, Bitmap.Config.ARGB_8888)
-        PixelCopy.request(compose.activity.window, Rect(0, 0, 1_200, height), bitmap, { }, Handler(Looper.getMainLooper()))
+    private fun window(): IntArray {
+        val bitmap = Bitmap.createBitmap(1_200, 300, Bitmap.Config.ARGB_8888)
+        PixelCopy.request(compose.activity.window, Rect(0, 0, 1_200, 300), bitmap, { }, Handler(Looper.getMainLooper()))
         shadowOf(Looper.getMainLooper()).idle()
-        val out = IntArray(1_200 * height)
-        bitmap.getPixels(out, 0, 1_200, 0, 0, 1_200, height)
+        val out = IntArray(1_200 * 300)
+        bitmap.getPixels(out, 0, 1_200, 0, 0, 1_200, 300)
         bitmap.recycle()
         return out
     }
 
-    private fun IntArray.count(area: RectPx, height: Int = 300, test: (r: Int, g: Int, b: Int) -> Boolean): Int {
+    private fun IntArray.count(area: RectPx, test: (r: Int, g: Int, b: Int) -> Boolean): Int {
         var n = 0
-        for (y in area.top.toInt().coerceAtLeast(0) until area.bottom.toInt().coerceAtMost(height)) {
+        for (y in area.top.toInt().coerceAtLeast(0) until area.bottom.toInt().coerceAtMost(300)) {
             for (x in area.left.toInt().coerceAtLeast(0) until area.right.toInt().coerceAtMost(1_200)) {
                 val p = this[y * 1_200 + x]
                 if (test(p shr 16 and 0xFF, p shr 8 and 0xFF, p and 0xFF)) n++

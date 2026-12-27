@@ -27,9 +27,8 @@ object MinuteClock {
 
     /** "59 min", "1 h", "1 h 12 min". */
     fun words(minutes: Long): String {
-        val m = minutes.coerceAtLeast(0L)
-        if (m < 60L) return "$m min"
-        val rest = m % 60L
-        return if (rest == 0L) "${m / 60L} h" else "${m / 60L} h $rest min"
+        if (minutes < 60L) return "$minutes min"
+        val rest = minutes % 60L
+        return if (rest == 0L) "${minutes / 60L} h" else "${minutes / 60L} h $rest min"
     }
 }

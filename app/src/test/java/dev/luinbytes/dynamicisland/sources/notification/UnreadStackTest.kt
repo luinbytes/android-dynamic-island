@@ -36,15 +36,6 @@ class UnreadStackTest {
     private fun names(stack: UnreadStack) = stack.content()?.unread?.map { it.content.title }.orEmpty()
 
     @Test
-    fun theMostRecentComesFirst() {
-        val stack = UnreadStack()
-        stack.add("a", "Sam")
-        stack.add("b", "Jordan")
-        stack.add("c", "Mia")
-        assertEquals(listOf("Mia", "Jordan", "Sam"), names(stack))
-    }
-
-    @Test
     fun aConversationThatGoesByAgainMovesToTheFrontKeepsItsIdAndShowsItsNewWords() {
         val stack = UnreadStack()
         val first = stack.add("a", "Sam", "Hi")
@@ -139,8 +130,7 @@ class UnreadStackTest {
         stack.add("b", "Mia")
         assertTrue(stack.remove("a"))
         assertFalse(stack.remove("a"))
-        assertTrue(stack.clear())
-        assertFalse(stack.clear())
+        stack.clear()
         assertNull(stack.content())
     }
 

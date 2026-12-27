@@ -58,7 +58,6 @@ class SlimSceneTest {
     private var display by mutableStateOf(turned)
     private var snapshot by mutableStateOf(IslandSamples.snapshot(SampleState.IDLE))
     private var settings by mutableStateOf(slim)
-    private var locked by mutableStateOf(false)
     private var generation by mutableStateOf(0)
     private val actions = RecordingActions()
     private val settled = ArrayList<IslandLayout>()
@@ -69,7 +68,7 @@ class SlimSceneTest {
         snapshot = initial
         compose.setContent {
             key(generation) {
-                SceneFrame(display, snapshot, settings, actions, locked, backdrop = false) { settled += it }
+                SceneFrame(display, snapshot, settings, actions, backdrop = false) { settled += it }
             }
         }
         rest()
@@ -84,7 +83,7 @@ class SlimSceneTest {
 
     private fun pill(content: dev.luinbytes.dynamicisland.core.IslandContent) = Cases.snapshot(IslandPresentation.COMPACT, listOf(content))
 
-    private fun target(of: IslandSnapshot = snapshot) = IslandLayouts.target(of, display, settings, locked)
+    private fun target(of: IslandSnapshot = snapshot) = IslandLayouts.target(of, display, settings)
 
     // region What it is sized for and what it shows
 
@@ -155,7 +154,7 @@ class SlimSceneTest {
     fun aPrivateActivityOnALockedPhoneKeepsOnlyWhatMayBeSeen() {
         val private = pill(IslandSamples.timer().copy(sensitive = true))
         val stage = resolveStage(private, IslandLayouts.target(private, turned, slim, true), true)!!
-        assertTrue(stage.redacted)
+        assertFalse(stage.content.title == IslandSamples.timer().title)
         assertEquals(IslandSamples.timer().copy(sensitive = true).let { it.icon }, stage.content.icon)
     }
 
@@ -353,7 +352,6 @@ class SlimSceneTest {
         // On the narrowest capsule there can be, 30 dp, the sideways reach is what makes it a finger wide.
         val narrow = dev.luinbytes.dynamicisland.geometry.RectPx(10f, 100f, 40f, 186f)
         assertEquals(9f, slimHitSlop(narrow, 1f).x, 0.01f)
-        assertEquals(GestureRules.MIN_TARGET_DP, narrow.width + 2f * slimHitSlop(narrow, 1f).x, 0.01f)
     }
 
     // endregion

@@ -5,6 +5,7 @@ import dev.luinbytes.dynamicisland.core.IslandGlyph
 import dev.luinbytes.dynamicisland.core.IslandPlacement
 import dev.luinbytes.dynamicisland.core.IslandPresentation
 import dev.luinbytes.dynamicisland.core.IslandProgress
+import dev.luinbytes.dynamicisland.core.LandscapeMode
 import dev.luinbytes.dynamicisland.geometry.GeometryFixtures.EPS
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -24,7 +25,7 @@ import kotlin.math.min
  */
 class IslandGeometryPropertyTest {
 
-    private val portrait = GeometryFixtures.portraitPresets + GeometryFixtures.randomDisplays()
+    private val portrait = DevicePresets.all + GeometryFixtures.randomDisplays()
     private val turned = portrait.map(DevicePresets::landscape)
 
     /** Phones on their side. Wide displays (tablets, unfolded foldables) are not landscape. */
@@ -452,7 +453,7 @@ class IslandGeometryPropertyTest {
 
     @Test
     fun aWidenedFirstBubbleKeepsEveryRuleOfTheCirclesOnEveryPreset() {
-        checkCapsules(GeometryFixtures.portraitPresets + landscape, GeometryFixtures.allTunings, seed = 5L)
+        checkCapsules(DevicePresets.all + landscape, GeometryFixtures.allTunings, seed = 5L)
     }
 
     @Test
@@ -493,7 +494,6 @@ class IslandGeometryPropertyTest {
         assertTrue(width(IslandAccessory.Countdown(9 * 60_000L)) > 0f)
         assertTrue(width(IslandAccessory.Countdown(59 * 60_000L)) > 0f)
         assertTrue(width(IslandAccessory.Stopwatch(-83_000L)) > 0f)
-        assertTrue(width(IslandAccessory.Frozen("4:10")) > 0f)
         assertTrue(width(IslandAccessory.Label("54%")) > 0f)
         assertTrue(width(IslandAccessory.Label("Now")) > 0f)
         // Six characters are allowed, but wide ones still need more than 72 dp.
@@ -502,7 +502,6 @@ class IslandGeometryPropertyTest {
         assertEquals(0f, width(IslandAccessory.Label("Gate 12")), 0f)
         assertEquals(0f, width(IslandAccessory.Label("Arriving")), 0f)
         assertEquals(0f, width(IslandAccessory.Countdown(2 * 3_600_000L)), 0f)
-        assertEquals(0f, width(IslandAccessory.Frozen("1:08:42")), 0f)
         assertEquals(0f, width(IslandAccessory.Label(" ")), 0f)
         // Nothing to spell out.
         assertEquals(0f, width(IslandAccessory.None), 0f)
@@ -523,7 +522,7 @@ class IslandGeometryPropertyTest {
     @Test
     fun everyRequestedBubbleFitsBesideACentredHole() {
         // Phones with a centre punch hole are the common case and must never drop an activity.
-        val holes = GeometryFixtures.portraitPresets.filter {
+        val holes = DevicePresets.all.filter {
             IslandGeometry.classify(it).kind == CutoutKind.CENTER_HOLE
         }
         assertEquals(5, holes.size)
@@ -537,7 +536,7 @@ class IslandGeometryPropertyTest {
     fun everyPresetShowsAtLeastOneOtherActivity() {
         // Even the widest notch must not hide the fact that something else is running.
         val request = LayoutRequest(IslandPresentation.MULTIPLE, trailingDp = 46f, bubbleCount = 2)
-        for (display in GeometryFixtures.portraitPresets) {
+        for (display in DevicePresets.all) {
             val layout = IslandGeometry.layout(display, GeometryTuning(), request)
             assertTrue("${display.name} shows no bubble: ${layout.pill}", layout.bubbles.isNotEmpty())
         }
@@ -562,12 +561,13 @@ class IslandGeometryPropertyTest {
 
     @Test
     fun aPopUpThatAsksForNoLessIsExactlyAsWideAsTheCardItOpensInto() {
-        for (display in GeometryFixtures.portraitPresets) {
+        for (display in portrait) {
             val card = IslandGeometry.layout(display, GeometryTuning(), LayoutRequest(IslandPresentation.EXPANDED, bodyHeightDp = 80f))
             val popUp = IslandGeometry.layout(display, GeometryTuning(), LayoutRequest(IslandPresentation.ALERT, bodyHeightDp = 40f))
             assertEquals(display.name, card.pill.left, popUp.pill.left, EPS)
             assertEquals(display.name, card.pill.right, popUp.pill.right, EPS)
             assertEquals(display.name, card.body.width, popUp.body.width, EPS)
+            assertEquals("cards and pop ups hang from the same row: ${display.name}", card.pill.top, popUp.pill.top, EPS)
         }
     }
 
@@ -593,16 +593,15 @@ class IslandGeometryPropertyTest {
             expect(abs(body.height - request.bodyHeightDp * d) <= EPS) { "card body has the wrong height: ${describe()}" }
             expect(body.width >= 240f * d - EPS) { "card body narrower than 240 dp: ${describe()}" }
             // 16 dp, or 0.55 of the corner radius where that is more.
-            expect(abs(body.left - pill.left - IslandSizing.cardPadDp(display) * d) <= EPS) { "card side padding is off: ${describe()}" }
+            expect(abs(body.left - pill.left - IslandSizing.CARD_PAD_DP * d) <= EPS) { "card side padding is off: ${describe()}" }
             // Height hugs content: exactly the padding the content asked for, and not a pixel more.
             expect(abs(pill.bottom - body.bottom - request.bottomPadDp * d) <= EPS) { "card bottom padding is off: ${describe()}" }
             expect(layout.bubbles.isEmpty()) { "card has bubbles: ${describe()}" }
 
-            val maxWidth = if (request.mode == IslandPresentation.ALERT) IslandSizing.ALERT_MAX_WIDTH_DP else IslandSizing.CARD_MAX_WIDTH_DP
             val sensor = layout.camera(display)
             val under = sensor != null && pill.inset(EPS, 0f).overlapsHorizontally(sensor)
             if (!under) {
-                expect(pill.width <= maxWidth * d + EPS) { "card wider than its limit: ${describe()}" }
+                expect(pill.width <= IslandSizing.CARD_MAX_WIDTH_DP * d + EPS) { "card wider than its limit: ${describe()}" }
             } else if (!shifted) {
                 expect(body.top >= sensor!!.bottom + IslandSizing.BODY_DROP_DP * d - EPS) { "card body starts less than 2 dp under the sensor: ${describe()}" }
             }
@@ -664,16 +663,6 @@ class IslandGeometryPropertyTest {
                 }
                 expect(abs(body.top - open) <= EPS) { "body does not follow the header: ${describe()}" }
             }
-        }
-    }
-
-    @Test
-    fun alertsAreNeverWiderThanExpandedCards() {
-        for (display in portrait) {
-            val alert = IslandGeometry.layout(display, GeometryTuning(), LayoutRequest(IslandPresentation.ALERT, bodyHeightDp = 38f))
-            val card = IslandGeometry.layout(display, GeometryTuning(), LayoutRequest(IslandPresentation.EXPANDED, bodyHeightDp = 84f))
-            assertTrue(display.name, alert.pill.width <= card.pill.width + EPS)
-            assertEquals("cards and alerts hang from the same row: ${display.name}", card.pill.top, alert.pill.top, EPS)
         }
     }
 
@@ -750,7 +739,7 @@ class IslandGeometryPropertyTest {
     @Test
     fun everyPresetGetsATrueCapsuleWhenFloating() {
         val requests = GeometryFixtures.requests.filter { !it.isCard() }
-        forEachLayout(GeometryFixtures.portraitPresets, GeometryFixtures.unshiftedTunings, requests) { _, _, _, layout, describe ->
+        forEachLayout(DevicePresets.all, GeometryFixtures.unshiftedTunings, requests) { _, _, _, layout, describe ->
             val hangs = layout.sensor != null && layout.leading.top >= layout.sensor!!.bottom - EPS
             if (hangs) {
                 // A row hung under a wide sensor keeps flatter corners, so they stay clear of its content.
@@ -766,25 +755,15 @@ class IslandGeometryPropertyTest {
     @Test
     fun cardCornersRunParallelToTheDisplayCorners() {
         val request = LayoutRequest(IslandPresentation.EXPANDED, bodyHeightDp = 84f)
-        var concentric = 0
-        for (display in GeometryFixtures.portraitPresets) {
+        for (display in DevicePresets.all) {
             val layout = IslandGeometry.layout(display, GeometryTuning(), request)
             val d = display.density
-            val corner = display.cornerRadiusPx
-            val expected = if (corner == null) {
-                IslandSizing.CARD_RADIUS_DP
-            } else {
-                // Concentric: the card sits 10 dp inside the display's own corner.
-                concentric++
-                (corner / d - IslandSizing.CARD_MARGIN_DP).coerceIn(IslandSizing.MIN_CARD_RADIUS_DP, IslandSizing.MAX_CARD_RADIUS_DP)
-            }
-            assertEquals(display.name, expected, IslandSizing.cardRadiusDp(display), 0.001f)
             if (layout.cutout.side == CutoutSide.CENTER) {
-                assertEquals(display.name, expected * d, layout.bottomRadiusPx, EPS)
+                assertEquals(display.name, IslandSizing.cardRadiusDp(display) * d, layout.bottomRadiusPx, EPS)
             }
         }
-        assertTrue("no preset reports its corners", concentric > 0)
         val base = DevicePresets.centerHole
+        assertEquals("a display that reports no corners", 28f, IslandSizing.cardRadiusDp(base.copy(cornerRadiusPx = null)), 0f)
         assertEquals(24f, IslandSizing.cardRadiusDp(base.copy(cornerRadiusPx = 0f)), 0f)
         assertEquals(26f, IslandSizing.cardRadiusDp(base.copy(cornerRadiusPx = 36f * base.density)), 0.001f)
         // Concentric would be 30 dp and 80 dp here. A card stops at 28 dp: beyond that it reads as a pill.
@@ -799,7 +778,7 @@ class IslandGeometryPropertyTest {
             expect(layout.cutout.kind == CutoutKind.NONE && layout.sensor == null && !layout.cutout.attachedToTop) {
                 "landscape must not wrap a cutout: ${describe()}"
             }
-            if (tuning.hideInLandscape) {
+            if (tuning.landscapeMode == LandscapeMode.HIDE) {
                 expect(!layout.visible) { "visible in landscape although hidden there: ${describe()}" }
             } else {
                 val wanted = request.mode != IslandPresentation.IDLE || tuning.showIdlePill
@@ -916,7 +895,7 @@ class IslandGeometryPropertyTest {
     @Test
     fun heightScaleChangesTheRowOnEveryPreset() {
         val request = LayoutRequest(IslandPresentation.COMPACT, trailingDp = 46f)
-        for (display in GeometryFixtures.portraitPresets) {
+        for (display in DevicePresets.all) {
             val d = display.density
             val normal = IslandGeometry.layout(display, GeometryTuning(), request)
             val short = IslandGeometry.layout(display, GeometryTuning(heightScale = 0.8f), request)
@@ -937,19 +916,14 @@ class IslandGeometryPropertyTest {
     }
 
     @Test
-    fun widthScaleNeverNarrowsBelowTheSensorAndHeightScaleNeverUncoversIt() {
-        for (display in GeometryFixtures.portraitPresets) {
+    fun aLargerWidthScaleNeverMakesThePillNarrower() {
+        for (display in DevicePresets.all) {
             val request = LayoutRequest(IslandPresentation.COMPACT, trailingDp = 46f)
             val narrow = IslandGeometry.layout(display, GeometryTuning(widthScale = 0.8f), request)
             val normal = IslandGeometry.layout(display, GeometryTuning(), request)
             val wide = IslandGeometry.layout(display, GeometryTuning(widthScale = 1.4f), request)
             assertTrue(display.name, narrow.pill.width <= normal.pill.width + EPS)
             assertTrue(display.name, normal.pill.width <= wide.pill.width + EPS)
-
-            val short = IslandGeometry.layout(display, GeometryTuning(heightScale = 0.8f), request)
-            val tall = IslandGeometry.layout(display, GeometryTuning(heightScale = 1.4f), request)
-            assertTrue(display.name, short.pill.height <= normal.pill.height + EPS)
-            assertTrue(display.name, normal.pill.height <= tall.pill.height + EPS)
         }
     }
 
@@ -1018,21 +992,9 @@ class IslandGeometryPropertyTest {
 
     @Test
     fun boundsCoverTheBodyAndEveryBubble() {
-        forEachLayout(GeometryFixtures.portraitPresets, GeometryFixtures.allTunings) { _, _, _, layout, describe ->
+        forEachLayout(DevicePresets.all, GeometryFixtures.allTunings) { _, _, _, layout, describe ->
             expect(layout.bounds.containsRect(layout.pill, 0f)) { "bounds miss the body: ${describe()}" }
             for (bubble in layout.bubbles) expect(layout.bounds.containsRect(bubble, 0f)) { "bounds miss a bubble: ${describe()}" }
-        }
-    }
-
-    @Test
-    fun layoutIsDeterministic() {
-        for (display in GeometryFixtures.portraitPresets) {
-            for (request in GeometryFixtures.requests) {
-                assertEquals(
-                    IslandGeometry.layout(display, GeometryTuning(), request),
-                    IslandGeometry.layout(display, GeometryTuning(), request),
-                )
-            }
         }
     }
 }

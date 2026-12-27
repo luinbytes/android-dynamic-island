@@ -16,7 +16,6 @@ import dev.luinbytes.dynamicisland.IslandRuntime
 import dev.luinbytes.dynamicisland.core.DiagnosticLine
 import dev.luinbytes.dynamicisland.core.IslandAccessory
 import dev.luinbytes.dynamicisland.core.IslandAction
-import dev.luinbytes.dynamicisland.core.IslandActionRole
 import dev.luinbytes.dynamicisland.core.IslandAdapter
 import dev.luinbytes.dynamicisland.core.IslandAppRegistry
 import dev.luinbytes.dynamicisland.core.IslandContent
@@ -61,11 +60,6 @@ object MediaSource : IslandAdapter {
 
     /** A press shows at once: the player reports its new state itself. */
     override val actionsSettleInstantly = true
-    const val ACTION_PREVIOUS = MediaButtons.ID_PREVIOUS
-    const val ACTION_TOGGLE = MediaButtons.ID_TOGGLE
-    const val ACTION_NEXT = MediaButtons.ID_NEXT
-    const val ACTION_REWIND = MediaButtons.ID_REWIND
-    const val ACTION_FORWARD = MediaButtons.ID_FORWARD
 
     /** The sound output button. Island draws it; it opens the phone's own output switcher. */
     const val ACTION_OUTPUT = "output"
@@ -142,10 +136,7 @@ object MediaSource : IslandAdapter {
         adapter = MediaSourceAdapter(
             appContext,
             ComponentName(appContext, IslandNotificationListener::class.java),
-            object : MediaSourceAdapter.Listener {
-                override fun onSnapshot(sessions: List<MediaSessionFacts>, access: MediaAccessState) =
-                    onSessions(sessions, access)
-            },
+            ::onSessions,
         )
     }
 
@@ -200,11 +191,11 @@ object MediaSource : IslandAdapter {
         }
         val extras = IslandSettingsStore.settings.mediaExtraButtons
         val transport = when (actionId) {
-            ACTION_PREVIOUS -> MediaTransportAction.PREVIOUS
-            ACTION_NEXT -> MediaTransportAction.NEXT
-            ACTION_TOGGLE -> toggleFor(facts)
-            ACTION_REWIND -> MediaTransportAction.REWIND.takeIf { extras }
-            ACTION_FORWARD -> MediaTransportAction.FAST_FORWARD.takeIf { extras }
+            MediaButtons.ID_PREVIOUS -> MediaTransportAction.PREVIOUS
+            MediaButtons.ID_NEXT -> MediaTransportAction.NEXT
+            MediaButtons.ID_TOGGLE -> toggleFor(facts)
+            MediaButtons.ID_REWIND -> MediaTransportAction.REWIND.takeIf { extras }
+            MediaButtons.ID_FORWARD -> MediaTransportAction.FAST_FORWARD.takeIf { extras }
             else -> null
         } ?: return false
         val sent = adapter?.send(token, transport) == true
@@ -391,7 +382,6 @@ object MediaSource : IslandAdapter {
                     revision = shown.revision,
                     publisherId = facts.packageName,
                     startedAtMillis = shown.startedAt,
-                    updatedAtMillis = now,
                     content = content,
                     priority = priority,
                 ),
@@ -460,7 +450,7 @@ object MediaSource : IslandAdapter {
         }
         val switcher = if (settings.mediaOutputButton) MediaOutputSwitcher.route(appContext) else MediaOutputSwitcher.Route.NONE
         return mediaOutputParts(
-            base = baseContent(track, facts, phase, previous, now, app, artwork, progress),
+            base = baseContent(track, facts, phase, previous, app, artwork, progress),
             route = route,
             switcher = switcher,
             volume = if (settings.mediaCastVolume) castVolume(facts) else null,
@@ -472,7 +462,6 @@ object MediaSource : IslandAdapter {
         facts: MediaSessionFacts,
         phase: MediaPhase,
         previous: IslandContent?,
-        now: Long,
         app: AppInfo,
         artwork: Bitmap?,
         progress: IslandProgress.Playback?,

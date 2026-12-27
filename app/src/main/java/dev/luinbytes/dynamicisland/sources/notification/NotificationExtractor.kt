@@ -154,7 +154,7 @@ object NotificationExtractor {
             subText = extras.text(Notification.EXTRA_SUB_TEXT),
             bigText = extras.text(Notification.EXTRA_BIG_TEXT),
             conversationTitle = extras.text(Notification.EXTRA_CONVERSATION_TITLE),
-            latestMessage = latestMessage(extras),
+            latestMessage = latestMessageText(extras).clean(),
             progress = extras.getInt(Notification.EXTRA_PROGRESS, 0),
             progressMax = progressMax,
             indeterminate = indeterminate,
@@ -162,10 +162,8 @@ object NotificationExtractor {
             showChronometer = extras.getBoolean(Notification.EXTRA_SHOW_CHRONOMETER, false),
             chronometerCountDown = extras.getBoolean(Notification.EXTRA_CHRONOMETER_COUNT_DOWN, false),
             whenMillis = n.`when`,
-            showWhen = extras.getBoolean(Notification.EXTRA_SHOW_WHEN, false),
             isGroupSummary = n.flags and Notification.FLAG_GROUP_SUMMARY != 0,
-            hasMediaSession = extras.containsKey(Notification.EXTRA_MEDIA_SESSION) &&
-                extras.parcelable<android.os.Parcelable>(Notification.EXTRA_MEDIA_SESSION) != null,
+            hasMediaSession = extras.parcelable<android.os.Parcelable>(Notification.EXTRA_MEDIA_SESSION) != null,
             visibility = n.visibility,
             color = n.color,
             importance = ranking.importance,
@@ -309,7 +307,6 @@ object NotificationExtractor {
                 allowGenerated = action.allowGeneratedReplies,
                 editBeforeSend = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
                     input.editChoicesBeforeSending == RemoteInput.EDIT_CHOICES_BEFORE_SENDING_ENABLED,
-                semantic = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) action.semanticAction else NotificationButton.SEMANTIC_NONE,
                 contextual = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && action.isContextual,
             )
         }
@@ -350,8 +347,6 @@ object NotificationExtractor {
         val messages = extras.getParcelableArray(Notification.EXTRA_MESSAGES) ?: return null
         return messages.reversed().firstNotNullOfOrNull { (it as? Bundle)?.parcelable<Person>(MESSAGE_SENDER) }?.icon
     }
-
-    private fun latestMessage(extras: Bundle): String? = latestMessageText(extras).clean()
 
     private fun latestMessageText(extras: Bundle): CharSequence? {
         @Suppress("DEPRECATION")

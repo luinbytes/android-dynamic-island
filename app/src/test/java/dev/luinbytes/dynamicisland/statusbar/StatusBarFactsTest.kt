@@ -5,8 +5,6 @@ import android.telephony.TelephonyDisplayInfo
 import android.telephony.TelephonyManager
 import dev.luinbytes.dynamicisland.core.BatteryStyle
 import dev.luinbytes.dynamicisland.sources.notification.LockScreenFacts
-import dev.luinbytes.dynamicisland.ui.app.StatusBarNeed
-import dev.luinbytes.dynamicisland.ui.app.statusBarNeed
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -134,12 +132,5 @@ class StatusBarFactsTest {
         assertEquals("5G", networkName(TelephonyManager.NETWORK_TYPE_LTE, TelephonyDisplayInfo.OVERRIDE_NETWORK_TYPE_NR_NSA))
         assertEquals("4G", networkName(TelephonyManager.NETWORK_TYPE_LTE, none))
         assertEquals("", networkName(TelephonyManager.NETWORK_TYPE_UNKNOWN, none))
-    }
-
-    @Test
-    fun theSettingAsksForOneThingAtATime() {
-        assertEquals(StatusBarNeed.SHIZUKU_RUNNING, statusBarNeed(ShizukuState.NOT_RUNNING))
-        assertEquals(StatusBarNeed.SHIZUKU_ALLOWED, statusBarNeed(ShizukuState.NOT_ALLOWED))
-        assertEquals(StatusBarNeed.NOTHING, statusBarNeed(ShizukuState.READY))
     }
 }

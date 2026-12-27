@@ -611,9 +611,6 @@ class NotificationCardsTest {
         assertTrue(card.redactedForLock().actions.isEmpty())
         assertTrue(card.forDisplay(locked = true).actions.isEmpty())
         assertEquals(2, card.forDisplay(locked = false).actions.size)
-        // A pop up cannot even be pulled open.
-        val glance = NotificationCards.popUp(base, parts, "Chat", null, locked)
-        assertNull(NotificationCards.popUpDetail(glance, parts, locked))
     }
 
     // endregion

@@ -173,7 +173,7 @@ internal fun NotificationList(notes: List<NoteCard>, listDp: Float, clear: Islan
             Row(Modifier.fillMaxWidth().height(IslandCards.TOUCH_ROW_DP.dp), verticalAlignment = Alignment.CenterVertically) {
                 MoreBelow(notes, listDp, scroll)
                 Spacer(Modifier.weight(1f))
-                if (clear != null) EndPill(clear, pending = false) { onAction(clear.id) }
+                if (clear != null) EndPill(clear) { onAction(clear.id) }
             }
         }
     }

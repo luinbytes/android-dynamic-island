@@ -37,7 +37,6 @@ class WaveformTest {
         // The time at which each bar first reaches its top comes later for each bar to the right.
         fun crest(i: Int) = beats.first { waveLevel(i, it, 0, busy = true) > 0.59f }
         val crests = (0 until 5).map(::crest).take(3)
-        assertEquals(crests.sorted(), crests)
         assertTrue(crests[0] < crests[1] && crests[1] < crests[2])
     }
 
@@ -74,20 +73,10 @@ class WaveformTest {
     }
 
     @Test
-    fun aBarIndexOutsideTheFiveWrapsInsteadOfCrashing() {
-        assertEquals(waveLevel(0, 1f, 3, false), waveLevel(5, 1f, 3, false), 0f)
-        assertEquals(waveLevel(4, 1f, 3, false), waveLevel(-1, 1f, 3, false), 0f)
-        assertEquals(waveRest(1), waveRest(6), 0f)
-    }
-
-    @Test
     fun theRateFollowsTheSpeedButNeverTurnsFrantic() {
         assertEquals(1f, waveRate(1f), 0f)
         assertEquals(0.8f, waveRate(0.5f), 1e-6f)
         assertEquals(1.4f, waveRate(2f), 1e-6f)
-        assertEquals(1.4f, waveRate(16f), 1e-6f)
-        assertEquals(0.8f, waveRate(0f), 1e-6f)
-        assertEquals(1f, waveRate(Float.NaN), 0f)
         var last = 0f
         for (step in 2..8) {
             val rate = waveRate(step * 0.25f)

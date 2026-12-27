@@ -62,10 +62,10 @@ class SongPeekTest {
     ) = MediaSessionFacts(
         token = token,
         packageName = "com.example.player",
-        title = title, displayTitle = displayTitle, artist = artist, album = null, displaySubtitle = null, displayDescription = null,
+        title = title, displayTitle = displayTitle, artist = artist, album = null, displaySubtitle = null,
         mediaId = mediaId, durationMs = 240_000L, artworkUri = null, artwork = artwork, hasSessionActivity = true,
         playbackState = state, playbackPositionMs = position, playbackSpeed = 1f, playbackPositionUpdatedAtRealtimeMs = 1L,
-        playbackType = null, playbackActions = emptySet(), customActions = emptyList(), revision = position,
+        playbackType = null, playbackActions = emptySet(), customActions = emptyList(),
     )
 
     /** Which of [reports], heard in order by one appearance of a session, are news. */
@@ -100,7 +100,7 @@ class SongPeekTest {
 
     @Test
     fun theSameTrackReportedAgainIsNotNews() {
-        assertEquals(listOf(false, false, false), news(report(), report(position = 1_000L), report(position = 2_000L)))
+        assertEquals(listOf(false, false, false), news(report(), report(position = 1_000L), report(position = 180_000L)))
     }
 
     @Test
@@ -109,11 +109,6 @@ class SongPeekTest {
             listOf(false, false, false),
             news(report(), report(state = PlaybackState.STATE_PAUSED), report()),
         )
-    }
-
-    @Test
-    fun aSeekIsNotNews() {
-        assertEquals(listOf(false, false), news(report(position = 1_000L), report(position = 180_000L)))
     }
 
     @Test
@@ -172,7 +167,6 @@ class SongPeekTest {
                 revision = revision,
                 publisherId = "com.example.player",
                 startedAtMillis = revision,
-                updatedAtMillis = revision,
                 content = content,
                 priority = IslandPriority.forKind(kind),
             ),

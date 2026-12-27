@@ -86,7 +86,6 @@ internal object ScreenshotShelf {
     const val DURATION_MS = 4_500L
 
     const val TITLE = "Screenshot"
-    const val SAVED = "Saved"
 
     fun sourceId(id: Long): String = "screenshot:$id"
 
@@ -105,7 +104,7 @@ internal object ScreenshotShelf {
             title = TITLE,
             // Named for the lock screen, which shows the name and nothing else.
             appLabel = TITLE,
-            accessory = IslandAccessory.Label(SAVED),
+            accessory = IslandAccessory.Label("Saved"),
             artwork = thumbnail,
             sensitive = true,
             canOpen = true,

@@ -344,11 +344,7 @@ object NotificationSource : IslandAdapter {
         if (lockChanged) reconcile()
     }
 
-    fun onNotificationRemoved(
-        sbn: StatusBarNotification,
-        @Suppress("UNUSED_PARAMETER") rankingMap: NotificationListenerService.RankingMap?,
-        reason: Int,
-    ) {
+    fun onNotificationRemoved(sbn: StatusBarNotification, reason: Int) {
         val key = sbn.key
         if (key in records || key in popUps) {
             IslandLog.log("notif", "removed ${sbn.packageName} ${IslandLog.keyHash(key)} systemReason=$reason")
@@ -846,7 +842,6 @@ object NotificationSource : IslandAdapter {
         handler.removeCallbacks(record.flush)
         record.flushQueued = false
         record.published = null
-        record.publishedKind = null
         IslandLog.log("notif", "still not updating ${record.packageName} ${IslandLog.keyHash(record.key)}, left the Island until its app updates it")
         // Not a hide: nothing is "hidden by you", and the next real update brings it back.
         IslandStateEngine.discard(SOURCE_PREFIX + record.key)
@@ -972,7 +967,6 @@ object NotificationSource : IslandAdapter {
                 revision = record.revision,
                 publisherId = record.packageName,
                 startedAtMillis = record.startedAtMillis,
-                updatedAtMillis = System.currentTimeMillis(),
                 content = record.content,
                 priority = priority,
             ),
@@ -1337,7 +1331,6 @@ object NotificationSource : IslandAdapter {
         handler.removeCallbacks(record.flush)
         handler.removeCallbacks(record.recheck)
         ImageSlot.entries.forEach { icons?.cancel(it.idPrefix + key) }
-        if (record.alerting) IslandStateEngine.dismissAlert(ALERT_PREFIX + key)
         IslandStateEngine.discard(SOURCE_PREFIX + key)
     }
 
@@ -1817,7 +1810,6 @@ object NotificationSource : IslandAdapter {
                 revision = ++unreadRevision,
                 publisherId = ownPackage().ifBlank { "unread" },
                 startedAtMillis = unreadSince,
-                updatedAtMillis = System.currentTimeMillis(),
                 content = content,
             ),
         )
@@ -1993,7 +1985,6 @@ object NotificationSource : IslandAdapter {
                     revision = ++shadeRevision,
                     publisherId = ownPackage().ifBlank { "notifications" },
                     startedAtMillis = 0L,
-                    updatedAtMillis = 0L,
                     content = content,
                 ),
             )

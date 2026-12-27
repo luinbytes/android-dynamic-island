@@ -67,11 +67,7 @@ class MediaRouteTest {
     }
 
     @Test
-    fun eachKindHasItsDrawing() {
-        assertEquals(IslandGlyph.PHONE_SPEAKER, MediaRoute.glyph(OutputKind.PHONE))
-        assertEquals(IslandGlyph.HEADPHONES, MediaRoute.glyph(OutputKind.HEADPHONES))
-        assertEquals(IslandGlyph.SPEAKER, MediaRoute.glyph(OutputKind.SPEAKER))
+    fun aScreenOrADockIsDrawnAsASpeaker() {
         assertEquals(IslandGlyph.SPEAKER, MediaRoute.glyph(OutputKind.EXTERNAL))
-        assertEquals(IslandGlyph.CAST, MediaRoute.glyph(OutputKind.CAST))
     }
 }

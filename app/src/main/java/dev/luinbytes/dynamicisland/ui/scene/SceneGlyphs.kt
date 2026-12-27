@@ -102,15 +102,6 @@ internal object SceneGlyphs {
         curveTo(12.9f, 21.7f, 13.6f, 21.3f, 14f, 20.4f)
     }
 
-    /** A microphone on its stand. */
-    private fun PathBuilder.microphone() {
-        roundRect(9f, 3.2f, 15f, 13.6f, 3f)
-        moveTo(5.8f, 11.4f)
-        arcTo(6.2f, 6.2f, 0f, false, false, 18.2f, 11.4f)
-        line(12f, 17.6f, 12f, 20.6f)
-        line(9f, 20.6f, 15f, 20.6f)
-    }
-
     /** The body of a loudspeaker, as in the SPEAKER glyph, moved [dx] to the right. */
     private fun PathBuilder.speakerCone(dx: Float) {
         moveTo(3.8f + dx, 9.6f)
@@ -425,7 +416,11 @@ internal object SceneGlyphs {
             }
 
             IslandGlyph.MIC_OFF -> b.stroke {
-                microphone()
+                roundRect(9f, 3.2f, 15f, 13.6f, 3f)
+                moveTo(5.8f, 11.4f)
+                arcTo(6.2f, 6.2f, 0f, false, false, 18.2f, 11.4f)
+                line(12f, 17.6f, 12f, 20.6f)
+                line(9f, 20.6f, 15f, 20.6f)
                 line(4.2f, 3.6f, 19.8f, 20.4f)
             }
 

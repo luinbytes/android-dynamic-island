@@ -1,9 +1,7 @@
 package dev.luinbytes.dynamicisland.sources.media
 
 import android.app.Application
-import android.graphics.drawable.Icon
 import dev.luinbytes.dynamicisland.core.IslandAccessory
-import dev.luinbytes.dynamicisland.core.IslandIcon
 import dev.luinbytes.dynamicisland.sources.MediaCustomAction
 import dev.luinbytes.dynamicisland.sources.mediaWaveform
 import org.junit.Assert.assertEquals
@@ -39,15 +37,6 @@ class MediaCustomButtonsTest {
         playing = true,
         own = buttons::button,
     )
-
-    @Test
-    fun platformIconsHaveNoEqualsWhichIsWhyTheyAreKept() {
-        // If this ever starts to hold, the cache is no longer needed; until then it is.
-        assertNotEquals(
-            IslandIcon.Platform(Icon.createWithResource("com.example.player", 101), "com.example.player"),
-            IslandIcon.Platform(Icon.createWithResource("com.example.player", 101), "com.example.player"),
-        )
-    }
 
     @Test
     fun unchangedFactsGiveEqualButtonsSoTheCardIsNotPublishedOnEveryPositionReport() {
@@ -136,11 +125,5 @@ class MediaCustomButtonsTest {
         assertEquals(0.5f, mediaWaveform(MediaPhase.PLAYING, 0.1f, "Song").tempo)
         assertEquals("a player rewinding at speed is as lively as one going forwards", 2f, mediaWaveform(MediaPhase.PLAYING, -2f, "Song").tempo)
         assertEquals("a paused or waiting player has no tempo to show", 1f, mediaWaveform(MediaPhase.BUSY, 2f, "Song").tempo)
-    }
-
-    @Test
-    fun eachTrackHasItsOwnPatternAndTheSameTrackAlwaysTheSame() {
-        assertNotEquals(mediaWaveform(MediaPhase.PLAYING, 1f, "One").seed, mediaWaveform(MediaPhase.PLAYING, 1f, "Two").seed)
-        assertEquals(mediaWaveform(MediaPhase.PLAYING, 1f, "One"), mediaWaveform(MediaPhase.PLAYING, 1f, "One"))
     }
 }

@@ -12,8 +12,6 @@ import dev.luinbytes.dynamicisland.ui.app.IslandApp
 /** The app's only screen host: onboarding, then Home, Activities, Look and Setup. */
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
-        // The manifest theme only covers the starting window; this one keeps the window black after it.
-        setTheme(R.style.Theme_Island)
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
