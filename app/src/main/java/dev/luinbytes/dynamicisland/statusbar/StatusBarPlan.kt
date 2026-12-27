@@ -28,20 +28,32 @@ enum class BarItem(val rank: Int, /** What the settings call it, or null when th
     }
 }
 
+/** What the pill around the camera carries at rest. */
+sealed interface RestingContent
+
 /** The apps with notifications: [faces] overlapping icons, then "+[more]". */
-data class AppStack(val faces: Int, val more: Int, val widthDp: Float)
+data class AppStack(val faces: Int, val more: Int, val widthDp: Float) : RestingContent
+
+/** With no app icon to show, the clock left of the camera and right of it the [extras]: see [BarFacts.connection]. */
+data class RestingClock(val widthDp: Float, val extras: StatusEnd?) : RestingContent
 
 /** The bubble of the clock. Beside an activity it carries the [apps] as well. */
 data class StatusStart(val apps: AppStack?, val widthDp: Float)
 
-/** The bubble of the connection and the battery. */
+/** Status icons in a row: the bubble of the connection and the battery, or the [RestingClock.extras]. */
 data class StatusEnd(val items: List<BarItem>, val widthDp: Float)
 
 /**
  * What the Island could carry of the status bar, the fullest first. The layout takes the first of
- * each that fits. [stacks] are for the pill between the two bubbles, which is free at rest.
+ * each that fits. [resting] is for the pill between the two bubbles, which is free at rest. Beside
+ * a [RestingClock] there is no bubble of the clock, and the other takes one of [besideClock].
  */
-data class StatusRequest(val starts: List<StatusStart>, val ends: List<StatusEnd>, val stacks: List<AppStack> = emptyList())
+data class StatusRequest(
+    val starts: List<StatusStart>,
+    val ends: List<StatusEnd>,
+    val resting: List<RestingContent> = emptyList(),
+    val besideClock: List<StatusEnd> = emptyList(),
+)
 
 /** Which parts of the status bar the Island carries, and how wide they are. No Android types. */
 internal object StatusBarPlan {
@@ -67,7 +79,8 @@ internal object StatusBarPlan {
     /**
      * Beside an [activity] there is the clock with one app, the connection and the battery, so
      * the bubbles stay small. At rest the clock has its bubble to itself, the apps go around the
-     * camera, and the other bubble holds everything there is room for.
+     * camera, and the other bubble holds everything there is room for. Without an app to show there,
+     * the clock goes around the camera too, with all but the connection in use and the battery.
      */
     fun request(facts: BarFacts, activity: Boolean, fontScale: Float): StatusRequest {
         val count = facts.apps.size
@@ -83,11 +96,20 @@ internal object StatusBarPlan {
         val starts = if (activity) stacks.map { StatusStart(it, clock + CLOCK_GAP_DP + it.widthDp) } + alone else listOf(alone)
         val ranked = facts.items.sortedBy(BarItem::rank)
         val wanted = if (activity) ranked.filter { it in BESIDE_ACTIVITY }.take(2) else ranked
-        val ends = (wanted.size downTo 1).map { size ->
-            val items = wanted.take(size).sorted()
-            StatusEnd(items, items.map { widthDp(it, facts, fontScale) }.sum() + (size - 1) * ITEM_GAP_DP)
-        }
-        return StatusRequest(starts, ends, if (activity) emptyList() else stacks)
+        val ends = rows(wanted, facts, fontScale)
+        if (activity) return StatusRequest(starts, ends)
+        if (stacks.isNotEmpty()) return StatusRequest(starts, ends, stacks)
+        val (extras, kept) = ranked.partition { it in facts.extras }
+        val clocks = (rows(extras, facts, fontScale) + null).map { RestingClock(clock, it) }
+        // Never the battery without the connection: there the clock keeps its bubble instead.
+        val besideClock = rows(kept, facts, fontScale).filter { facts.connection.isEmpty() || it.items.any(facts.connection::contains) }
+        return StatusRequest(starts, ends, clocks, besideClock)
+    }
+
+    /** The [ranked] items in one row, then without the last of them, down to the first alone. */
+    private fun rows(ranked: List<BarItem>, facts: BarFacts, fontScale: Float) = (ranked.size downTo 1).map { size ->
+        val items = ranked.take(size).sorted()
+        StatusEnd(items, items.map { widthDp(it, facts, fontScale) }.sum() + (size - 1) * ITEM_GAP_DP)
     }
 
     private fun stack(faces: Int, more: Int, fontScale: Float) = AppStack(

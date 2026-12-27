@@ -5,6 +5,8 @@ import dev.luinbytes.dynamicisland.core.IslandPresentation
 import dev.luinbytes.dynamicisland.core.IslandSettings
 import dev.luinbytes.dynamicisland.core.LandscapeMode
 import dev.luinbytes.dynamicisland.statusbar.AppStack
+import dev.luinbytes.dynamicisland.statusbar.RestingClock
+import dev.luinbytes.dynamicisland.statusbar.RestingContent
 import dev.luinbytes.dynamicisland.statusbar.StatusEnd
 import dev.luinbytes.dynamicisland.statusbar.StatusRequest
 import dev.luinbytes.dynamicisland.statusbar.StatusStart
@@ -176,7 +178,7 @@ data class LayoutRequest(
     val firstBubbleWidthDp: Float = 0f,
     /**
      * The phone's status bar for the Island to carry, or null while the phone shows its own: two
-     * bubbles beside the resting pill or the pill of an activity, and at rest the app icons in the pill.
+     * bubbles beside the resting pill or the pill of an activity, and at rest what the pill has room for.
      */
     val status: StatusRequest? = null,
 ) {
@@ -225,8 +227,8 @@ data class IslandLayout(
     val status: StatusSlots? = null,
     /**
      * What tells a touch on the left of the resting body from one on its right: the camera, or
-     * the body's middle. Where the app icons are not left of the camera it is the body's right
-     * end, so all of it is theirs.
+     * the body's middle. Where the app icons or the clock are not left of the camera it is halfway
+     * to the status icons after them, or the body's right end, so all of it is theirs.
      */
     val middle: Float = pill.centerX,
 ) {
@@ -250,8 +252,8 @@ data class StatusSlots(
     val end: StatusEnd?,
     val endRect: RectPx,
     val padPx: Float,
-    /** The app icons in the resting pill, at [IslandLayout.leading]. */
-    val stack: AppStack? = null,
+    /** What the resting pill holds: the app icons or the clock at [IslandLayout.leading], the clock's extras at [IslandLayout.trailing]. */
+    val resting: RestingContent? = null,
 ) {
     val startCapsule: RectPx? get() = startRect.takeIf { start != null }?.inset(-padPx, 0f)
     val endCapsule: RectPx? get() = endRect.takeIf { end != null }?.inset(-padPx, 0f)
@@ -623,7 +625,7 @@ object IslandGeometry {
             valueClearOfDot: Boolean = false,
             soften: Boolean = false,
             offers: StatusRequest? = request.status,
-            stack: AppStack? = null,
+            resting: RestingContent? = null,
         ): IslandLayout {
             // The fine adjustment exists for displays that misreport their cutout, so it applies
             // even when a sensor was found. Cards stay centred and only follow it vertically.
@@ -642,9 +644,10 @@ object IslandGeometry {
             // Off a camera that is not wrapped, but not at the price of hiding that something else is running.
             val beside = bubblesIn(clear).let { kept -> if (clear === screen) kept else bubblesIn(screen).takeIf { it.size > kept.size } ?: kept }
             val slots = when (request.mode) {
-                IslandPresentation.IDLE ->
-                    statusBeside(display, cutout, tuning, shifted, beside, offers, IslandSizing.STATUS_REST_SHARE, IslandSizing.STATUS_CAPSULE_MIN_PAD_DP)
-                        ?.copy(stack = stack)
+                IslandPresentation.IDLE -> {
+                    val share = if (resting is RestingClock) IslandSizing.STATUS_CLOCK_SHARE else IslandSizing.STATUS_REST_SHARE
+                    statusBeside(display, cutout, tuning, shifted, beside, offers, share, IslandSizing.STATUS_CAPSULE_MIN_PAD_DP)?.copy(resting = resting)
+                }
                 IslandPresentation.COMPACT, IslandPresentation.MULTIPLE ->
                     statusBeside(display, cutout, tuning, shifted, beside, offers, IslandSizing.STATUS_BESIDE_SHARE)
                 else -> null
@@ -682,8 +685,9 @@ object IslandGeometry {
                 fontScale = IslandSizing.fontScale(display.fontScale),
                 status = slots,
                 middle = when {
-                    stack == null -> shifted.centerX
-                    sensor != null && leading.right <= sensor.centerX -> sensor.centerX + ddx
+                    resting == null -> shifted.centerX
+                    sensor != null && leading.right <= sensor.centerX && (trailing.isEmpty || trailing.left >= sensor.centerX) -> sensor.centerX + ddx
+                    !trailing.isEmpty -> (leading.right + trailing.left) / 2f + ddx
                     else -> shape.right
                 },
             )
@@ -691,8 +695,9 @@ object IslandGeometry {
 
         if (request.mode == IslandPresentation.IDLE) {
             val pill = idlePill(display, cutout, tuning, span, rowTop, rowHeight)
-            return resting(display, cutout, tuning, request, span, pill) { body, leading, offers, stack ->
-                finish(body, leading, visible = tuning.showIdlePill, soften = true, offers = offers, stack = stack)
+            return resting(display, cutout, tuning, request, span, pill) { row, offers, resting ->
+                // The pill that carries the clock hugs it, like the icons, with no bubble beside it to stop it from growing.
+                finish(row.pill, row.leading, row.trailing, visible = tuning.showIdlePill, soften = resting !is RestingClock, offers = offers, resting = resting)
             }
         }
         if (request.mode == IslandPresentation.COMPACT || request.mode == IslandPresentation.MULTIPLE || request.isWing) {
@@ -1169,12 +1174,14 @@ object IslandGeometry {
 
     /**
      * The Island at rest: the idle [pill], with the status bar's two bubbles beside it when it
-     * carries one, and then the app icons left of the camera when there are any.
+     * carries one, and then the fullest [StatusRequest.resting] that has room.
      *
-     * The two bubbles are chosen around the bare pill, so they hold the same whether or not an
-     * app has a notification. The pill then takes the fullest stack that leaves them as they are.
-     * The pill hugs the icons and ends at the camera, whatever [GeometryTuning.balancedSides]
-     * says: evened out, it would carry an empty half between the camera and the status bubble.
+     * The two bubbles are chosen around the bare pill, and the app icons leave them as they are.
+     * The clock takes the place of the left one, and its extras give way until the other holds
+     * the whole connection within [IslandSizing.STATUS_CLOCK_SHARE]. Where not even the clock alone has
+     * room beside the camera, it keeps its bubble. The pill hugs what it carries, whatever
+     * [GeometryTuning.balancedSides] says: evened out, it would carry an empty half between the
+     * camera and the status bubble.
      */
     private fun resting(
         display: DisplaySpec,
@@ -1183,30 +1190,51 @@ object IslandGeometry {
         request: LayoutRequest,
         span: Span,
         pill: RectPx,
-        finish: (pill: RectPx, leading: RectPx, offers: StatusRequest?, stack: AppStack?) -> IslandLayout,
+        finish: (row: CompactRow, offers: StatusRequest?, resting: RestingContent?) -> IslandLayout,
     ): IslandLayout {
-        val bare = finish(pill, RectPx.Zero, request.status, null)
+        val bare = finish(CompactRow(pill, RectPx.Zero, RectPx.Zero), request.status, null)
+        val offers = request.status ?: return bare
         val beside = bare.status ?: return bare
-        val same = StatusRequest(listOfNotNull(beside.start), listOfNotNull(beside.end))
-        for (stack in request.status?.stacks.orEmpty()) {
+        for (content in offers.resting) {
+            val (leadingDp, trailingDp) = when (content) {
+                is AppStack -> content.widthDp to 0f
+                is RestingClock -> content.widthDp to (content.extras?.widthDp ?: 0f)
+            }
             val row = compactRow(
                 display,
                 cutout,
                 // The width setting stretches an activity. Icons that lie over each other have one width.
                 tuning.copy(widthScale = 1f, balancedSides = false),
-                LayoutRequest(IslandPresentation.COMPACT, leadingDp = stack.widthDp, trailingDp = 0f),
+                LayoutRequest(IslandPresentation.COMPACT, leadingDp = leadingDp, trailingDp = trailingDp),
                 span,
                 pill.top,
                 pill.height,
+                // Text and status icons end as far from the round ends as those in the bubble beside them.
+                endPadDp = if (content is RestingClock) IslandSizing.STATUS_CAPSULE_PAD_DP else IslandSizing.END_PAD_DP,
             )
             // Cut short, or hung under a notch that leaves no room beside it.
-            if (row.radius != null || row.leading.width < stack.widthDp * display.density - 0.5f) continue
-            val layout = finish(row.pill, row.leading, same, stack)
-            val status = layout.status ?: continue
-            // Not squeezed for the app icons, and not sent round to the other side of the camera.
-            if (status.padPx != beside.padPx) continue
-            val clockStays = (status.startRect.left < layout.pill.left) == (beside.startRect.left < bare.pill.left)
-            if (status.start == beside.start && status.end == beside.end && clockStays) return layout
+            fun short(slot: RectPx, wantedDp: Float) = slot.width < wantedDp * display.density - 0.5f
+            if (row.radius != null || short(row.leading, leadingDp) || short(row.trailing, trailingDp)) continue
+            when (content) {
+                is AppStack -> {
+                    val layout = finish(row, StatusRequest(listOfNotNull(beside.start), listOfNotNull(beside.end)), content)
+                    val status = layout.status ?: continue
+                    // Not squeezed for the app icons, and not sent round to the other side of the camera.
+                    if (status.padPx != beside.padPx) continue
+                    val clockStays = (status.startRect.left < layout.pill.left) == (beside.startRect.left < bare.pill.left)
+                    if (status.start == beside.start && status.end == beside.end && clockStays) return layout
+                }
+                is RestingClock -> {
+                    val layout = finish(row, StatusRequest(emptyList(), offers.besideClock), content)
+                    val status = layout.status ?: continue
+                    val camera = bare.pill.centerX
+                    val reach = if (cutout.side == CutoutSide.CENTER) 2f * max(layout.bounds.right - camera, camera - layout.bounds.left) else layout.bounds.width
+                    val within = reach <= widestGroup(display, cutout, IslandSizing.STATUS_CLOCK_SHARE)
+                    val batteryStays = (status.endRect.left < layout.pill.left) == (beside.endRect.left < bare.pill.left)
+                    val whole = status.end == offers.besideClock.first() && status.padPx >= beside.padPx
+                    if (content.extras == null || (whole && within && batteryStays)) return layout
+                }
+            }
         }
         return bare
     }
@@ -1217,6 +1245,10 @@ object IslandGeometry {
      */
     private inline fun <T> List<T>.pick(within: Float, room: Float, width: (T) -> Float): T? =
         firstOrNull { width(it) <= min(within, room) } ?: lastOrNull()?.takeIf { width(it) <= room }
+
+    /** The most the pill and all that stands beside it take: a [share] of the screen, or a notch wider than that and a little on each side. */
+    private fun widestGroup(display: DisplaySpec, cutout: CutoutInfo, share: Float): Float =
+        max(display.widthPx * share, (cutout.sensor?.width ?: 0f) + 2f * IslandSizing.STATUS_NOTCH_SIDE_DP * display.density)
 
     /** The widest [softened] makes a pill: a share of the screen, or around a notch wider than that a little past it. */
     private fun widestSoftened(display: DisplaySpec, sensor: RectPx?): Float = max(
@@ -1274,13 +1306,13 @@ object IslandGeometry {
         val free = shortOfIgnoredCamera(clearOfDot(display), pill, display, tuning)
         val height = min(if (cutout.attachedToTop) pill.height - 4f * d else pill.height, IslandSizing.MAX_PILL_HEIGHT_DP * d)
         val group = bubbles.fold(pill, RectPx::union)
-        val most = max(display.widthPx * share, (cutout.sensor?.width ?: 0f) + 2f * IslandSizing.STATUS_NOTCH_SIDE_DP * d)
+        val most = widestGroup(display, cutout, share)
         val roomLeft = group.left - free.left
         val roomRight = free.right - group.right
         // At rest beside a wide notch the black around the clock and the battery gives way before they do.
         val tight = min(
-            roomLeft - (offers.starts.lastOrNull()?.widthDp ?: 0f) * d,
-            roomRight - (offers.ends.lastOrNull()?.widthDp ?: 0f) * d,
+            offers.starts.lastOrNull()?.let { roomLeft - it.widthDp * d } ?: Float.MAX_VALUE,
+            offers.ends.lastOrNull()?.let { roomRight - it.widthDp * d } ?: Float.MAX_VALUE,
         ).let { (it - gap - 0.5f) / 2f }
         val usual = IslandSizing.STATUS_CAPSULE_PAD_DP * d
         val pad = if (cutout.side == CutoutSide.CENTER && tight >= minPadDp * d) min(tight, usual) else usual
@@ -1355,11 +1387,12 @@ object IslandGeometry {
         rowTop: Float,
         rowHeight: Float,
         minRow: Float = 0f,
+        endPadDp: Float = IslandSizing.END_PAD_DP,
     ): CompactRow {
         val d = display.density
         val screenW = display.widthPx.toFloat()
         val margin = IslandSizing.SCREEN_MARGIN_DP * d
-        val endPad = IslandSizing.END_PAD_DP * d
+        val endPad = endPadDp * d
         val gap = IslandSizing.SENSOR_GAP_DP * d
         val minRegion = IslandSizing.MIN_REGION_DP * d
         // The width setting stretches the icon and detail of an activity, not the words of a wing.

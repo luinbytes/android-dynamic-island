@@ -41,6 +41,7 @@ import dev.luinbytes.dynamicisland.geometry.IslandLayout
 import dev.luinbytes.dynamicisland.geometry.IslandLayouts
 import dev.luinbytes.dynamicisland.statusbar.BarBattery
 import dev.luinbytes.dynamicisland.statusbar.BarFacts
+import dev.luinbytes.dynamicisland.statusbar.RestingClock
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -133,6 +134,116 @@ class StatusEndsSceneTest {
     }
 
     @Test
+    fun theClockInThePillSpeaksForItsExtrasAndTheBubbleForTheRest() {
+        var bar by mutableStateOf(quiet.copy(vpn = true))
+        val actions = RecordingActions()
+        compose.setContent { SceneFrame(display, IslandSamples.snapshot(SampleState.IDLE), IslandSettings(), actions, backdrop = false, status = bar) }
+        compose.onNodeWithContentDescription("5G+, Battery 30%, charging").assertExists()
+        val pill = compose.onNodeWithContentDescription("22:41, Bluetooth connected, VPN on").fetchSemanticsNode()
+        assertEquals("with no notification", OPEN_STATUS_CARD, pill.config[SemanticsActions.OnClick].label)
+        pill.config[SemanticsActions.OnClick].action!!()
+        assertEquals(listOf("clock"), actions.events.toList())
+        bar = bar.copy(wifi = 3, noService = true, vpn = false, apps = listOf("a"), showApps = false)
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription("Wi-Fi, Battery 30%, charging").assertExists()
+        val switchedOff = compose.onNodeWithContentDescription("22:41, No mobile service, Bluetooth connected").fetchSemanticsNode()
+        assertEquals("Open notifications", switchedOff.config[SemanticsActions.OnClick].label)
+    }
+
+    @Test
+    fun aNotificationSendsTheClockAndTheExtrasOutAndTheyComeBackWithoutTouching() {
+        val alone = quiet.copy(vpn = true, wifi = 3)
+        var bar by mutableStateOf(alone)
+        compose.mainClock.autoAdvance = false
+        compose.setContent { SceneFrame(display, IslandSamples.snapshot(SampleState.IDLE), IslandSettings(), RecordingActions(), backdrop = false, status = bar) }
+        compose.mainClock.advanceTimeBy(2_000L)
+        fun bounds(says: String) = compose.onNodeWithContentDescription(says, substring = true).fetchSemanticsNode().boundsInRoot
+        fun assertEveryFrame(name: String, pill: String) {
+            compose.waitForIdle()
+            repeat(60) { frame ->
+                compose.mainClock.advanceTimeByFrame()
+                val body = bounds(pill)
+                val battery = bounds("Battery 30%")
+                assertTrue("$name, frame $frame: $body reaches into $battery", body.right <= battery.left)
+                assertTrue("$name, frame $frame: $body lets go of the camera", body.left < display.widthPx / 2f && body.right > display.widthPx / 2f)
+            }
+        }
+        val before = bounds("Battery 30%")
+        bar = alone.copy(apps = listOf("a"))
+        assertEveryFrame("it arrives", "Status bar")
+        val clock = bounds("22:41")
+        assertTrue("the clock has its bubble", clock.right < bounds("Status bar").left)
+        assertTrue("and the extras are beside the battery", bounds("Battery 30%").width > before.width)
+        bar = alone
+        assertEveryFrame("it clears", "VPN on")
+        compose.mainClock.advanceTimeBy(2_000L)
+        assertEquals(before, bounds("Battery 30%"))
+        compose.onAllNodesWithContentDescription("22:41", substring = true).assertCountEquals(1)
+    }
+
+    @Test
+    fun aNewMinuteOrIconDoesNotMakeTheClockInThePillBlink() {
+        var bar by mutableStateOf(quiet)
+        compose.mainClock.autoAdvance = false
+        compose.setContent { SceneFrame(display, IslandSamples.snapshot(SampleState.IDLE), IslandSettings(), RecordingActions(), backdrop = false, status = bar) }
+        val slot = IslandLayouts.home(display, IslandSettings(), quiet).leading
+        fun brightest(): Int {
+            compose.waitForIdle()
+            val part = Bitmap.createBitmap(slot.width.toInt(), slot.height.toInt(), Bitmap.Config.ARGB_8888)
+            val from = Rect(slot.left.toInt(), slot.top.toInt(), slot.left.toInt() + part.width, slot.top.toInt() + part.height)
+            PixelCopy.request(compose.activity.window, from, part, {}, Handler(Looper.getMainLooper()))
+            shadowOf(Looper.getMainLooper()).idle()
+            val pixels = IntArray(part.width * part.height).also { part.getPixels(it, 0, part.width, 0, 0, part.width, part.height) }
+            return pixels.maxOf { it and 0xFF }
+        }
+        compose.mainClock.advanceTimeBy(2_000L)
+        val full = brightest()
+        assertTrue("$full", full > 200)
+        for (next in listOf(quiet.copy(time = "22:42"), quiet.copy(time = "22:42", vpn = true))) {
+            bar = next
+            repeat(20) { frame ->
+                assertEquals("$next, frame $frame", full, brightest())
+                compose.mainClock.advanceTimeByFrame()
+            }
+        }
+    }
+
+    /** For looking at. Run with `-Pisland.gallery` and open `build/island-status-bar/clock-moves.png`: a frame in each row. */
+    @Test
+    fun renderTheClockMoving() {
+        assumeTrue("Pass -Pisland.gallery to render the frames", System.getProperty("island.gallery") == "true")
+        shadowOf(RuntimeEnvironment.getApplication().packageManager).setApplicationIcon("a", ColorDrawable(0xFF25D366.toInt()))
+        val alone = quiet.copy(vpn = true, wifi = 3, battery = BarBattery(84))
+        var bar by mutableStateOf(alone.copy(apps = listOf("a")))
+        compose.mainClock.autoAdvance = false
+        compose.setContent { SceneFrame(display, IslandSamples.snapshot(SampleState.IDLE), IslandSettings(), RecordingActions(), status = bar) }
+        // The icon is loaded off the main thread.
+        repeat(4) {
+            compose.waitForIdle()
+            compose.mainClock.advanceTimeBy(1_000L)
+            Thread.sleep(100)
+        }
+        val row = 170
+        val ways = listOf(alone, alone.copy(apps = listOf("a")))
+        val frames = 14
+        val bitmap = Bitmap.createBitmap(display.widthPx * 2, row * frames, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bitmap)
+        ways.forEachIndexed { column, next ->
+            bar = next
+            repeat(frames) { frame ->
+                val part = Bitmap.createBitmap(display.widthPx, row, Bitmap.Config.ARGB_8888)
+                PixelCopy.request(compose.activity.window, Rect(0, 0, part.width, part.height), part, {}, Handler(Looper.getMainLooper()))
+                shadowOf(Looper.getMainLooper()).idle()
+                canvas.drawBitmap(part, (column * display.widthPx).toFloat(), (frame * row).toFloat(), null)
+                compose.mainClock.advanceTimeBy(if (frame < frames - 3) 32L else 300L)
+            }
+            compose.mainClock.advanceTimeBy(2_000L)
+        }
+        val out = File("build/island-status-bar").apply { mkdirs() }
+        File(out, "clock-moves.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+    }
+
+    @Test
     fun theRestingPillAnswersAsAStatusBar() {
         val actions = RecordingActions()
         val glance = IslandGlance(date = "Sun 27 Dec", batteries = listOf(IslandGlance.Battery(IslandGlance.Device.PHONE, 48)))
@@ -169,6 +280,40 @@ class StatusEndsSceneTest {
         assertEquals(emptyList<String>(), gesture { up() })
         assertEquals("up to the camera it is the app icons'", listOf("clock"), gesture { click(Offset(rest.sensor!!.centerX - 4f, 100f)) })
         assertEquals("a touch that Android takes away", emptyList<String>(), gesture { down(clock); cancel() })
+    }
+
+    @Test
+    fun theClocksSideOfThePillIsTheClocksAndTheRestOpensTheStatusCard() {
+        val actions = RecordingActions()
+        compose.mainClock.autoAdvance = false
+        for (on in listOf(display, DevicePresets.leftHole, DevicePresets.rightHole)) {
+            val rest = IslandLayouts.home(on, IslandSettings(), quiet)
+            assertTrue("${on.name}: the clock and an extra", (rest.status!!.resting as RestingClock).extras != null)
+            assertEquals(1, rest.status!!.capsules.size)
+        }
+        compose.setContent { SceneFrame(display, IslandSamples.snapshot(SampleState.IDLE), IslandSettings(), actions, backdrop = false, status = quiet) }
+        fun gesture(touch: TouchInjectionScope.() -> Unit): List<String> {
+            compose.waitForIdle()
+            compose.mainClock.advanceTimeBy(2_000L)
+            ShadowSystemClock.advanceBy(Duration.ofSeconds(2))
+            actions.events.clear()
+            compose.onRoot().performTouchInput(touch)
+            compose.mainClock.advanceTimeBy(100L)
+            return actions.events.toList()
+        }
+        val rest = IslandLayouts.home(display, IslandSettings(), quiet)
+        val clock = Offset(rest.leading.centerX, 100f)
+        val extras = Offset(rest.trailing.centerX, 100f)
+        val battery = rest.status!!.endCapsule!!
+        for ((at, opens) in listOf(clock to "clock", extras to "swipe:DOWN", Offset(battery.centerX, 100f) to "status")) {
+            assertEquals("a tap", listOf(opens), gesture { click(at) })
+            assertEquals("a pull", listOf(opens), gesture { down(at); moveBy(Offset(0f, 70f)) })
+            assertEquals(emptyList<String>(), gesture { up() })
+        }
+        assertEquals("up to the camera", listOf("clock"), gesture { click(Offset(rest.sensor!!.centerX - 4f, 100f)) })
+        assertEquals("a hold", listOf("clock"), gesture { down(clock); advanceEventTime(1_000L); move(); up() })
+        assertEquals("a swipe", listOf("clock"), gesture { swipe(clock, extras, durationMillis = 100L) })
+        assertEquals("the gap is nobody's", emptyList<String>(), gesture { click(Offset((rest.pill.right + battery.left) / 2f, 100f)) })
     }
 
     @Test
@@ -230,7 +375,20 @@ class StatusEndsSceneTest {
         val phone = display
         val hugging = IslandSettings(balancedSides = false)
         class Shot(val snapshot: IslandSnapshot, val facts: BarFacts, val settings: IslandSettings = IslandSettings(), val display: DisplaySpec = phone)
+        val extras = connected.copy(vpn = true, bluetooth = true, battery = BarBattery(84))
         val shots = listOf(
+            Shot(rest, extras),
+            Shot(rest, extras.copy(wifi = null)),
+            Shot(rest, connected.copy(wifi = null)),
+            Shot(rest, extras.copy(apps = listOf("a", "b"))),
+            Shot(rest, extras.copy(apps = listOf("a", "b"), showApps = false), hugging),
+            Shot(rest, extras.copy(airplane = true, wifi = null)),
+            Shot(rest, extras.copy(noService = true, wifi = null)),
+            Shot(rest, extras, display = DevicePresets.leftHole),
+            Shot(rest, extras, display = DevicePresets.rightHole),
+            Shot(rest, extras, display = DevicePresets.wideNotch),
+            Shot(rest, extras, display = DevicePresets.teardrop),
+            Shot(rest, extras, display = DevicePresets.noCutout),
             Shot(rest, connected),
             Shot(rest, connected.copy(apps = listOf("a"))),
             Shot(rest, connected.copy(apps = listOf("a", "b", "c"))),

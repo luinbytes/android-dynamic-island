@@ -91,6 +91,17 @@ data class BarFacts(
             if (battery != null) add(BarItem.BATTERY)
             removeAll(hidden)
         }
+
+    /** Those of the [items] that tell of the connection in use: Wi-Fi before airplane mode, and that before the mobile network. */
+    val connection: Set<BarItem>
+        get() = items intersect when {
+            wifi != null -> setOf(BarItem.WIFI)
+            airplane -> setOf(BarItem.AIRPLANE)
+            else -> setOf(BarItem.NETWORK, BarItem.ROAMING, BarItem.SIGNAL)
+        }
+
+    /** The rest of the [items], less the battery. On Wi-Fi the signal of the mobile network is one. */
+    val extras: Set<BarItem> get() = items - connection - BarItem.BATTERY
 }
 
 /** What decides whether a notification puts its app on the pill. Holds nothing the notification says. */

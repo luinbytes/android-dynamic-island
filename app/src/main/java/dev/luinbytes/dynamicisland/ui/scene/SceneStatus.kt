@@ -1,19 +1,31 @@
 package dev.luinbytes.dynamicisland.ui.scene
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.AnimationSpec
+import androidx.compose.animation.core.VisibilityThreshold
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
@@ -44,8 +56,10 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import dev.luinbytes.dynamicisland.core.IslandIcon
+import dev.luinbytes.dynamicisland.geometry.IslandLayout
 import dev.luinbytes.dynamicisland.geometry.RectPx
 import dev.luinbytes.dynamicisland.geometry.StatusSlots
 import dev.luinbytes.dynamicisland.statusbar.AppStack
@@ -54,32 +68,54 @@ import dev.luinbytes.dynamicisland.statusbar.BarFacts
 import dev.luinbytes.dynamicisland.statusbar.BarItem
 import dev.luinbytes.dynamicisland.statusbar.BarRinger
 import dev.luinbytes.dynamicisland.statusbar.BatteryShape
+import dev.luinbytes.dynamicisland.statusbar.RestingClock
+import dev.luinbytes.dynamicisland.statusbar.RestingContent
 import dev.luinbytes.dynamicisland.statusbar.StatusBarPlan
 
-/** How long the app icons take to come and go when a card or a pop up takes the pill. */
+/** How long what the resting pill carries takes to go, and to come once most of the old has gone. */
 private const val STATUS_FADE_MS = 160
+private const val STATUS_ENTER_DELAY_MS = 80
 private const val OPEN_NOTIFICATIONS = "Open notifications"
 
+private data class Resting(val content: RestingContent, val layout: IslandLayout, val facts: BarFacts)
+
 /**
- * The apps with notifications in the resting pill, in the slot [at] beside the camera. A null
- * [stack] fades them away. A screen reader hears of them from the clock's bubble.
+ * The apps with notifications or the clock and its extras in the resting pill of [layout]. One
+ * fades out for the other, and both for whatever else takes the pill. A screen reader hears of
+ * the apps from the clock's bubble, and of the clock from the pill.
  */
 @Composable
-internal fun RestingApps(stack: AppStack?, at: RectPx, facts: BarFacts?, origin: Offset) {
-    var last by remember { mutableStateOf<Triple<AppStack, RectPx, BarFacts>?>(null) }
-    val now = if (stack != null && facts != null) Triple(stack, at, facts) else null
-    SideEffect { if (now != null) last = now }
-    val alpha by animateFloatAsState(if (now != null) 1f else 0f, tween(STATUS_FADE_MS), label = "resting apps")
-    val (shown, slot, says) = now ?: last?.takeIf { alpha > 0f } ?: return
-    Box(Modifier.placeAt(slot, origin).graphicsLayer { this.alpha = alpha }.clearAndSetSemantics {}, Alignment.Center) {
-        Row(verticalAlignment = Alignment.CenterVertically) { Apps(shown, says) }
+internal fun RestingStatus(layout: IslandLayout, facts: BarFacts?, origin: Offset) {
+    val content = layout.takeIf { it.visible }?.status?.resting
+    AnimatedContent(
+        targetState = if (content != null && facts != null) Resting(content, layout, facts) else null,
+        modifier = Modifier.fillMaxSize().clearAndSetSemantics {},
+        contentKey = { it?.content?.javaClass },
+        contentAlignment = Alignment.TopStart,
+        transitionSpec = { fadeIn(tween(STATUS_FADE_MS, STATUS_ENTER_DELAY_MS)) togetherWith fadeOut(tween(STATUS_FADE_MS)) using null },
+        label = "resting",
+    ) { shown ->
+        Box(Modifier.fillMaxSize())
+        if (shown == null) return@AnimatedContent
+        Box(Modifier.placeAt(shown.layout.leading, origin), Alignment.Center) {
+            when (val carried = shown.content) {
+                is AppStack -> Row(verticalAlignment = Alignment.CenterVertically) { Apps(carried, shown.facts) }
+                is RestingClock -> SceneText(shown.facts.time, SceneType.Compact)
+            }
+        }
+        val clock = shown.content as? RestingClock ?: return@AnimatedContent
+        // Held at the camera, so an icon that comes or goes moves only those further out.
+        val beforeCamera = shown.layout.sensor?.let { it.centerX > shown.layout.trailing.centerX } == true
+        Box(Modifier.placeAt(shown.layout.trailing, origin), if (beforeCamera) Alignment.CenterEnd else Alignment.CenterStart) {
+            StatusItems(clock.extras?.items.orEmpty(), shown.facts)
+        }
     }
 }
 
 /**
  * The phone's status bar beside the pill, at rest or with an activity in it: the clock in one
- * black capsule, the connection and the battery in the other. Each comes out of the pill and goes
- * back into it the way a bubble does.
+ * black capsule, unless the resting pill carries it, and the connection and the battery in the
+ * other. Each comes out of the pill and goes back into it the way a bubble does.
  *
  * @param onClock what a screen reader's press on the clock does, and [onStatus] one on the
  * battery. A finger's is read by islandGestures.
@@ -94,18 +130,49 @@ internal fun StatusCapsules(
     onClock: () -> Unit,
     onStatus: () -> Unit,
 ) {
-    val opens = if (facts?.apps.isNullOrEmpty()) OPEN_STATUS_CARD else OPEN_NOTIFICATIONS
-    StatusCapsule(slots?.startCapsule, slots?.start, facts, pillCenterX, origin, liquid, ::startSpoken, opens, onClock) { start, says ->
+    StatusCapsule(slots?.startCapsule, slots?.start, facts, pillCenterX, origin, liquid, ::startSpoken, facts.clockOpens(), onClock) { start, says ->
         SceneText(says.time, SceneType.Compact)
         start.apps?.let {
             Spacer(Modifier.width(StatusBarPlan.CLOCK_GAP_DP.dp))
             Apps(it, says)
         }
     }
-    StatusCapsule(slots?.endCapsule, slots?.end, facts, pillCenterX, origin, liquid, ::endSpoken, OPEN_STATUS_CARD, onStatus) { end, says ->
-        end.items.forEachIndexed { index, item ->
-            if (index > 0) Spacer(Modifier.width(StatusBarPlan.ITEM_GAP_DP.dp))
-            StatusItem(item, says)
+    // The pill speaks for what it has taken off the bubble.
+    val spoken: (BarFacts) -> String = { endSpoken(it, if (slots?.resting is RestingClock) it.items - it.extras else it.items) }
+    StatusCapsule(slots?.endCapsule, slots?.end, facts, pillCenterX, origin, liquid, spoken, OPEN_STATUS_CARD, onStatus) { end, says ->
+        StatusItems(end.items, says)
+    }
+}
+
+/** What a touch on the clock opens, for a screen reader. */
+internal fun BarFacts?.clockOpens(): String = if (this?.apps.isNullOrEmpty()) OPEN_STATUS_CARD else OPEN_NOTIFICATIONS
+
+/** The motion of a capsule's sides, and of the icons in it that make room for each other. */
+private const val SLIDE_DAMPING = 0.86f
+private const val SLIDE_STIFFNESS = 520f
+
+/** The [items] in a row. One that comes or goes fades, while its room opens or closes in step with the capsule around it. */
+@Composable
+private fun StatusItems(items: List<BarItem>, facts: BarFacts) {
+    val calm = LocalMotion.current.calm
+    val room = spring(SLIDE_DAMPING, SLIDE_STIFFNESS, IntSize.VisibilityThreshold)
+    Row(Modifier.wrapContentWidth(unbounded = true), verticalAlignment = Alignment.CenterVertically) {
+        for (item in BarItem.entries) {
+            AnimatedVisibility(
+                item in items,
+                enter = if (calm) EnterTransition.None else fadeIn(tween(STATUS_FADE_MS, STATUS_ENTER_DELAY_MS)) + expandHorizontally(room),
+                exit = if (calm) ExitTransition.None else fadeOut(tween(STATUS_FADE_MS)) + shrinkHorizontally(room),
+                label = "status item",
+            ) {
+                // On its way out it still says what it last said.
+                var last by remember { mutableStateOf(facts) }
+                val says = if (item in items) facts else last
+                SideEffect { last = says }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    StatusItem(item, says)
+                    if (item != items.lastOrNull()) Spacer(Modifier.width(StatusBarPlan.ITEM_GAP_DP.dp))
+                }
+            }
         }
     }
 }
@@ -134,7 +201,7 @@ private fun <T : Any> StatusCapsule(
     )
     val gone by remember { derivedStateOf { scale <= 0.001f } }
     val (at, shown, says) = now ?: last?.takeIf { !gone } ?: return
-    val slide: AnimationSpec<Float> = if (calm) snap() else spring(dampingRatio = 0.86f, stiffness = 520f)
+    val slide: AnimationSpec<Float> = if (calm) snap() else spring(SLIDE_DAMPING, SLIDE_STIFFNESS)
     val left by animateFloatAsState(at.left, slide, label = "status left")
     val width by animateFloatAsState(at.width, slide, label = "status width")
     fun drawn() = RectPx(left, at.top, left + width, at.bottom)
@@ -161,7 +228,8 @@ private fun <T : Any> StatusCapsule(
                 alpha = if (joined) (s * 6f).coerceIn(0f, 1f) else s.coerceIn(0f, 1f)
                 transformOrigin = TransformOrigin(if (at.centerX >= pillCenterX) 0f else 1f, 0.5f)
             }
-            .drawBehind { capsule(keyline) },
+            .drawBehind { capsule(keyline) }
+            .clip(CircleShape),
         Alignment.Center,
     ) { Row(verticalAlignment = Alignment.CenterVertically) { content(shown, says) } }
     if (liquid != null && joining) {
@@ -185,14 +253,13 @@ private fun RowScope.Apps(stack: AppStack, facts: BarFacts) {
     }
 }
 
-private fun startSpoken(facts: BarFacts): String {
+internal fun startSpoken(facts: BarFacts): String {
     if (facts.apps.isEmpty() || !facts.showApps) return facts.time
     val apps = facts.apps.size
     return "${facts.time}, notifications from $apps ${if (apps == 1) "app" else "apps"}"
 }
 
-internal fun endSpoken(facts: BarFacts): String = buildList {
-    val items = facts.items
+internal fun endSpoken(facts: BarFacts, items: Set<BarItem> = facts.items): String = buildList {
     if (BarItem.AIRPLANE in items) add("Airplane mode")
     if (facts.noService && BarItem.SIGNAL in items) add("No mobile service")
     if (BarItem.ROAMING in items) add("Roaming")
@@ -205,7 +272,7 @@ internal fun endSpoken(facts: BarFacts): String = buildList {
     if (BarItem.DO_NOT_DISTURB in items) add("Do Not Disturb on")
     if (BarItem.RINGER in items) add(if (facts.ringer == BarRinger.VIBRATE) "Vibrate" else "Silent")
     if (BarItem.ALARM in items) add("Alarm set")
-    facts.battery?.let { add("Battery ${it.percent}%" + if (it.charging) ", charging" else "") }
+    if (BarItem.BATTERY in items) facts.battery?.let { add("Battery ${it.percent}%" + if (it.charging) ", charging" else "") }
 }.joinToString(", ")
 
 /** The logos of [apps], each lying partly over the one before, with black around it. */

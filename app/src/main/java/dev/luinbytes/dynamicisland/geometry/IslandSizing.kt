@@ -63,6 +63,12 @@ object IslandSizing {
     const val STATUS_REST_SHARE = 0.84f
     const val STATUS_BESIDE_SHARE = 0.76f
 
+    /**
+     * The same where the resting pill carries the clock, measured evenly around the camera. Only
+     * its one long side comes near it, and that ends about where a phone's own battery does.
+     */
+    const val STATUS_CLOCK_SHARE = 0.92f
+
     /** What each side of a wide notch may still take, the gap included: Wi-Fi and the battery fit. */
     const val STATUS_NOTCH_SIDE_DP = 80f
 
