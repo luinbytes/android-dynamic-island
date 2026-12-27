@@ -22,6 +22,7 @@ import dev.luinbytes.dynamicisland.core.IslandInteractor
 import dev.luinbytes.dynamicisland.core.IslandLayer
 import dev.luinbytes.dynamicisland.core.IslandLog
 import dev.luinbytes.dynamicisland.core.IslandPresentation
+import dev.luinbytes.dynamicisland.core.IslandPriority
 import dev.luinbytes.dynamicisland.core.IslandSettings
 import dev.luinbytes.dynamicisland.core.IslandSettingsStore
 import dev.luinbytes.dynamicisland.core.IslandStateEngine
@@ -80,6 +81,7 @@ data class OverlayStatus(
  * | Locked | Overlay layer: removes the Island window. System layer: keeps it when "show on lock screen" is on. |
  * | Unlocked, screen on | Re-adds whatever the rules above allow. |
  * | Status bar hidden (fullscreen) | The probe reports it. "Hide": the Island window is removed at once. "Important only": the engine is given a priority floor, so only calls, a finished timer and directions are left to draw, and the resting pill is not drawn. "Show": nothing changes. The probe stays and undoes this when the bars return. |
+ * | Android's shade or Quick Settings opens over the system layer | [ShadeWatch] says so. The engine is given the same priority floor as in "Important only", whatever that setting is, and nothing carries the status bar, so the resting pill and the clock and battery beside an activity go. All of it is back when the shade has closed. |
  * | Rotation, fold, density change | Display and layouts are read again; the window is re-placed from scratch for the new geometry. |
  * | Overlay permission revoked | Removes both windows. Status: "Allow display over other apps". |
  * | Accessibility service connects | Windows on the overlay host are removed first, then re-added on the service. Never two Island windows. |
@@ -102,6 +104,9 @@ object IslandOverlay {
     /** The status line while a fullscreen app is up, "Important only" is chosen and nothing important is running. */
     const val IMPORTANT_ONLY = "Fullscreen app. Only calls, finished timers and directions show"
 
+    /** The status line while Android's own shade is open and nothing important is running. */
+    const val SHADE_OPEN = "Android's shade is open. Only calls, finished timers and directions show"
+
     /** Long enough for a newly added Island window to have drawn its first frame. */
     private const val KEEP_ALIVE_RETRY_DELAY_MS = 500L
 
@@ -112,6 +117,9 @@ object IslandOverlay {
     private var accessibilityHost: WindowHost? = null
     private var window: IslandWindow? = null
     private var probe: ProbeWindow? = null
+
+    /** Android's own shade, as the accessibility service sees it. Always closed without the service. */
+    private val shade = ShadeWatch()
 
     /**
      * What outlives one probe: whether the bar was seen on the probe's host, and the overlay host
@@ -241,6 +249,8 @@ object IslandOverlay {
             "accessibility host ${if (service != null) "connected" else "lost"}, had=${previous != null} " +
                 "windowOnIt=${previous != null && window?.host === previous}",
         )
+        // Another service, or none, starts from nothing: the pill shows until a shade is seen.
+        shade.reset()
         if (previous != null) {
             // Its windows are already gone or about to be; removal is best effort, but the
             // compositions and references must go now.
@@ -265,6 +275,34 @@ object IslandOverlay {
 
     /** True when [service] is the one the overlay currently adds windows through. */
     internal fun isHostedBy(service: AccessibilityService): Boolean = accessibilityHost?.context === service
+
+    /**
+     * The open windows changed. Looks at them only while the Island is on and on the system layer,
+     * the one place it is drawn over Android's shade.
+     */
+    fun onWindowsChanged(service: AccessibilityService) {
+        if (!isHostedBy(service)) return
+        val settings = IslandSettingsStore.settings
+        val wasSeen = shade.sight
+        val wasOpen = shade.open
+        if (settings.enabled && settings.layer == IslandLayer.ACCESSIBILITY) {
+            val display = DisplayProbe.read(service)
+            val windows = WindowList.read(service)
+            // Asked fresh: the broadcast behind deviceLocked comes after the lock screen has begun to go.
+            val locked = !IslandRuntime.screenOn || IslandRuntime.isLocked()
+            shade.look(ShadeRule.sight(windows, display.widthPx, display.heightPx), locked)
+            if (shade.sight != wasSeen || shade.open != wasOpen) {
+                IslandLog.log("shade", "open=${shade.open} sight=${shade.sight} locked=$locked ${ShadeRule.shape(windows)}")
+            }
+        } else {
+            shade.reset()
+        }
+        if (shade.open != wasOpen) sync()
+    }
+
+    /** Whether Android's shade is open under an Island on [host]. Never on a locked phone, see [ShadeWatch]. */
+    private fun shadeOpen(host: WindowHost?): Boolean =
+        host?.layer == IslandLayer.ACCESSIBILITY && shade.open && !IslandRuntime.deviceLocked
 
     // region The pass
 
@@ -339,9 +377,10 @@ object IslandOverlay {
         ProbeRule.fullscreenPlan(settings.fullscreenMode, probe?.statusBarHidden == true)
 
     /**
-     * Hands the engine the priority floor for "Important only", and takes it back with zero
-     * whenever that no longer holds: the status bar returned, the mode changed, the probe went,
-     * or nothing may be drawn anyway. Otherwise the preview inside the app would stay filtered.
+     * Hands the engine the priority floor for "Important only" or an open shade, and takes it back
+     * with zero whenever that no longer holds: the status bar returned, the mode changed, the probe
+     * went, the shade closed, or nothing may be drawn anyway. Otherwise the preview inside the app
+     * would stay filtered.
      *
      * The engine publishes a snapshot when the floor changes and this object listens to
      * snapshots. That is safe because the listener only posts a pass and never runs one inline,
@@ -353,13 +392,13 @@ object IslandOverlay {
             if (IslandStateEngine.setFloor(floor)) {
                 IslandLog.log(
                     "overlay",
-                    "fullscreen floor=$floor mode=${IslandSettingsStore.settings.fullscreenMode} " +
-                        "statusBarHidden=${probe?.statusBarHidden} probe=${probe != null}",
+                    "floor=$floor mode=${IslandSettingsStore.settings.fullscreenMode} " +
+                        "statusBarHidden=${probe?.statusBarHidden} probe=${probe != null} shadeOpen=${shade.open}",
                 )
             }
         } catch (error: RuntimeException) {
-            Log.w(TAG, "Could not set the fullscreen floor", error)
-            IslandLog.log("overlay", "fullscreen floor FAILED: ${IslandLog.failure(error)}")
+            Log.w(TAG, "Could not set the floor", error)
+            IslandLog.log("overlay", "floor FAILED: ${IslandLog.failure(error)}")
         }
     }
 
@@ -446,7 +485,13 @@ object IslandOverlay {
 
         val blocked = blockedReason(settings, host)
         // Before the snapshot is read below, so this pass already lays out what is left.
-        val floor = if (blocked == null && host != null) fullscreenPlan(settings).floor else 0
+        val shadeOpen = shadeOpen(host)
+        val floor = when {
+            blocked != null || host == null -> 0
+            // The shade lists what is held back, so what is important in fullscreen is here too.
+            shadeOpen -> IslandPriority.NAVIGATION
+            else -> fullscreenPlan(settings).floor
+        }
         applyFloor(floor)
         if (blocked != null || host == null) {
             lastTarget = null
@@ -460,10 +505,13 @@ object IslandOverlay {
         val snapshot = IslandStateEngine.snapshot
         // As calm as the phone asks for. The layout is sized with it too: a still pill's clock reads "5 min".
         val drawn = frameSettings(settings, SystemMotion.reduced, SystemMotion.powerSave)
-        // Over a fullscreen app only what is important is drawn, so no resting pill: with
-        // nothing to show the target is the invisible home and the window goes.
+        // Over a fullscreen app or an open shade only what is important is drawn, so no resting
+        // pill: with nothing to show the target is the invisible home and the window goes.
         val quiet = floor > 0 && snapshot.presentation == IslandPresentation.IDLE
-        val status = statusBar(context, display, drawable = true)?.without(IslandLayouts.shownPackages(snapshot))
+        // Over an open shade the phone's own icons stay hidden, so they do not flash as it closes,
+        // but nothing stands in for them: the shade has a clock and icons of its own.
+        val status = statusBar(context, display, drawable = true)?.without(IslandLayouts.shownPackages(snapshot))?.takeUnless { shadeOpen }
+        val quietReason = if (shadeOpen) SHADE_OPEN else IMPORTANT_ONLY
         // Where the body rests with nothing to show, which is no longer the bare camera.
         val rest = if (status == null) home else IslandLayouts.home(display, settings, status)
         lastHome = rest
@@ -474,7 +522,7 @@ object IslandOverlay {
         }
         val idleReason = when {
             landscapeHides(display, settings) -> landscapeReason(settings)
-            quiet -> IMPORTANT_ONLY
+            quiet -> quietReason
             snapshot.idleBecauseHidden -> HIDDEN_BY_YOU
             else -> "Waiting for something to show"
         }
@@ -513,7 +561,7 @@ object IslandOverlay {
 
         val reason = when {
             !target.visible -> idleReason
-            quiet -> IMPORTANT_ONLY
+            quiet -> quietReason
             snapshot.idleBecauseHidden -> HIDDEN_BY_YOU
             fellBack -> "Showing over apps. Turn on the Island system layer in Accessibility settings to show above the status bar"
             else -> "Showing"
@@ -585,6 +633,7 @@ object IslandOverlay {
             lastTarget?.let { addAll(full("target", it)) } ?: add("target: none, the last pass was blocked")
             add(window?.debugLine() ?: "window: none")
             add("probe: ${probe?.let { "on ${it.host.layer} statusBarHidden=${it.statusBarHidden}" } ?: "none"}")
+            add("android's shade: open=${shade.open} sight=${shade.sight}")
             add("hosts: accessibility=${accessibilityHost != null} overlay=${overlayHost != null}")
         }
     }

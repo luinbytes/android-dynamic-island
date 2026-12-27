@@ -1,8 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!--
+    The list of open windows, to step aside for Android's own shade, takes all three of
+    typeWindowsChanged, flagRetrieveInteractiveWindows and canRetrieveWindowContent. No event about
+    what happens inside a window is asked for. There is no packageNames: Android's word that the
+    windows changed names no package, so with a filter it would never arrive.
+-->
 <accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
-    android:accessibilityEventTypes=""
+    android:accessibilityEventTypes="typeWindowsChanged"
     android:accessibilityFeedbackType="feedbackGeneric"
-    android:canRetrieveWindowContent="false"
+    android:accessibilityFlags="flagRetrieveInteractiveWindows"
+    android:canRetrieveWindowContent="true"
     android:description="@string/accessibility_description"
     android:notificationTimeout="0"
     android:summary="@string/accessibility_summary" />

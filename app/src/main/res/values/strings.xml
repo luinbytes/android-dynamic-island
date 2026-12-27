@@ -3,6 +3,6 @@
     <string name="app_name">Island</string>
     <string name="listener_label">Island activities</string>
     <string name="accessibility_label">Island system layer</string>
-    <string name="accessibility_summary">Draws the Island above the status bar and on the lock screen.</string>
-    <string name="accessibility_description">Island uses this service only to place its window above the status bar and on the lock screen. It does not read what is on your screen, does not observe your actions, and collects no data.</string>
+    <string name="accessibility_summary">Draws the Island above the status bar and on the lock screen, and hides it while Android\'s notification shade is open.</string>
+    <string name="accessibility_description">Island uses this service to place its window above the status bar and on the lock screen. It also sees which windows are open and how big they are, so it can step aside while Android\'s notification shade or Quick Settings is open. Android only allows that together with reading the screen. Island does not use that part: it does not read what is on your screen or what you type, and collects no data.</string>
 </resources>

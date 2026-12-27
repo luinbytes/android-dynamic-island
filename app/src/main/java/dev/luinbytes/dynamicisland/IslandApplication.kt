@@ -437,8 +437,8 @@ object IslandRuntime {
 
     /**
      * Starts the empty screen that asks Android for its unlock prompt. From the application
-     * context: the accessibility service is used to place the Island's window and for nothing
-     * else. Returns false when the start was refused outright.
+     * context: the accessibility service is used to place the Island's window and to notice Android's
+     * shade, and for nothing else. Returns false when the start was refused outright.
      */
     private fun startUnlockPrompt(): Boolean {
         unlockPromptForTest?.let { return it() }

@@ -45,8 +45,9 @@ fun LayerChoice(selected: IslandLayer, onSelect: (IslandLayer) -> Unit, modifier
                 "Sits above the status bar, like a real part of the cutout.",
                 "Can show on the lock screen.",
                 "Its pop ups cover Android's own notification banners.",
-                "Uses an accessibility service. Island uses it only to place its window. " +
-                    "It reads nothing on your screen and collects nothing.",
+                "Steps aside while Android's notification shade or Quick Settings is open.",
+                "Uses an accessibility service, to place the Island's window and to see which windows are open. " +
+                    "It does not read what is on your screen or what you type, and collects nothing.",
             ),
             selected = selected == IslandLayer.ACCESSIBILITY,
             onClick = { onSelect(IslandLayer.ACCESSIBILITY) },
