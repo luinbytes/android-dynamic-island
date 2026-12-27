@@ -5,6 +5,7 @@ import android.content.ClipboardManager
 import android.os.Looper
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -16,6 +17,9 @@ import java.io.BufferedInputStream
 import java.io.DataInputStream
 import java.net.InetAddress
 import java.net.ServerSocket
+import java.net.SocketTimeoutException
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
 
 /** What Litterbox is sent for a debug report, which of its answers count as a link, and where the link ends up. */
@@ -66,10 +70,14 @@ class ReportUploadTest {
     @Test
     fun aSharedReportEndsUpLinkedAndOnTheClipboardWithNoScreenWatching() {
         val app = RuntimeEnvironment.getApplication()
-        OneShotServer(200, "$LINK\n").use { server ->
+        val secondTapDone = CountDownLatch(1)
+        OneShotServer(200, "$LINK\n", replyAfter = secondTapDone).use { server ->
+            // An upload that is answered at once can finish inside share(), and then a second
+            // tap is a new upload. Hold the reply until both taps are in.
             ReportUpload.share(app, server.endpoint)
             ReportUpload.share(app, server.endpoint)
             assertEquals(ReportShare.Uploading, ReportUpload.state)
+            secondTapDone.countDown()
 
             val deadline = System.currentTimeMillis() + 10_000
             while (ReportUpload.state == ReportShare.Uploading && System.currentTimeMillis() < deadline) {
@@ -80,6 +88,7 @@ class ReportUploadTest {
             assertEquals(ReportShare.Linked(LINK), ReportUpload.state)
             val clip = app.getSystemService(ClipboardManager::class.java).primaryClip!!
             assertEquals(LINK, clip.getItemAt(0).text.toString())
+            server.assertNobodyElseConnected()
         }
     }
 
@@ -133,7 +142,7 @@ class ReportUploadTest {
 
     private class Request(val line: String, val contentType: String, val body: ByteArray)
 
-    private class OneShotServer(status: Int, reply: String) : AutoCloseable {
+    private class OneShotServer(status: Int, reply: String, replyAfter: CountDownLatch? = null) : AutoCloseable {
         private val socket = ServerSocket(0, 1, InetAddress.getLoopbackAddress())
         val endpoint = "http://127.0.0.1:${socket.localPort}/api.php"
 
@@ -149,6 +158,7 @@ class ReportUploadTest {
                 fun header(name: String) = lines.first { it.startsWith("$name:", ignoreCase = true) }.substringAfter(':').trim()
                 val body = ByteArray(header("Content-Length").toInt()).also(input::readFully)
                 request = Request(lines.first(), header("Content-Type"), body)
+                replyAfter?.await(10, TimeUnit.SECONDS)
                 val bytes = reply.toByteArray()
                 client.getOutputStream().run {
                     write("HTTP/1.1 $status Status\r\nContent-Length: ${bytes.size}\r\nConnection: close\r\n\r\n".toByteArray())
@@ -161,6 +171,12 @@ class ReportUploadTest {
         fun received(): Request {
             worker.join(5_000)
             return request!!
+        }
+
+        fun assertNobodyElseConnected() {
+            worker.join(5_000)
+            socket.soTimeout = 500
+            assertThrows(SocketTimeoutException::class.java) { socket.accept().close() }
         }
 
         override fun close() {
