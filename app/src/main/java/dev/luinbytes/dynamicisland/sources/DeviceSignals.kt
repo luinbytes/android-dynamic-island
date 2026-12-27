@@ -602,11 +602,12 @@ internal class DeviceSignals(
 
     /**
      * Sets the ringer to one of `AudioManager.RINGER_MODE_*`. False when Android wants Do Not
-     * Disturb access for it, which it does for a phone that is silent.
+     * Disturb access for it, which it does for a phone that is silent, and when Android let the
+     * call pass and changed nothing, which it may for an app with nothing on screen.
      */
     fun setRinger(mode: Int): Boolean = try {
         audioManager.ringerMode = mode
-        true
+        audioManager.ringerMode == mode
     } catch (_: RuntimeException) {
         false
     }
