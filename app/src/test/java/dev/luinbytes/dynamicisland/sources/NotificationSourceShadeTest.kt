@@ -399,7 +399,7 @@ class NotificationSourceShadeTest {
 
     private fun unlockAndCarryOn() {
         lock(false)
-        afterUnlock.removeLast().invoke()
+        afterUnlock.removeAt(afterUnlock.lastIndex).invoke()
         settle()
     }
 
