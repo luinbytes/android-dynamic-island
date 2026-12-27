@@ -460,6 +460,8 @@ object IslandCards {
             list.add(0, CardRow(CardRowKind.LABEL, heightDp, 0f))
         }
 
+        val heightDp: Float get() = list.fold(0f) { sum, row -> sum + row.gapBeforeDp + row.heightDp }
+
         val bottomPadDp: Float get() = max(bottomPad / 2f, bottomPad - lastSlack)
     }
 
@@ -504,6 +506,8 @@ object IslandCards {
      * and whether the name fits beside the camera, so it has to be the measure [hug] is given.
      * @param composing true while the reply field of a pulled open pop up is open. Its buttons
      * then give their row to the field, see [CardRowKind.REPLY].
+     * @param bodyRoomDp the height the rows can take on this display. The notifications list shows
+     * fewer cards where that is short, and the status card with a switch's controls open fewer lines. See [IslandGeometry.cardBodyRoomDp].
      */
     fun plan(
         content: IslandContent,
@@ -516,12 +520,13 @@ object IslandCards {
         headerValueWidthDp: Float = Float.MAX_VALUE,
         measure: TextWidth = TextWidth.Estimate,
         composing: Boolean = false,
+        bodyRoomDp: Float = Float.MAX_VALUE,
     ): CardPlan {
         val icon = headerIcon(content)
         // Nothing of the glance is private but a private event's title, and forDisplay took that.
         content.glance?.let { glance ->
             val scale = IslandSizing.fontScale(fontScale)
-            return if (glance.status == null) glanceCard(glance, icon, scale) else statusCard(content, glance, icon, scale, bodyWidthDp, headerWidthDp, measure)
+            return if (glance.status == null) glanceCard(glance, icon, scale) else statusCard(content, glance, icon, scale, bodyWidthDp, headerWidthDp, measure, bodyRoomDp)
         }
         if (redacted) {
             // Who it is from, and that there is something to unlock for. Never an empty card.
@@ -620,6 +625,9 @@ object IslandCards {
         // The bar shows the level and the camera row says it as a number.
         if (levelRow && value == IslandAccessory.None) content.level?.let { value = IslandAccessory.Label(levelPercentLabel(it)) }
 
+        // The same rule for every card: a name the camera leaves no room for leads the body.
+        val leads = label.isNotBlank() && headerNameDp(label, scale, measure) > headerWidthDp
+
         when (template) {
             IslandTemplate.MEDIA -> {
                 val lines = (if (title != null) titleLine else 0f) + (if (text != null) textLine else 0f)
@@ -655,8 +663,14 @@ object IslandCards {
 
             IslandTemplate.NOTIFICATIONS -> {
                 notes = content.unread.map { noteCard(it, bodyWidthDp, scale, measure) }
-                val shown = notes.indices.count { notesDp(notes.take(it + 1)) <= NOTES_DP }.coerceAtLeast(1)
-                val footer = content.actions.isNotEmpty() || notes.size > shown
+                val above = HAIRLINE_DP + IslandSizing.ROW_GAP_DP + if (leads) IslandSizing.HEADER_LINE_SP * scale + LABEL_GAP_DP else 0f
+                fun footerDp(cards: Int) = if (content.actions.isNotEmpty() || notes.size > cards) TOUCH_ROW_DP else 0f
+                // Half a dp of give, so a card laid out for exactly these plans the same ones again.
+                val shown = (1..notes.size).lastOrNull { cards ->
+                    val list = notesDp(notes.take(cards))
+                    list <= NOTES_DP && above + list + footerDp(cards) <= bodyRoomDp + 0.5f
+                } ?: 1
+                val footer = footerDp(shown) > 0f
                 val slack = if (footer) (TOUCH_ROW_DP - PILL_BUTTON_DP) / 2f else 0f
                 rows.add(CardRowKind.RULE, HAIRLINE_DP)
                 if (notes.isNotEmpty() || footer) rows.add(
@@ -725,8 +739,7 @@ object IslandCards {
                 }
             }
         }
-        // The same rule for every card: a name the camera leaves no room for leads the body.
-        val labelInBody = label.isNotBlank() && rows.list.isNotEmpty() && headerNameDp(label, scale, measure) > headerWidthDp
+        val labelInBody = leads && rows.list.isNotEmpty()
         if (labelInBody) rows.lead(IslandSizing.HEADER_LINE_SP * scale)
         // The far side of the camera is never left empty on a pop up: with nothing else to say
         // there, it says how long ago this arrived, the way a notification does.
@@ -854,6 +867,10 @@ object IslandCards {
      * camera, a line each for what the phone is doing, and the switches. It is as wide as a card.
      * With an event and large text it can be a little taller than [MAX_BODY_DP], which costs the
      * window a resize as it opens.
+     *
+     * With the controls of a switch open it may need more than [bodyRoomDp]. Lines then give way until
+     * it fits, the event first and then the others from the bottom up. The date, the switches and
+     * the controls stay.
      */
     private fun statusCard(
         content: IslandContent,
@@ -863,18 +880,33 @@ object IslandCards {
         bodyWidthDp: Float,
         headerWidthDp: Float,
         measure: TextWidth,
+        bodyRoomDp: Float,
     ): CardPlan {
-        val rows = Rows(IslandSizing.CARD_BOTTOM_PAD_DP)
-        rows.add(CardRowKind.RULE, HAIRLINE_DP)
-        repeat(glance.lines.size) { item ->
-            rows.add(CardRowKind.STATUS_LINE, IslandSizing.TEXT_LINE_SP * scale, gapDp = STATUS_LINE_GAP_DP, item = item)
-        }
-        if (content.actions.isNotEmpty()) {
-            rows.add(CardRowKind.RULE, HAIRLINE_DP, gapDp = STATUS_LINE_GAP_DP)
-            rows.add(CardRowKind.SWITCHES, switchDp(bodyWidthDp), gapDp = STATUS_LINE_GAP_DP)
-        }
         val labelInBody = headerNameDp(glance.date, scale, measure) > headerWidthDp
-        if (labelInBody) rows.lead(IslandSizing.HEADER_LINE_SP * scale)
+        val lines = glance.lines
+        fun rowsWithout(dropped: Set<Int>): Rows {
+            val rows = Rows(IslandSizing.CARD_BOTTOM_PAD_DP)
+            rows.add(CardRowKind.RULE, HAIRLINE_DP)
+            for (item in lines.indices - dropped) {
+                rows.add(CardRowKind.STATUS_LINE, IslandSizing.TEXT_LINE_SP * scale, gapDp = STATUS_LINE_GAP_DP, item = item)
+            }
+            if (content.actions.isNotEmpty()) {
+                // With every line gone the line over them is the one over the switches.
+                if (dropped.isEmpty() || lines.indices.any { it !in dropped && lines[it].kind != IslandGlance.LineKind.PANEL }) {
+                    rows.add(CardRowKind.RULE, HAIRLINE_DP, gapDp = STATUS_LINE_GAP_DP)
+                }
+                rows.add(CardRowKind.SWITCHES, switchDp(bodyWidthDp), gapDp = STATUS_LINE_GAP_DP)
+            }
+            if (labelInBody) rows.lead(IslandSizing.HEADER_LINE_SP * scale)
+            return rows
+        }
+        val (events, others) = lines.indices.filter { lines[it].kind != IslandGlance.LineKind.PANEL }
+            .partition { lines[it].kind == IslandGlance.LineKind.EVENT }
+        val giveWay = if (glance.status?.panel == null) emptyList() else events + others.reversed()
+        // Half a dp of give, as for the notifications: the height this takes plans the same rows again.
+        val rows = (0..giveWay.size).map { rowsWithout(giveWay.take(it).toSet()) }.let { fewer ->
+            fewer.firstOrNull { it.heightDp <= bodyRoomDp + 0.5f } ?: fewer.last()
+        }
         return CardPlan(
             icon = icon,
             label = glance.date,

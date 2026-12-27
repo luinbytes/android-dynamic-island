@@ -20,6 +20,7 @@ import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.click
+import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performSemanticsAction
@@ -37,6 +38,7 @@ import dev.luinbytes.dynamicisland.core.IslandSnapshot
 import dev.luinbytes.dynamicisland.core.IslandSource
 import dev.luinbytes.dynamicisland.core.IslandSourceKind
 import dev.luinbytes.dynamicisland.core.IslandTemplate
+import dev.luinbytes.dynamicisland.core.LandscapeMode
 import dev.luinbytes.dynamicisland.geometry.DevicePresets
 import dev.luinbytes.dynamicisland.geometry.DisplaySpec
 import dev.luinbytes.dynamicisland.geometry.IslandLayouts
@@ -77,7 +79,7 @@ class NotificationsSceneTest {
     private var fontScale by mutableStateOf(1f)
     private var locked by mutableStateOf(false)
     private var generation by mutableStateOf(0)
-    private val settings = IslandSettings()
+    private var settings = IslandSettings()
     private val actions = RecordingActions()
     private var bar by mutableStateOf(BarFacts("0:38", BarBattery(48), signal = 4, apps = listOf("com.chat")))
 
@@ -339,6 +341,28 @@ class NotificationsSceneTest {
                 .map { it.positionInRoot.y to it.positionInRoot.y + it.size.height }.filter { (top, _) -> top < end.top - 1f }
             assertTrue("${preset.name} at $scale: ${shown.size} cards", shown.size >= 3)
             for ((top, bottom) in shown) assertTrue("${preset.name} at $scale: $top to $bottom", top >= body.top - 0.5f && bottom <= end.top + 2f)
+        }
+    }
+
+    @Test
+    fun onAShortPhoneTurnedSidewaysTheWholeCardFitsAndEveryNotificationIsAScrollAway() {
+        settings = IslandSettings(landscapeMode = LandscapeMode.FULL)
+        snapshot = open(*many.toTypedArray())
+        start()
+        val short = DevicePresets.compactPhone
+        for (turned in listOf(DevicePresets.landscape(short), DevicePresets.landscapeReversed(short))) for (scale in listOf(1f, 1.15f)) {
+            show(turned, scale)
+            val layout = IslandLayouts.target(snapshot, display.copy(fontScale = scale), settings, false, status = bar)
+            val body = layout.body
+            assertTrue("${turned.name} at $scale: $body in ${layout.pill} of ${turned.heightPx}", body.bottom <= layout.pill.bottom && layout.pill.bottom <= turned.heightPx)
+            assertTrue("the header is there too: ${layout.leading}", layout.leading.top >= 0f && layout.leading.bottom <= body.top)
+            val clear = compose.onNodeWithContentDescription("Clear all").fetchSemanticsNode()
+            val end = clear.positionInRoot.y
+            assertTrue("Clear all from $end in $body", end + clear.size.height <= body.bottom + 2f)
+            val first = compose.onNodeWithContentDescription("App 1, Title 1", substring = true).fetchSemanticsNode()
+            assertTrue("a whole card at least", first.positionInRoot.y >= body.top && first.positionInRoot.y + first.size.height <= end + 2f)
+            after { compose.onNode(hasScrollAction()).performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, 5_000f) } }
+            assertTrue("the last one scrolls into view", bounds("App 7, Title 7").height > 0f)
         }
     }
 

@@ -32,7 +32,7 @@ class NotificationsPlanTest {
             count = count,
         )
 
-    private fun plan(vararg notes: IslandUnread, clear: Boolean = true, scale: Float = 1f): CardPlan = IslandCards.plan(
+    private fun plan(vararg notes: IslandUnread, clear: Boolean = true, scale: Float = 1f, room: Float = Float.MAX_VALUE, header: Float = Float.MAX_VALUE): CardPlan = IslandCards.plan(
         IslandContent(
             template = IslandTemplate.NOTIFICATIONS,
             icon = IslandIcon.Glyph(IslandGlyph.BELL),
@@ -44,6 +44,8 @@ class NotificationsPlanTest {
         IslandPresentation.EXPANDED,
         bodyWidthDp = 340f,
         fontScale = scale,
+        headerWidthDp = header,
+        bodyRoomDp = room,
     )
 
     private fun CardPlan.shown() = rows.first { it.kind == CardRowKind.NOTIFICATIONS }.item
@@ -82,6 +84,22 @@ class NotificationsPlanTest {
             assertEquals(if (shown == 3) 4 else 2, IslandCards.notesBelow(plan.notes, list))
             assertEquals("scrolled to the end", 0, IslandCards.notesBelow(plan.notes, IslandCards.notesDp(plan.notes)))
         }
+    }
+
+    @Test
+    fun aShortDisplayShowsFewerCardsButNeverNoneAndItsOwnHeightPlansTheSameAgain() {
+        val notes = arrayOf(note("a", answers = listOf("Reply")), note("b", count = 2), note("c"), note("d"), note("e"))
+        for (clear in listOf(false, true)) for (header in listOf(Float.MAX_VALUE, 10f)) for (scale in listOf(0.85f, 1f, 1.15f)) {
+            for (count in 1..notes.size) for (room in 180..460 step 3) {
+                val some = notes.take(count).toTypedArray()
+                val plan = plan(*some, clear = clear, scale = scale, room = room.toFloat(), header = header)
+                val case = "clear=$clear header=$header scale=$scale count=$count room=$room"
+                assertTrue(case, plan.shown() >= 1)
+                assertTrue("$case body=${plan.bodyHeightDp}", plan.shown() == 1 || plan.bodyHeightDp <= room + 0.5f)
+                assertEquals(case, plan.rows, plan(*some, clear = clear, scale = scale, room = plan.bodyHeightDp, header = header).rows)
+            }
+        }
+        assertTrue(plan(*notes, room = 260f).shown() < plan(*notes).shown())
     }
 
     @Test

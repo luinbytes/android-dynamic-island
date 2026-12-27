@@ -62,6 +62,7 @@ object IslandLayouts {
             opened = snapshot.alertOpened,
             headerWidthDp = if (card) IslandGeometry.cardHeaderWidthDp(display, tuning, mode) else Float.MAX_VALUE,
             headerValueWidthDp = if (card) IslandGeometry.cardHeaderValueWidthDp(display, tuning, mode) else Float.MAX_VALUE,
+            bodyRoomDp = if (card) IslandGeometry.cardBodyRoomDp(display, tuning, mode) else Float.MAX_VALUE,
             // Measured, not estimated: a pop up is cut to the width of its longest line.
             measure = if (card) PlatformTextWidth.at(display.density) else TextWidth.Estimate,
             firstBubbleWidthDp = if (card) 0f else firstBubbleWidthDp(snapshot, locked, display.fontScale, nowElapsedRealtime, minutes),

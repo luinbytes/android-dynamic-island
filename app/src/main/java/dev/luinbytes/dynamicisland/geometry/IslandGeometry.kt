@@ -1463,6 +1463,16 @@ object IslandGeometry {
     }
 
     /**
+     * How tall a card's content can be with the whole card on this display, in dp. A taller one is
+     * pushed up by [clampToScreen], its header off the screen. Like [cardBodyWidthDp] it does not
+     * depend on what the card holds.
+     */
+    fun cardBodyRoomDp(display: DisplaySpec, tuning: GeometryTuning, mode: IslandPresentation): Float {
+        val probe = layout(display, tuning, LayoutRequest(mode, bodyHeightDp = 1f))
+        return (display.heightPx - probe.body.top) / display.density - IslandSizing.CARD_BOTTOM_PAD_DP - IslandSizing.CARD_MARGIN_DP
+    }
+
+    /**
      * The room the camera row of a card has for the app's icon and name on this display, in dp.
      * Like [cardBodyWidthDp] it does not depend on what the card holds.
      */

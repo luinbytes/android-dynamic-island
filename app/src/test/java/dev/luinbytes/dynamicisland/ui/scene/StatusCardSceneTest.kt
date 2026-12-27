@@ -26,6 +26,7 @@ import androidx.compose.ui.test.swipe
 import dev.luinbytes.dynamicisland.core.IslandGlance
 import dev.luinbytes.dynamicisland.core.IslandLevel
 import dev.luinbytes.dynamicisland.core.IslandSettings
+import dev.luinbytes.dynamicisland.core.LandscapeMode
 import dev.luinbytes.dynamicisland.geometry.DevicePresets
 import dev.luinbytes.dynamicisland.geometry.IslandLayouts
 import dev.luinbytes.dynamicisland.geometry.IslandSizing
@@ -67,7 +68,7 @@ class StatusCardSceneTest {
     private var locked by mutableStateOf(false)
     private var generation by mutableStateOf(0)
     private var frame by mutableStateOf(HEIGHT)
-    private val settings = IslandSettings()
+    private var settings = IslandSettings()
     private val actions = RecordingActions()
     private val pill = BarFacts("0:38", BarBattery(48), signal = 4, network = "5G+", ringer = BarRinger.VIBRATE, apps = listOf("com.chat"))
     private val phone = pill.copy(time = "", apps = emptyList(), carrier = "Vodafone", wifiOn = false, bluetoothOn = true, alarmAt = 1L)
@@ -268,6 +269,26 @@ class StatusCardSceneTest {
             assertTrue(told, bounds.top > switch("Wi-Fi").fetchSemanticsNode().boundsInRoot.bottom)
             if (panel.id == "sound") assertTrue("$told is tall enough for a finger", bounds.height / layout.density >= 36f)
         }
+    }
+
+    @Test
+    fun onAShortPhoneTurnedSidewaysTheVolumesTheSwitchesAndTheDateAreAllOnScreen() {
+        settings = IslandSettings(landscapeMode = LandscapeMode.FULL)
+        display = DevicePresets.landscape(DevicePresets.compactPhone)
+        fontScale = 1.15f
+        open(event = standup, panel = sound)
+        start()
+        val layout = IslandLayouts.target(snapshot, display.copy(fontScale = fontScale), settings, false, status = pill)
+        assertTrue("the date and the alarm at ${layout.leading}", layout.leading.top >= 0f && layout.leading.bottom <= layout.body.top)
+        assertTrue("${layout.pill} in ${display.heightPx}", layout.pill.top >= 0f && layout.pill.bottom <= display.heightPx)
+        val shown = names.map(::switch) + listOf("Media", "Ring", "Alarm").map { compose.onNodeWithContentDescription(it) }
+        for (part in shown) {
+            val node = part.fetchSemanticsNode()
+            val top = node.positionInRoot.y
+            assertTrue("$top and ${node.size} in ${layout.body}", top >= layout.body.top - 1f && top + node.size.height <= layout.body.bottom + 1f)
+        }
+        val heard = after { shown.last().performTouchInput { swipe(Offset(width * 0.3f, centerY), Offset(width * 0.9f, centerY), 300L) } }
+        assertEquals("slider:glance:now:alarm:9", heard.last())
     }
 
     /** For looking at. Run with `-Pisland.gallery` and open `build/island-status-bar/status-panels.png`. */

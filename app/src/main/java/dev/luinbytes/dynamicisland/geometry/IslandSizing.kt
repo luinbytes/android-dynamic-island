@@ -393,6 +393,7 @@ object IslandSizing {
      * @param opened true for a pop up the user pulled open. See [IslandCards.plan].
      * @param headerWidthDp the room beside the camera for a card's icon and name. See
      * [IslandGeometry.cardHeaderWidthDp].
+     * @param bodyRoomDp the height a card's content can take. See [IslandGeometry.cardBodyRoomDp].
      * @param measure how wide a line of text really is, which decides how narrow a pop up can
      * be. Without one the estimate of [textWidthDp] stands in.
      * @param firstBubbleWidthDp how wide the first bubble would like to be, from
@@ -418,6 +419,7 @@ object IslandSizing {
         composing: Boolean = false,
         minutes: Boolean = false,
         unreadFaces: Int = 0,
+        bodyRoomDp: Float = Float.MAX_VALUE,
     ): LayoutRequest = when (mode) {
         IslandPresentation.IDLE -> LayoutRequest(mode)
         IslandPresentation.COMPACT, IslandPresentation.MULTIPLE -> LayoutRequest(
@@ -432,7 +434,7 @@ object IslandSizing {
         )
         IslandPresentation.EXPANDED, IslandPresentation.ALERT -> {
             val plan = content?.let {
-                IslandCards.plan(it, mode, bodyWidthDp, fontScale, redacted, opened, headerWidthDp, headerValueWidthDp, measure, composing)
+                IslandCards.plan(it, mode, bodyWidthDp, fontScale, redacted, opened, headerWidthDp, headerValueWidthDp, measure, composing, bodyRoomDp)
             }
             when {
                 plan == null -> LayoutRequest(mode)
