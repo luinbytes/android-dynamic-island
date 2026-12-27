@@ -3,11 +3,20 @@ package dev.luinbytes.dynamicisland.statusbar
 import android.app.Notification
 import android.telephony.TelephonyDisplayInfo
 import android.telephony.TelephonyManager
+import dev.luinbytes.dynamicisland.core.BatteryStyle
 import dev.luinbytes.dynamicisland.sources.notification.LockScreenFacts
 import dev.luinbytes.dynamicisland.sources.notification.NotificationFacts
 
 /** The battery as the status bar shows it. */
-data class BarBattery(val percent: Int, val charging: Boolean = false, val saver: Boolean = false, /** The percentage is written in it. */ val numbered: Boolean = true) {
+data class BarBattery(
+    val percent: Int,
+    val charging: Boolean = false,
+    val saver: Boolean = false,
+    /** The percentage is written in or beside it. A [style] that is only a number has it either way. */
+    val numbered: Boolean = true,
+    /** The user's choice on the pill, see [BarFacts.shown]. The status card always draws the classic one. */
+    val style: BatteryStyle = BatteryStyle.CLASSIC,
+) {
     val low: Boolean get() = percent <= 20 && !charging
 }
 
@@ -50,9 +59,8 @@ data class BarFacts(
     val hidden: Set<BarItem> = emptySet(),
 ) {
     /** This as the user's settings want it shown. */
-    fun shown(apps: Boolean, batteryNumber: Boolean, hidden: Set<BarItem>): BarFacts =
-        if (apps == showApps && hidden == this.hidden && battery?.numbered != !batteryNumber) this
-        else copy(showApps = apps, hidden = hidden, battery = battery?.copy(numbered = batteryNumber))
+    fun shown(apps: Boolean, batteryStyle: BatteryStyle, batteryNumber: Boolean, hidden: Set<BarItem>): BarFacts =
+        copy(showApps = apps, hidden = hidden, battery = battery?.copy(numbered = batteryNumber, style = batteryStyle))
 
     /** This, less the apps in [packages], which the Island already shows. */
     fun without(packages: Set<String>): BarFacts = if (apps.none(packages::contains)) this else copy(apps = apps - packages)

@@ -87,6 +87,7 @@ class IslandSettingsStoreTest {
             connectivityAlerts = true,
             recordingActivity = false,
             replaceStatusBar = true,
+            statusBarBatteryStyle = BatteryStyle.RING,
             statusBarBatteryNumber = false,
             statusBarApps = false,
             statusBarSeconds = true,
@@ -137,6 +138,17 @@ class IslandSettingsStoreTest {
     fun aSavedInstallWithNeitherKeyGetsTheNewDefault() {
         prefs().edit().putBoolean("enabled", true).commit()
         assertEquals(FullscreenMode.IMPORTANT, load().fullscreenMode)
+    }
+
+    @Test
+    fun anInstallFromBeforeTheBatteryStylesGetsTheLineAndKeepsItsNumberChoice() {
+        prefs().edit().putBoolean("enabled", true).putBoolean("replace_status_bar", true).putBoolean("status_bar_battery_number", false).commit()
+        assertEquals(BatteryStyle.LINE, load().statusBarBatteryStyle)
+        assertFalse(IslandSettingsStore.settings.statusBarBatteryNumber)
+        for (style in BatteryStyle.entries) {
+            IslandSettingsStore.update { it.copy(statusBarBatteryStyle = style) }
+            assertEquals(style, load().statusBarBatteryStyle)
+        }
     }
 
     @Test

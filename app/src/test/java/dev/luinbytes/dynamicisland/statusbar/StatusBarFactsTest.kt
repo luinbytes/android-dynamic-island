@@ -3,6 +3,7 @@ package dev.luinbytes.dynamicisland.statusbar
 import android.app.Notification
 import android.telephony.TelephonyDisplayInfo
 import android.telephony.TelephonyManager
+import dev.luinbytes.dynamicisland.core.BatteryStyle
 import dev.luinbytes.dynamicisland.sources.notification.LockScreenFacts
 import dev.luinbytes.dynamicisland.ui.app.StatusBarNeed
 import dev.luinbytes.dynamicisland.ui.app.statusBarNeed
@@ -57,18 +58,18 @@ class StatusBarFactsTest {
         val full = mobile.copy(alarmAt = 0L, vpn = true)
         val hidden = BarItem.named(setOf("ALARM", "NETWORK", "BATTERY", "GONE_IN_THIS_VERSION"))
         assertEquals(setOf(BarItem.ALARM, BarItem.NETWORK), hidden)
-        assertEquals(setOf(BarItem.VPN, BarItem.SIGNAL, BarItem.BATTERY), full.shown(apps = true, batteryNumber = true, hidden).items)
-        assertEquals(full, full.shown(apps = true, batteryNumber = true, emptySet()))
+        assertEquals(setOf(BarItem.VPN, BarItem.SIGNAL, BarItem.BATTERY), full.shown(apps = true, BatteryStyle.CLASSIC, batteryNumber = true, hidden).items)
+        assertEquals(full, full.shown(apps = true, BatteryStyle.CLASSIC, batteryNumber = true, emptySet()))
     }
 
     @Test
     fun withoutNotificationIconsThePillStillHoldsTheRestOfTheBar() {
-        val busy = mobile.copy(apps = listOf("a", "b")).shown(apps = false, batteryNumber = false, emptySet())
+        val busy = mobile.copy(apps = listOf("a", "b")).shown(apps = false, BatteryStyle.LINE, batteryNumber = false, emptySet())
         val request = StatusBarPlan.request(busy, activity = false, fontScale = 1f)
         assertEquals(listOf(0), request.starts.map(StatusStart::faces))
         assertEquals(0, request.starts.single().more)
         assertTrue(request.ends.first().items.containsAll(listOf(BarItem.NETWORK, BarItem.SIGNAL, BarItem.BATTERY)))
-        assertFalse(busy.battery!!.numbered)
+        assertEquals(BarBattery(30, numbered = false, style = BatteryStyle.LINE), busy.battery)
     }
 
     @Test

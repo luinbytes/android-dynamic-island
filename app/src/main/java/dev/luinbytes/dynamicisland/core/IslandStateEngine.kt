@@ -44,8 +44,11 @@ object IslandStateEngine {
     /** The pop up whose reply field is open. See [beginReply]. */
     private var composingAlertId: String? = null
 
+    /** The row of the notifications card whose reply field is open. Never set together with [composingAlertId]. */
+    private var composingNoteId: String? = null
+
     /** True while a reply field is open. See [beginReply]. */
-    val isComposing: Boolean get() = composingAlertId != null
+    val isComposing: Boolean get() = composingAlertId != null || composingNoteId != null
 
     /** Sources below this priority are kept out of the Island for now. See [setFloor]. */
     private var floor = 0
@@ -562,11 +565,12 @@ object IslandStateEngine {
                 alert.untilDismissed -> alertQueue.indexOfFirst { !it.urgent }
                 else -> alertQueue.indexOfFirst { !it.urgent || it.untilDismissed }
             }
-            if (alert.urgent && composingAlertId != null) {
+            if (alert.urgent && isComposing) {
                 // Nothing waits behind a reply field for up to a minute when it matters this
                 // much: a call or an alarm takes the Island, and the field closes under it.
-                IslandLog.log("alert", "reply field on ${IslandLog.ref(composingAlertId)} closed: an urgent pop up arrived")
+                IslandLog.log("alert", "reply field on ${IslandLog.ref(composingAlertId ?: composingNoteId)} closed: an urgent pop up arrived")
                 composingAlertId = null
+                composingNoteId = null
             }
             if (ahead >= 0) {
                 if (ahead == 0 && !held) IslandLog.log("alert", "${IslandLog.ref(alertQueue.first().id)} gives way to an urgent pop up and waits")
@@ -616,17 +620,25 @@ object IslandStateEngine {
     }
 
     /**
-     * Opens the reply field of the pop up that is showing. Only for one the user pulled open,
-     * and only where its app takes typed text ([IslandReply.freeForm]).
+     * Opens the reply field of the pop up that is showing, or of the notification expanded on its
+     * card. Only for a pop up the user pulled open, and only where its app takes typed text
+     * ([IslandReply.freeForm]).
      *
-     * While the field is open the pop up stays the one on screen: a newer pop up waits in the
-     * queue, as it does under a finger, so nothing takes the field away in the middle of a
-     * word. The one exception is an [IslandAlert.urgent] pop up, see [postAlert]. The field
-     * closes by itself as soon as its pop up goes, is no longer pulled open or no longer takes
-     * typed text. The engine never sees what is typed.
+     * While the field is open what it is on stays on screen: a newer pop up waits in the queue, as
+     * it does under a finger, and a new activity does not close the card, so nothing takes the
+     * field away in the middle of a word. The one exception is an [IslandAlert.urgent] pop up, see
+     * [postAlert]. The field closes by itself as soon as its pop up goes, its row is folded, or its
+     * app no longer takes typed text. The engine never sees what is typed.
      */
     fun beginReply(): Boolean {
         threadGuard()
+        snapshot.openNote?.let { note ->
+            if (note.content.reply?.freeForm != true || composingNoteId == note.id) return false
+            composingNoteId = note.id
+            IslandLog.log("engine", "reply field opened on ${note.id}")
+            publish()
+            return true
+        }
         val shown = snapshot.alert ?: return false
         if (!snapshot.alertOpened || shown.detail?.reply?.freeForm != true) return false
         if (composingAlertId == shown.id) return false
@@ -636,11 +648,12 @@ object IslandStateEngine {
         return true
     }
 
-    /** Closes the reply field. The pop up stays as it was, pulled open. Returns false when none was open. */
+    /** Closes the reply field. What it was on stays open. Returns false when none was open. */
     fun endReply(): Boolean {
         threadGuard()
-        val id = composingAlertId ?: return false
+        val id = composingAlertId ?: composingNoteId ?: return false
         composingAlertId = null
+        composingNoteId = null
         IslandLog.log("alert", "reply field closed on ${IslandLog.ref(id)}")
         publish()
         return true
@@ -713,6 +726,7 @@ object IslandStateEngine {
         expandedSourceId = null
         openedAlertId = null
         composingAlertId = null
+        composingNoteId = null
         held = false
         heldAlertId = null
         glance = null
@@ -835,9 +849,16 @@ object IslandStateEngine {
         if (expandedSourceId != selectedId || selectedId == null) expandedSourceId = null
         // A pop up whose reply field is open stays the one showing, like one under a finger.
         val composingId = composingAlertId
+        if (composingNoteId != null &&
+            (floor > 0 || notifications?.content?.unread?.none { it.id == composingNoteId && it.open && it.content.reply?.freeForm == true } != false)
+        ) {
+            IslandLog.log("engine", "reply field closed with its row $composingNoteId")
+            composingNoteId = null
+        }
         val alert = when {
             held -> alertQueue.firstOrNull { it.id == heldAlertId }
             composingId != null -> alertQueue.firstOrNull { it.id == composingId } ?: alertQueue.firstOrNull()
+            composingNoteId != null -> null
             else -> alertQueue.firstOrNull()
         }
         if (alert?.id != openedAlertId || alert?.detail == null) openedAlertId = null
@@ -876,7 +897,7 @@ object IslandStateEngine {
             }
         }
         val ready = glance?.takeIf { floor == 0 }
-        if (notifications != null && (floor > 0 || visible.isNotEmpty() && !held && !undisturbed)) {
+        if (notifications != null && (floor > 0 || visible.isNotEmpty() && !held && !undisturbed && composingNoteId == null)) {
             notifications = null
             IslandLog.log("engine", "notifications closed: ${if (floor > 0) "the floor is up" else "an activity took the Island"}")
         }
@@ -899,7 +920,7 @@ object IslandStateEngine {
             hiddenIds = Collections.unmodifiableSet(LinkedHashSet(hiddenIds.keys)),
             alertOpened = alert != null && openedAlertId == alert.id,
             pendingActions = if (pendingMarks.isEmpty()) emptySet() else Collections.unmodifiableSet(LinkedHashSet(pendingMarks.keys)),
-            composing = alert != null && composingAlertId == alert.id,
+            composing = if (alert != null) composingAlertId == alert.id else composingNoteId != null,
             unreadId = riding?.id,
             glance = ready,
             notifications = notifications,

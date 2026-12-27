@@ -1179,10 +1179,10 @@ object IslandGeometry {
         }
 
         val half = restingHalf(display, sensor)
-        val leftLimit = maxOf(span.left, centre - half, free.left - pad)
-        val rightLimit = minOf(span.right, centre + half, free.right + pad)
-        val start = offers.starts.firstOrNull { innerLeft - gap - it.widthDp * d - pad >= leftLimit }
-        val end = offers.ends.firstOrNull { innerRight + gap + it.widthDp * d + pad <= rightLimit }
+        val leftRoom = innerLeft - gap - pad - max(span.left, free.left - pad)
+        val rightRoom = min(span.right, free.right + pad) - innerRight - gap - pad
+        val start = offers.starts.pick(innerLeft - gap - pad - (centre - half), leftRoom) { it.widthDp * d }
+        val end = offers.ends.pick(centre + half - innerRight - gap - pad, rightRoom) { it.widthDp * d }
         if (start == null && end == null) return pill to null
         var left = start?.let { innerLeft - gap - it.widthDp * d - pad } ?: pill.left
         var right = end?.let { innerRight + gap + it.widthDp * d + pad } ?: pill.right
@@ -1198,6 +1198,13 @@ object IslandGeometry {
             end?.let { slot(min(right - pad, free.right) - it.widthDp * d, it.widthDp) } ?: RectPx.Zero,
         )
     }
+
+    /**
+     * The fullest of these offers that is no wider than [within], the pill's share of the screen.
+     * Past that share only the least one is left, as long as the screen has [room] for it.
+     */
+    private inline fun <T> List<T>.pick(within: Float, room: Float, width: (T) -> Float): T? =
+        firstOrNull { width(it) <= min(within, room) } ?: lastOrNull()?.takeIf { width(it) <= room }
 
     /**
      * The most a resting pill reaches to either side of the middle: half of its share of the
@@ -1257,8 +1264,6 @@ object IslandGeometry {
         val group = bubbles.fold(pill, RectPx::union)
         val share = display.widthPx * IslandSizing.STATUS_BESIDE_SHARE
         fun taken(widthDp: Float) = gap + widthDp * d + 2f * pad
-        fun <T> List<T>.pick(within: Float, room: Float, width: (T) -> Float): T? =
-            firstOrNull { taken(width(it)) <= min(within, room) } ?: lastOrNull()?.takeIf { taken(width(it)) <= room }
         fun slot(left: Float, widthDp: Float) =
             RectPx(left + pad, pill.centerY - height / 2f, left + pad + widthDp * d, pill.centerY + height / 2f)
 
@@ -1270,16 +1275,16 @@ object IslandGeometry {
         val endRect: RectPx
         if (cutout.side == CutoutSide.CENTER) {
             val half = share / 2f
-            start = offers.starts.pick(half - (pill.centerX - group.left), roomLeft) { it.widthDp }
-            end = offers.ends.pick(half - (group.right - pill.centerX), roomRight) { it.widthDp }
+            start = offers.starts.pick(half - (pill.centerX - group.left), roomLeft) { taken(it.widthDp) }
+            end = offers.ends.pick(half - (group.right - pill.centerX), roomRight) { taken(it.widthDp) }
             startRect = start?.let { slot(group.left - taken(it.widthDp), it.widthDp) } ?: RectPx.Zero
             endRect = end?.let { slot(group.right + gap, it.widthDp) } ?: RectPx.Zero
         } else {
             val onRight = cutout.side == CutoutSide.LEFT
             val room = if (onRight) roomRight else roomLeft
-            end = offers.ends.pick(share - group.width, room) { it.widthDp }
+            end = offers.ends.pick(share - group.width, room) { taken(it.widthDp) }
             val used = end?.let { taken(it.widthDp) } ?: 0f
-            start = offers.starts.pick(share - group.width - used, room - used) { it.widthDp }
+            start = offers.starts.pick(share - group.width - used, room - used) { taken(it.widthDp) }
             val both = used + (start?.let { taken(it.widthDp) } ?: 0f)
             val from = if (onRight) group.right + gap else group.left - both
             startRect = start?.let { slot(from, it.widthDp) } ?: RectPx.Zero

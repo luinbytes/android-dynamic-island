@@ -42,8 +42,8 @@ enum class IslandSwipe { LEFT, RIGHT, UP, DOWN }
  * opens the Island app, a swipe up or a touch outside closes it. So are the notifications
  * ([IslandSnapshot.notifications]), whose rows answer their own taps and swipes.
  *
- * While the reply field of a pop up is open ([IslandSnapshot.composing]) the pop up answers
- * differently, because every key on the keyboard is a touch outside the Island: a tap and a
+ * While the reply field of a pop up or of an expanded notification is open
+ * ([IslandSnapshot.composing]) the Island answers differently, because every key on the keyboard is a touch outside the Island: a tap and a
  * hold do nothing, a touch outside closes the field only when the keyboard is known to be down
  * and nothing is typed, a swipe up closes the field and dismisses, and a sideways swipe does
  * the same unless something is typed. See [beginReply].
@@ -404,9 +404,8 @@ object IslandInteractor {
         IslandLog.log("gesture", "button $actionId on ${IslandLog.ref(sourceId)} performed=$performed waiting=$waiting")
         IslandRuntime.haptic(if (performed) IslandHaptic.CONFIRM else IslandHaptic.NONE)
         // A press that brought up a message pulled open, such as Reply on the unread stack,
-        // goes on to its reply field, as that message's own Reply button would. A row of the
-        // notifications card only asked to see the message.
-        if (performed && !snapshot.restCardOpen && opensReplyField(snapshot, IslandStateEngine.snapshot)) beginReply()
+        // goes on to its reply field, as that message's own Reply button would.
+        if (performed && opensReplyField(snapshot, IslandStateEngine.snapshot)) beginReply()
         return performed
     }
 
@@ -443,11 +442,15 @@ object IslandInteractor {
         return sent
     }
 
-    /** True when [actionId] is the button that takes typed text on the pop up [snapshot] shows pulled open. */
-    private fun isReplyButton(snapshot: IslandSnapshot, sourceId: String, actionId: String): Boolean {
-        val alert = snapshot.alert?.takeIf { snapshot.alertOpened && it.sourceId == sourceId } ?: return false
-        val reply = alert.detail?.reply ?: return false
-        return reply.freeForm && reply.actionId == actionId
+    /** True when [actionId] is the button that takes typed text on what [snapshot] shows open. */
+    private fun isReplyButton(snapshot: IslandSnapshot, sourceId: String, actionId: String): Boolean =
+        snapshot.replyOn(sourceId)?.let { it.freeForm && it.actionId == actionId } == true
+
+    /** The keyboard did not come up for the open reply field: the conversation opens in its app instead. */
+    fun replyInApp() {
+        val card = IslandStateEngine.snapshot.takeIf { it.openNote != null }
+        endReply("the keyboard did not come up")
+        if (card != null) action(card.expandedSourceId!!, card.openNote!!.id) else open()
     }
 
     /**
@@ -458,14 +461,14 @@ object IslandInteractor {
     internal var canTypeForTest: Boolean? = null
 
     /**
-     * Opens the reply field of the pop up that is showing, so an answer can be typed without
-     * leaving the app in front. Returns false, and changes nothing, when it cannot:
+     * Opens the reply field of the pop up that is showing, or of the notification expanded on its
+     * card, so an answer can be typed without leaving the app in front. Returns false, and changes nothing, when it cannot:
      *
      * - on a locked phone, where a window that takes the keyboard has no business;
      * - with "Reply from pop ups" switched off;
      * - where the Island's window was not given the keyboard before, see
      *   [dev.luinbytes.dynamicisland.overlay.IslandOverlay.replyBlockedReason];
-     * - when no pulled open pop up takes typed text.
+     * - when nothing that is open takes typed text.
      *
      * The caller then does what the button did before there was a field: it opens the app.
      */
@@ -490,8 +493,8 @@ object IslandInteractor {
     }
 
     /**
-     * Closes the reply field and gives the keyboard back to the app in front. The pop up stays,
-     * pulled open, with its buttons. [why] is for the debug report. Safe to call at any time.
+     * Closes the reply field and gives the keyboard back to the app in front. What it was on stays
+     * open, with its buttons. [why] is for the debug report. Safe to call at any time.
      */
     fun endReply(why: String): Boolean {
         val closed = IslandStateEngine.endReply()

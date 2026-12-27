@@ -467,7 +467,7 @@ object IslandLog {
             kind = source?.kind,
             publisher = source?.publisherId,
             opened = false,
-            replyField = false,
+            replyField = snapshot.composing && !locked,
             main = source?.let { shape(it.content, locked) },
             bubbles = bubbles,
             unreadBeside = snapshot.unreadId?.takeIf { drawsBubbles }?.let { id ->

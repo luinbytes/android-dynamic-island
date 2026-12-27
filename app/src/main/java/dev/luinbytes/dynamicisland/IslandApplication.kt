@@ -84,7 +84,7 @@ object IslandRuntime {
     var touching = false
         private set
 
-    /** Whether the reply field of [shownAlert] is open. See [trackReply]. */
+    /** Whether a reply field is open, on [shownAlert] or on the notifications card. See [trackReply]. */
     private var shownComposing = false
 
     /**
@@ -285,9 +285,9 @@ object IslandRuntime {
     }
 
     /**
-     * Sends an answer through the reply button of the pop up that is showing, see
-     * [IslandSourceOwner.reply]. Only for the pop up that is pulled open right now and only
-     * through the button its card names: an answer never goes to something that is not on screen.
+     * Sends an answer through the reply button of the pop up that is showing or of the notification
+     * expanded on its card, see [IslandSourceOwner.reply]. Only for the one that is open right now
+     * and only through the button it names: an answer never goes to something that is not on screen.
      */
     fun reply(sourceId: String, actionId: String, text: String, fromChoice: Boolean): Boolean {
         // A pop up made while the switch was on may still be drawn with its answers for a moment.
@@ -296,7 +296,7 @@ object IslandRuntime {
             return false
         }
         val snapshot = IslandStateEngine.snapshot
-        val offered = snapshot.alert?.takeIf { it.sourceId == sourceId && snapshot.alertOpened }?.detail?.reply
+        val offered = snapshot.replyOn(sourceId)
         if (offered == null || offered.actionId != actionId) {
             IslandLog.log("route", "reply refused: ${IslandLog.ref(sourceId)} is not showing a reply")
             return false
@@ -629,7 +629,7 @@ object IslandRuntime {
         }
     }
 
-    private fun onSnapshot(snapshot: IslandSnapshot) {
+    internal fun onSnapshot(snapshot: IslandSnapshot) {
         prunePendingTimers(snapshot)
         val alert = snapshot.alert
         val pending = IslandStateEngine.alerts
@@ -694,6 +694,8 @@ object IslandRuntime {
                 },
             )
             if (expanded != null) scheduleAutoCollapse() else handler.removeCallbacks(autoCollapse)
+        } else if (composingChanged && expanded != null) {
+            scheduleAutoCollapse()
         }
     }
 
@@ -755,9 +757,10 @@ object IslandRuntime {
         handler.postDelayed(expireAlert, alertDeadline - now)
     }
 
+    /** A card with its reply field open does not leave by this clock. The field has its own, see [replyIdleMs]. */
     private fun scheduleAutoCollapse() {
         handler.removeCallbacks(autoCollapse)
-        if (touching) return
+        if (touching || IslandStateEngine.isComposing) return
         val stay = autoCollapseMs()
         if (stay > 0L) handler.postDelayed(autoCollapse, stay)
     }

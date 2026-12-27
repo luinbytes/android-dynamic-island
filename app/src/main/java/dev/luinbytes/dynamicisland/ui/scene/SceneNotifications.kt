@@ -1,6 +1,9 @@
 package dev.luinbytes.dynamicisland.ui.scene
 
+import androidx.compose.animation.core.AnimationSpec
 import androidx.compose.animation.core.animate
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
@@ -11,25 +14,26 @@ import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -68,8 +72,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.luinbytes.dynamicisland.core.IslandAction
-import dev.luinbytes.dynamicisland.core.IslandContent
-import dev.luinbytes.dynamicisland.core.IslandGlyph
 import dev.luinbytes.dynamicisland.geometry.IslandCards
 import dev.luinbytes.dynamicisland.geometry.NoteCard
 import kotlin.math.abs
@@ -111,36 +113,63 @@ private val NoteTitle = SceneType.style(
     family = FontFamily(Font(DeviceFontFamilyName("google-sans-text"), FontWeight.SemiBold)),
 )
 
+/** How a card grows and folds, and the list with it: as fast as the Island under it, and without its bounce. */
+@Composable
+private fun <T> growth(): AnimationSpec<T> = if (LocalMotion.current.calm) snap() else spring(stiffness = GROWTH_STIFFNESS)
+
+private const val GROWTH_STIFFNESS = 500f
+
+/** The scroll that follows a growing card, in steps fine enough that it does not end before the card does. */
+private const val WHOLE = 10_000f
+
 /**
- * The phone's notifications as cards, the first [shown] of them at a time. The rest are a scroll
- * away, and the line under the list counts them.
+ * The phone's notifications as cards, [listDp] of them at a time. The rest are a scroll away, and
+ * the line under the list counts them. One that is expanded is scrolled into view.
  */
 @Composable
-internal fun NotificationList(notes: List<NoteCard>, shown: Int, clear: IslandAction?, onAction: (String) -> Unit) {
+internal fun NotificationList(notes: List<NoteCard>, listDp: Float, clear: IslandAction?, typed: ReplyDraft, onAction: (String) -> Unit) {
     val density = LocalDensity.current
-    val listDp = IslandCards.notesDp(notes.take(shown))
     val scroll = rememberScrollState()
+    val shownDp by animateFloatAsState(listDp, growth(), label = "list")
+    val open = notes.indexOfFirst { it.row.open }
+    val latest by rememberUpdatedState(notes to listDp)
+    val grows = growth<Float>()
+    LaunchedEffect(notes.getOrNull(open)?.row?.id) {
+        if (open < 0) return@LaunchedEffect
+        // All the way through the growth, since the list cannot scroll further than it has grown.
+        val from = scroll.value.toFloat()
+        animate(0f, WHOLE, animationSpec = grows) { along, _ ->
+            val (cards, roomDp) = latest
+            val (top, end) = with(density) {
+                // Each card is whole pixels tall, and so is each gap.
+                val before = cards.take(open).sumOf { it.heightDp.dp.roundToPx() + IslandCards.NOTE_GAP_DP.dp.roundToPx() }
+                before.toFloat() to (before + (cards.getOrNull(open)?.heightDp ?: 0f).dp.roundToPx() - roomDp.dp.roundToPx()).toFloat()
+            }
+            scroll.dispatchRawDelta(from + (from.coerceAtLeast(end).coerceAtMost(top) - from) * along / WHOLE - scroll.value)
+        }
+    }
     val touch = LocalViewConfiguration.current
     val sooner = remember(touch, density) {
         object : ViewConfiguration by touch {
             override val touchSlop = with(density) { ListSlop.toPx() }
         }
     }
-    Column(Modifier.fillMaxSize()) {
+    // As tall as it is on the way, which is more than its row when a card in it folds.
+    Column(Modifier.fillMaxSize().wrapContentHeight(Alignment.Top, unbounded = true)) {
         CompositionLocalProvider(LocalViewConfiguration provides sooner) {
             Column(
                 Modifier
                     .fillMaxWidth()
-                    .height(listDp.dp)
+                    .height(shownDp.dp)
                     // A card on its way out leaves under the Island's edge, not across the screen.
                     .clipToBounds()
-                    .verticalScroll(scroll, enabled = notes.size > shown),
+                    .verticalScroll(scroll, enabled = IslandCards.notesDp(notes) > listDp + 0.5f),
                 verticalArrangement = Arrangement.spacedBy(IslandCards.NOTE_GAP_DP.dp),
             ) {
-                for (note in notes) key(note.row.id) { NotificationCard(note, onAction) }
+                for (note in notes) key(note.row.id) { NotificationCard(note, typed, onAction) }
             }
         }
-        if (clear != null || notes.size > shown) {
+        if (clear != null || IslandCards.notesDp(notes) > listDp + 0.5f) {
             Row(Modifier.fillMaxWidth().height(IslandCards.TOUCH_ROW_DP.dp), verticalAlignment = Alignment.CenterVertically) {
                 MoreBelow(notes, listDp, scroll)
                 Spacer(Modifier.weight(1f))
@@ -159,11 +188,12 @@ private fun MoreBelow(notes: List<NoteCard>, listDp: Float, scroll: ScrollState)
 
 /**
  * One notification, or the newest of several from one app with the edges of the others under it.
- * A tap opens it in its app, a swipe sideways clears it, and the arrow at the end shows more: all
- * of it, or each one of the app's. What it can be answered with is under its text.
+ * A tap opens it in its app, a swipe sideways clears it, and the arrow at the end shows more: each
+ * one of the app's, or this one expanded in its place, with all it says, its ready answers and its
+ * buttons, and folded again. While an answer is typed on it, it is neither opened nor cleared.
  */
 @Composable
-private fun NotificationCard(note: NoteCard, onAction: (String) -> Unit) {
+private fun NotificationCard(note: NoteCard, typed: ReplyDraft, onAction: (String) -> Unit) {
     val row = note.row
     val act by rememberUpdatedState(onAction)
     // Plain state and not an Animatable: the finger's steps are taken as they come. Steps that
@@ -175,23 +205,30 @@ private fun NotificationCard(note: NoteCard, onAction: (String) -> Unit) {
     // The row settles in a scope of its own: whatever ends the drag, it never stays where it was let go.
     val scope = rememberCoroutineScope()
     var settling by remember { mutableStateOf<Job?>(null) }
-    val more = if (note.stacked) "Show all ${row.count}" else "Show it all"
+    val clearable = row.clearable && !note.composing
+    val clears by rememberUpdatedState(clearable)
+    val heightDp by animateFloatAsState(note.heightDp, growth(), label = "card")
+    val more = when {
+        note.stacked -> "Show all ${row.count}"
+        row.open -> "Collapse"
+        else -> "Expand"
+    }
     Column(
         Modifier
             .fillMaxWidth()
-            .height(note.heightDp.dp)
+            .height(heightDp.dp)
             .onSizeChanged { width = it.width.coerceAtLeast(1) }
             .draggable(
-                state = rememberDraggableState { by -> slide += if (row.clearable) by else by * STUCK },
+                state = rememberDraggableState { by -> slide += if (clears) by else by * STUCK },
                 orientation = Orientation.Horizontal,
                 onDragStarted = { settling?.cancel() },
                 onDragStopped = { speed ->
                     val flung = abs(speed) > clearSpeed && sign(speed) == sign(slide)
-                    val clears = row.clearable && (flung || abs(slide) > width * CLEAR_FRACTION)
+                    val goes = clears && (flung || abs(slide) > width * CLEAR_FRACTION)
                     // Asked for first, so that nothing that ends the way out can lose it.
-                    if (clears) act(row.clearId)
+                    if (goes) act(row.clearId)
                     settling = scope.launch {
-                        if (clears) {
+                        if (goes) {
                             animate(slide, width * sign(slide), animationSpec = tween(140)) { value, _ -> slide = value }
                             delay(CLEAR_WAIT_MS)
                         }
@@ -212,43 +249,52 @@ private fun NotificationCard(note: NoteCard, onAction: (String) -> Unit) {
                 indication = null,
                 role = Role.Button,
                 onClickLabel = "Open",
-            ) { act(row.id) }
+            ) { if (!note.composing) act(row.id) }
             .semantics {
-                contentDescription = spoken(row.content, note.postedAtMillis)
+                contentDescription = spoken(note)
                 customActions = listOfNotNull(
                     CustomAccessibilityAction(more) { act(row.moreId); true },
-                    CustomAccessibilityAction("Clear") { act(row.clearId); true }.takeIf { row.clearable },
+                    CustomAccessibilityAction("Clear") { act(row.clearId); true }.takeIf { clearable },
                 )
             }
+            // Laid out as it will be, and uncovered as the card grows.
+            .wrapContentHeight(Alignment.Top, unbounded = true)
             .padding(
                 start = IslandCards.NOTE_PAD_X_DP.dp,
                 top = IslandCards.NOTE_PAD_Y_DP.dp,
-                bottom = IslandCards.notePadBottomDp(note.buttons.isNotEmpty()).dp,
+                bottom = IslandCards.notePadBottomDp(row.open && note.buttons.isNotEmpty()).dp,
             ),
     ) {
-        Row(Modifier.fillMaxWidth().weight(1f), verticalAlignment = Alignment.CenterVertically) {
-            Face(row.content, IslandCards.NOTE_FACE_DP.dp, 16f, logo = true, ground = NoteFill)
+        Row(Modifier.fillMaxWidth()) {
+            Box(Modifier.height(note.topDp.dp), Alignment.Center) {
+                Face(row.content, IslandCards.NOTE_FACE_DP.dp, 16f, logo = true, ground = NoteFill, logoAtEnd = true)
+            }
             Spacer(Modifier.width(IslandCards.UNREAD_FACE_GAP_DP.dp))
-            Column(Modifier.weight(1f)) {
+            Column(Modifier.weight(1f).heightIn(min = note.topDp.dp), Arrangement.Center) {
                 if (note.headed) NoteHeader(note)
                 FadingText(row.content.title.trim(), NoteTitle, maxLines = note.titleLines, words = true)
-                row.content.subtitle?.trim()?.takeIf(String::isNotEmpty)?.let { FadingText(it, SceneType.Body, words = true) }
+                note.text?.let { FadingText(it, SceneType.Body, maxLines = note.textLines, words = true) }
             }
-            More("$more, ${row.content.title.trim()}") { act(row.moreId) }
+            More("$more, ${row.content.title.trim()}", up = row.open, Modifier.height(note.topDp.dp)) { act(row.moreId) }
         }
-        if (note.buttons.isNotEmpty()) {
-            Spacer(Modifier.height(IslandCards.NOTE_BUTTONS_GAP_DP.dp))
-            Row(
-                Modifier
-                    .padding(start = (IslandCards.NOTE_TEXT_START_DP - IslandCards.NOTE_PAD_X_DP).dp)
-                    .height(IslandCards.REPLY_CHIP_ROW_DP.dp),
-                horizontalArrangement = Arrangement.spacedBy(IslandCards.REPLY_CHIP_GAP_DP.dp),
-            ) {
-                for (button in note.buttons) key(button.id) { AnswerChip(button) { act(button.id) } }
+        val reply = row.content.reply
+        if (note.chips.isNotEmpty() && reply != null) NoteRow(IslandCards.REPLY_CHIP_ROW_DP) { ReadyAnswers(note.chips, reply, typed, act) }
+        if (row.open && note.buttons.isNotEmpty()) NoteRow(IslandCards.TOUCH_ROW_DP) {
+            val accent = Color(row.content.accent)
+            if (note.composing && reply != null) {
+                ReplyField(reply, typed, accent)
+            } else {
+                BoxWithConstraints { PillButtonRow(note.buttons, accent, act, widthDp = maxWidth.value) }
             }
         }
     }
 }
+
+/** A row under the text of an expanded card, from edge to edge. */
+@Composable
+private fun NoteRow(heightDp: Float, content: @Composable () -> Unit) = Box(
+    Modifier.padding(top = IslandCards.NOTE_ROW_GAP_DP.dp, end = IslandCards.NOTE_PAD_X_DP.dp).fillMaxWidth().height(heightDp.dp),
+) { content() }
 
 /** The edges of the cards under one that stands for several. */
 private fun Modifier.tucked(): Modifier = drawBehind {
@@ -267,8 +313,12 @@ private fun Modifier.tucked(): Modifier = drawBehind {
 @Composable
 private fun NoteHeader(note: NoteCard) = Row(verticalAlignment = Alignment.CenterVertically) {
     note.app?.let { FadingText(it, SceneType.Header, Modifier.weight(1f, fill = false), words = true) }
-    note.postedAtMillis?.let {
+    note.note?.let {
         if (note.app != null) SceneText(DOT, SceneType.Header)
+        FadingText(it, SceneType.Header, Modifier.weight(1f, fill = false), words = true)
+    }
+    note.postedAtMillis?.let {
+        if (note.app != null || note.note != null) SceneText(DOT, SceneType.Header)
         AgoText(it, SceneType.Header)
     }
     if (note.stacked) {
@@ -279,11 +329,10 @@ private fun NoteHeader(note: NoteCard) = Row(verticalAlignment = Alignment.Cente
 
 private const val DOT = "  \u00B7  "
 
-/** The arrow at the end of a card. */
+/** The arrow at the end of a card, which points [up] when the card is expanded. */
 @Composable
-private fun More(spoken: String, onClick: () -> Unit) = Box(
-    Modifier
-        .fillMaxHeight()
+private fun More(spoken: String, up: Boolean, modifier: Modifier, onClick: () -> Unit) = Box(
+    modifier
         .width(IslandCards.CHIP_TOUCH_DP.dp)
         .clickable(
             interactionSource = remember { MutableInteractionSource() },
@@ -294,7 +343,8 @@ private fun More(spoken: String, onClick: () -> Unit) = Box(
         .semantics { contentDescription = spoken },
     contentAlignment = Alignment.Center,
 ) {
-    Canvas(Modifier.size(12.dp)) {
+    val turn by animateFloatAsState(if (up) 180f else 0f, growth(), label = "arrow")
+    Canvas(Modifier.size(12.dp).graphicsLayer { rotationZ = turn }) {
         val middle = Offset(size.width / 2f, size.height * 0.68f)
         for (x in listOf(size.width * 0.1f, size.width * 0.9f)) {
             drawLine(SceneColors.InkSecondary, Offset(x, size.height * 0.32f), middle, 1.5.dp.toPx(), StrokeCap.Round)
@@ -302,30 +352,11 @@ private fun More(spoken: String, onClick: () -> Unit) = Box(
     }
 }
 
-/** The app's Reply button, or a ready answer, which a tap sends. It looks like the ones under a message that was pulled open. */
-@Composable
-private fun AnswerChip(button: IslandAction, onClick: () -> Unit) {
-    val interaction = remember { MutableInteractionSource() }
-    val pressed by interaction.collectIsPressedAsState()
-    val (fill, ink) = buttonColors(button.role, Color.Unspecified, pressed)
-    val spoken = if (button.glyph == IslandGlyph.REPLY) button else button.copy(label = "$REPLY_CHIP_SPOKEN ${button.label}")
-    Box(Modifier.fillMaxHeight().sceneButton(spoken, interaction, onClick), Alignment.Center) {
-        Box(
-            Modifier
-                .height(IslandCards.REPLY_CHIP_DP.dp)
-                .background(fill, CircleShape)
-                .padding(horizontal = IslandCards.REPLY_CHIP_PAD_DP.dp),
-            Alignment.Center,
-        ) {
-            SceneText(button.label, SceneType.Compact.copy(color = ink))
-        }
-    }
-}
-
 /** The app comes first, which the row says with a picture alone. */
-private fun spoken(content: IslandContent, posted: Long?): String = listOfNotNull(
-    content.appLabel?.trim()?.takeUnless { it.equals(content.title.trim(), ignoreCase = true) },
-    content.title.trim(),
-    content.subtitle?.trim(),
-    posted?.let { IslandCards.agoLabel(System.currentTimeMillis() - it) },
+private fun spoken(note: NoteCard): String = listOfNotNull(
+    note.app,
+    note.note,
+    note.row.content.title.trim(),
+    note.text,
+    note.postedAtMillis?.let { IslandCards.agoLabel(System.currentTimeMillis() - it) },
 ).filter(String::isNotEmpty).joinToString(", ")

@@ -684,8 +684,7 @@ object IslandOverlay {
         // Posted: the answer can arrive in the middle of a window pass.
         handler.post {
             if (!IslandStateEngine.snapshot.composing) return@post
-            IslandInteractor.endReply("the keyboard did not come up")
-            IslandInteractor.open()
+            IslandInteractor.replyInApp()
         }
     }
 

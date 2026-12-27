@@ -82,13 +82,13 @@ internal const val FACE_LOGO_TAG = "face-logo"
 
 /**
  * The face of [content]. With [logo] it says which app it is from: the app's logo stands in for
- * the letter, or sits on the lower near edge of the photo. That is the edge a pill's overlapping
- * faces leave free, as each lies partly under the next.
+ * the letter, or sits on the lower edge of the photo, at its start or [logoAtEnd]. The start is
+ * what a pill's overlapping faces leave free, as each lies partly under the next.
  *
  * @param ground what the face lies on, which rings it and its logo
  */
 @Composable
-internal fun Face(content: IslandContent, size: Dp, letterSp: Float, logo: Boolean, ground: Color = Color.Black) {
+internal fun Face(content: IslandContent, size: Dp, letterSp: Float, logo: Boolean, ground: Color = Color.Black, logoAtEnd: Boolean = false) {
     val face = unreadFace(content)
     val accent = Color(content.accent)
     Box(
@@ -102,7 +102,7 @@ internal fun Face(content: IslandContent, size: Dp, letterSp: Float, logo: Boole
                 BitmapImage(face.bitmap, size, CircleShape, SceneColors.Ink)
                 if (logo) {
                     val disc = size * IslandSizing.FACE_BADGE
-                    Disc(ground, disc, Modifier.align(Alignment.BottomStart).offset(x = -FaceRing, y = FaceRing).testTag(FACE_LOGO_TAG)) {
+                    Disc(ground, disc, Modifier.align(if (logoAtEnd) Alignment.BottomEnd else Alignment.BottomStart).offset(x = if (logoAtEnd) FaceRing else -FaceRing, y = FaceRing).testTag(FACE_LOGO_TAG)) {
                         val badge = content.iconWithoutPicture
                         val shape = if (badge is IslandIcon.App) Modifier.clip(CircleShape) else Modifier
                         IslandIconView(badge, accent, disc * IslandSizing.BADGE_LOGO, shape)
