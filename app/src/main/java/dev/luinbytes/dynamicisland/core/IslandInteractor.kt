@@ -26,7 +26,7 @@ enum class IslandSwipe { LEFT, RIGHT, UP, DOWN }
  *
  * | Gesture | Unlocked | Phone locked |
  * |---|---|---|
- * | Tap on the clock's side, see [tapClock] | The notifications, or the status card when there are none | The same, with what the lock screen lists; a private one names its app alone |
+ * | Tap on the clock's side, see [tapClock] | The notifications, or the status card when there are none | The same, with what the lock screen lists; one that lock screen hides the words of names its app alone |
  * | Any other tap, pull down, swipe sideways, touch and hold | Bring back what was hidden, or open the status card | The same, less the switches that need the unlock |
  * | Tap on a notification | Open it | Unlock, then open |
  * | Swipe on a notification, Clear all | Clear | Clear, less what the lock screen hides the words of |

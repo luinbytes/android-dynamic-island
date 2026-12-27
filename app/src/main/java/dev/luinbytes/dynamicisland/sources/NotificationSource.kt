@@ -1996,6 +1996,7 @@ object NotificationSource : IslandAdapter {
                 summary = facts.isGroupSummary,
                 postedAt = sbn.postTime,
                 clearable = NotificationAdmission.mayClear(facts, lock),
+                private = NotificationCards.isSensitive(facts, extracted.parts, lock),
                 content = NotificationCards.listed(facts, extracted.parts, label, photoFor(shade, extracted), lock),
             )
         }
@@ -2042,7 +2043,7 @@ object NotificationSource : IslandAdapter {
                 refreshShade()
                 shadePressed(actionId, done = true, why = "unfolded ${row.items.size}")
             } else {
-                onceUnlocked(actionId, "show", row.newest.key, wait = lockScreen.locked && row.newest.content.sensitive, ::showWhole)
+                onceUnlocked(actionId, "show", row.newest.key, wait = lockScreen.locked && row.newest.private, ::showWhole)
             }
             else -> onceUnlocked(actionId, "open", row.newest.key, wait = lockScreen.locked, ::openPosted)
         }

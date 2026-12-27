@@ -340,7 +340,7 @@ class NotificationSourceShadeTest {
     }
 
     @Test
-    fun aLockedPhoneListsWhatItsLockScreenDoesAndOnlyTheAppOfAPrivateOne() {
+    fun aLockedPhoneListsWhatItsLockScreenDoesInFullWhereThePhoneShowsAllContent() {
         post("com.chat", note("Mia", "Secret plans") { reply() })
         post("com.weather", note("Rain at noon", "Take a coat") { public() })
         post("com.bank", note("Balance") { setVisibility(Notification.VISIBILITY_SECRET) })
@@ -350,12 +350,35 @@ class NotificationSourceShadeTest {
         IslandInteractor.tapClock()
 
         // Every notification here was built by the test's own app, and says so.
-        assertEquals(listOf("Island", "Rain at noon | Take a coat | Island", "Island"), lockedRows())
-        val held = card().unread.first().content
+        assertEquals(listOf("Mia | Secret plans | Island", "Rain at noon | Take a coat | Island", "Island"), lockedRows())
+        assertFalse("a code stays hidden whatever the phone shows", "482913" in card().toString())
+        assertTrue(card().unread.all { it.content.reply == null && it.content.actions.isEmpty() })
+    }
+
+    @Test
+    fun aLockedPhoneThatHidesSensitiveContentNamesOnlyTheApp() {
+        lockScreenSetting("allow_private_notifications", false)
+        post("com.chat", note("Mia", "Secret plans") { reply() })
+        lock(true)
+
+        IslandInteractor.tapClock()
+
+        assertEquals(listOf("Island"), lockedRows())
+        val held = card().unread.single().content
         assertEquals("the app's logo and no photo", IslandIcon.App("com.chat"), held.icon)
         assertFalse("not even handed to what draws it", "Secret" in held.toString() || "Mia" in held.toString())
-        assertFalse("482913" in card().toString())
-        assertTrue(card().unread.all { it.content.reply == null && it.content.actions.isEmpty() })
+    }
+
+    @Test
+    fun theUsersOwnChoiceForAChannelHidesItsWordsOnALockedPhone() {
+        NotificationSource.rankingForTest = RankingFacts(importance = 3, lockscreenVisibilityOverride = Notification.VISIBILITY_PRIVATE)
+        post("com.chat", note("Mia", "Secret plans"))
+        lock(true)
+
+        IslandInteractor.tapClock()
+
+        assertEquals(listOf("Island"), lockedRows())
+        assertFalse("Secret" in card().toString())
     }
 
     @Test
@@ -397,7 +420,7 @@ class NotificationSourceShadeTest {
         assertEquals(listOf("Mark as read"), shown.actions.map { it.label })
         IslandInteractor.swipe(IslandSwipe.UP)
 
-        press(card().unread.first { it.content.sensitive }.moreId)
+        press(row("Mia").moreId)
         assertEquals("the card waits with it", IslandPresentation.EXPANDED, engine.snapshot.presentation)
         unlockAndCarryOn()
         assertEquals("Mia", engine.snapshot.alertContent!!.title)
@@ -451,6 +474,7 @@ class NotificationSourceShadeTest {
 
     @Test
     fun lockingAndUnlockingUnderAnOpenCardChangesWhatItSaysAtOnce() {
+        lockScreenSetting("allow_private_notifications", false)
         post("com.chat", note("Mia", "Secret plans"))
         IslandInteractor.tapClock()
         val row = row("Mia")

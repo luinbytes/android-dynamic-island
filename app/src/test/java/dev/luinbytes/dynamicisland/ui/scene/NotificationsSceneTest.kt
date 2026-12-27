@@ -102,6 +102,7 @@ class NotificationsSceneTest {
             summary = false,
             postedAt = System.currentTimeMillis() - minutes * minute,
             clearable = clearable,
+            private = true,
             content = IslandContent(
                 template = IslandTemplate.MESSAGE,
                 icon = photo?.let { IslandIcon.Image(it, circular = true) } ?: IslandIcon.App(app),
@@ -119,7 +120,7 @@ class NotificationsSceneTest {
         return IslandSamples.snapshot(SampleState.IDLE).copy(notifications = source).withRestCard(source)
     }
 
-    /** As a locked phone lists it, where only a public one says what it says. */
+    /** As a locked phone lists it, where one the user made private for its channel names its app alone. */
     private fun lockedItem(app: String, label: String, title: String, text: String, minutes: Int, public: Boolean) =
         NotificationShade.Item(
             key = "$app:$title",
@@ -128,6 +129,7 @@ class NotificationsSceneTest {
             summary = false,
             postedAt = System.currentTimeMillis() - minutes * minute,
             clearable = true,
+            private = !public,
             content = NotificationCards.listed(
                 NotificationFacts(
                     key = "$app:$title",
@@ -135,6 +137,7 @@ class NotificationsSceneTest {
                     title = title,
                     text = text,
                     visibility = if (public) Notification.VISIBILITY_PUBLIC else Notification.VISIBILITY_PRIVATE,
+                    lockscreenVisibilityOverride = if (public) NotificationFacts.VISIBILITY_NO_OVERRIDE else Notification.VISIBILITY_PRIVATE,
                 ),
                 NotificationParts(postTimeMillis = System.currentTimeMillis() - minutes * minute),
                 label,

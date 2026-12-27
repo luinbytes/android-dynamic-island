@@ -25,6 +25,8 @@ internal class NotificationShade {
         val summary: Boolean,
         val postedAt: Long,
         val clearable: Boolean,
+        /** By the pop ups' rule, [NotificationCards.isSensitive]: shown whole only on an unlocked phone. */
+        val private: Boolean,
         val content: IslandContent,
     )
 
