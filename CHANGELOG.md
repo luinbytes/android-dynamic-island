@@ -4,6 +4,7 @@ What's new. The first part of each section is for everyone; "Technical notes" is
 
 ## Unreleased
 
+- The pill that carries the status bar now shows Wi-Fi, signal, 5G and the other status icons even when no app has a notification. Before, it showed only the clock and the battery then.
 - Fixed: a call on a locked phone showed no Answer, Decline or Hang up on the Island when its app keeps calls private, which most do. The buttons are there now, and the caller's name stays hidden.
 - Fixed: Copy code could offer part of a phone number, such as "Call 800 555 1234", instead of the real code.
 - Fixed: Copy code no longer offers discount codes such as SAVE20.

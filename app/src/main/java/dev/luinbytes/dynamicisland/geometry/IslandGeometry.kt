@@ -1191,7 +1191,9 @@ object IslandGeometry {
             val beside = if (fromLeft) innerRight - pill.left else pill.right - innerLeft
             val share = display.widthPx * IslandSizing.STATUS_REST_SHARE
             val room = min(min(share, span.width) - beside - pad, if (fromLeft) free.right - innerRight else innerLeft - free.left)
-            val end = offers.ends.firstOrNull { gap + it.widthDp * d <= room }
+            // The clock comes first: the icons give way until the least start still fits beside them.
+            val clock = offers.starts.lastOrNull()?.let { gap + it.widthDp * d } ?: 0f
+            val end = offers.ends.firstOrNull { gap + it.widthDp * d <= room - clock } ?: offers.ends.firstOrNull { gap + it.widthDp * d <= room }
             val left = room - (end?.let { gap + it.widthDp * d } ?: 0f)
             val start = offers.starts.firstOrNull { gap + it.widthDp * d <= left }
             if (start == null && end == null) return pill to null

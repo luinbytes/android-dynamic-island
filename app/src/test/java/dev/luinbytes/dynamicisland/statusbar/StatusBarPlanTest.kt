@@ -40,11 +40,11 @@ class StatusBarPlanTest {
     }
 
     @Test
-    fun withNothingToShowThePillIsJustTheClockAndTheBattery() {
+    fun withNoNotificationsThePillStillCarriesTheConnection() {
         val layout = layout(quiet, activity = false)
         assertEquals(0, layout.status!!.start!!.faces)
-        assertEquals(listOf(BarItem.BATTERY), layout.status!!.end!!.items)
-        assertTrue("small: ${layout.pill.width / phone.widthPx}", layout.pill.width < phone.widthPx * 0.45f)
+        assertTrue("${layout.status!!.end!!.items}", layout.status!!.end!!.items.containsAll(listOf(BarItem.NETWORK, BarItem.SIGNAL, BarItem.BATTERY)))
+        assertTrue("never the whole width: ${layout.pill.width / phone.widthPx}", layout.pill.width <= phone.widthPx * 0.65f)
     }
 
     @Test
@@ -127,6 +127,16 @@ class StatusBarPlanTest {
             assertNotNull("$case: the battery still shows", status?.end)
             assertEquals("$case: no bubble is lost", bubbles, layout.bubbles.size)
             assertSound(case, layout, display.widthPx)
+        }
+    }
+
+    @Test
+    fun besideACornerCameraTheIconsGiveWayToTheClock() {
+        val crowded = quiet.copy(wifi = 3, doNotDisturb = true, alarmAt = 1L, vpn = true, hotspot = true, dataSaver = true)
+        for (display in DevicePresets.all.filterNot(DisplaySpec::isLandscape)) for (facts in listOf(crowded, crowded.copy(apps = listOf("a", "b")))) {
+            val status = layout(facts, activity = false, on = display).status
+            assertNotNull("$display apps=${facts.apps.size}: the clock shows", status?.start)
+            assertNotNull("$display apps=${facts.apps.size}: the battery shows", status?.end)
         }
     }
 

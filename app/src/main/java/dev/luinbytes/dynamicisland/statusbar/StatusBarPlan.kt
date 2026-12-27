@@ -60,8 +60,8 @@ internal object StatusBarPlan {
 
     /**
      * Beside an [activity] there is the clock, one app, the connection and the battery, so the
-     * capsules stay small. At rest they hold everything there is room for, or only the
-     * clock and the battery when no app has a notification.
+     * capsules stay small. At rest they hold everything there is room for, whether or not an
+     * app has a notification: the connection is the phone's state, not the apps'.
      */
     fun request(facts: BarFacts, activity: Boolean, fontScale: Float): StatusRequest {
         val count = facts.apps.size
@@ -73,11 +73,7 @@ internal object StatusBarPlan {
         }
         val starts = (most downTo 0).map { start(facts.time, it, if (it == 0) 0 else count - it, fontScale) }
         val ranked = facts.items.sortedBy(BarItem::rank)
-        val wanted = when {
-            activity -> ranked.filter { it in BESIDE_ACTIVITY }.take(2)
-            count == 0 -> ranked.filter { it == BarItem.BATTERY }
-            else -> ranked
-        }
+        val wanted = if (activity) ranked.filter { it in BESIDE_ACTIVITY }.take(2) else ranked
         val ends = (wanted.size downTo 1).map { size ->
             val items = wanted.take(size).sorted()
             StatusEnd(items, items.map { widthDp(it, facts, fontScale) }.sum() + (size - 1) * ITEM_GAP_DP)
