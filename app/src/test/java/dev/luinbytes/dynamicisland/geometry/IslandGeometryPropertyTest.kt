@@ -6,17 +6,17 @@ import dev.luinbytes.dynamicisland.core.IslandPlacement
 import dev.luinbytes.dynamicisland.core.IslandPresentation
 import dev.luinbytes.dynamicisland.core.IslandProgress
 import dev.luinbytes.dynamicisland.geometry.GeometryFixtures.EPS
-import kotlin.math.abs
-import kotlin.math.floor
-import kotlin.math.hypot
-import kotlin.math.max
-import kotlin.math.min
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
+import kotlin.math.abs
+import kotlin.math.floor
+import kotlin.math.hypot
+import kotlin.math.max
+import kotlin.math.min
 
 /**
  * Invariants that must hold on every display the app can meet: every preset, every preset in
@@ -883,7 +883,7 @@ class IslandGeometryPropertyTest {
         }
         assertTrue("no display with a corner camera was checked", corners > 0)
 
-        // The presets the Look screen offers: content starts below the lens, as it does under Auto.
+        // The presets the preview offers: content starts below the lens, as it does under Auto.
         val centred = GeometryTuning(placement = IslandPlacement.CENTER)
         for (display in listOf(DevicePresets.leftHole, DevicePresets.rightHole, DevicePresets.rightPill)) {
             val camera = IslandGeometry.classify(display).sensor!!

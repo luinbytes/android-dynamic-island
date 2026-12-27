@@ -18,7 +18,11 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -47,6 +51,7 @@ import dev.luinbytes.dynamicisland.sources.device.FocusLevel
 import dev.luinbytes.dynamicisland.sources.device.FocusSession
 import dev.luinbytes.dynamicisland.ui.scene.IslandSamples
 import java.util.Date
+import kotlin.math.roundToLong
 
 private val LiveLifecycles = setOf(IslandLifecycle.PENDING, IslandLifecycle.ACTIVE, IslandLifecycle.STALE)
 
@@ -259,23 +264,36 @@ private fun FocusSection(access: Access, notify: (String) -> Unit) {
             else -> "Turn it on for a while. The Island counts it down and turns it off again."
         },
     )
-    val chips: List<Pair<String, () -> Boolean>> = when {
-        !access.doNotDisturb -> {
-            InlineNote("Needs Do Not Disturb access", onClick = actions::openDoNotDisturbAccess)
-            emptyList()
-        }
-        shown != null -> listOf("+30 min" to DeviceSource::extendFocus, "End now" to DeviceSource::endFocusNow)
-        othersOn -> emptyList()
-        else -> FocusSession.DURATIONS_MIN.map { minutes -> MinuteClock.words(minutes) to { DeviceSource.startFocus(minutes) } }
+    val press = { change: () -> Boolean ->
+        if (!change()) notify("Android did not let Island change Do Not Disturb. Try again.")
     }
-    if (chips.isEmpty()) return
-    FlowRow(
-        Modifier.fillMaxWidth().gutter(),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        for ((label, press) in chips) {
-            Chip(label, onClick = { if (!press()) notify("Android did not let Island change Do Not Disturb. Try again.") })
+    when {
+        !access.doNotDisturb -> InlineNote("Needs Do Not Disturb access", onClick = actions::openDoNotDisturbAccess)
+        shown != null -> FlowRow(
+            Modifier.fillMaxWidth().gutter(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Chip("+30 min", onClick = { press(DeviceSource::extendFocus) })
+            Chip("End now", onClick = { press(DeviceSource::endFocusNow) })
+        }
+        !othersOn -> {
+            var minutes by rememberSaveable { mutableLongStateOf(FocusSession.USUAL_MIN) }
+            TuneRow(
+                "For",
+                minutes.toFloat(),
+                FocusSession.STEP_MIN.toFloat()..FocusSession.LONGEST_MIN.toFloat(),
+                step = FocusSession.STEP_MIN.toFloat(),
+                default = FocusSession.USUAL_MIN.toFloat(),
+                valueText = MinuteClock.words(minutes),
+                onChange = { minutes = it.roundToLong() },
+            )
+            ActionButton(
+                "Turn on",
+                onClick = { press { DeviceSource.startFocus(minutes) } },
+                modifier = Modifier.gutter().padding(top = 4.dp).semantics { contentDescription = "Turn on Do Not Disturb for ${MinuteClock.words(minutes)}" },
+                kind = ButtonKind.OUTLINE,
+            )
         }
     }
 }

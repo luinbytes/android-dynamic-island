@@ -39,7 +39,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import java.io.File
 
-/** The small picture of the slim capsule under "In landscape" on the Look tab. */
+/** The small picture of the slim capsule under "Phone turned sideways". */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [35], qualifiers = WINDOW_QUALIFIERS, application = Application::class)

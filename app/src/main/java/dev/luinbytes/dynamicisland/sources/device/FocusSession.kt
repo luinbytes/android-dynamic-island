@@ -54,8 +54,10 @@ internal data class FocusSession(
         /** What "+30 min" adds. */
         const val EXTEND_MS = 30L * MinuteClock.MINUTE_MS
 
-        /** What the Home tab offers, in minutes. */
-        val DURATIONS_MIN = listOf(30L, 60L, 120L)
+        /** What the slider on the Home tab goes up by, its longest time and where it starts, in minutes. */
+        const val STEP_MIN = 15L
+        const val LONGEST_MIN = 240L
+        const val USUAL_MIN = 60L
 
         const val ACTION_EXTEND = "extend"
         const val ACTION_END = "end"

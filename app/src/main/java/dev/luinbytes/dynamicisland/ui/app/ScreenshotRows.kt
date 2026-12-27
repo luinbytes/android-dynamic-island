@@ -47,7 +47,7 @@ internal fun ScreenshotShelfRow(settings: IslandSettings) {
     var refused by rememberSaveable { mutableStateOf(false) }
     val ask = rememberPhotosAsk(onRefused = { refused = true })
     SwitchRow(
-        "Screenshots",
+        Setting.SCREENSHOTS.title,
         settings.screenshotShelf,
         { wanted ->
             when {

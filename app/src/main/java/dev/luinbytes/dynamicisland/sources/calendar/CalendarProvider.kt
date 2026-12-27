@@ -12,7 +12,7 @@ import android.provider.CalendarContract.Events
 import android.provider.CalendarContract.Instances
 import dev.luinbytes.dynamicisland.core.IslandLog
 
-/** A calendar the user may leave out of Next up. Shown on the Activities tab only, never logged. */
+/** A calendar the user may leave out of Next up. Shown on the Calendar page only, never logged. */
 data class CalendarChoice(val id: Long, val name: String, val account: String?)
 
 /**

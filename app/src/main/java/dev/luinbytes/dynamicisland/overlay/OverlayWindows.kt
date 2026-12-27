@@ -1,6 +1,5 @@
 package dev.luinbytes.dynamicisland.overlay
 
-import androidx.annotation.RequiresApi
 import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.PixelFormat
@@ -13,6 +12,7 @@ import android.view.Gravity
 import android.view.View
 import android.view.WindowInsets
 import android.view.WindowManager
+import androidx.annotation.RequiresApi
 import dev.luinbytes.dynamicisland.core.FullscreenMode
 import dev.luinbytes.dynamicisland.core.IslandLayer
 import dev.luinbytes.dynamicisland.core.IslandLog
@@ -575,7 +575,7 @@ internal object ProbeRule {
         if (canDrawOverlays) IslandLayer.OVERLAY else islandLayer
 
     /**
-     * What the "In fullscreen apps" setting asks for right now.
+     * What the "Fullscreen apps" setting asks for right now.
      *
      * @property blocked nothing may be drawn at all
      * @property floor the lowest priority that may show, for `IslandStateEngine.setFloor`. Zero lets everything show.

@@ -1,8 +1,5 @@
 package dev.luinbytes.dynamicisland.overlay
 
-import dev.luinbytes.dynamicisland.core.SystemMotion
-import dev.luinbytes.dynamicisland.core.frameSettings
-import dev.luinbytes.dynamicisland.core.IslandLog
 import android.accessibilityservice.AccessibilityService
 import android.annotation.SuppressLint
 import android.app.AppOpsManager
@@ -21,25 +18,28 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import dev.luinbytes.dynamicisland.IslandRuntime
+import dev.luinbytes.dynamicisland.core.IslandInteractor
 import dev.luinbytes.dynamicisland.core.IslandLayer
+import dev.luinbytes.dynamicisland.core.IslandLog
 import dev.luinbytes.dynamicisland.core.IslandPresentation
 import dev.luinbytes.dynamicisland.core.IslandSettings
 import dev.luinbytes.dynamicisland.core.IslandSettingsStore
-import dev.luinbytes.dynamicisland.core.IslandInteractor
 import dev.luinbytes.dynamicisland.core.IslandStateEngine
-import java.lang.ref.WeakReference
+import dev.luinbytes.dynamicisland.core.LandscapeMode
+import dev.luinbytes.dynamicisland.core.SystemMotion
+import dev.luinbytes.dynamicisland.core.frameSettings
 import dev.luinbytes.dynamicisland.geometry.CutoutKind
 import dev.luinbytes.dynamicisland.geometry.CutoutSide
 import dev.luinbytes.dynamicisland.geometry.DisplayProbe
 import dev.luinbytes.dynamicisland.geometry.DisplaySpec
 import dev.luinbytes.dynamicisland.geometry.GeometryTuning
-import dev.luinbytes.dynamicisland.core.LandscapeMode
 import dev.luinbytes.dynamicisland.geometry.IslandGeometry
 import dev.luinbytes.dynamicisland.geometry.IslandLayout
 import dev.luinbytes.dynamicisland.geometry.IslandLayouts
 import dev.luinbytes.dynamicisland.geometry.RectPx
 import dev.luinbytes.dynamicisland.statusbar.BarFacts
 import dev.luinbytes.dynamicisland.statusbar.StatusBarReplacement
+import java.lang.ref.WeakReference
 import kotlin.math.roundToInt
 
 /** What the overlay is doing right now, for the app's status and diagnostics screens. */
@@ -289,7 +289,7 @@ object IslandOverlay {
     }
 
     /**
-     * True when the "In landscape" setting leaves nothing to draw on [display]: Hide on any
+     * True when the "Phone turned sideways" setting leaves nothing to draw on [display]: Hide on any
      * phone on its side, and Slim on one with no punch hole on that edge to stand around.
      */
     internal fun landscapeHides(display: DisplaySpec, settings: IslandSettings): Boolean = display.isLandscape &&
@@ -334,7 +334,7 @@ object IslandOverlay {
         barHidden = probe?.statusBarHidden == true,
     )
 
-    /** What the "In fullscreen apps" setting asks for with the status bar as the probe has it now. */
+    /** What the "Fullscreen apps" setting asks for with the status bar as the probe has it now. */
     private fun fullscreenPlan(settings: IslandSettings): ProbeRule.FullscreenPlan =
         ProbeRule.fullscreenPlan(settings.fullscreenMode, probe?.statusBarHidden == true)
 

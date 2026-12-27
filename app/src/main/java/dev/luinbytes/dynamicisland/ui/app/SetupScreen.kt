@@ -24,6 +24,7 @@ import androidx.compose.ui.unit.dp
 import dev.luinbytes.dynamicisland.IslandRuntime
 import dev.luinbytes.dynamicisland.core.DiagnosticLine
 import dev.luinbytes.dynamicisland.core.IslandLayer
+import dev.luinbytes.dynamicisland.core.IslandSettings
 import dev.luinbytes.dynamicisland.core.IslandSettingsStore
 import dev.luinbytes.dynamicisland.core.IslandStateEngine
 import dev.luinbytes.dynamicisland.core.ReportShare
@@ -39,18 +40,185 @@ private fun versionName(context: Context): String = try {
     ""
 }
 
+/**
+ * What Android needs to allow, and what keeps Island running.
+ *
+ * @param onOpen opens one of the pages listed under Help
+ */
 @Composable
-fun SetupScreen() {
-    val context = LocalContext.current
+fun SetupScreen(onOpen: (SettingsPage) -> Unit) {
     val settings = IslandSettingsStore.settings
     val access = AppAccess.state
     val stuck = AppAccess.stuck
+    val systemLayer = settings.layer == IslandLayer.ACCESSIBILITY
+
+    ScreenList {
+        item(key = "title") { ScreenTitle("Setup") }
+
+        item(key = "layer") {
+            SectionTitle(Setting.LAYER.title, topGap = 0.dp)
+            LayerChoice(
+                selected = settings.layer,
+                onSelect = { layer -> IslandSettingsStore.update { it.copy(layer = layer) } },
+                modifier = Modifier.gutter(),
+            )
+        }
+
+        item(key = "needed") {
+            SectionTitle("Permissions it needs")
+            if (systemLayer) SystemLayerRow(settings, access, stuck) else OverlayRow(settings, access, stuck)
+            ListenerRow(access, stuck)
+        }
+
+        item(key = "optional") {
+            SectionTitle("Optional permissions")
+            CalendarAccessRow(settings, access)
+            PhotosAccessRow(access.photos, settings.screenshotShelf)
+            DoNotDisturbRow(access)
+            if (systemLayer) OverlayRow(settings, access, stuck) else SystemLayerRow(settings, access, stuck)
+        }
+
+        item(key = "running") {
+            SectionTitle("Keeping it running")
+            KeepRunningRows(settings, access)
+        }
+
+        item(key = "help") {
+            SectionTitle(PageGroup.HELP.title)
+            PageRows(PageGroup.HELP, settings, onOpen)
+        }
+    }
+}
+
+@Composable
+private fun OverlayRow(settings: IslandSettings, access: Access, stuck: SpecialAccess?) {
     val actions = LocalAccessActions.current
+    AccessRow(
+        title = "Display over other apps",
+        detail = "Lets the Standard layer draw the Island on top of other apps.",
+        state = onOff(access.overlay),
+        ok = access.overlay.takeIf { it || settings.layer == IslandLayer.OVERLAY },
+        button = if (access.overlay) "Review" else "Allow",
+        onClick = actions::openOverlay,
+    )
+    if (stuck == SpecialAccess.OVERLAY) RestrictedHint(Modifier.gutter().padding(bottom = 12.dp))
+}
+
+@Composable
+private fun SystemLayerRow(settings: IslandSettings, access: Access, stuck: SpecialAccess?) {
+    val actions = LocalAccessActions.current
+    AccessRow(
+        title = "Island system layer",
+        detail = "An accessibility service that lets the System layer draw above the status bar and on the lock screen. " +
+            "It reads nothing on your screen.",
+        state = onOff(access.accessibility),
+        ok = access.accessibility.takeIf { it || settings.layer == IslandLayer.ACCESSIBILITY },
+        button = if (access.accessibility) "Review" else "Turn on",
+        onClick = actions::openAccessibility,
+    )
+    if (stuck == SpecialAccess.ACCESSIBILITY) RestrictedHint(Modifier.gutter().padding(bottom = 12.dp))
+}
+
+@Composable
+private fun ListenerRow(access: Access, stuck: SpecialAccess?) {
+    val actions = LocalAccessActions.current
+    AccessRow(
+        title = "Notification access",
+        detail = "Powers music, calls, live activities and pop ups.",
+        state = when {
+            !access.listener -> "Off"
+            IslandRuntime.listenerConnected -> "On"
+            else -> "On, connecting"
+        },
+        ok = access.listener,
+        button = if (access.listener) "Review" else "Allow",
+        onClick = actions::openListener,
+    )
+    if (stuck == SpecialAccess.LISTENER) RestrictedHint(Modifier.gutter().padding(bottom = 12.dp))
+}
+
+@Composable
+private fun CalendarAccessRow(settings: IslandSettings, access: Access) {
+    val actions = LocalAccessActions.current
+    // Once turned down, Android shows its prompt no more: the Settings app is the way left.
+    var calendarRefused by rememberSaveable { mutableStateOf(false) }
+    val askCalendar = rememberCalendarAsk(onRefused = { calendarRefused = true })
+    val calendarInSettings = access.calendar || calendarRefused
+    AccessRow(
+        title = "Calendar",
+        detail = "Lets Next up show your next event for the 15 minutes before it starts. " +
+            "Island only reads your calendar, and never changes it.",
+        state = onOff(access.calendar),
+        ok = access.calendar.takeIf { it || settings.nextUp },
+        button = if (calendarInSettings) "Review" else "Allow",
+        onClick = if (calendarInSettings) actions::openAppInfo else askCalendar,
+    )
+}
+
+@Composable
+private fun DoNotDisturbRow(access: Access) {
+    val actions = LocalAccessActions.current
+    AccessRow(
+        title = "Do Not Disturb access",
+        detail = "Lets Island turn on Do Not Disturb for a set time from the Home tab, count it down " +
+            "and turn it off again. Android gives it to every app with notification access.",
+        state = onOff(access.doNotDisturb),
+        ok = access.doNotDisturb.takeIf { it },
+        button = if (access.doNotDisturb) "Review" else "Allow",
+        onClick = actions::openDoNotDisturbAccess,
+    )
+}
+
+@Composable
+private fun KeepRunningRows(settings: IslandSettings, access: Access) {
+    val actions = LocalAccessActions.current
+    AccessRow(
+        title = Setting.BATTERY_OPTIMISATION.title,
+        detail = "If the Island vanishes after a while, find Island in this list and choose not to optimise it.",
+        state = if (access.batteryUnrestricted) "Not restricted" else "Android may pause Island to save battery",
+        ok = access.batteryUnrestricted.takeIf { it },
+        button = "Open list",
+        onClick = actions::openBatteryOptimisation,
+    )
+    SwitchRow(
+        Setting.KEEP_RUNNING.title,
+        settings.persistentService,
+        actions::setKeepRunning,
+        description = "Shows a small permanent notification so battery savers leave Island alone. " +
+            "If Island still stops, choose not to optimise it under Battery optimisation above.",
+        footer = when {
+            !settings.persistentService -> null
+            !access.notifications -> {
+                {
+                    InlineNote(
+                        "Android is not allowing notifications from Island, so this notification is hidden. " +
+                            "Island still keeps running.",
+                        onClick = actions::openAppNotifications,
+                    )
+                }
+            }
+            settings.enabled && !IslandKeepAliveService.running -> {
+                {
+                    InlineNote(
+                        "Android has not let this start yet. Open Island again, or choose not to optimise it " +
+                            "under Battery optimisation above.",
+                    )
+                }
+            }
+            else -> null
+        },
+    )
+}
+
+/** How Island is doing, and the report to send when something is wrong. */
+@Composable
+internal fun DiagnosticsPage(settings: IslandSettings, header: @Composable () -> Unit) {
+    val context = LocalContext.current
+    val access = AppAccess.state
     val display = rememberThisDisplay()
     val overlayStatus = IslandOverlay.status
     val listenerConnected = IslandRuntime.listenerConnected
     val keepAliveRunning = IslandKeepAliveService.running
-    val version = remember { versionName(context) }
     val report = ReportUpload.state
 
     // Adapter diagnostics are plain values, so re-read them whenever something they report on moves.
@@ -62,114 +230,8 @@ fun SetupScreen() {
     val cutout = remember(display) { IslandGeometry.classify(display) }
 
     ScreenList {
-        item(key = "title") { ScreenTitle("Setup", subtitle = "What Android needs to allow, and how Island is doing.") }
-
-        item(key = "layer") {
-            SectionTitle("How Island is drawn", topGap = 12.dp)
-            LayerChoice(
-                selected = settings.layer,
-                onSelect = { layer -> IslandSettingsStore.update { it.copy(layer = layer) } },
-                modifier = Modifier.gutter(),
-            )
-        }
-
-        item(key = "permissions") {
-            SectionTitle("Permissions")
-            AccessRow(
-                title = "Display over other apps",
-                detail = "Lets the Standard layer draw the Island on top of other apps.",
-                state = onOff(access.overlay),
-                ok = access.overlay.takeIf { it || settings.layer == IslandLayer.OVERLAY },
-                button = if (access.overlay) "Review" else "Allow",
-                onClick = actions::openOverlay,
-            )
-            if (stuck == SpecialAccess.OVERLAY) RestrictedHint(Modifier.gutter().padding(bottom = 12.dp))
-            AccessRow(
-                title = "Island system layer",
-                detail = "An accessibility service that lets the System layer draw above the status bar and on the lock screen. " +
-                    "It reads nothing on your screen.",
-                state = onOff(access.accessibility),
-                ok = access.accessibility.takeIf { it || settings.layer == IslandLayer.ACCESSIBILITY },
-                button = if (access.accessibility) "Review" else "Turn on",
-                onClick = actions::openAccessibility,
-            )
-            if (stuck == SpecialAccess.ACCESSIBILITY) RestrictedHint(Modifier.gutter().padding(bottom = 12.dp))
-            AccessRow(
-                title = "Notification access",
-                detail = "Powers music, calls, live activities and pop ups.",
-                state = when {
-                    !access.listener -> "Off"
-                    listenerConnected -> "On"
-                    else -> "On, connecting"
-                },
-                ok = access.listener,
-                button = if (access.listener) "Review" else "Allow",
-                onClick = actions::openListener,
-            )
-            if (stuck == SpecialAccess.LISTENER) RestrictedHint(Modifier.gutter().padding(bottom = 12.dp))
-            // Once turned down, Android shows its prompt no more: the Settings app is the way left.
-            var calendarRefused by rememberSaveable { mutableStateOf(false) }
-            val askCalendar = rememberCalendarAsk(onRefused = { calendarRefused = true })
-            val calendarInSettings = access.calendar || calendarRefused
-            AccessRow(
-                title = "Calendar",
-                detail = "Optional. Lets Next up on the Activities tab show your next event for the 15 minutes before it starts. " +
-                    "Island only reads your calendar, and never changes it.",
-                state = onOff(access.calendar),
-                ok = access.calendar.takeIf { it || settings.nextUp },
-                button = if (calendarInSettings) "Review" else "Allow",
-                onClick = if (calendarInSettings) actions::openAppInfo else askCalendar,
-            )
-            PhotosAccessRow(access.photos, settings.screenshotShelf)
-            AccessRow(
-                title = "Do Not Disturb access",
-                detail = "Optional. Lets Island turn on Do Not Disturb for a set time from the Home tab, count it down " +
-                    "and turn it off again. Android gives it to every app with notification access.",
-                state = onOff(access.doNotDisturb),
-                ok = access.doNotDisturb.takeIf { it },
-                button = if (access.doNotDisturb) "Review" else "Allow",
-                onClick = actions::openDoNotDisturbAccess,
-            )
-            AccessRow(
-                title = "Battery optimisation",
-                detail = "If the Island vanishes after a while, find Island in this list and choose not to optimise it.",
-                state = if (access.batteryUnrestricted) "Not restricted" else "Android may pause Island to save battery",
-                ok = access.batteryUnrestricted.takeIf { it },
-                button = "Open list",
-                onClick = actions::openBatteryOptimisation,
-            )
-            SwitchRow(
-                "Keep running in the background",
-                settings.persistentService,
-                actions::setKeepRunning,
-                description = "Shows a small permanent notification so battery savers leave Island alone. " +
-                    "If Island still stops, choose not to optimise it under Battery optimisation above.",
-                footer = when {
-                    !settings.persistentService -> null
-                    !access.notifications -> {
-                        {
-                            InlineNote(
-                                "Android is not allowing notifications from Island, so this notification is hidden. " +
-                                    "Island still keeps running.",
-                                onClick = actions::openAppNotifications,
-                            )
-                        }
-                    }
-                    settings.enabled && !keepAliveRunning -> {
-                        {
-                            InlineNote(
-                                "Android has not let this start yet. Open Island again, or choose not to optimise it " +
-                                    "under Battery optimisation above.",
-                            )
-                        }
-                    }
-                    else -> null
-                },
-            )
-        }
-
         item(key = "diagnostics") {
-            SectionTitle("Diagnostics")
+            header()
             DiagnosticRow(DiagnosticLine("Island", overlayStatus.reason, overlayStatus.showing.takeIf { settings.enabled }))
             if (overlayStatus.geometry.isNotBlank()) DiagnosticRow(DiagnosticLine("Position", overlayStatus.geometry))
             DiagnosticRow(DiagnosticLine("Drawn with", layerName(settings.layer), access.layerGranted(settings.layer)))
@@ -213,7 +275,7 @@ fun SetupScreen() {
                         ReportShare.Uploading -> "Uploading…"
                         is ReportShare.Linked -> "Link copied. It expires in an hour"
                         ReportShare.UploadFailed -> "Upload failed. Try again"
-                        ReportShare.Idle, ReportShare.Copied, ReportShare.CopyFailed -> "Share debug report"
+                        ReportShare.Idle, ReportShare.Copied, ReportShare.CopyFailed -> Setting.DEBUG_REPORT.title
                     },
                     onClick = { ReportUpload.share(context) },
                     kind = ButtonKind.OUTLINE,
@@ -244,16 +306,20 @@ fun SetupScreen() {
                 )
             }
         }
+    }
+}
 
-        item(key = "about") {
-            SectionTitle("About", note = if (version.isNotEmpty()) "Island $version" else "Island")
-            Column(Modifier.gutter()) {
-                for (fact in PrivacyFacts) {
-                    Row(Modifier.padding(vertical = 6.dp)) {
-                        StatusDot(Ink.Tide, Modifier.padding(top = 8.dp))
-                        Text(fact, style = Type.Body, color = Ink.Muted, modifier = Modifier.padding(start = 12.dp))
-                    }
-                }
+/** The version, and what leaves the phone. */
+@Composable
+internal fun AboutRows() {
+    val context = LocalContext.current
+    val version = remember { versionName(context) }
+    SectionTitle(if (version.isNotEmpty()) "Island $version" else "Island", topGap = 8.dp)
+    Column(Modifier.gutter()) {
+        for (fact in PrivacyFacts) {
+            Row(Modifier.padding(vertical = 6.dp)) {
+                StatusDot(Ink.Tide, Modifier.padding(top = 8.dp))
+                Text(fact, style = Type.Body, color = Ink.Muted, modifier = Modifier.padding(start = 12.dp))
             }
         }
     }
@@ -265,8 +331,6 @@ private val PrivacyFacts = listOf(
     "Nothing else leaves your phone. There are no accounts, ads or analytics.",
     "What your notifications say is kept in memory only while it is shown, and never saved.",
 )
-
-private fun onOff(on: Boolean) = if (on) "On" else "Off"
 
 /**
  * Seeing the phone's photos, for the screenshot shelf only. Asked for here or from the shelf's
@@ -283,7 +347,7 @@ private fun PhotosAccessRow(permitted: Boolean, shelfOn: Boolean) {
     val inSettings = permitted || refused
     AccessRow(
         title = "Photos",
-        detail = "Optional. Lets the screenshot shelf on the Activities tab show a screenshot you just took. " +
+        detail = "Lets Screenshots, under Phone alerts, show a screenshot you just took. " +
             "Choose to allow all photos: Island looks only at new screenshots, and never changes or sends a picture.",
         state = onOff(permitted),
         ok = permitted.takeIf { it || shelfOn },

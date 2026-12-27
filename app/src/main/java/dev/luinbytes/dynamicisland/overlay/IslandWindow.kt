@@ -1,6 +1,5 @@
 package dev.luinbytes.dynamicisland.overlay
 
-import dev.luinbytes.dynamicisland.core.IslandLog
 import android.content.Context
 import android.content.res.Configuration
 import android.graphics.Rect
@@ -15,10 +14,9 @@ import android.view.ViewGroup
 import android.view.WindowInsets
 import android.view.WindowManager
 import android.view.inputmethod.InputMethodManager
+import android.widget.FrameLayout
 import android.window.OnBackInvokedCallback
 import android.window.OnBackInvokedDispatcher
-import dev.luinbytes.dynamicisland.IslandRuntime
-import android.widget.FrameLayout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -37,8 +35,10 @@ import androidx.savedstate.SavedStateRegistry
 import androidx.savedstate.SavedStateRegistryController
 import androidx.savedstate.SavedStateRegistryOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
+import dev.luinbytes.dynamicisland.IslandRuntime
 import dev.luinbytes.dynamicisland.core.IslandInteractor
 import dev.luinbytes.dynamicisland.core.IslandLayer
+import dev.luinbytes.dynamicisland.core.IslandLog
 import dev.luinbytes.dynamicisland.core.IslandPresentation
 import dev.luinbytes.dynamicisland.core.IslandSettings
 import dev.luinbytes.dynamicisland.core.IslandSnapshot
@@ -54,10 +54,10 @@ import dev.luinbytes.dynamicisland.geometry.LayoutRequest
 import dev.luinbytes.dynamicisland.geometry.RectPx
 import dev.luinbytes.dynamicisland.statusbar.BarFacts
 import dev.luinbytes.dynamicisland.ui.scene.GestureRules
-import dev.luinbytes.dynamicisland.ui.scene.slimHitSlop
 import dev.luinbytes.dynamicisland.ui.scene.IslandScene
 import dev.luinbytes.dynamicisland.ui.scene.IslandSceneActions
 import dev.luinbytes.dynamicisland.ui.scene.resolveStage
+import dev.luinbytes.dynamicisland.ui.scene.slimHitSlop
 import kotlin.math.ceil
 import kotlin.math.floor
 import kotlin.math.max
@@ -126,7 +126,7 @@ internal enum class RenderResult {
  *
  * ## On its side
  *
- * With "In landscape" set to Slim the Island is an upright capsule around a punch hole on the
+ * With "Phone turned sideways" set to Slim the Island is an upright capsule around a punch hole on the
  * left or right edge ([IslandLayout.isVertical]). Nothing here assumes the top of the screen:
  * both strategies size the window from the layout's own rectangle, and every layout the
  * geometry hands out on such a display is that one capsule, so the envelope is the capsule
