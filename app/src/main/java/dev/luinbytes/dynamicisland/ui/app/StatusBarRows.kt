@@ -23,6 +23,7 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
 import dev.luinbytes.dynamicisland.core.IslandSettings
 import dev.luinbytes.dynamicisland.core.IslandSettingsStore
+import dev.luinbytes.dynamicisland.sources.PanelPhone
 import dev.luinbytes.dynamicisland.sources.device.AccessoryBattery
 import dev.luinbytes.dynamicisland.statusbar.BarItem
 import dev.luinbytes.dynamicisland.statusbar.ShizukuState
@@ -51,6 +52,12 @@ internal fun StatusBarSection(settings: IslandSettings) {
     val askBluetooth = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         AppAccess.refresh(context)
         bluetoothRefused = !granted
+    }
+    var locationRefused by rememberSaveable { mutableStateOf(false) }
+    // Android takes a request for the exact location only together with the approximate one.
+    val askLocation = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        AppAccess.refresh(context)
+        locationRefused = !PanelPhone.mayNameNetworks(context)
     }
     val askShizuku = { then: () -> Unit ->
         StatusBarControl.requestPermission { granted ->
@@ -90,6 +97,16 @@ internal fun StatusBarSection(settings: IslandSettings) {
                     InlineNote(
                         "Allow Nearby devices to show the Bluetooth icon",
                         onClick = if (bluetoothRefused) actions::openAppInfo else ({ askBluetooth.launch(Manifest.permission.BLUETOOTH_CONNECT) }),
+                    )
+                }
+            }
+            !PanelPhone.mayNameNetworks(context) -> {
+                {
+                    InlineNote(
+                        "Allow exact Location to see network names when you hold the Wi-Fi switch",
+                        onClick = if (locationRefused) actions::openAppInfo else ({
+                            askLocation.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))
+                        }),
                     )
                 }
             }

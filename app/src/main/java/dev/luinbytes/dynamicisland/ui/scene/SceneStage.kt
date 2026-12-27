@@ -97,6 +97,8 @@ private fun planFor(
     // The same measure the layout was sized with, see IslandLayouts.target.
     measure = PlatformTextWidth.at(layout.density),
     composing = composing,
+    // The layout took the rows that fit the display, so its own height fits the same ones again.
+    bodyRoomDp = if (layout.body.isEmpty) Float.MAX_VALUE else layout.body.height / layout.density,
 )
 
 /** Which of [content]'s buttons wait for their app. The empty set is shared, so most stages stay equal. */

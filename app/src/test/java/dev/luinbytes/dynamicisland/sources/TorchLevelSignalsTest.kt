@@ -8,13 +8,17 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
-import org.robolectric.shadows.ShadowCameraCharacteristics
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.Implementation
+import org.robolectric.annotation.Implements
+import org.robolectric.shadows.ShadowCameraCharacteristics
+import org.robolectric.shadows.ShadowCameraManager
 
 /**
  * The flashlight's brightness as [DeviceSignals] reads and sets it. A test phone has no flash
@@ -68,7 +72,7 @@ class TorchLevelSignalsTest {
         addBackCamera(maxLevel = 45)
         signals.start()
         idle()
-        // Setting a level would switch it on, and Island never switches the flashlight on.
+        // Setting a level would switch it on, and only the torch's own controls ask for that.
         assertFalse(signals.setTorchLevel(20))
         assertNull(signals.snapshot.torchLevel)
         cameras.setTorchMode("0", true)
@@ -93,5 +97,31 @@ class TorchLevelSignalsTest {
         idle()
         val level = signals.snapshot.torchLevel
         assertEquals("a level, when there is one, is inside the range", true, level == null || level in 1..45)
+    }
+
+    /** Takes a level, which the test phone's own flash refuses. */
+    @Implements(CameraManager::class)
+    class DimmableFlash : ShadowCameraManager() {
+        @Implementation(minSdk = 33)
+        protected fun turnOnTorchWithStrengthLevel(cameraId: String, level: Int) {
+            asked += "$cameraId at $level"
+        }
+
+        companion object {
+            val asked = ArrayList<String>()
+        }
+    }
+
+    @Test
+    @Config(shadows = [DimmableFlash::class])
+    fun theTorchControlsSwitchItOnAtTheirLevel() {
+        addBackCamera(maxLevel = 45)
+        signals.start()
+        cameras.setTorchMode("0", false)
+        idle()
+        assertFalse(signals.setTorchLevel(27))
+        assertTrue(signals.setTorchLevel(27, turnOn = true))
+        assertTrue(signals.setTorchLevel(900, turnOn = true))
+        assertEquals(listOf("0 at 27", "0 at 45"), DimmableFlash.asked)
     }
 }

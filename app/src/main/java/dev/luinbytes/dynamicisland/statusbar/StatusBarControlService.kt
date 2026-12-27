@@ -14,8 +14,8 @@ import kotlin.system.exitProcess
 
 /**
  * Runs in a process of its own that Shizuku starts with shell rights, never in the app. It does
- * what an app may not: hide the clock and icons of the phone's status bar, and press the few
- * switches of [PhoneSwitch].
+ * what an app may not: hide the clock and icons of the phone's status bar, press the few
+ * switches of [PhoneSwitch], and list the saved networks.
  *
  * Android ties the hiding to [token], an object of this process, and undoes it by itself when
  * the process is gone. This process ends with the app that asked ([owner]), so a crash, an
@@ -52,16 +52,27 @@ internal class StatusBarControlService : IStatusBarControl.Stub() {
 
     /** Not synchronized: a switch that hangs must not keep the phone's bar from coming back. */
     override fun setSwitch(which: Int, value: Int): String? = attempt {
-        val command = PhoneSwitch.of(which)?.command(value, Build.VERSION.SDK_INT) ?: error("no such switch")
-        val process = ProcessBuilder(command)
-            .redirectErrorStream(true)
-            .redirectOutput(File("/dev/null"))
-            .start()
+        run(PhoneSwitch.of(which)?.command(value, Build.VERSION.SDK_INT) ?: error("no such switch"), ProcessBuilder.Redirect.to(NOWHERE))
+    }
+
+    /** Not synchronized either. */
+    override fun savedNetworks(): String? {
+        var printed: String? = null
+        attempt {
+            // Read once it has ended. A list too long for the pipe never ends, and is given up on.
+            printed = run(SavedNetworks.COMMAND, ProcessBuilder.Redirect.PIPE).inputStream.bufferedReader().readText()
+        }
+        return printed
+    }
+
+    private fun run(command: List<String>, output: ProcessBuilder.Redirect): Process {
+        val process = ProcessBuilder(command).redirectErrorStream(true).redirectOutput(output).start()
         if (!process.waitFor(COMMAND_SECONDS, TimeUnit.SECONDS)) {
             process.destroyForcibly()
             error("no answer")
         }
         if (process.exitValue() != 0) error("exit ${process.exitValue()}")
+        return process
     }
 
     private inline fun attempt(block: () -> Unit): String? = try {
@@ -97,6 +108,7 @@ internal class StatusBarControlService : IStatusBarControl.Stub() {
     private companion object {
         const val NOTHING = 0
         const val COMMAND_SECONDS = 5L
+        val NOWHERE = File("/dev/null")
 
         /**
          * The `View.STATUS_BAR_DISABLE_*` flags for notification icons, system icons, clock and

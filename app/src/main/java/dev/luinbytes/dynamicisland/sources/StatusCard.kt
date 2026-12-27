@@ -25,12 +25,21 @@ internal object StatusCard {
     /**
      * @param alarm when the next alarm rings, as the phone writes it
      * @param waiting the switches that were pressed and that Android has not answered yet
+     * @param panel the open controls of one of the switches, see [StatusPanels]
      */
-    fun of(bar: BarFacts, device: DeviceSignalSnapshot, headphones: Int?, alarm: String?, waiting: Set<String> = emptySet()) = IslandGlance.Status(
+    fun of(
+        bar: BarFacts,
+        device: DeviceSignalSnapshot,
+        headphones: Int?,
+        alarm: String?,
+        waiting: Set<String> = emptySet(),
+        panel: IslandGlance.Panel? = null,
+    ) = IslandGlance.Status(
         alarm = alarm,
         lines = listOfNotNull(battery(bar, device), connection(bar), headphones?.let { Line(LineKind.HEADPHONES, "Headphones", "$it%") }),
         switches = switches(bar, device, waiting),
         bar = bar,
+        panel = panel,
     )
 
     private fun battery(bar: BarFacts, device: DeviceSignalSnapshot): Line? = bar.battery?.let { battery ->

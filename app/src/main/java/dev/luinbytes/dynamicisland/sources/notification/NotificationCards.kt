@@ -131,6 +131,8 @@ object NotificationCards {
         }
         val said = popUp(facts, parts, appLabel, image, lockScreen.copy(locked = false))
         return said.copy(
+            // A row's buttons are its answers, see [answers], and the shade decides which row has them.
+            actions = emptyList(),
             icon = said.icon as? IslandIcon.Image ?: app,
             details = said.details?.copy(appIcon = app),
             sensitive = said.sensitive && !lockScreen.locked,
@@ -254,6 +256,17 @@ object NotificationCards {
             // So the phone's can be taken off again when their switch is turned off.
             fromPhone = suggestions.size - ownShown,
         )
+    }
+
+    /**
+     * The same answers as buttons on a row of the notifications card, the app's Reply button first
+     * where it takes typed text. Ready answers that want editing first are left to the pop up,
+     * which has the field for it.
+     */
+    internal fun answers(parts: NotificationParts, lockScreen: LockScreenFacts, replies: ReplyOptions): List<NotificationShade.Answer> {
+        val reply = replyOf(parts, lockScreen, replies) ?: return emptyList()
+        return listOfNotNull(parts.reply?.takeIf { reply.freeForm }?.let { NotificationShade.Answer(it.label, ready = false) }) +
+            reply.suggestions.filterNot { reply.editBeforeSend }.map { NotificationShade.Answer(it, ready = true) }
     }
 
     /** The most ready answers a pop up offers. */

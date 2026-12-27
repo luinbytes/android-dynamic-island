@@ -255,7 +255,7 @@ internal object StatusBarSource {
         else -> null
     }
 
-    private val PROFILES = buildList {
+    val PROFILES = buildList {
         add(BluetoothProfile.HEADSET)
         add(BluetoothProfile.A2DP)
         add(BluetoothProfile.HEARING_AID)

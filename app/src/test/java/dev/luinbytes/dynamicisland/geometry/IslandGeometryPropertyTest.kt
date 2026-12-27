@@ -225,7 +225,9 @@ class IslandGeometryPropertyTest {
     fun thePillIsNeverWiderThanItsContentNeeds() {
         // Each side of a centred sensor is its content, 4 dp of black to the sensor and 8 dp to the
         // end of the pill. With nothing to show on a side, the sensor keeps only its own rim.
-        // That is the hugging body; "Balanced sides" is checked on its own below.
+        // That is the hugging body; "Balanced sides" is checked on its own below. Soft padding
+        // leaves the ends as they are and puts up to half of the difference between the sides
+        // beside the camera, on the shorter one.
         val requests = GeometryFixtures.requests.filter { it.isRow() }
         forEachLayout(portrait, listOf(GeometryTuning(balancedSides = false)), requests) { display, _, request, layout, describe ->
             val d = display.density
@@ -245,14 +247,17 @@ class IslandGeometryPropertyTest {
                 return@forEachLayout
             }
             if (layout.cutout.side != CutoutSide.CENTER || leading.top >= sensor.bottom - EPS) return@forEachLayout
-            expect(abs(sensor.left - leading.right - IslandSizing.SENSOR_GAP_DP * d) <= EPS) { "leading does not hug the sensor: ${describe()}" }
+            val rim = max(IslandSizing.SENSOR_PAD_DP * d, (pill.height - min(sensor.width, sensor.height)) / 2f)
+            val around = (IslandSizing.SENSOR_GAP_DP + IslandSizing.END_PAD_DP) * d
+            val before = around + leading.width
+            val after = if (request.trailingDp > 0f) around + trailing.width else rim
+            val softBefore = sensor.left - pill.left - before
+            val softAfter = pill.right - sensor.right - after
+            expect(softBefore in -EPS..max(0f, after - before) / 2f + EPS) { "leading side reaches $softBefore too far: ${describe()}" }
+            expect(softAfter in -EPS..max(0f, before - after) / 2f + EPS) { "trailing side reaches $softAfter too far: ${describe()}" }
             expect(abs(leading.left - pill.left - IslandSizing.END_PAD_DP * d) <= EPS) { "slack before the leading content: ${describe()}" }
             if (request.trailingDp > 0f) {
-                expect(abs(trailing.left - sensor.right - IslandSizing.SENSOR_GAP_DP * d) <= EPS) { "trailing does not hug the sensor: ${describe()}" }
                 expect(abs(pill.right - trailing.right - IslandSizing.END_PAD_DP * d) <= EPS) { "slack after the trailing content: ${describe()}" }
-            } else {
-                val rim = max(IslandSizing.SENSOR_PAD_DP * d, (pill.height - min(sensor.width, sensor.height)) / 2f)
-                expect(abs(pill.right - sensor.right - rim) <= EPS) { "bare side is not just the sensor's rim: ${describe()}" }
             }
         }
     }
@@ -394,9 +399,15 @@ class IslandGeometryPropertyTest {
             val bubbles = layout.bubbles
             val pill = layout.pill
 
-            expect(pill == circles.pill && layout.leading == circles.leading && layout.trailing == circles.trailing) {
-                "asking for a capsule moved the body: ${describe()}"
+            // A capsule that only had room on the other side of the body leaves soft padding other
+            // room than the circle did. Before that padding the body is the same all the same.
+            val sameSide = bubbles.zip(circles.bubbles).all { (one, other) -> (one.centerX > pill.centerX) == (other.centerX > circles.pill.centerX) }
+            val same = if (tuning.balancedSides || sameSide) {
+                pill == circles.pill && layout.leading == circles.leading && layout.trailing == circles.trailing
+            } else {
+                layout.middle == circles.middle && abs(layout.leading.width - circles.leading.width) <= EPS && abs(layout.trailing.width - circles.trailing.width) <= EPS
             }
+            expect(same) { "asking for a capsule moved the body: ${describe()}" }
             expect(bubbles.size == circles.bubbles.size) { "asking for a capsule changed the number of bubbles: ${describe()}" }
             for ((index, bubble) in bubbles.withIndex()) {
                 expect(bubble.height <= pill.height + EPS) { "bubble taller than the body: ${describe()}" }

@@ -33,6 +33,7 @@ import dev.luinbytes.dynamicisland.core.IslandSettings
 import dev.luinbytes.dynamicisland.core.IslandSnapshot
 import dev.luinbytes.dynamicisland.geometry.DevicePresets
 import dev.luinbytes.dynamicisland.geometry.IslandLayouts
+import dev.luinbytes.dynamicisland.geometry.IslandSizing
 import dev.luinbytes.dynamicisland.statusbar.BarBattery
 import dev.luinbytes.dynamicisland.statusbar.BarFacts
 import org.junit.Assert.assertEquals
@@ -86,6 +87,40 @@ class StatusEndsSceneTest {
         rest()
         compose.onNodeWithContentDescription(start).assertExists()
         compose.onNodeWithContentDescription("Battery 30%, charging").assertExists()
+    }
+
+    @Test
+    fun softPaddingMovesTheClockOutWithItsSideAndTouchesStillPartAtTheCamera() {
+        val soft = IslandSettings(balancedSides = false)
+        val facts = quiet.copy(apps = listOf("a", "b"))
+        val actions = RecordingActions()
+        compose.mainClock.autoAdvance = false
+        compose.setContent { SceneFrame(display, IslandSamples.snapshot(SampleState.IDLE), soft, actions, backdrop = false, status = facts) }
+        fun click(x: Float): List<String> {
+            compose.waitForIdle()
+            compose.mainClock.advanceTimeBy(2_000L)
+            actions.events.clear()
+            compose.onRoot().performTouchInput { click(Offset(x, 100f)) }
+            compose.mainClock.advanceTimeBy(100L)
+            return actions.events.toList()
+        }
+        val pill = IslandLayouts.home(display, soft, facts).pill
+        val camera = IslandLayouts.home(display, soft, facts).sensor!!
+        val gap = IslandSizing.CONTENT_GAP_DP * display.density
+        val pad = IslandSizing.STATUS_PAD_DP * display.density
+        click(camera.centerX)
+        val clock = compose.onNodeWithContentDescription("22:41, notifications from 2 apps").fetchSemanticsNode().boundsInRoot
+        val battery = compose.onNodeWithContentDescription("Battery 30%, charging", substring = true).fetchSemanticsNode().boundsInRoot
+        assertEquals("the clock is at the end of the pill", pill.left + pad, clock.left, 1.5f)
+        assertEquals("the battery's side is as it was, at the end", pill.right - pad, battery.right, 1.5f)
+        assertEquals("and against the camera", camera.right + gap, battery.left, 1.5f)
+        val spare = camera.left - gap - clock.right
+        assertTrue("the spare room is between the clock and the camera: $spare", spare > GestureRules.HIT_SLOP_DP * display.density)
+
+        assertEquals("the pill answers up to its end", listOf("clock"), click(pill.left + 2f))
+        assertEquals("as does the spare room", listOf("clock"), click(clock.right + spare / 2f))
+        assertEquals("the clock's side ends at the camera", listOf("clock"), click(camera.centerX - 4f))
+        assertEquals(listOf("swipe:DOWN"), click(camera.centerX + 4f))
     }
 
     @Test

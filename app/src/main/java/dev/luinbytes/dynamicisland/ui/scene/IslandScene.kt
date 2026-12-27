@@ -115,6 +115,12 @@ interface IslandSceneActions {
      */
     fun onLevel(sourceId: String, value: Int) {}
 
+    /** A switch of the status card was held, or the one whose controls are open was tapped: they open or fold away. */
+    fun onHold(sourceId: String, actionId: String) {}
+
+    /** A finger set a slider of the open controls to [value], once for each step like [onLevel]. */
+    fun onSlider(sourceId: String, sliderId: String, value: Int) {}
+
     /**
      * An answer to a pulled open message is to be sent: [text] goes through the reply button
      * [actionId] of [sourceId]. [fromChoice] is true for a ready answer sent as it was offered
@@ -252,7 +258,7 @@ private class GestureModel(
     val target: RectPx,
     /** The bubbles and the capsules of the status bar beside the body, which answer their own taps. */
     val bubbles: List<RectPx>,
-    /** Between the two ends of a resting pill that carries the phone's status bar. */
+    /** What parts the clock's side from the battery's: [IslandLayout.middle]. */
     val middle: Float = target.centerX,
 )
 
@@ -529,9 +535,8 @@ private fun restModel(target: IslandLayout, reach: IslandReach, rules: GestureRu
     val opened = reach.opened?.layout
     val pullTravel = opened?.let { max(it.pill.bottom - target.pill.bottom, GestureRules.MIN_PULL_TRAVEL_DP * density) } ?: 0f
     val bounds = opened?.bounds?.union(target.bounds) ?: target.bounds
-    val ends = target.status?.takeIf { it.start != null && it.end != null }
     return GestureModel(
-        middle = ends?.let { (it.startRect.right + it.endRect.left) / 2f } ?: target.pill.centerX,
+        middle = target.middle,
         key = REST_KEY,
         context = GestureContext(if (bar) GestureSurface.STATUS_BAR else GestureSurface.REST, pullTravel = pullTravel, holdOpens = opened != null),
         opened = opened?.let(BodyShape::of),
@@ -696,6 +701,8 @@ private fun StageHost(
                     onAction = { actionId -> sourceId()?.let { actions.value.onAction(it, actionId) } },
                     onSeek = { positionMs -> sourceId()?.let { actions.value.onSeek(it, positionMs) } },
                     onLevel = { value -> sourceId()?.let { actions.value.onLevel(it, value) } },
+                    onHold = { actionId -> sourceId()?.let { actions.value.onHold(it, actionId) } },
+                    onSlider = { sliderId, value -> sourceId()?.let { actions.value.onSlider(it, sliderId, value) } },
                     onReply = { actionId, text, fromChoice -> sourceId()?.let { actions.value.onReply(it, actionId, text, fromChoice) } },
                     onReplyTyping = { hasText -> actions.value.onReplyTyping(hasText) },
                     onReplyClose = { actions.value.onReplyClose() },

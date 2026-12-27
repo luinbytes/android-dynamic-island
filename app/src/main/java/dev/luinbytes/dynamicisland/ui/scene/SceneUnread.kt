@@ -84,15 +84,17 @@ internal const val FACE_LOGO_TAG = "face-logo"
  * The face of [content]. With [logo] it says which app it is from: the app's logo stands in for
  * the letter, or sits on the lower near edge of the photo. That is the edge a pill's overlapping
  * faces leave free, as each lies partly under the next.
+ *
+ * @param ground what the face lies on, which rings it and its logo
  */
 @Composable
-private fun Face(content: IslandContent, size: Dp, letterSp: Float, logo: Boolean) {
+internal fun Face(content: IslandContent, size: Dp, letterSp: Float, logo: Boolean, ground: Color = Color.Black) {
     val face = unreadFace(content)
     val accent = Color(content.accent)
     Box(
         Modifier
             .size(size)
-            .drawBehind { drawCircle(Color.Black, radius = this.size.minDimension / 2f + FaceRing.toPx()) },
+            .drawBehind { drawCircle(ground, radius = this.size.minDimension / 2f + FaceRing.toPx()) },
         contentAlignment = Alignment.Center,
     ) {
         when {
@@ -100,7 +102,7 @@ private fun Face(content: IslandContent, size: Dp, letterSp: Float, logo: Boolea
                 BitmapImage(face.bitmap, size, CircleShape, SceneColors.Ink)
                 if (logo) {
                     val disc = size * IslandSizing.FACE_BADGE
-                    Disc(Color.Black, disc, Modifier.align(Alignment.BottomStart).offset(x = -FaceRing, y = FaceRing).testTag(FACE_LOGO_TAG)) {
+                    Disc(ground, disc, Modifier.align(Alignment.BottomStart).offset(x = -FaceRing, y = FaceRing).testTag(FACE_LOGO_TAG)) {
                         val badge = content.iconWithoutPicture
                         val shape = if (badge is IslandIcon.App) Modifier.clip(CircleShape) else Modifier
                         IslandIconView(badge, accent, disc * IslandSizing.BADGE_LOGO, shape)
@@ -169,21 +171,14 @@ private val UnreadLine = SceneType.style(IslandSizing.HEADER_SP.sp, color = Scen
 
 /**
  * One conversation on the unread stack's card: its face, its name and its last line. The whole
- * row is the target, and a tap opens the conversation in its app. A row of the notifications card
- * is the same with [trailing] at its end and words of its own for a screen reader.
+ * row is the target, and a tap opens the conversation in its app.
  */
 @Composable
-internal fun UnreadRow(
-    row: IslandUnread,
-    modifier: Modifier = Modifier,
-    spoken: String? = null,
-    trailing: @Composable () -> Unit = {},
-    onOpen: () -> Unit,
-) {
+internal fun UnreadRow(row: IslandUnread, onOpen: () -> Unit) {
     val content = row.content
     val line = content.subtitle?.trim()?.takeIf { it.isNotEmpty() }
     Row(
-        modifier
+        Modifier
             .fillMaxSize()
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
@@ -192,7 +187,7 @@ internal fun UnreadRow(
                 onClickLabel = "Open",
                 onClick = onOpen,
             )
-            .semantics { contentDescription = spoken ?: listOfNotNull(content.title.trim(), line).joinToString(", ") },
+            .semantics { contentDescription = listOfNotNull(content.title.trim(), line).joinToString(", ") },
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Face(content, IslandCards.UNREAD_FACE_DP.dp, 14f, logo = true)
@@ -201,6 +196,5 @@ internal fun UnreadRow(
             FadingText(content.title.trim(), UnreadName, words = true)
             line?.let { FadingText(it, UnreadLine) }
         }
-        trailing()
     }
 }

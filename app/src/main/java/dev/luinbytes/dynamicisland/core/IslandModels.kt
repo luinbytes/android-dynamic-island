@@ -476,17 +476,77 @@ data class IslandGlance(
      * @param lines the battery, the connection and a headset, in that order
      * @param switches in the order they are drawn
      * @param bar what the drawing at the start of each line is drawn from
+     * @param panel the controls of the switch that was held, or null while none are open
      */
-    data class Status(val alarm: String?, val lines: List<Line>, val switches: List<IslandAction>, val bar: BarFacts)
+    data class Status(val alarm: String?, val lines: List<Line>, val switches: List<IslandAction>, val bar: BarFacts, val panel: Panel? = null)
 
     /** One line of the status card: a drawing, a name and, at the far end, how it is doing. */
     data class Line(val kind: LineKind, val name: String, val detail: String? = null)
 
-    enum class LineKind { EVENT, BATTERY, WIFI, MOBILE, AIRPLANE, HEADPHONES }
+    enum class LineKind {
+        EVENT,
+        BATTERY,
+        WIFI,
+        MOBILE,
+        AIRPLANE,
+        HEADPHONES,
 
-    /** Every line of the status card, the next event first. Empty for the plain glance. */
+        /** A line of room for the open [Panel], which is drawn under the switches. It says nothing itself. */
+        PANEL,
+    }
+
+    /**
+     * Every line of the status card, the next event first, and at the end the room its open
+     * [Panel] takes. Empty for the plain glance.
+     */
     val lines: List<Line>
-        get() = status?.let { listOfNotNull(event?.let { Line(LineKind.EVENT, it.title.trim(), it.time.trim()) }) + it.lines }.orEmpty()
+        get() = status?.let { card ->
+            listOfNotNull(event?.let { Line(LineKind.EVENT, it.title.trim(), it.time.trim()) }) + card.lines +
+                List(card.panel?.lines ?: 0) { Line(LineKind.PANEL, "") }
+        }.orEmpty()
+
+    /**
+     * The controls of one switch of the status card, open under the row of switches.
+     *
+     * @param id the switch it belongs to
+     * @param value how it stands, at the far end of the title
+     * @param settings opens the phone's own settings page for it
+     * @param needsUnlock true when a locked phone shows only the title, see [forDisplay]
+     */
+    data class Panel(
+        val id: String,
+        val title: String,
+        val controls: Controls,
+        val value: String? = null,
+        val settings: IslandAction? = null,
+        val needsUnlock: Boolean = false,
+    ) {
+        /** How many lines of the card it takes: its title, what is under it, and one for the space around them. */
+        val lines: Int
+            get() = 2 + when (controls) {
+                // One bar is drawn thick, and several need room for a finger each.
+                is Controls.Sliders -> controls.sliders.size + 1
+                is Controls.Rows -> controls.rows.size + if (controls.hint != null) 1 else 0
+                is Controls.Choices -> 2
+            }
+    }
+
+    /** What a [Panel] holds under its title. */
+    sealed interface Controls {
+        data class Sliders(val sliders: List<Slider>) : Controls
+
+        /** Things that are only looked at, and one line of plain words under them. */
+        data class Rows(val rows: List<Row> = emptyList(), val hint: String? = null) : Controls
+
+        /** One of these holds at a time: the one whose [IslandAction.toggle] is on. */
+        data class Choices(val choices: List<IslandAction>) : Controls
+    }
+
+    /** A level to drag. [min] is the least a finger can set it to. */
+    data class Slider(val id: String, val label: String, val level: IslandLevel, val min: Int = 0, val glyph: IslandGlyph? = null)
+
+    /** [current] is the one in use, which stands out. */
+    data class Row(val glyph: IslandGlyph, val name: String, val detail: String, val current: Boolean = false)
 
     /**
      * @param time when it starts, as a time of day
@@ -797,6 +857,12 @@ interface IslandSourceOwner {
 
     /** Sets the [IslandContent.level] of a source. Returns false when it has none to set. */
     fun setLevel(sourceId: String, value: Int): Boolean = false
+
+    /** The switch [actionId] was held: its [IslandGlance.Panel] opens, or folds away when it is the open one. */
+    fun hold(sourceId: String, actionId: String): Boolean = false
+
+    /** Sets one [IslandGlance.Slider] of the open panel. Returns false when Android did not take it. */
+    fun setSlider(sourceId: String, sliderId: String, value: Int): Boolean = false
 
     /**
      * Sends [text] through the reply button [actionId] of a source or pop up. [fromChoice] is

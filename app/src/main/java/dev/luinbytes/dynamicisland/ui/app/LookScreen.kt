@@ -312,7 +312,8 @@ private fun LazyListScope.controls(
             settings.balancedSides,
             { on -> update { it.copy(balancedSides = on) } },
             description = if (centredCamera(display, settings)) {
-                "Both sides of the pill reach equally far, so the camera sits in the exact middle."
+                "Both sides of the pill reach equally far, so the camera sits in the exact middle. " +
+                    "When off, the shorter side gets a little extra room."
             } else {
                 "For a camera in the middle of the screen. Here the Island grows from the corner."
             },

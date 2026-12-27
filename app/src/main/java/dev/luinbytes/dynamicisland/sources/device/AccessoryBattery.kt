@@ -20,8 +20,9 @@ import dev.luinbytes.dynamicisland.core.IslandLog
  *   a level with a broadcast that the SDK does not list, so it is named here by its text. It may
  *   stop arriving on any Android release, and then the pop up simply says "Connected" as before.
  * - Hearing it needs the Nearby devices permission (`BLUETOOTH_CONNECT`), which also lets an app
- *   see paired devices. Island uses it for nothing but this: it never lists, connects to or
- *   disconnects anything, and calls no hidden method.
+ *   see paired devices. This class uses it for nothing but the level, and Island never connects
+ *   to or disconnects anything and calls no hidden method. The one place that lists them is the
+ *   status card's Bluetooth controls, see [dev.luinbytes.dynamicisland.sources.PanelPhone].
  * - One level per device. Left, right and case levels are kept by the system for itself: no
  *   public class in `android.bluetooth` or `android.companion` has a battery member, and the one
  *   public headset broadcast for vendor AT commands relays commands that carry a single level.

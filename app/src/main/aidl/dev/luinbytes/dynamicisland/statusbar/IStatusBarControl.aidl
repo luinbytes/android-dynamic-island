@@ -19,4 +19,7 @@ interface IStatusBarControl {
      * set to. Returns null when Android took it, or what went wrong.
      */
     String setSwitch(int which, int value) = 3;
+
+    /** What `cmd wifi list-networks` prints: the names of the saved networks. Null when it could not be read. */
+    String savedNetworks() = 4;
 }
