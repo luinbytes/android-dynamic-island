@@ -94,7 +94,12 @@ internal object StatusBarReplacement {
         card = facts
         StatusBarSource.countSeconds(carries && settings.statusBarSeconds)
         if (!carries) return null
-        return StatusBarSource.facts.shown(settings.statusBarApps, settings.statusBarBatteryNumber, BarItem.named(settings.statusBarHiddenIcons))
+        return StatusBarSource.facts.shown(
+            apps = settings.statusBarApps,
+            batteryStyle = settings.statusBarBatteryStyle,
+            batteryNumber = settings.statusBarBatteryNumber,
+            hidden = BarItem.named(settings.statusBarHiddenIcons),
+        )
     }
 
     private val tellCard = Runnable { onCard() }

@@ -29,7 +29,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -39,7 +38,6 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.PathParser
@@ -49,9 +47,7 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import dev.luinbytes.dynamicisland.core.IslandIcon
 import dev.luinbytes.dynamicisland.geometry.RectPx
 import dev.luinbytes.dynamicisland.geometry.StatusSlots
@@ -59,6 +55,7 @@ import dev.luinbytes.dynamicisland.statusbar.BarBattery
 import dev.luinbytes.dynamicisland.statusbar.BarFacts
 import dev.luinbytes.dynamicisland.statusbar.BarItem
 import dev.luinbytes.dynamicisland.statusbar.BarRinger
+import dev.luinbytes.dynamicisland.statusbar.BatteryShape
 import dev.luinbytes.dynamicisland.statusbar.StatusBarPlan
 import dev.luinbytes.dynamicisland.statusbar.StatusEnd
 import dev.luinbytes.dynamicisland.statusbar.StatusStart
@@ -270,7 +267,7 @@ internal fun StatusItem(item: BarItem, facts: BarFacts) {
         BarItem.NETWORK -> SceneText(facts.network, SceneType.Compact)
         BarItem.ROAMING -> SceneText(StatusBarPlan.ROAMING, SceneType.Compact)
         BarItem.SIGNAL -> Canvas(Modifier.size(StatusBarPlan.SIGNAL_DP.dp, 12.dp)) { signal(if (facts.noService) 0 else facts.signal ?: 0, crossed = facts.noService) }
-        BarItem.BATTERY -> facts.battery?.let { BatteryPill(it) }
+        BarItem.BATTERY -> facts.battery?.let { BatteryMark(it) }
     }
 }
 
@@ -280,7 +277,11 @@ private fun StatusGlyph(path: Path) = Canvas(Modifier.size(StatusBarPlan.GLYPH_D
 private fun DrawScope.glyph(path: Path) =
     scale(size.minDimension / StatusGlyphs.GRID, pivot = Offset.Zero) { drawPath(path, SceneColors.Ink) }
 
-private val Faint = Color.White.copy(alpha = 0.35f)
+/** What a battery on the charger has beside it, whatever its style. */
+@Composable
+internal fun ChargingBolt() = Canvas(Modifier.width(BatteryShape.BOLT_DP.dp).height(9.dp)) { glyph(StatusGlyphs.bolt) }
+
+internal val Faint = Color.White.copy(alpha = 0.35f)
 
 private fun DrawScope.signal(level: Int, crossed: Boolean) {
     val bars = 4
@@ -352,38 +353,6 @@ private fun DrawScope.wifi(level: Int, online: Boolean) {
         val x = size.width - mark / 2f
         drawLine(SceneColors.Ink, Offset(x, size.height * 0.3f), Offset(x, size.height * 0.68f), mark, StrokeCap.Round)
         drawCircle(SceneColors.Ink, mark * 0.6f, Offset(x, size.height - mark * 0.6f))
-    }
-}
-
-/** The phone's own way of showing it: filled as far as it is charged, with the number inside. */
-@Composable
-private fun BatteryPill(battery: BarBattery) {
-    val fill = when {
-        battery.charging -> Color(0xFF1FC94F)
-        battery.saver -> Color(0xFFFFC917)
-        battery.low -> Color(0xFFF0372B)
-        else -> SceneColors.Ink
-    }
-    val share = battery.percent.coerceIn(0, 100) / 100f
-    val number = SceneType.style(10.5.sp, FontWeight.SemiBold, lineHeight = 13.sp)
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Box(
-            Modifier.size(StatusBarPlan.BATTERY_DP.dp, 13.dp).drawBehind {
-                val corner = CornerRadius(4.dp.toPx())
-                drawRoundRect(Faint, cornerRadius = corner)
-                clipRect(right = size.width * share) { drawRoundRect(fill, cornerRadius = corner) }
-            },
-        ) {
-            if (!battery.numbered) return@Box
-            // Twice, so the number reads on the filled part and on the empty part.
-            Box(Modifier.fillMaxSize().drawWithContent { clipRect(left = size.width * share) { this@drawWithContent.drawContent() } }, Alignment.Center) {
-                SceneText(battery.percent.toString(), number)
-            }
-            Box(Modifier.fillMaxSize().drawWithContent { clipRect(right = size.width * share) { this@drawWithContent.drawContent() } }, Alignment.Center) {
-                SceneText(battery.percent.toString(), number.copy(color = if (battery.low) Color.White else Color.Black))
-            }
-        }
-        if (battery.charging) Canvas(Modifier.width(StatusBarPlan.BOLT_DP.dp).height(9.dp)) { glyph(StatusGlyphs.bolt) }
     }
 }
 
