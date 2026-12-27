@@ -9,6 +9,7 @@ import dev.luinbytes.dynamicisland.ui.app.StatusBarNeed
 import dev.luinbytes.dynamicisland.ui.app.statusBarNeed
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -66,8 +67,8 @@ class StatusBarFactsTest {
     fun withoutNotificationIconsThePillStillHoldsTheRestOfTheBar() {
         val busy = mobile.copy(apps = listOf("a", "b")).shown(apps = false, BatteryStyle.LINE, batteryNumber = false, emptySet())
         val request = StatusBarPlan.request(busy, activity = false, fontScale = 1f)
-        assertEquals(listOf(0), request.starts.map(StatusStart::faces))
-        assertEquals(0, request.starts.single().more)
+        assertEquals(emptyList<AppStack>(), request.stacks)
+        assertNull(request.starts.single().apps)
         assertTrue(request.ends.first().items.containsAll(listOf(BarItem.NETWORK, BarItem.SIGNAL, BarItem.BATTERY)))
         assertEquals(BarBattery(30, numbered = false, style = BatteryStyle.LINE), busy.battery)
     }

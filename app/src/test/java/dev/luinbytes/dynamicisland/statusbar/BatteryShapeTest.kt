@@ -94,7 +94,7 @@ class BatteryShapeTest {
             assertNotNull(case, status?.end)
             assertTrue(case, BarItem.BATTERY in status!!.end!!.items)
             assertTrue(case, status.endRect.width >= BatteryShape.widthDp(battery, scale) * display.density - 0.5f)
-            val parts = if (activity) status.capsules else listOf(status.startRect, status.endRect)
+            val parts = status.capsules
             assertTrue("$case: clock and battery apart", parts.size < 2 || !parts[0].intersects(parts[1]))
             assertTrue("$case: on screen", parts.all { it.left >= 0f && it.right <= display.widthPx })
         }
