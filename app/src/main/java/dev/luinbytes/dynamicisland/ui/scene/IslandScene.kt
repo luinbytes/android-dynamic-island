@@ -469,7 +469,13 @@ private fun SceneRoot(
                     ),
             )
             StageHost(shownStage, origin, reduceMotion, currentStage, currentActions, guard)
-            StatusEnds(shownStatus?.takeIf { it.padPx == null }, status, origin, onClock = { currentActions.value.onClockTap() })
+            StatusEnds(
+                shownStatus?.takeIf { it.padPx == null },
+                status,
+                origin,
+                onClock = { currentActions.value.onClockTap() },
+                onStatus = { currentActions.value.onSwipe(IslandSwipe.DOWN) },
+            )
         }
         // Where the phone can draw it, a bubble comes out of the body like a drop and goes back the same way.
         val liquid = remember(motion) { LiquidBody({ motion.shape() }, { motion.presence }) }
@@ -964,15 +970,15 @@ private fun Modifier.glanceSemantics(actions: State<IslandSceneActions>): Modifi
 internal const val GLANCE_SPOKEN = "Glance: date, next event and batteries"
 
 /** The resting pill as the phone's status bar. Its two ends say what they show. */
-private fun Modifier.statusBarSemantics(glance: Boolean, actions: State<IslandSceneActions>): Modifier = semantics {
+private fun Modifier.statusBarSemantics(card: Boolean, actions: State<IslandSceneActions>): Modifier = semantics {
     contentDescription = STATUS_BAR_SPOKEN
     role = Role.Button
-    onClick("Open the Island") {
+    onClick(if (card) OPEN_STATUS_CARD else "Open the Island") {
         actions.value.onSwipe(IslandSwipe.DOWN)
         true
     }
-    if (glance) {
-        onLongClick("Open the glance") {
+    if (card) {
+        onLongClick(OPEN_STATUS_CARD) {
             actions.value.onLongPress()
             true
         }
@@ -980,6 +986,7 @@ private fun Modifier.statusBarSemantics(glance: Boolean, actions: State<IslandSc
 }
 
 internal const val STATUS_BAR_SPOKEN = "Status bar"
+internal const val OPEN_STATUS_CARD = "Open the status card"
 
 private fun Modifier.restoreSemantics(actions: State<IslandSceneActions>): Modifier = semantics {
     contentDescription = "Hidden by you"

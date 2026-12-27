@@ -422,7 +422,8 @@ private fun LazyListScope.controls(
             "Pull down for a glance",
             settings.pullDownGlance,
             { on -> update { it.copy(pullDownGlance = on) } },
-            description = "When nothing is live, pull down on the camera or hold it to see the date, your next event and your batteries.",
+            description = "When nothing is live, pull down on the camera or hold it to see the date, your next event and your batteries." +
+                if (settings.replaceStatusBar) " The pill of the status bar opens its card either way." else "",
         )
         SwitchRow(
             "Haptics",

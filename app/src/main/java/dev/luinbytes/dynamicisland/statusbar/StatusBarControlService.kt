@@ -6,12 +6,16 @@ import android.os.Build
 import android.os.IBinder
 import android.os.RemoteException
 import androidx.annotation.RequiresApi
+import java.io.File
+import java.io.IOException
 import java.lang.reflect.InvocationTargetException
+import java.util.concurrent.TimeUnit
 import kotlin.system.exitProcess
 
 /**
  * Runs in a process of its own that Shizuku starts with shell rights, never in the app. It does
- * what an app may not: hide the clock and icons of the phone's status bar.
+ * what an app may not: hide the clock and icons of the phone's status bar, and press the few
+ * switches of [PhoneSwitch].
  *
  * Android ties the hiding to [token], an object of this process, and undoes it by itself when
  * the process is gone. This process ends with the app that asked ([owner]), so a crash, an
@@ -46,6 +50,20 @@ internal class StatusBarControlService : IStatusBarControl.Stub() {
         disable(NOTHING)
     }
 
+    /** Not synchronized: a switch that hangs must not keep the phone's bar from coming back. */
+    override fun setSwitch(which: Int, value: Int): String? = attempt {
+        val command = PhoneSwitch.of(which)?.command(value, Build.VERSION.SDK_INT) ?: error("no such switch")
+        val process = ProcessBuilder(command)
+            .redirectErrorStream(true)
+            .redirectOutput(File("/dev/null"))
+            .start()
+        if (!process.waitFor(COMMAND_SECONDS, TimeUnit.SECONDS)) {
+            process.destroyForcibly()
+            error("no answer")
+        }
+        if (process.exitValue() != 0) error("exit ${process.exitValue()}")
+    }
+
     private inline fun attempt(block: () -> Unit): String? = try {
         block()
         null
@@ -54,6 +72,8 @@ internal class StatusBarControlService : IStatusBarControl.Stub() {
     } catch (error: ReflectiveOperationException) {
         error.toString()
     } catch (error: RemoteException) {
+        error.toString()
+    } catch (error: IOException) {
         error.toString()
     } catch (error: RuntimeException) {
         error.toString()
@@ -76,6 +96,7 @@ internal class StatusBarControlService : IStatusBarControl.Stub() {
 
     private companion object {
         const val NOTHING = 0
+        const val COMMAND_SECONDS = 5L
 
         /**
          * The `View.STATUS_BAR_DISABLE_*` flags for notification icons, system icons, clock and

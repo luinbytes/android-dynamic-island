@@ -68,11 +68,11 @@ private const val STATUS_FADE_MS = 160
  * The phone's status bar at the two ends of the resting pill: the clock and the apps with notifications
  * at the near end, signal, battery and the rest at the far end. Null [slots] fade it away.
  *
- * @param onClock what a screen reader's press on the near end does. A finger's is read with every
- * other touch on the pill.
+ * @param onClock what a screen reader's press on the near end does, and [onStatus] one on the far
+ * end. A finger's is read with every other touch on the pill.
  */
 @Composable
-internal fun StatusEnds(slots: StatusSlots?, facts: BarFacts?, origin: Offset, onClock: () -> Unit) {
+internal fun StatusEnds(slots: StatusSlots?, facts: BarFacts?, origin: Offset, onClock: () -> Unit, onStatus: () -> Unit) {
     var last by remember { mutableStateOf<Pair<StatusSlots, BarFacts>?>(null) }
     val now = if (slots != null && facts != null) slots to facts else null
     SideEffect { if (now != null) last = now }
@@ -80,7 +80,7 @@ internal fun StatusEnds(slots: StatusSlots?, facts: BarFacts?, origin: Offset, o
     val (shown, says) = now ?: last?.takeIf { alpha > 0f } ?: return
     Box(Modifier.fillMaxSize().graphicsLayer { this.alpha = alpha }) {
         shown.start?.let { StartRow(it, says, Modifier.placeAt(shown.startRect, origin), onClock) }
-        shown.end?.let { EndRow(it, says, Modifier.placeAt(shown.endRect, origin)) }
+        shown.end?.let { EndRow(it, says, Modifier.placeAt(shown.endRect, origin), onStatus) }
     }
 }
 
@@ -172,8 +172,17 @@ private fun StartRow(start: StatusStart, facts: BarFacts, modifier: Modifier = M
 }
 
 @Composable
-private fun EndRow(end: StatusEnd, facts: BarFacts, modifier: Modifier = Modifier) = Row(
-    modifier.clearAndSetSemantics { contentDescription = endSpoken(facts) },
+private fun EndRow(end: StatusEnd, facts: BarFacts, modifier: Modifier = Modifier, onClick: (() -> Unit)? = null) = Row(
+    modifier.clearAndSetSemantics {
+        contentDescription = endSpoken(facts)
+        if (onClick != null) {
+            role = Role.Button
+            onClick(OPEN_STATUS_CARD) {
+                onClick()
+                true
+            }
+        }
+    },
     horizontalArrangement = Arrangement.spacedBy(StatusBarPlan.ITEM_GAP_DP.dp, Alignment.End),
     verticalAlignment = Alignment.CenterVertically,
 ) {
@@ -218,7 +227,7 @@ private fun AppFaces(apps: List<String>) {
 }
 
 @Composable
-private fun StatusItem(item: BarItem, facts: BarFacts) {
+internal fun StatusItem(item: BarItem, facts: BarFacts) {
     when (item) {
         BarItem.ALARM -> StatusGlyph(StatusGlyphs.alarm)
         BarItem.DO_NOT_DISTURB -> StatusGlyph(StatusGlyphs.doNotDisturb)

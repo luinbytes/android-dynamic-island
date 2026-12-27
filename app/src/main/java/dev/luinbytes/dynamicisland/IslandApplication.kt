@@ -168,7 +168,7 @@ object IslandRuntime {
         SystemMotion.onChange = { IslandOverlay.sync() }
         guarded { SystemMotion.start(appContext) }
         IslandOverlay.initialize(appContext)
-        guarded { StatusBarReplacement.start(appContext) { IslandOverlay.sync() } }
+        guarded { StatusBarReplacement.start(appContext, onChange = { IslandOverlay.sync() }, onCard = GlanceSource::refresh) }
         adapters.forEach { adapter -> guarded { adapter.start(appContext) } }
         IslandKeepAliveService.sync(appContext)
         IslandOverlay.sync()

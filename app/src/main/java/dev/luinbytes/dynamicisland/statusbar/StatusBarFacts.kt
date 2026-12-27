@@ -17,17 +17,25 @@ data class BarFacts(
     val wifi: Int? = null,
     /** False while the Wi-Fi it is joined to does not reach the internet. */
     val wifiOnline: Boolean = true,
+    /** The Wi-Fi switch, whether or not it has found a network. Null until Android has said. */
+    val wifiOn: Boolean? = null,
     val signal: Int? = null,
     /** A phone whose SIM is missing or finds no network. */
     val noService: Boolean = false,
     val roaming: Boolean = false,
     /** "5G", "4G+" and the like, or empty when unknown. */
     val network: String = "",
+    /** Who runs the mobile network, as the phone names them, or empty when unknown. */
+    val carrier: String = "",
     val airplane: Boolean = false,
+    /** True while something is connected. */
     val bluetooth: Boolean = false,
+    /** The Bluetooth switch. Null when it cannot be read. */
+    val bluetoothOn: Boolean? = null,
     val ringer: BarRinger = BarRinger.NORMAL,
     val doNotDisturb: Boolean = false,
-    val alarm: Boolean = false,
+    /** When the next alarm rings, or null when none is set. */
+    val alarmAt: Long? = null,
     val vpn: Boolean = false,
     val hotspot: Boolean = false,
     val dataSaver: Boolean = false,
@@ -52,7 +60,7 @@ data class BarFacts(
      */
     val items: Set<BarItem>
         get() = buildSet {
-            if (alarm) add(BarItem.ALARM)
+            if (alarmAt != null) add(BarItem.ALARM)
             if (doNotDisturb) add(BarItem.DO_NOT_DISTURB)
             if (bluetooth) add(BarItem.BLUETOOTH)
             if (ringer != BarRinger.NORMAL) add(BarItem.RINGER)

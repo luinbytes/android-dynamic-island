@@ -2,6 +2,7 @@ package dev.luinbytes.dynamicisland.core
 
 import android.graphics.Bitmap
 import android.graphics.drawable.Icon
+import dev.luinbytes.dynamicisland.statusbar.BarFacts
 
 /** The broad origin of an Island source. A publisher may own multiple source IDs. */
 enum class IslandSourceKind {
@@ -107,6 +108,7 @@ enum class IslandGlyph {
     SCREENSHOT,
     CALENDAR,
     SMARTPHONE,
+    DO_NOT_DISTURB,
 }
 
 /** What identifies an activity at a glance. */
@@ -317,7 +319,12 @@ data class IslandAction(
      * control is left off a locked phone. See [forDisplay].
      */
     val needsUnlock: Boolean = false,
+    /** Set for a switch, which stays where it is when pressed and shows whether it is on. */
+    val toggle: IslandToggle? = null,
 )
+
+/** Where a switch stands. [spoken] is what a screen reader calls it: "On", or "Vibrate" for the sound. */
+data class IslandToggle(val on: Boolean, val spoken: String = if (on) "On" else "Off")
 
 /**
  * A level the user may drag, such as the volume of a speaker being cast to or the brightness of
@@ -453,12 +460,34 @@ data class IslandUnread(
  * @param date the day, such as "Mon 21 Dec"
  * @param event the next event in the calendar, or null when there is none to tell
  * @param batteries the phone's first, then a headset's. Empty when none is known
+ * @param status set while Island stands in for the phone's status bar: the glance is then the
+ * status card, with the connection and a row of switches
  */
 data class IslandGlance(
     val date: String,
     val event: Event? = null,
     val batteries: List<Battery> = emptyList(),
+    val status: Status? = null,
 ) {
+    /**
+     * What the status card shows besides the date.
+     *
+     * @param alarm when the next alarm rings, or null when none is set
+     * @param lines the battery, the connection and a headset, in that order
+     * @param switches in the order they are drawn
+     * @param bar what the drawing at the start of each line is drawn from
+     */
+    data class Status(val alarm: String?, val lines: List<Line>, val switches: List<IslandAction>, val bar: BarFacts)
+
+    /** One line of the status card: a drawing, a name and, at the far end, how it is doing. */
+    data class Line(val kind: LineKind, val name: String, val detail: String? = null)
+
+    enum class LineKind { EVENT, BATTERY, WIFI, MOBILE, AIRPLANE, HEADPHONES }
+
+    /** Every line of the status card, the next event first. Empty for the plain glance. */
+    val lines: List<Line>
+        get() = status?.let { listOfNotNull(event?.let { Line(LineKind.EVENT, it.title.trim(), it.time.trim()) }) + it.lines }.orEmpty()
+
     /**
      * @param time when it starts, as a time of day
      * @param private true when a locked phone must not show [title], see [forDisplay]
@@ -490,6 +519,7 @@ data class IslandGlance(
             icon = IslandIcon.Glyph(IslandGlyph.CALENDAR),
             accent = IslandPalette.INFO,
             title = date,
+            actions = status?.switches.orEmpty(),
             canOpen = true,
             glance = this,
         ),

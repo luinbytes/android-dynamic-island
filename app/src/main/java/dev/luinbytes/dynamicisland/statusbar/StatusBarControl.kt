@@ -21,8 +21,9 @@ enum class ShizukuState { NOT_RUNNING, NOT_ALLOWED, READY }
 
 /**
  * The app's end of [StatusBarControlService]: follows Shizuku coming and going, and asks for the
- * phone's status bar to be hidden or given back. Main thread only; calls to the service leave
- * from a thread of their own, in order.
+ * phone's status bar to be hidden or given back, and for its switches to be pressed. Main thread only; calls to the service leave
+ * from threads of their own, each in order: one for the bar and one for the switches, so a slow
+ * switch never holds up the bar.
  */
 internal object StatusBarControl {
     private const val PERMISSION_REQUEST = 7301
@@ -31,6 +32,7 @@ internal object StatusBarControl {
 
     private val handler = Handler(Looper.getMainLooper())
     private val calls = Executors.newSingleThreadExecutor { Thread(it, "status-bar-control").apply { isDaemon = true } }
+    private val presses = Executors.newSingleThreadExecutor { Thread(it, "status-bar-switches").apply { isDaemon = true } }
 
     /** Observable by Compose. */
     var shizuku by mutableStateOf(ShizukuState.NOT_RUNNING)
@@ -52,6 +54,9 @@ internal object StatusBarControl {
     private var rebinds = 0
     private var wanted = false
 
+    /** The switch pressed while the helper was still starting. */
+    private var pressed: Pair<PhoneSwitch, Int>? = null
+
     /** Counts requests, so the answer to an older one is not taken for the newest. */
     private var request = 0
 
@@ -66,6 +71,8 @@ internal object StatusBarControl {
             service = binder?.takeIf { it.isBinderAlive }?.let(IStatusBarControl.Stub::asInterface)
             IslandLog.log("statusbar", "control service connected=${service != null}")
             if (service != null && wanted) send()
+            pressed?.let { (switch, value) -> press(switch, value) }
+            pressed = null
         }
 
         override fun onServiceDisconnected(name: ComponentName) {
@@ -83,7 +90,7 @@ internal object StatusBarControl {
             .daemon(false)
             .tag("status-bar")
             .processNameSuffix("statusbar")
-            .version(4)
+            .version(5)
         Shizuku.addBinderReceivedListenerSticky(::refresh, handler)
         Shizuku.addBinderDeadListener(::refresh, handler)
         Shizuku.addRequestPermissionResultListener({ code, result ->
@@ -137,10 +144,35 @@ internal object StatusBarControl {
         if (service != null) send() else if (hide) bind()
     }
 
+    /**
+     * Presses one of the phone's switches through the helper, starting it when it does not run.
+     * False when there is no way to. Whether it worked shows only in the switch itself.
+     */
+    fun press(switch: PhoneSwitch, value: Int): Boolean {
+        val service = service ?: run {
+            if (shizuku != ShizukuState.READY) return false
+            pressed = switch to value
+            bind()
+            return binding
+        }
+        presses.execute {
+            val error = try {
+                service.setSwitch(switch.id, value)
+            } catch (error: RemoteException) {
+                error.toString()
+            } catch (error: RuntimeException) {
+                error.toString()
+            }
+            handler.post { IslandLog.log("statusbar", "switch ${switch.name.lowercase()} to $value ${error?.let { "FAILED: $it" } ?: "sent"}") }
+        }
+        return true
+    }
+
     /** The feature is off: the phone gets its bar back and the service ends. */
     fun release() {
         setHidden(false)
         failure = null
+        pressed = null
         handler.removeCallbacks(rebind)
         val args = args ?: return
         if (service == null && !binding) return

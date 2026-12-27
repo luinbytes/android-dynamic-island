@@ -44,9 +44,9 @@
     -->
     <uses-permission android:name="android.permission.INTERNET" />
     <!--
-        For the Wi-Fi, VPN and signal icons of Island's own status bar, and used only while
-        "Replace the status bar" is on. Island reads the kind and strength of a connection, never
-        a network's name.
+        For the Wi-Fi, VPN and signal icons of Island's own status bar and the connection on its
+        card, and used only while "Replace the status bar" is on. Island reads the kind and
+        strength of a connection and who runs the mobile network, never the name of a Wi-Fi.
     -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />

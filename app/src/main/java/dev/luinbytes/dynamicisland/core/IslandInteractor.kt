@@ -24,7 +24,7 @@ enum class IslandSwipe { LEFT, RIGHT, UP, DOWN }
  * On the resting pill that carries the phone's status bar every touch is the Island's: a tap on
  * the clock's side opens the phone's notifications on the Island, see [tapClock]. Any other tap, a
  * pull down, a swipe sideways and a touch and hold each bring back what was hidden, or open the
- * glance when nothing was. None opens the phone's own shade, which a pull beside the pill does.
+ * glance when nothing was, which there is the status card with its switches. None opens the phone's own shade, which a pull beside the pill does.
  *
  * The glance ([IslandSnapshot.glance]) is an open card like any other once it is open: a tap
  * opens the Island app, a swipe up or a touch outside closes it. So are the notifications

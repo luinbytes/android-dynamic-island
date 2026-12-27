@@ -3,6 +3,8 @@ package dev.luinbytes.dynamicisland.statusbar
 import android.annotation.SuppressLint
 import android.content.Context
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import dev.luinbytes.dynamicisland.core.DiagnosticLine
@@ -23,15 +25,27 @@ internal object StatusBarReplacement {
 
     private var onChange: () -> Unit = {}
 
+    private var onCard: () -> Unit = {}
+    private val handler = Handler(Looper.getMainLooper())
+
     /** True while the pill carries the phone's state. */
-    private var carrying = false
+    var carrying = false
+        private set
+
+    /**
+     * What the status card is made from, or null while Island does not stand in for the status
+     * bar. It is there behind the lock screen too, where the phone's own bar shows.
+     */
+    var card: BarFacts? = null
+        private set
 
     /** Android refused the Island's window. No bar of either kind would be worse than the phone's own. */
     private var refused = false
 
-    /** [onChange] asks for another call to [sync]. */
-    fun start(context: Context, onChange: () -> Unit) {
+    /** [onChange] asks for another call to [sync]. [onCard] hears that [card] or [carrying] changed. */
+    fun start(context: Context, onChange: () -> Unit, onCard: () -> Unit) {
         this.onChange = onChange
+        this.onCard = onCard
         if (supported) StatusBarControl.start(context, onChange)
     }
 
@@ -64,17 +78,28 @@ internal object StatusBarReplacement {
         if (on) StatusBarControl.setHidden(replaces)
         val carries = replaces && StatusBarControl.hidden
         if (carries != carrying) IslandLog.log("statusbar", if (carries) "the pill carries the status bar" else "the phone's own bar shows")
+        // The clock and the apps are the pill's alone: a new minute is no news for the card.
+        val facts = if (on && StatusBarControl.available) StatusBarSource.facts.copy(time = "", apps = emptyList()) else null
+        if (carries != carrying || facts != card) {
+            // Not from inside the overlay's pass, which this may ask to run again.
+            handler.removeCallbacks(tellCard)
+            handler.post(tellCard)
+        }
         carrying = carries
+        card = facts
         StatusBarSource.countSeconds(carries && settings.statusBarSeconds)
         if (!carries) return null
         return StatusBarSource.facts.shown(settings.statusBarApps, settings.statusBarBatteryNumber, BarItem.named(settings.statusBarHiddenIcons))
     }
+
+    private val tellCard = Runnable { onCard() }
 
     /** The Island's window could not be shown, so the phone gets its own bar back until the screen has been off. */
     fun onDrawingRefused() {
         if (!carrying) return
         refused = true
         carrying = false
+        handler.post(tellCard)
         StatusBarControl.setHidden(false)
     }
 

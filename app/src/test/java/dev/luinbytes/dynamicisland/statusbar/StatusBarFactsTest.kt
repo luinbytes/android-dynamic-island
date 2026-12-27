@@ -44,7 +44,7 @@ class StatusBarFactsTest {
 
     @Test
     fun theConnectionOutlastsEveryOtherIconButTheBattery() {
-        val all = mobile.copy(roaming = true, hotspot = true, dataSaver = true, vpn = true, alarm = true, bluetooth = true, doNotDisturb = true, ringer = BarRinger.SILENT)
+        val all = mobile.copy(roaming = true, hotspot = true, dataSaver = true, vpn = true, alarmAt = 0L, bluetooth = true, doNotDisturb = true, ringer = BarRinger.SILENT)
         val offers = StatusBarPlan.request(all.copy(apps = listOf("a")), activity = false, fontScale = 1f).ends
         assertEquals(listOf(BarItem.NETWORK, BarItem.ROAMING, BarItem.SIGNAL, BarItem.BATTERY), offers.first { it.items.size == 4 }.items)
         assertEquals(BarItem.HOTSPOT, offers.first { it.items.size == 5 }.items.first())
@@ -52,7 +52,7 @@ class StatusBarFactsTest {
 
     @Test
     fun theUserTakesIconsOffButNeverTheOnesTheBarCannotDoWithout() {
-        val full = mobile.copy(alarm = true, vpn = true)
+        val full = mobile.copy(alarmAt = 0L, vpn = true)
         val hidden = BarItem.named(setOf("ALARM", "NETWORK", "BATTERY", "GONE_IN_THIS_VERSION"))
         assertEquals(setOf(BarItem.ALARM, BarItem.NETWORK), hidden)
         assertEquals(setOf(BarItem.VPN, BarItem.SIGNAL, BarItem.BATTERY), full.shown(apps = true, batteryNumber = true, hidden).items)

@@ -1,9 +1,14 @@
 package dev.luinbytes.dynamicisland.statusbar
 
+import android.app.AlarmManager
 import android.app.Application
+import android.app.PendingIntent
+import android.bluetooth.BluetoothAdapter
+import android.bluetooth.BluetoothManager
 import android.content.Context
 import android.content.Intent
 import android.media.AudioManager
+import android.net.wifi.WifiManager
 import android.os.BatteryManager
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -58,5 +63,28 @@ class StatusBarSourceTest {
         assertEquals(before, changes)
         assertEquals(BarFacts(), StatusBarSource.facts)
         assertTrue(shadowOf(app).registeredReceivers.none { it.broadcastReceiver.javaClass.name.contains("StatusBarSource") })
+    }
+
+    @Test
+    fun theCardsFactsComeWithoutAPermission() {
+        val alarms = app.getSystemService(AlarmManager::class.java)
+        alarms.setAlarmClock(AlarmManager.AlarmClockInfo(1_900_000_000_000L, null), PendingIntent.getBroadcast(app, 0, Intent("ring"), PendingIntent.FLAG_IMMUTABLE))
+        StatusBarSource.start(app) { changes++ }
+        assertEquals(1_900_000_000_000L, StatusBarSource.facts.alarmAt)
+
+        fun wifi(state: Int) = send(Intent(WifiManager.WIFI_STATE_CHANGED_ACTION).putExtra(WifiManager.EXTRA_WIFI_STATE, state))
+        wifi(WifiManager.WIFI_STATE_ENABLED)
+        assertEquals(true, StatusBarSource.facts.wifiOn)
+        wifi(WifiManager.WIFI_STATE_DISABLING)
+        assertEquals("on until it is off", true, StatusBarSource.facts.wifiOn)
+        wifi(WifiManager.WIFI_STATE_DISABLED)
+        assertEquals(false, StatusBarSource.facts.wifiOn)
+
+        val adapter = app.getSystemService(BluetoothManager::class.java).adapter
+        for ((state, on) in listOf(BluetoothAdapter.STATE_ON to true, BluetoothAdapter.STATE_TURNING_OFF to true, BluetoothAdapter.STATE_OFF to false)) {
+            shadowOf(adapter).setState(state)
+            send(Intent(BluetoothAdapter.ACTION_STATE_CHANGED))
+            assertEquals("state $state", on, StatusBarSource.facts.bluetoothOn)
+        }
     }
 }

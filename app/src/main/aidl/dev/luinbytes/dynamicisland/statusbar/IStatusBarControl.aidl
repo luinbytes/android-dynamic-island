@@ -13,4 +13,10 @@ interface IStatusBarControl {
 
     /** Gives the phone its own status bar back. Returns null when done, or what went wrong. */
     String restore() = 2;
+
+    /**
+     * Presses one of the phone's own switches. [which] is a PhoneSwitch id and [value] what it is
+     * set to. Returns null when Android took it, or what went wrong.
+     */
+    String setSwitch(int which, int value) = 3;
 }

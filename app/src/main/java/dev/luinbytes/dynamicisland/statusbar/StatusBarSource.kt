@@ -42,11 +42,12 @@ import dev.luinbytes.dynamicisland.sources.device.AccessoryBattery
 import java.util.Date
 
 /**
- * Follows everything the status bar shows, only while the pill carries it. Main thread only.
+ * Follows everything the status bar and the card behind it show, only while the pill is to carry
+ * it. Main thread only.
  *
  * Of a notification it keeps the app and its importance, in memory and only for
- * as long as the notification exists. Of a network it keeps the kind and the strength, never a
- * name.
+ * as long as the notification exists. Of a mobile network it keeps the kind, the strength and who
+ * runs it, of a Wi-Fi only the strength, never its name. None of it goes into the debug log.
  */
 @RequiresApi(Build.VERSION_CODES.S)
 @SuppressLint("StaticFieldLeak")
@@ -77,6 +78,7 @@ internal object StatusBarSource {
         val filter = IntentFilter().apply {
             addAction(Intent.ACTION_BATTERY_CHANGED)
             addAction(HOTSPOT_CHANGED)
+            addAction(WifiManager.WIFI_STATE_CHANGED_ACTION)
             STATE_CHANGES.forEach(::addAction)
         }
         // Every one of these is sent by the system alone. Bluetooth's come from another process of it.
@@ -154,6 +156,11 @@ internal object StatusBarSource {
                     val rssi = intent.getIntExtra(WifiManager.EXTRA_NEW_RSSI, Int.MIN_VALUE)
                     if (rssi != Int.MIN_VALUE && facts.wifi != null) update { it.copy(wifi = wifiLevel(context, rssi)) }
                 }
+                // On the way on or off is neither: the switch keeps what it last said.
+                WifiManager.WIFI_STATE_CHANGED_ACTION -> when (intent.getIntExtra(WifiManager.EXTRA_WIFI_STATE, -1)) {
+                    WifiManager.WIFI_STATE_ENABLED -> update { it.copy(wifiOn = true) }
+                    WifiManager.WIFI_STATE_DISABLED -> update { it.copy(wifiOn = false) }
+                }
                 HOTSPOT_CHANGED -> update { it.copy(hotspot = intent.getIntExtra(HOTSPOT_STATE, 0) == HOTSPOT_ON) }
                 DATA_SIM_CHANGED -> {
                     stopMobile()
@@ -190,13 +197,14 @@ internal object StatusBarSource {
                     battery = facts.battery?.copy(saver = powerSaving()),
                     airplane = Settings.Global.getInt(context.contentResolver, Settings.Global.AIRPLANE_MODE_ON, 0) != 0,
                     bluetooth = bluetoothConnected(context),
+                    bluetoothOn = bluetoothOn(context) ?: facts.bluetoothOn,
                     ringer = when (audio?.ringerMode) {
                         AudioManager.RINGER_MODE_VIBRATE -> BarRinger.VIBRATE
                         AudioManager.RINGER_MODE_SILENT -> BarRinger.SILENT
                         else -> BarRinger.NORMAL
                     },
                     doNotDisturb = filter != null && filter > NotificationManager.INTERRUPTION_FILTER_ALL,
-                    alarm = alarm != null,
+                    alarmAt = alarm?.triggerTime,
                     dataSaver = saver != null && saver != ConnectivityManager.RESTRICT_BACKGROUND_STATUS_DISABLED,
                 )
             }
@@ -235,6 +243,13 @@ internal object StatusBarSource {
         val adapter = manager.adapter?.takeIf { it.isEnabled } ?: return false
         return PROFILES.any { adapter.getProfileConnectionState(it) == BluetoothAdapter.STATE_CONNECTED } ||
             manager.getConnectedDevices(BluetoothProfile.GATT).isNotEmpty()
+    }
+
+    /** Null on the way on or off. */
+    private fun bluetoothOn(context: Context): Boolean? = when (context.getSystemService(BluetoothManager::class.java)?.adapter?.state) {
+        BluetoothAdapter.STATE_ON -> true
+        BluetoothAdapter.STATE_OFF -> false
+        else -> null
     }
 
     private val PROFILES = buildList {
@@ -306,7 +321,7 @@ internal object StatusBarSource {
         override fun onSignalStrengthsChanged(strength: SignalStrength) = update { it.copy(signal = strength.level.coerceIn(0, MAX_LEVEL)) }
 
         override fun onDisplayInfoChanged(info: TelephonyDisplayInfo) =
-            update { it.copy(network = networkName(info.networkType, info.overrideNetworkType)) }
+            update { it.copy(network = networkName(info.networkType, info.overrideNetworkType), carrier = carrier()) }
     }
 
     /** On its own, so a phone that keeps this from Island still shows its bars. */
@@ -314,7 +329,7 @@ internal object StatusBarSource {
         TelephonyCallback(),
         TelephonyCallback.ServiceStateListener {
         override fun onServiceStateChanged(state: ServiceState) =
-            update { it.copy(noService = !inService(state), roaming = state.roaming) }
+            update { it.copy(noService = !inService(state), roaming = state.roaming, carrier = carrier()) }
 
         /** A SIM for data alone never registers for calls, and its bars are as real. */
         @Suppress("DEPRECATION")
@@ -325,6 +340,10 @@ internal object StatusBarSource {
     }
 
     private var mobile: Pair<TelephonyManager, List<TelephonyCallback>>? = null
+
+    /** The network's own name for itself, or where it gives none, the SIM's. */
+    private fun carrier(): String =
+        mobile?.first?.run { networkOperatorName.orEmpty().ifBlank { simOperatorName.orEmpty() } }.orEmpty().trim()
 
     /** The SIM that carries mobile data. A second SIM has no bars of its own here. */
     private fun watchMobile(context: Context) {
@@ -353,7 +372,7 @@ internal object StatusBarSource {
     private fun stopMobile() {
         mobile?.let { (telephony, callbacks) -> callbacks.forEach { guarded("mobile") { telephony.unregisterTelephonyCallback(it) } } }
         mobile = null
-        update { it.copy(signal = null, network = "", noService = false, roaming = false) }
+        update { it.copy(signal = null, network = "", noService = false, roaming = false, carrier = "") }
     }
 
     // endregion

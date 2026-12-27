@@ -2,6 +2,7 @@ package dev.luinbytes.dynamicisland.core
 
 import android.app.Application
 import android.graphics.Bitmap
+import dev.luinbytes.dynamicisland.statusbar.BarFacts
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
@@ -112,5 +113,18 @@ class IslandRedactionTest {
     fun lockedContentWithNothingToWithholdIsNotCopied() {
         val plain = music.copy(actions = listOf(open), output = null, level = null)
         assertSame(plain, plain.forDisplay(locked = true))
+    }
+
+    @Test
+    fun aLockedStatusCardKeepsTheSwitchesThatWorkLockedAlsoWithAPrivateEvent() {
+        val torch = IslandAction("torch", "Flashlight", toggle = IslandToggle(false))
+        val wifi = IslandAction("wifi", "Wi-Fi", toggle = IslandToggle(true), needsUnlock = true)
+        val glance = IslandGlance("Mon 21 Dec", status = IslandGlance.Status("07:30", emptyList(), listOf(wifi, torch), BarFacts()))
+        val doctor = glance.copy(event = IslandGlance.Event("Doctor", "16:00", private = true))
+        for (card in listOf(glance, doctor)) {
+            assertEquals(listOf(wifi, torch), card.source(1L).content.forDisplay(locked = false).actions)
+            assertEquals(listOf(torch), card.source(1L).content.forDisplay(locked = true).actions)
+        }
+        assertEquals(PRIVATE_EVENT_TITLE, doctor.source(1L).content.forDisplay(locked = true).glance?.lines?.first()?.name)
     }
 }
