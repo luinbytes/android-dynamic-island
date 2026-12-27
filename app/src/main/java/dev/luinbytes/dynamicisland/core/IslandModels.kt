@@ -360,6 +360,9 @@ enum class IslandTemplate {
 
     /** The unread stack: one row per conversation, see [IslandContent.unread]. */
     UNREAD,
+
+    /** The phone's notifications: one row per app, see [IslandContent.unread] and [IslandSnapshot.notifications]. */
+    NOTIFICATIONS,
 }
 
 enum class IslandHaptic {
@@ -408,7 +411,10 @@ data class IslandContent(
      * bubbles the pill keeps to its icon. As private as [title].
      */
     val pillLabel: String? = null,
-    /** The conversations of the unread stack, most recent first. Empty for everything else. */
+    /**
+     * The conversations of the unread stack, most recent first, or the rows of the notifications
+     * card in the shade's order. Empty for everything else.
+     */
     val unread: List<IslandUnread> = emptyList(),
     /** Set on the pull down glance alone: its card is drawn from this. See [IslandSnapshot.glance]. */
     val glance: IslandGlance? = null,
@@ -420,9 +426,25 @@ data class IslandContent(
  * as the pop up was, and the lock screen takes from it what it takes from the pop up, see
  * [forDisplay].
  *
- * @param id what a tap on the row sends to the stack's owner as an action: it opens the conversation
+ * A row of the notifications card is the same thing for one notification, or for several of one
+ * app that share a row and show the newest of them.
+ *
+ * @param id what a tap on the row sends to the owner as an action: it opens the conversation
+ * @param count how many notifications the row stands for
+ * @param clearable true when a swipe sideways on the row clears it, see [clearId]
  */
-data class IslandUnread(val id: String, val content: IslandContent)
+data class IslandUnread(
+    val id: String,
+    val content: IslandContent,
+    val count: Int = 1,
+    val clearable: Boolean = false,
+) {
+    /** The action that clears every notification of this row that may be cleared. */
+    val clearId: String get() = "$id:clear"
+
+    /** The action that shows more: each notification of a shared row, or all of the only one. */
+    val moreId: String get() = "$id:more"
+}
 
 /**
  * What the pull down glance shows when nothing is live: things the phone already knows. Every
@@ -613,22 +635,30 @@ data class IslandSnapshot(
      * then it is the one source in [sourcesById] that is not an activity. See [glanceOpen].
      */
     val glance: IslandSource? = null,
+    /**
+     * The phone's notifications while their card is open, or null. Like the glance it is not an
+     * activity and takes no place. See [IslandStateEngine.setNotifications].
+     */
+    val notifications: IslandSource? = null,
 ) {
     val selected: IslandSource? get() = selectedId?.let(sourcesById::get)
 
     /** True while the glance is the card that is open. */
     val glanceOpen: Boolean get() = glance != null && expandedSourceId == glance.id
 
-    /** This snapshot with [glance] open as its card, as [IslandStateEngine] publishes it. */
-    internal fun withGlanceOpen(glance: IslandSource): IslandSnapshot = copy(
-        sourcesById = sourcesById + (glance.id to glance),
-        visibleIds = listOf(glance.id),
-        selectedId = glance.id,
+    /** True while the open card is one the resting Island opened, with no activity behind it. */
+    val restCardOpen: Boolean
+        get() = expandedSourceId != null && (expandedSourceId == glance?.id || expandedSourceId == notifications?.id)
+
+    /** This snapshot with [card], which is not an activity, open as its card, as [IslandStateEngine] publishes it. */
+    internal fun withRestCard(card: IslandSource): IslandSnapshot = copy(
+        sourcesById = sourcesById + (card.id to card),
+        visibleIds = listOf(card.id),
+        selectedId = card.id,
         selectionOrigin = IslandSelectionOrigin.USER,
         presentation = IslandPresentation.EXPANDED,
-        expandedSourceId = glance.id,
+        expandedSourceId = card.id,
         queuedCount = 0,
-        glance = glance,
     )
 
     /**
@@ -696,17 +726,17 @@ data class IslandSnapshot(
             }
         }
 
-        IslandPresentation.IDLE -> glance?.takeUnless { idleBecauseHidden }?.let(::withGlanceOpen)
+        IslandPresentation.IDLE -> glance?.takeUnless { idleBecauseHidden }?.let(::withRestCard)
 
         IslandPresentation.EXPANDED -> null
     }
 
     /**
      * The snapshot a swipe up on an open card leads to, or null when a swipe up takes the Island
-     * away. The glance has no pill to close to: it goes back into the camera.
+     * away. The glance and the notifications have no pill to close to: they go back into the camera.
      */
     fun pushedClosed(): IslandSnapshot? = when (presentation) {
-        IslandPresentation.EXPANDED -> if (glanceOpen) null else copy(
+        IslandPresentation.EXPANDED -> if (restCardOpen) null else copy(
             presentation = if (visibleIds.size > 1) IslandPresentation.MULTIPLE else IslandPresentation.COMPACT,
             expandedSourceId = null,
         )

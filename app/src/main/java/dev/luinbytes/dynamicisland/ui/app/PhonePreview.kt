@@ -68,6 +68,7 @@ import kotlin.math.roundToInt
 /** Gestures in a preview of the real Island do exactly what they do on the real Island. */
 private object LiveActions : IslandSceneActions {
     override fun onTap() = IslandInteractor.tap()
+    override fun onClockTap() = IslandInteractor.tapClock()
     override fun onLongPress() = IslandInteractor.longPress()
     override fun onBubbleTap(sourceId: String) = IslandInteractor.tapBubble(sourceId)
     override fun onSwipe(direction: IslandSwipe) = IslandInteractor.swipe(direction)

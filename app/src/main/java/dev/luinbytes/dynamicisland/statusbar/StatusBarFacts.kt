@@ -90,9 +90,9 @@ internal object BarNotifications {
     /** `NotificationManager.IMPORTANCE_MIN`: in the shade only. */
     private const val SHADE_ONLY = 1
 
-    /** The apps that show, in the order given, each once. */
-    fun apps(ranked: List<BarNotification>): List<String> =
-        ranked.filter { it.importance > SHADE_ONLY && !it.suppressed && !it.media }.map(BarNotification::app).distinct()
+    /** The ones that count, in the order given. */
+    fun shown(ranked: List<BarNotification>): List<BarNotification> =
+        ranked.filter { it.importance > SHADE_ONLY && !it.suppressed && !it.media }
 }
 
 /** The short name of a mobile network, as European phones write it. */

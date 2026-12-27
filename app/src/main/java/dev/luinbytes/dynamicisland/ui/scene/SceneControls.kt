@@ -1149,7 +1149,7 @@ internal fun BrightnessRow(
 
 /** A tonal text button at the end of a row that something else fills: 36 dp to the eye, the row to the finger. */
 @Composable
-private fun EndPill(action: IslandAction, pending: Boolean, onClick: () -> Unit) {
+internal fun EndPill(action: IslandAction, pending: Boolean, onClick: () -> Unit) {
     val interaction = remember { MutableInteractionSource() }
     val scale = pressScale(interaction, pressed = 0.96f)
     val pressed by interaction.collectIsPressedAsState()

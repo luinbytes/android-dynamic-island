@@ -18,6 +18,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
@@ -100,10 +101,15 @@ private fun Face(content: IslandContent, size: Dp, letterSp: Float, logo: Boolea
                 if (logo) {
                     val disc = size * IslandSizing.FACE_BADGE
                     Disc(Color.Black, disc, Modifier.align(Alignment.BottomStart).offset(x = -FaceRing, y = FaceRing).testTag(FACE_LOGO_TAG)) {
-                        IslandIconView(content.iconWithoutPicture, accent, disc * IslandSizing.BADGE_LOGO)
+                        val badge = content.iconWithoutPicture
+                        val shape = if (badge is IslandIcon.App) Modifier.clip(CircleShape) else Modifier
+                        IslandIconView(badge, accent, disc * IslandSizing.BADGE_LOGO, shape)
                     }
                 }
             }
+            // A launcher icon is a disc of its own already.
+            logo && content.iconWithoutPicture is IslandIcon.App ->
+                IslandIconView(content.iconWithoutPicture, SceneColors.Ink, size, Modifier.clip(CircleShape).testTag(FACE_LOGO_TAG))
             logo -> Disc(accent, size, Modifier.testTag(FACE_LOGO_TAG)) {
                 IslandIconView(content.iconWithoutPicture, FaceInk, size * IslandSizing.FACE_LOGO)
             }
@@ -163,14 +169,21 @@ private val UnreadLine = SceneType.style(IslandSizing.HEADER_SP.sp, color = Scen
 
 /**
  * One conversation on the unread stack's card: its face, its name and its last line. The whole
- * row is the target, and a tap opens the conversation in its app.
+ * row is the target, and a tap opens the conversation in its app. A row of the notifications card
+ * is the same with [trailing] at its end and words of its own for a screen reader.
  */
 @Composable
-internal fun UnreadRow(row: IslandUnread, onOpen: () -> Unit) {
+internal fun UnreadRow(
+    row: IslandUnread,
+    modifier: Modifier = Modifier,
+    spoken: String? = null,
+    trailing: @Composable () -> Unit = {},
+    onOpen: () -> Unit,
+) {
     val content = row.content
     val line = content.subtitle?.trim()?.takeIf { it.isNotEmpty() }
     Row(
-        Modifier
+        modifier
             .fillMaxSize()
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
@@ -179,7 +192,7 @@ internal fun UnreadRow(row: IslandUnread, onOpen: () -> Unit) {
                 onClickLabel = "Open",
                 onClick = onOpen,
             )
-            .semantics { contentDescription = listOfNotNull(content.title.trim(), line).joinToString(", ") },
+            .semantics { contentDescription = spoken ?: listOfNotNull(content.title.trim(), line).joinToString(", ") },
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Face(content, IslandCards.UNREAD_FACE_DP.dp, 14f, logo = true)
@@ -188,5 +201,6 @@ internal fun UnreadRow(row: IslandUnread, onOpen: () -> Unit) {
             FadingText(content.title.trim(), UnreadName, words = true)
             line?.let { FadingText(it, UnreadLine) }
         }
+        trailing()
     }
 }

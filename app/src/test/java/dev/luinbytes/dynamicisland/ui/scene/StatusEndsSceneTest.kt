@@ -111,7 +111,7 @@ class StatusEndsSceneTest {
         }
         val clock = Offset(480f, 100f)
         val battery = Offset(900f, 100f)
-        assertEquals("a tap opens the Island, never the phone's shade", listOf("swipe:DOWN"), gesture { click(clock) })
+        assertEquals("a tap opens the Island, never the phone's shade", listOf("clock"), gesture { click(clock) })
         assertEquals(listOf("swipe:DOWN"), gesture { click(battery) })
         assertEquals("before the finger lifts", listOf("swipe:DOWN"), gesture { down(battery); moveBy(Offset(0f, 70f)) })
         assertEquals(emptyList<String>(), gesture { up() })

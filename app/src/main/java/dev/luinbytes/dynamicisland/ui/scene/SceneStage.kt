@@ -175,7 +175,7 @@ private fun slimStage(snapshot: IslandSnapshot, target: IslandLayout, locked: Bo
         )
     }
     // The glance is a card, and the capsule has no card to show.
-    if (snapshot.presentation == IslandPresentation.IDLE || snapshot.glanceOpen) return null
+    if (snapshot.presentation == IslandPresentation.IDLE || snapshot.restCardOpen) return null
     val source = snapshot.selected ?: return null
     return Stage(
         family = StageFamily.COMPACT,

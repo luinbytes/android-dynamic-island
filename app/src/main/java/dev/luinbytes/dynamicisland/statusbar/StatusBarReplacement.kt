@@ -80,6 +80,9 @@ internal object StatusBarReplacement {
 
     // region From the notification listener
 
+    /** The keys of the notifications whose apps the pill counts, in the shade's order. */
+    val notifications: List<String> get() = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) StatusBarSource.keys else emptyList()
+
     fun onListener(service: NotificationListenerService?) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) StatusBarSource.onListener(service)
     }

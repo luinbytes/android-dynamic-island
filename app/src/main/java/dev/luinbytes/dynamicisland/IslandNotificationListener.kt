@@ -48,8 +48,9 @@ class IslandNotificationListener : NotificationListenerService() {
         if (sbn == null) return
         onMain {
             if (connected) {
-                NotificationSource.onNotificationPosted(sbn, rankingMap)
+                // First, because the notifications card lists what the status bar counts.
                 StatusBarReplacement.onPosted(sbn, rankingMap)
+                NotificationSource.onNotificationPosted(sbn, rankingMap)
             }
         }
     }
@@ -58,8 +59,8 @@ class IslandNotificationListener : NotificationListenerService() {
         if (sbn == null) return
         onMain {
             if (connected) {
-                NotificationSource.onNotificationRemoved(sbn, rankingMap, reason)
                 StatusBarReplacement.onRemoved(sbn, rankingMap)
+                NotificationSource.onNotificationRemoved(sbn, rankingMap, reason)
             }
         }
     }
@@ -68,8 +69,8 @@ class IslandNotificationListener : NotificationListenerService() {
         if (rankingMap == null) return
         onMain {
             if (connected) {
-                NotificationSource.onNotificationRankingUpdate(rankingMap)
                 StatusBarReplacement.onRanking(rankingMap)
+                NotificationSource.onNotificationRankingUpdate(rankingMap)
             }
         }
     }

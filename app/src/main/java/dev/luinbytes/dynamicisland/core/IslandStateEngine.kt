@@ -74,6 +74,9 @@ object IslandStateEngine {
     /** True while the glance is pulled open. See [setExpanded]. */
     private var glanceOpen = false
 
+    /** The notifications card while it is open. Never one of [sourceRecords]. See [setNotifications]. */
+    private var notifications: IslandSource? = null
+
     private val observableSnapshot = mutableStateOf(emptySnapshot(0L))
     private val listeners = LinkedHashSet<(IslandSnapshot) -> Unit>()
 
@@ -238,10 +241,11 @@ object IslandStateEngine {
         return true
     }
 
-    /** Collapses whatever is expanded, the glance too. */
+    /** Collapses whatever is expanded, the glance and the notifications too. */
     fun collapse(): Boolean {
         threadGuard()
         if (glanceOpen) return setGlanceOpen(false)
+        if (notifications != null) return setNotifications(null)
         if (expandedSourceId == null) return false
         IslandLog.log("engine", "collapse ${IslandLog.ref(expandedSourceId)}")
         expandedSourceId = null
@@ -301,6 +305,31 @@ object IslandStateEngine {
         publish()
         return true
     }
+
+    /**
+     * The card with the phone's notifications. Like the glance it is not an activity: no place in
+     * the pill, never selected, hidden or counted. Unlike the glance nothing is kept ready, so
+     * there is a source only while the card is open: a first [source] opens it, another redraws
+     * it, null closes it. It opens from the resting Island alone, and closes by itself when an
+     * activity takes the Island or the floor goes up. A pop up only covers it.
+     */
+    fun setNotifications(source: IslandSource?): Boolean {
+        threadGuard()
+        if (source != null) validate(source)
+        if (source == notifications) return false
+        if ((source == null) != (notifications == null)) {
+            if (source != null && (floor > 0 || snapshot.presentation != IslandPresentation.IDLE)) {
+                return refused("notifications", source.id, "the Island is not at rest")
+            }
+            IslandLog.log("engine", "notifications open=${source != null}")
+        }
+        notifications = source
+        publish()
+        return true
+    }
+
+    /** True from the moment the notifications card opens until it closes, under a pop up too. */
+    val notificationsOpen: Boolean get() = notifications != null
 
     /**
      * Hides a source from the Island without ending it. The publisher's work continues. This is a
@@ -541,12 +570,14 @@ object IslandStateEngine {
 
     /**
      * Opens the pop up that is showing to its [IslandAlert.detail]. It stays the same pop up, in
-     * the same place in the queue; only what it shows grows.
+     * the same place in the queue; only what it shows grows. Under a finger one that waits opens
+     * too: it is what that finger's press on a card asked for.
      */
     fun openAlert(id: String): Boolean {
         threadGuard()
-        val shown = snapshot.alert ?: return false
-        if (shown.id != id || shown.detail == null || openedAlertId == id) return false
+        val asked = (if (held) alertQueue.firstOrNull { it.id == id } else snapshot.alert) ?: return false
+        if (asked.id != id || asked.detail == null || openedAlertId == id) return false
+        if (held) heldAlertId = id
         openedAlertId = id
         IslandLog.log("alert", "opened ${IslandLog.ref(id)} to its detail")
         publish()
@@ -655,6 +686,7 @@ object IslandStateEngine {
         heldAlertId = null
         glance = null
         glanceOpen = false
+        notifications = null
         floor = 0
         withheld = emptySet()
         parkedSelectionId = null
@@ -808,6 +840,12 @@ object IslandStateEngine {
             }
         }
         val ready = glance?.takeIf { floor == 0 }
+        if (notifications != null && (floor > 0 || visible.isNotEmpty() && !held)) {
+            notifications = null
+            IslandLog.log("engine", "notifications closed: ${if (floor > 0) "the floor is up" else "an activity took the Island"}")
+        }
+        // A pop up covers the notifications and gives them back when it goes.
+        val card = if (glanceOpen) ready else notifications?.takeIf { alert == null }
 
         val previousVersion = observableSnapshot.value.version
         val published = IslandSnapshot(
@@ -827,7 +865,8 @@ object IslandStateEngine {
             composing = alert != null && composingAlertId == alert.id,
             unreadId = riding?.id,
             glance = ready,
-        ).let { if (glanceOpen && ready != null) it.withGlanceOpen(ready) else it }
+            notifications = notifications,
+        ).let { if (card != null) it.withRestCard(card) else it }
         observableSnapshot.value = published
         listeners.toList().forEach { it(published) }
     }

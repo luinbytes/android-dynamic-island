@@ -81,6 +81,7 @@ internal fun SceneRule.registered(): RuleChain = RuleChain.outerRule(object : Ex
 internal class RecordingActions : IslandSceneActions {
     val events = ArrayList<String>()
     override fun onTap() { events += "tap"; order += "tap" }
+    override fun onClockTap() { events += "clock" }
     override fun onLongPress() { events += "longPress"; order += "longPress" }
     override fun onBubbleTap(sourceId: String) { events += "bubble:$sourceId" }
     /** False plays a host that drops swipes: what the finger landed on is gone by the time they arrive. */
@@ -145,6 +146,7 @@ internal fun SceneFrame(
     backdrop: Boolean = true,
     fontScale: Float = 1f,
     status: BarFacts? = null,
+    heightPx: Int = topAreaHeight(display),
     onSettled: (IslandLayout) -> Unit = {},
 ) = CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale)) {
     // The display reports the text scale, as the probe does on a phone, so the layout is sized for it.
@@ -154,7 +156,7 @@ internal fun SceneFrame(
     val reach = IslandLayouts.reach(snapshot, scaled, settings, locked, status = status)
     Box(
         Modifier
-            .size(leftAreaWidth(display).dp, topAreaHeight(display).dp)
+            .size(leftAreaWidth(display).dp, heightPx.dp)
             .drawBehind {
                 if (!backdrop) return@drawBehind
                 drawRect(
